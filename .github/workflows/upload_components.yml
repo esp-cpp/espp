@@ -69,6 +69,7 @@ jobs:
             components/motor_controller
             components/basicmicro
             components/mcp266
+            components/battery
             components/bdc_driver
             components/binary-log
             components/bldc_current_sense

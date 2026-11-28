@@ -84,6 +84,7 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/basicmicro/example/main/basicmicro_example.cpp \
   $(PROJECT_PATH)/components/mcp266/example/main/mcp266_example.cpp \
   $(PROJECT_PATH)/components/mcp266/webapp_example/main/mcp266_webapp_example.cpp \
+  $(PROJECT_PATH)/components/battery/example/main/battery_example.cpp \
   $(PROJECT_PATH)/components/bdc_driver/example/main/bdc_driver_example.cpp \
   $(PROJECT_PATH)/components/lp5817/example/main/lp5817_example.cpp \
   $(PROJECT_PATH)/components/binary-log/example/main/binary_log_example.cpp \
@@ -263,6 +264,9 @@ INPUT = \
   $(PROJECT_PATH)/components/mcp266/include/mcp266_protocol.hpp \
   $(PROJECT_PATH)/components/mcp266/include/mcp266_service.hpp \
   $(PROJECT_PATH)/components/mcp266/include/detail/mcp266_core.hpp \
+  $(PROJECT_PATH)/components/battery/include/battery.hpp \
+  $(PROJECT_PATH)/components/battery/include/battery_lion.hpp \
+  $(PROJECT_PATH)/components/battery/include/battery_lipo.hpp \
   $(PROJECT_PATH)/components/bdc_driver/include/bdc_driver.hpp \
   $(PROJECT_PATH)/components/binary-log/include/binary-log.hpp \
   $(PROJECT_PATH)/components/ble_gatt_server/include/battery_service.hpp \

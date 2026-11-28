@@ -32,6 +32,7 @@
 
 #include "audio.hpp"
 #include "base_component.hpp"
+#include "battery_lion.hpp"
 // #include "ble_gatt_server.hpp"
 #include "bmi270.hpp"
 #include "display.hpp"
@@ -169,7 +170,9 @@ public:
     float voltage_v;      ///< Battery voltage in volts
     float current_ma;     ///< Battery current in milliamps
     float power_mw;       ///< Battery power in milliwatts
-    float charge_percent; ///< Estimated charge percentage (0-100)
+    float charge_percent; ///< Estimated charge percentage (0-100): espp::BatteryLion's
+                          ///< estimate, from the rest voltage and the charge counted
+                          ///< while charging (the voltage under charge reads high)
     bool is_charging;     ///< True if battery is charging
     bool is_present;      ///< True if a battery is in the bay (pack voltage reads at least
                           ///< 5.5 V; an empty bay reads the charger's ~1.9 V open-circuit
@@ -725,9 +728,22 @@ public:
   // Power Management & Battery
   /////////////////////////////////////////////////////////////////////////////
 
-  /// Initialize battery monitoring (INA226)
+  /// The battery pack, for the state of charge estimate (see
+  /// BatteryStatus::charge_percent)
+  struct BatteryConfig {
+    float capacity_mah{2000.0f};         ///< The pack's capacity (the Tab5's NP-F550: 2000 mAh)
+    float internal_resistance_ohm{0.1f}; ///< The pack's and its path's resistance, for the
+                                         ///< I x R correction of the voltage under charge
+  };
+
+  /// Initialize battery monitoring (INA226) for the Tab5's 2000 mAh NP-F550
   /// \return True if battery monitoring was successfully initialized
   bool initialize_battery_monitoring();
+
+  /// Initialize battery monitoring (INA226)
+  /// \param config The battery pack
+  /// \return True if battery monitoring was successfully initialized
+  bool initialize_battery_monitoring(const BatteryConfig &config);
 
   /// Get the latest battery status from the INA226
   /// \return Battery status structure
@@ -1205,6 +1221,10 @@ protected:
   std::chrono::steady_clock::time_point last_empty_bay_reading_{};
   bool seen_empty_bay_reading_{false};
   bool pack_confirmed_{false};
+  // the state of charge estimate (2S Li-ion), reset when the bay empties; and
+  // whether the last reading was charging (for the end of a charge)
+  std::unique_ptr<Battery> battery_soc_;
+  bool charging_seen_{false};
   // Charger vs. speaker (see set_charging_pause_on_playback_enabled()). The
   // audio playback task reports whether each block carried audio; the charger
   // is switched off on the first audio block and back on this long after the

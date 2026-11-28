@@ -45,6 +45,12 @@ The `espp::M5StackTab5` component provides a singleton hardware abstraction for 
   charging during playback and resumes it 3 s after the last sound, see
   `set_charging_pause_on_playback_enabled()`)
 - INA226 real-time power monitoring
+- Battery state of charge (`read_battery_status().charge_percent`) from
+  `espp::BatteryLion` (the `battery` component): the pack's rest voltage with
+  the charger off, plus the charge counted while it charges, since the voltage
+  under charge reads high; 100 % when the IP2326 ends a charge (CHG_STAT).
+  `initialize_battery_monitoring(BatteryConfig)`
+  takes the pack's capacity and resistance (default: the 2000 mAh NP-F550).
 - Multiple power modes for efficiency
 
 ### Communication & Expansion
