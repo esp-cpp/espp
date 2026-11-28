@@ -171,10 +171,14 @@ public:
     float power_mw;       ///< Battery power in milliwatts
     float charge_percent; ///< Estimated charge percentage (0-100)
     bool is_charging;     ///< True if battery is charging
-    bool is_present;      ///< True if a battery is in the bay (pack voltage reads at least 4 V;
-                          ///< an empty bay reads the charger's ~2 V open-circuit output).
-                          ///< Leave charging disabled when false: the IP2326 retrying to
-                          ///< charge an empty bay puts a periodic pop on the speaker.
+    bool is_present;      ///< True if a battery is in the bay (pack voltage reads at least
+                          ///< 5.5 V; an empty bay reads the charger's ~1.9 V open-circuit
+                          ///< output). With charging enabled, the IP2326 retrying to charge
+                          ///< an empty bay pulses its output up to 8.4 V, so with the charger
+                          ///< on a reading that high counts only if a reading with the charger
+                          ///< off saw the pack, 20 s after the last empty-bay reading, or
+                          ///< while charge current flows. Leave charging disabled when false:
+                          ///< those retries also put a periodic pop on the speaker.
   };
 
   /// Expansion port configuration
@@ -1195,6 +1199,12 @@ protected:
   std::atomic<bool> battery_monitoring_initialized_{false};
   BatteryStatus battery_status_;
   std::mutex battery_mutex_;
+  // pack presence (see update_battery_status()): the last reading under the
+  // pack threshold (an empty bay), and whether a reading with the charger off
+  // has seen a pack since
+  std::chrono::steady_clock::time_point last_empty_bay_reading_{};
+  bool seen_empty_bay_reading_{false};
+  bool pack_confirmed_{false};
   // Charger vs. speaker (see set_charging_pause_on_playback_enabled()). The
   // audio playback task reports whether each block carried audio; the charger
   // is switched off on the first audio block and back on this long after the

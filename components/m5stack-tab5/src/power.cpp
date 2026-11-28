@@ -118,10 +118,27 @@ bool M5StackTab5::update_battery_status() {
   static constexpr float pack_voltage_min = cell_voltage_min * num_cells;
   static constexpr float pack_voltage_max = cell_voltage_max * num_cells;
   // The INA226 sits on the pack line. With no NP-F550 in the bay it reads the
-  // charger's open-circuit output (about 2 V, measured); a real 2S pack never
-  // reads below its protection cut-off (about 5 V), so anything under this is
-  // an empty bay, not a flat battery.
-  static constexpr float pack_present_min_volts = 4.0f;
+  // IP2326 charger's output, not a pack (measured on a Tab5, ~0 mA throughout):
+  // - charging disabled: its open-circuit ~1.9 V;
+  // - charging enabled: the charger keeps retrying, and its output pulses up to
+  //   the 8.4 V charge voltage for up to ~12 s at a time (a full pack, read
+  //   alone) and back down to ~4.4 V or ~1.9 V.
+  // A real 2S pack never reads below its protection cut-off (about 5 V), so
+  // anything under this is an empty bay, not a flat battery.
+  static constexpr float pack_present_min_volts = 5.5f;
+  // A reading above that with the charger off is the pack itself, and confirms
+  // it until the next reading under the threshold. With the charger on, an
+  // unconfirmed reading counts as a pack only once no empty-bay reading has
+  // come for longer than the charger's pulses last, or while charge current
+  // flows into it.
+  static constexpr auto pack_settle_time = std::chrono::seconds(20);
+  static constexpr float pack_charge_current_ma = -20.0f;
+
+  bool charger_on;
+  {
+    std::lock_guard<std::mutex> lock(charging_mutex_);
+    charger_on = charging_requested_ && !charging_paused_for_audio_;
+  }
 
   std::error_code ec;
   std::lock_guard<std::mutex> lock(battery_mutex_);
@@ -134,7 +151,23 @@ bool M5StackTab5::update_battery_status() {
     battery_status_.voltage_v = vbus;
     battery_status_.current_ma = current_a * 1000.0f;
     battery_status_.power_mw = power_w * 1000.0f;
-    battery_status_.is_present = vbus >= pack_present_min_volts;
+    const auto now = std::chrono::steady_clock::now();
+    bool present;
+    if (vbus < pack_present_min_volts) {
+      present = false;
+      pack_confirmed_ = false;
+      last_empty_bay_reading_ = now;
+      seen_empty_bay_reading_ = true;
+    } else if (!charger_on) {
+      present = true;
+      pack_confirmed_ = true;
+    } else {
+      // most likely the charger pulsing into an empty bay, unless...
+      present = pack_confirmed_ || !seen_empty_bay_reading_ ||
+                now - last_empty_bay_reading_ >= pack_settle_time ||
+                battery_status_.current_ma < pack_charge_current_ma;
+    }
+    battery_status_.is_present = present;
     if (battery_status_.is_present) {
       // Basic SoC estimate from voltage (very rough placeholder)
       float v = vbus;
