@@ -209,7 +209,9 @@ constexpr bool looks_like_wdi_descriptor(std::span<const uint8_t> d) {
     if (i + 1 + size > d.size())
       return false; // malformed / truncated short item
     const uint8_t tag_type = prefix & 0xFC;
-    const uint8_t *data = &d[i + 1];
+    // d.data() + i + 1, not &d[i + 1]: for a zero-size item at the end that is
+    // one past the end, which a pointer may be but operator[] may not index
+    const uint8_t *data = d.data() + i + 1;
     if (tag_type == 0x04 && size == 2 && data[0] == 0x00 && data[1] == 0xFF) {
       prev_was_wdi_page = true; // Global: Usage Page 0xFF00
     } else {

@@ -66,7 +66,13 @@ ignoring unknown modules) is the job of `espp::Dispatcher` (or the caller).
 
 ## Host tests
 
+`test/stream_frame_host_test.cpp` covers the frame layout, the CRC, the
+correlation id and the parser's resync behaviour, one doctest `TEST_CASE` per
+behaviour. From the repository root:
+
 ```
-c++ -std=c++23 -Werror -I components/stream_frame/include \
-    components/stream_frame/test/stream_frame_host_test.cpp -o test && ./test
+./run_host_tests.sh stream_frame
 ```
+
+or run its binary directly for doctest's options (`-s` shows every check,
+`-tc="*correlation*"` runs matching cases); see [test/README.md](../../test/README.md).

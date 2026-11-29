@@ -1,7 +1,8 @@
 name: Component host tests
 
-# Builds and runs every component host test (components/**/test/*.cpp) and
-# every web-tool node test (components/*/web/test/*_test.js) with
+# Builds and runs every component host test (components/**/test/*.cpp,
+# through the CMake + ctest project in test/), every web-tool node test
+# (components/*/web/test/*_test.js) and the python package host tests with
 # run_host_tests.sh, on Linux (g++) and macOS (Apple clang). Also runs the
 # desktop web app's headless-Chrome smoke test. Run the same thing locally
 # with ./run_host_tests.sh.
@@ -14,12 +15,16 @@ on:
   pull_request:
     paths:
       - "components/**"
+      - "test/**"
+      - "external/doctest"
       - "run_host_tests.sh"
       - ".github/workflows/host_tests.yml"
   push:
     branches: [main]
     paths:
       - "components/**"
+      - "test/**"
+      - "external/doctest"
       - "run_host_tests.sh"
       - ".github/workflows/host_tests.yml"
   workflow_dispatch:
@@ -45,7 +50,8 @@ jobs:
             components/format/detail/fmt \
             components/serialization/detail/alpaca \
             components/hid-rp/detail/hid-rp \
-            components/state_machine/detail/magic_enum
+            components/state_machine/detail/magic_enum \
+            external/doctest
       - uses: actions/setup-node@v4
         with:
           node-version: "20"

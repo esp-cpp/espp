@@ -228,9 +228,11 @@ To work on espp itself:
    `pre-commit install` in the repository so every commit is formatted.
 2. Build a component's example from its folder, for example
    `cd components/timer/example && idf.py build`.
-3. Run the component host tests (each `components/*/test/*.cpp`, plus the web
-   tools' node tests) with `./run_host_tests.sh`, or only one component's with
+3. Run the component host tests (each `components/*/test/`, plus the web
+   tools' node tests) with `./run_host_tests.sh`, or only matching ones with
    `./run_host_tests.sh <name>`. CI runs the same script on Linux and macOS.
+   New tests are written with [doctest](https://github.com/doctest/doctest):
+   see [test/README.md](test/README.md).
 4. To build the documentation locally, install Docker, build the image once
    with `docker build -t esp-docs doc`, then run `./build_docs.sh`. The sources
    are in [doc/](./doc); the published site is built by CI.

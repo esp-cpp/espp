@@ -4,27 +4,27 @@
 # component packages' host tests (components/*/python/tests/test_*_host.py) on
 # this machine.
 #
-# Each C++ test is a standalone program (exit 0 = pass). They are all built
-# the same way: C++23, warnings as errors, every component's include/ on the
-# include path, and the few component sources they need (logger, task) linked
-# from a small static library, so a test only pulls in what it uses.
+# The C++ tests are built and run through the CMake project in test/ (see
+# test/CMakeLists.txt): one executable per test, registered with ctest, all
+# with C++23 and warnings as errors.
 #
 #   ./run_host_tests.sh              # everything
-#   ./run_host_tests.sh wdi          # only tests whose path contains "wdi"
-#   CXX=clang++ ./run_host_tests.sh  # another compiler
+#   ./run_host_tests.sh wdi          # only tests matching "wdi" (a C++ test's
+#                                    # name, a web or python test's path)
+#   CXX=clang++ BUILD_DIR=build/host_tests_clang ./run_host_tests.sh
+#                                    # another compiler (in its own build dir)
 #   ./run_host_tests.sh --no-web     # skip the node tests
 #   ./run_host_tests.sh --no-python  # skip the python package tests
 #   PYTHON=python3.12 ./run_host_tests.sh
 #
-# Needs the fmt, alpaca, hid-rp and magic_enum submodules
+# Needs cmake, the fmt, alpaca, hid-rp, magic_enum and doctest submodules
 # (git submodule update --init components/format/detail/fmt
 #  components/serialization/detail/alpaca components/hid-rp/detail/hid-rp
-#  components/state_machine/detail/magic_enum), node for the web tests, and
-# python 3 for the python package tests.
+#  components/state_machine/detail/magic_enum external/doctest), node for the
+# web tests, and python 3 for the python package tests.
 set -uo pipefail
 
 cd "$(dirname "$0")"
-CXX="${CXX:-c++}"
 BUILD="${BUILD_DIR:-build/host_tests}"
 RUN_WEB=1
 RUN_PYTHON=1
@@ -39,60 +39,49 @@ for arg in "$@"; do
 done
 mkdir -p "$BUILD"
 
-CXXFLAGS=(-std=c++23 -O1 -g -Wall -Wextra -Werror -Wno-comment)
-INCLUDES=()
-for d in components/*/include; do INCLUDES+=(-I "$d"); done
-INCLUDES+=(
-  -isystem components/format/detail/fmt/include
-  -isystem components/serialization/detail/alpaca/include
-  -isystem components/hid-rp/detail/hid-rp/hid-rp
-  -isystem components/state_machine/detail/magic_enum/include
-)
-# Extra include directories a test needs beyond every component's include/.
-extra_includes() {
-  case "$1" in
-    components/canopen/can_bridge_example/test/*) echo "-I components/canopen/can_bridge_example/main" ;;
-  esac
-}
-
-# The component sources tests link against, built once.
-SUPPORT_SRCS=(components/logger/src/logger.cpp components/task/src/task.cpp)
-LIB="$BUILD/libhost_test_support.a"
-objs=()
-for src in "${SUPPORT_SRCS[@]}"; do
-  obj="$BUILD/$(basename "$src" .cpp).o"
-  "$CXX" "${CXXFLAGS[@]}" "${INCLUDES[@]}" -c "$src" -o "$obj" || exit 1
-  objs+=("$obj")
-done
-rm -f "$LIB"
-ar rcs "$LIB" "${objs[@]}" || exit 1
-
+JOBS="$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 4)"
 passed=()
 failed=()
 
-echo "compiler: $("$CXX" --version | head -1)"
-while IFS= read -r test; do
-  [[ -n "$FILTER" && "$test" != *"$FILTER"* ]] && continue
-  name="$(basename "$test" .cpp)"
-  exe="$BUILD/$name"
-  log="$BUILD/$name.log"
-  # shellcheck disable=SC2046
-  if ! "$CXX" "${CXXFLAGS[@]}" "${INCLUDES[@]}" $(extra_includes "$test") "$test" "$LIB" \
-      -lpthread -o "$exe" > "$log" 2>&1; then
-    echo "FAIL (build) $test"
-    sed 's/^/    /' "$log" | head -40
-    failed+=("$test (build)")
-    continue
+# C++: configure once (cmake picks the compiler from $CXX on the first
+# configure), build, then run the matching tests with ctest.
+if ! cmake -S test -B "$BUILD" > "$BUILD/configure.log" 2>&1; then
+  echo "FAIL (configure) test/CMakeLists.txt"
+  sed 's/^/    /' "$BUILD/configure.log" | tail -40
+  failed+=("C++ tests (configure)")
+else
+  cxx="$(sed -nE 's/^CMAKE_CXX_COMPILER:[A-Z]+=(.*)/\1/p' "$BUILD/CMakeCache.txt" | head -1)"
+  echo "compiler: $("$cxx" --version 2> /dev/null | head -1)"
+  if ! cmake --build "$BUILD" -j "$JOBS" > "$BUILD/build.log" 2>&1; then
+    echo "FAIL (build) C++ tests"
+    grep -E "error|Error" "$BUILD/build.log" | sed 's/^/    /' | head -40
+    failed+=("C++ tests (build)")
   fi
-  if (cd "$(dirname "$test")" && "$OLDPWD/$exe") >> "$log" 2>&1; then
-    echo "PASS $test"
-    passed+=("$test")
-  else
-    echo "FAIL $test"
-    sed 's/^/    /' "$log" | tail -40
-    failed+=("$test")
+  ctest_filter=()
+  [[ -n "$FILTER" ]] && ctest_filter=(-R "$FILTER")
+  # shellcheck disable=SC2068
+  ctest_count="$(ctest --test-dir "$BUILD" -N ${ctest_filter[@]+"${ctest_filter[@]}"} |
+    sed -nE 's/^Total Tests: ([0-9]+)/\1/p')"
+  if [[ "${ctest_count:-0}" -gt 0 ]]; then
+    ctest --test-dir "$BUILD" -j "$JOBS" --output-on-failure \
+      ${ctest_filter[@]+"${ctest_filter[@]}"} > "$BUILD/ctest.log" 2>&1
+    while IFS= read -r line; do
+      name="$(sed -nE 's/^ *[0-9]+\/[0-9]+ Test +#[0-9]+: ([^ ]+) .*/\1/p' <<< "$line")"
+      [[ -z "$name" ]] && continue
+      if [[ "$line" == *" Passed "* ]]; then
+        echo "PASS $name"
+        passed+=("$name")
+      else
+        echo "FAIL $name"
+        failed+=("$name")
+      fi
+    done < "$BUILD/ctest.log"
+    if [[ ${#failed[@]} -gt 0 ]]; then
+      echo "    (ctest output, with each failing test's log: $BUILD/ctest.log)"
+      grep -vE "^ *[0-9]+/[0-9]+ Test" "$BUILD/ctest.log" | sed 's/^/    /' | tail -60
+    fi
   fi
-done < <(find components -path '*/detail' -prune -o -path '*/test/*.cpp' -print | sort)
+fi
 
 if [[ "$RUN_WEB" == 1 ]]; then
   if ! command -v node > /dev/null; then
