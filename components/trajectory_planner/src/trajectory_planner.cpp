@@ -228,6 +228,15 @@ bool TrajectoryPlanner::start_task() {
     return false;
   }
   last_update_time_ = std::chrono::steady_clock::now();
+  // Reset the callback task's flags before the timer starts: its first
+  // update() sets callback_wake_flag_ (under callback_wake_m_) right away, and
+  // resetting the flags afterwards both raced that write and could lose the
+  // wake-up.
+  {
+    std::lock_guard<std::mutex> lk(callback_wake_m_);
+    callback_wake_flag_ = false;
+    callback_stop_flag_ = false;
+  }
   timer_ = std::make_unique<espp::Timer>(espp::Timer::AdvancedConfig{
       .period = config_.planning_period,
       .callback = [this]() -> bool {
@@ -240,8 +249,6 @@ bool TrajectoryPlanner::start_task() {
       .auto_start = true,
       .task_config = config_.planning_task_config,
   });
-  callback_wake_flag_ = false;
-  callback_stop_flag_ = false;
   callback_task_ = espp::Task::make_unique({
       .callback = [this]() -> bool {
         // Wait indefinitely for a notification from update() (no polling timeout needed).

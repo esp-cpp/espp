@@ -4,6 +4,7 @@
 #include "timer.hpp"
 #include <chrono>
 #include <cmath>
+#include <mutex>
 #include <thread>
 #ifdef _MSC_VER
 #include <windows.h>
@@ -18,7 +19,10 @@ static float elapsed() {
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
+// Updated from the planner's output callback (its callback task) and read from
+// the test's thread, so every member function takes the lock.
 struct Stats {
+  std::mutex m;
   float max_v{0}, max_w{0};
   float max_a_v_drv{0}, max_a_w_drv{0}; // driving phase peaks
   float max_a_v_stp{0}, max_a_w_stp{0}; // stopping phase peaks
@@ -27,9 +31,13 @@ struct Stats {
   bool first{true};
   bool stopping{false};
 
-  void set_stopping() { stopping = true; }
+  void set_stopping() {
+    std::lock_guard<std::mutex> lk(m);
+    stopping = true;
+  }
 
   void update(const espp::TrajectoryPlanner::MotionCommand &cmd, float t) {
+    std::lock_guard<std::mutex> lk(m);
     float v = std::abs(cmd.linear_velocity);
     float w = std::abs(cmd.angular_velocity);
     max_v = std::max(max_v, v);
@@ -55,6 +63,7 @@ struct Stats {
   }
 
   bool check(espp::Logger &log, float drv_a_lim, float stp_a_lim, float v_lim, float tol = 1.10f) {
+    std::lock_guard<std::mutex> lk(m);
     bool ok = (max_v <= v_lim * 1.05f) && (max_a_v_drv <= drv_a_lim * tol) &&
               (max_a_v_stp <= stp_a_lim * tol);
     log.info("  max|v|={:.3f}/{:.1f}  |a_v_drv|={:.3f}/{:.1f}  |a_v_stp|={:.3f}/{:.1f}  -> {}",
@@ -128,6 +137,7 @@ static bool test_scurve(espp::Logger &log) {
 static bool test_direction_reversal(espp::Logger &log) {
   log.info("=== Direction reversal ===");
 
+  std::mutex peak_m; // peak_v is written by the output callback, read here
   float peak_v = 0;
   espp::TrajectoryPlanner planner({
       .max_linear_velocity = 1.0f,
@@ -139,6 +149,7 @@ static bool test_direction_reversal(espp::Logger &log) {
       .stopping_profile = {.max_linear_acceleration = 5.0f, .max_angular_acceleration = 10.0f},
       .output_callback =
           [&](const espp::TrajectoryPlanner::MotionCommand &cmd) {
+            std::lock_guard<std::mutex> lk(peak_m);
             peak_v = std::max(peak_v, std::abs(cmd.linear_velocity));
           },
       .planning_period = std::chrono::milliseconds(20),
@@ -153,8 +164,13 @@ static bool test_direction_reversal(espp::Logger &log) {
   planner.stop();
   std::this_thread::sleep_for(500ms);
 
-  bool ok = peak_v <= 1.0f * 1.05f;
-  log.info("  peak|v|={:.3f}/1.0  -> {}", peak_v, ok ? "PASS" : "FAIL");
+  float peak = 0;
+  {
+    std::lock_guard<std::mutex> lk(peak_m);
+    peak = peak_v;
+  }
+  bool ok = peak <= 1.0f * 1.05f;
+  log.info("  peak|v|={:.3f}/1.0  -> {}", peak, ok ? "PASS" : "FAIL");
   return ok;
 }
 
