@@ -138,5 +138,10 @@ fi
 
 echo
 echo "${#passed[@]} passed, ${#failed[@]} failed"
-for f in "${failed[@]}"; do echo "  FAILED: $f"; done
+# (the ${x[@]+...} form: bash 3.2, macOS's /bin/bash, calls an empty array unbound under set -u)
+for f in ${failed[@]+"${failed[@]}"}; do echo "  FAILED: $f"; done
+if [[ ${#passed[@]} -eq 0 && ${#failed[@]} -eq 0 ]]; then
+  echo "no tests matched${FILTER:+ \"$FILTER\"}"
+  exit 1
+fi
 [[ ${#failed[@]} -eq 0 ]]
