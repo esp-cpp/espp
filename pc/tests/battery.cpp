@@ -16,7 +16,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -538,24 +537,31 @@ void test_simulated_cycle() {
   Sim sim(config);
   float soc = 0.2f;         // the pack's true charge
   float polarization = 0.f; // volts, across the RC
-  float current = 0.0f;     // mA into the pack
-  float worst_error = 0.0f, worst_voltage_only_error = 0.0f;
-  const auto tick = [&](float ma, bool charger_on, bool track) {
-    current = ma;
+  // one second of the pack at ma (into it), read by the estimator; with how
+  // far the estimate and the voltage alone are from the true charge
+  struct Tick {
+    Battery::State state{};
+    float volts{0.0f};
+    float error{0.0f};
+    float voltage_only_error{0.0f};
+  };
+  const auto tick = [&](float ma, bool charger_on) {
     polarization += ((ma / 1000.0f) * rp_ohm - polarization) / tau_s;
     soc = std::clamp(soc + ma / 3600.0f / capacity_mah, 0.0f, 1.0f);
     const float volts = ocv(soc) + (ma / 1000.0f) * r_ohm + polarization;
-    auto s = sim.step(reading(volts, ma, charger_on));
-    if (track) {
-      worst_error = std::max(worst_error, std::fabs(s.soc_percent - 100.0f * soc));
-      worst_voltage_only_error =
-          std::max(worst_voltage_only_error,
-                   std::fabs(sim.battery.soc_from_rest_voltage(volts) - 100.0f * soc));
-    }
-    return std::pair{s, volts};
+    const auto state = sim.step(reading(volts, ma, charger_on));
+    return Tick{
+        .state = state,
+        .volts = volts,
+        .error = std::fabs(state.soc_percent - 100.0f * soc),
+        .voltage_only_error = std::fabs(sim.battery.soc_from_rest_voltage(volts) - 100.0f * soc),
+    };
   };
 
-  auto [s, volts] = tick(0.0f, false, false);
+  auto t = tick(0.0f, false);
+  auto s = t.state;
+  float volts = t.volts;
+  float worst_error = 0.0f, worst_voltage_only_error = 0.0f;
   check_near(s.soc_percent, 20.0f, 0.1f, "starts from the rest voltage (20 %)");
   // constant current to 4.2 V, then constant voltage until the taper
   int seconds = 0;
@@ -569,7 +575,11 @@ void test_simulated_cycle() {
                               (r_ohm + rp_ohm / tau_s) * 1000.0f);
       ma = std::min(ma, 500.0f);
     }
-    std::tie(s, volts) = tick(ma, true, true);
+    t = tick(ma, true);
+    s = t.state;
+    volts = t.volts;
+    worst_error = std::max(worst_error, t.error);
+    worst_voltage_only_error = std::max(worst_voltage_only_error, t.voltage_only_error);
     seconds++;
     if (s.full) {
       break;
@@ -586,26 +596,28 @@ void test_simulated_cycle() {
 
   // rest 10 min: still 100 % (the relaxed voltage reads high enough to hold)
   for (int i = 0; i < 600; i++) {
-    std::tie(s, volts) = tick(0.0f, false, false);
+    s = tick(0.0f, false).state;
   }
   check(s.at_rest && s.full && s.soc_percent == 100.0f, "rested: holds 100 %");
 
   // discharge at 300 mA for 2 h: 60 % of the pack. The estimate runs a little
   // low: two current steps learn ~0.12 ohm of the pack's 0.15 (+ 0.05
   // polarization), and the pull follows the voltage that reads low
-  worst_error = 0.0f;
-  worst_voltage_only_error = 0.0f;
+  float discharge_error = 0.0f, discharge_voltage_only_error = 0.0f;
   for (int i = 0; i < 2 * 3600; i++) {
-    std::tie(s, volts) = tick(-300.0f, false, true);
+    t = tick(-300.0f, false);
+    s = t.state;
+    discharge_error = std::max(discharge_error, t.error);
+    discharge_voltage_only_error = std::max(discharge_voltage_only_error, t.voltage_only_error);
   }
   check(!s.full, "discharging: not full");
-  check(worst_error < 8.0f, "discharging: the estimate stays within 8 % of the true charge");
-  check(worst_voltage_only_error > 1.5f * worst_error,
+  check(discharge_error < 8.0f, "discharging: the estimate stays within 8 % of the true charge");
+  check(discharge_voltage_only_error > 1.5f * discharge_error,
         "where the voltage alone is off by more than 1.5 times that");
   check_near(s.soc_percent, 100.0f * soc, 8.0f, "and ends near it");
   std::printf("  (discharge: worst error %.1f %%, voltage only %.1f %%, ends at %.1f %% for a true "
               "%.1f %%)\n",
-              worst_error, worst_voltage_only_error, s.soc_percent, 100.0f * soc);
+              discharge_error, discharge_voltage_only_error, s.soc_percent, 100.0f * soc);
 }
 
 } // namespace
