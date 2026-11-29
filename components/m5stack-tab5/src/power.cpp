@@ -145,6 +145,9 @@ bool M5StackTab5::update_battery_status() {
   static constexpr auto max_reading_gap = std::chrono::seconds(3);
   static constexpr float pack_charge_current_ma = -20.0f;
   static constexpr float pack_discharge_current_ma = 20.0f;
+  // The IP2326 ends a charge at ~185 mA (measured), and the current then falls
+  // to ~0 a reading before CHG_STAT drops
+  static constexpr float charge_end_max_current_ma = 300.0f;
   // Readings taken while the charger switches (playback pausing it, a request),
   // or this soon after, see its output settling: they neither confirm a pack
   // nor end a charge.
@@ -199,13 +202,13 @@ bool M5StackTab5::update_battery_status() {
       // counts the charge current while it charges (the INA226 sees the
       // current into the pack; positive here means charging)
       // A charge it ends is complete: CHG_STAT drops while enabled, after
-      // charging near the full 8.4 V with the current tapered (it falls to ~0 a
-      // reading before CHG_STAT does). Unplugging USB drops it too, mid-charge:
-      // then the current had not tapered, and the pack now discharges.
+      // charging near the full 8.4 V with the current tapered. Unplugging USB
+      // drops it too, mid-charge: then the pack now discharges (and the
+      // current had not tapered).
       const bool charging_now = charger_on && charge_status;
       const bool charge_done = charger_on && charger_settled && !charge_status && charging_seen_ &&
                                vbus >= 8.25f &&
-                               last_charge_current_ma_ < battery_soc_->config().full_current_ma &&
+                               last_charge_current_ma_ < charge_end_max_current_ma &&
                                battery_status_.current_ma < pack_discharge_current_ma;
       // charging seen: set by charge current, kept while CHG_STAT stays up (the
       // current falls to ~0 a reading before CHG_STAT does)
