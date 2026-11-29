@@ -32,6 +32,7 @@
 
 #include "audio.hpp"
 #include "base_component.hpp"
+#include "battery_lion.hpp"
 // #include "ble_gatt_server.hpp"
 #include "bmi270.hpp"
 #include "display.hpp"
@@ -169,16 +170,20 @@ public:
     float voltage_v;      ///< Battery voltage in volts
     float current_ma;     ///< Battery current in milliamps
     float power_mw;       ///< Battery power in milliwatts
-    float charge_percent; ///< Estimated charge percentage (0-100)
+    float charge_percent; ///< Estimated charge percentage (0-100): espp::BatteryLion's
+                          ///< estimate, from the rest voltage and the charge counted
+                          ///< while charging (the voltage under charge reads high)
     bool is_charging;     ///< True if battery is charging
     bool is_present;      ///< True if a battery is in the bay (pack voltage reads at least
                           ///< 5.5 V; an empty bay reads the charger's ~1.9 V open-circuit
                           ///< output). With charging enabled, the IP2326 retrying to charge
                           ///< an empty bay pulses its output up to 8.4 V, so with the charger
                           ///< on a reading that high counts only if a reading with the charger
-                          ///< off saw the pack, 20 s after the last empty-bay reading, or
-                          ///< while charge current flows. Leave charging disabled when false:
-                          ///< those retries also put a periodic pop on the speaker.
+                          ///< off saw the pack, after 20 s of readings with no empty-bay one,
+                          ///< or while charge current flows. With charging enabled, read the
+                          ///< status at least every 3 s: a longer gap could hide an empty-bay
+                          ///< reading, so it starts the 20 s over. Leave charging disabled
+                          ///< when false: those retries also put a periodic pop on the speaker.
   };
 
   /// Expansion port configuration
@@ -725,9 +730,22 @@ public:
   // Power Management & Battery
   /////////////////////////////////////////////////////////////////////////////
 
-  /// Initialize battery monitoring (INA226)
+  /// The battery pack, for the state of charge estimate (see
+  /// BatteryStatus::charge_percent)
+  struct BatteryConfig {
+    float capacity_mah{2000.0f};         ///< The pack's capacity (the Tab5's NP-F550: 2000 mAh)
+    float internal_resistance_ohm{0.1f}; ///< The pack's and its path's resistance, for the
+                                         ///< I x R correction of the voltage under charge
+  };
+
+  /// Initialize battery monitoring (INA226) for the Tab5's 2000 mAh NP-F550
   /// \return True if battery monitoring was successfully initialized
   bool initialize_battery_monitoring();
+
+  /// Initialize battery monitoring (INA226)
+  /// \param config The battery pack
+  /// \return True if battery monitoring was successfully initialized
+  bool initialize_battery_monitoring(const BatteryConfig &config);
 
   /// Get the latest battery status from the INA226
   /// \return Battery status structure
@@ -1199,12 +1217,18 @@ protected:
   std::atomic<bool> battery_monitoring_initialized_{false};
   BatteryStatus battery_status_;
   std::mutex battery_mutex_;
-  // pack presence (see update_battery_status()): the last reading under the
-  // pack threshold (an empty bay), and whether a reading with the charger off
-  // has seen a pack since
-  std::chrono::steady_clock::time_point last_empty_bay_reading_{};
-  bool seen_empty_bay_reading_{false};
+  // pack presence (see update_battery_status()): when the run of readings
+  // with no empty-bay one began, the last reading, and whether a reading with
+  // the charger off has seen a pack since the last empty-bay reading
+  std::chrono::steady_clock::time_point pack_settle_start_{};
+  std::optional<std::chrono::steady_clock::time_point> last_battery_reading_{};
   bool pack_confirmed_{false};
+  // the state of charge estimate (2S Li-ion), reset when the bay empties; and
+  // whether the last reading was charging, and its charge current (for the end
+  // of a charge)
+  std::unique_ptr<Battery> battery_soc_;
+  bool charging_seen_{false};
+  float last_charge_current_ma_{0.0f};
   // Charger vs. speaker (see set_charging_pause_on_playback_enabled()). The
   // audio playback task reports whether each block carried audio; the charger
   // is switched off on the first audio block and back on this long after the
@@ -1217,6 +1241,7 @@ protected:
   std::mutex charging_mutex_;
   bool charging_requested_{false};        // last set_charging_enabled() request
   bool charging_paused_for_audio_{false}; // CHG_EN held low by playback
+  std::chrono::steady_clock::time_point charger_changed_at_{}; // the last CHG_EN write
   std::atomic<bool> charging_pause_on_playback_enabled_{true};
   std::chrono::steady_clock::time_point audio_last_active_{}; // playback task only
   std::shared_ptr<I2c::Device<uint8_t>> battery_monitor_i2c_device_;

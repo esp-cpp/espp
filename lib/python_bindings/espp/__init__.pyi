@@ -892,6 +892,324 @@ class Logger:
 ####################    </generated_from:logger.hpp>    ####################
 
 
+####################    <generated_from:battery.hpp>    ####################
+
+
+
+
+class Battery:
+    """/ @brief State of charge (SoC) of a rechargeable battery pack, estimated from
+    /        its voltage and, where the board measures it, its current.
+    /
+    / @details A pack's voltage only tells its state of charge at rest. Charging
+    / lifts it (the charge current through the pack's resistance, plus
+    / polarization that takes minutes to relax), and a load pulls it down. A
+    / charger in its constant-voltage stage holds it at the full voltage whatever
+    / the charge. So a voltage-only estimate reads 95-100 % for a pack that is
+    / much emptier as soon as it starts charging. This class instead combines:
+    /
+    / - **The rest voltage.** The cell's rest (open-circuit) voltage curve at the
+    /   measured voltage, corrected by the current through the pack's resistance
+    /   (I x R). The resistance is learned from the voltage step of every
+    /   current step (a charger switching on or off). At rest (the charger off
+    /   and no current for Config::rest_time) the estimate is this value.
+    / - **Counting.** While current flows, the charge in or out (current x time /
+    /   capacity) moves the estimate. Meanwhile it is pulled slowly
+    /   (Config::voltage_correction_time) toward the rest-voltage estimate, so a
+    /   poor starting point heals instead of persisting. The rest-voltage estimate
+    /   also bounds it: from above while charging (the voltage still reads high
+    /   by the polarization), from below while discharging.
+    / - **The end of a charge.** 100 % once the charger reports it is done
+    /   (Reading::charge_complete), or once the current has tapered below
+    /   Config::full_current_ma at the full voltage. It holds 100 % until a rest
+    /   reading falls below Config::full_hold_percent, so a full pack does not drop
+    /   to its relaxed ~95 % the moment charging stops, or until the pack has
+    /   given up 1 % of its capacity: a device that runs on it never rests, so
+    /   counting takes over from there. Neither ends a charge while the pack
+    /   discharges.
+    / - **Voltage only** (Reading::current_measured False): the rest curve, or
+    /   Config::charge_curve while the charger is on.
+    /
+    / Call update() with each reading of the battery, every second or few. The
+    / class holds no hardware. Each chemistry preset (BatteryLipo, BatteryLion)
+    / supplies its cell curve, and any Config may be customized with other curves
+    / (espp::piecewise_linear points: cell volts -> SoC in [0, 1]).
+    /
+    / \section battery_ex1 Battery Example
+    / \snippet battery_example.cpp battery example
+    """
+
+    class Config:
+        """/ Configuration of the pack and of the estimate"""
+        name: str = str("Battery")                                                 #/< Name, for the logger's tag
+        num_cells: int = int(1)                                                    #/< Cells in series
+        capacity_mah: float = float(1000.0)                                        #/< The pack's capacity
+        rest_curve: Battery.Curve = Battery.Curve()                                #/< Per cell: rest (open-circuit) voltage -> SoC
+        charge_curve: Battery.Curve = Battery.Curve()                              #/< Optional, per cell: voltage while charging -> SoC,
+        #/< used only when the current is not measured
+        full_cell_voltage: float = float(4.2)                                      #/< The charger's constant-voltage level, per cell
+        full_current_ma: float = float(0.0)                                        #/< The charge is complete once the current tapers below
+        #/< this at the full voltage (0: capacity / 20)
+        full_hold_percent: float = float(95.0)                                     #/< After a completed charge, 100 % until a rest
+        #/< reading falls below this (or the pack has
+        #/< discharged 1 % of its capacity)
+        internal_resistance_ohm: float = float(0.1)                                #/< The pack's (cells, protection, wiring), for the
+        #/< I x R correction, until a current step measures it
+        resistance_learn_rate: float = float(0.25)                                 #/< How far each measured step moves the resistance
+        #/< (0: keep internal_resistance_ohm)
+        charge_efficiency: float = float(0.99)                                     #/< Fraction of the charge in that the pack keeps
+        # (the durations are copy-initialized: the bindings generator, litgen /
+        # srcML, misreads a brace initializer that holds a call as a function)
+        voltage_correction_time: std.chrono.milliseconds = std.chrono.minutes(10)  #/< Time constant of the pull toward the rest-voltage
+        #/< estimate while current flows (0: none)
+        rest_time: std.chrono.milliseconds = std.chrono.seconds(60)                #/< Charger off and no
+        #/< current this long: at rest
+        rest_current_ma: float = float(5.0)                                        #/< Below this (either way) no current is flowing
+        max_count_gap: std.chrono.milliseconds = std.chrono.minutes(5)             #/< Longer gaps between
+        #/< readings count nothing
+        log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)      #/< Log verbosity
+        def __init__(
+            self,
+            name: str = str("Battery"),
+            num_cells: int = int(1),
+            capacity_mah: float = float(1000.0),
+            rest_curve: Battery.Curve = Battery.Curve(),
+            charge_curve: Battery.Curve = Battery.Curve(),
+            full_cell_voltage: float = float(4.2),
+            full_current_ma: float = float(0.0),
+            full_hold_percent: float = float(95.0),
+            internal_resistance_ohm: float = float(0.1),
+            resistance_learn_rate: float = float(0.25),
+            charge_efficiency: float = float(0.99),
+            voltage_correction_time: std.chrono.milliseconds = std.chrono.minutes(10),
+            rest_time: std.chrono.milliseconds = std.chrono.seconds(60),
+            rest_current_ma: float = float(5.0),
+            max_count_gap: std.chrono.milliseconds = std.chrono.minutes(5),
+            log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)
+            ) -> None:
+            """Auto-generated default constructor with named params"""
+            pass
+
+    class Reading:
+        """/ One reading of the pack"""
+        voltage_v: float = float(0.0)                                              #/< The pack's voltage
+        charge_current_ma: float = float(0.0)                                      #/< Current into the pack: positive while charging,
+        #/< negative while discharging (if the board sees it)
+        charger_on: bool = bool(False)                                             #/< Whether the charger is charging (or may be: enabled,
+        #/< not paused, and its status, if known, says charging)
+        charge_complete: bool = bool(False)                                        #/< The charger reports the charge done (its status pin;
+        #/< not while the pack discharges)
+        current_measured: bool = bool(True)                                        #/< False: charge_current_ma is not known (voltage only)
+        def __init__(
+            self,
+            voltage_v: float = float(0.0),
+            charge_current_ma: float = float(0.0),
+            charger_on: bool = bool(False),
+            charge_complete: bool = bool(False),
+            current_measured: bool = bool(True)
+            ) -> None:
+            """Auto-generated default constructor with named params"""
+            pass
+
+    class State:
+        """/ The estimate after a reading"""
+        soc_percent: float = float(0.0)                                            #/< The estimate, 0 - 100
+        voltage_soc_percent: float = float(0.0)                                    #/< The rest curve alone at the I x R corrected voltage
+        resistance_ohm: float = float(0.0)                                         #/< The pack's resistance in use (learned)
+        counted_mah: float = float(0.0)                                            #/< Charge counted since the last rest reading (in: +)
+        charging: bool = bool(False)                                               #/< Charge current is flowing (or, not measured, the charger
+        #/< is on)
+        full: bool = bool(False)                                                   #/< A charge completed (and holds: full_hold_percent)
+        at_rest: bool = bool(False)                                                #/< The last reading was a rest reading
+        def __init__(
+            self,
+            soc_percent: float = float(0.0),
+            voltage_soc_percent: float = float(0.0),
+            resistance_ohm: float = float(0.0),
+            counted_mah: float = float(0.0),
+            charging: bool = bool(False),
+            full: bool = bool(False),
+            at_rest: bool = bool(False)
+            ) -> None:
+            """Auto-generated default constructor with named params"""
+            pass
+
+
+    @overload
+    def update(self, reading: Battery.Reading) -> Battery.State:
+        """/ @brief Update the estimate with a reading taken now
+        / @param reading The pack's voltage, current and charger state
+        / @return The estimate
+        """
+        pass
+
+    @overload
+    def update(
+        self,
+        reading: Battery.Reading,
+        now: std.chrono.steady_clock.time_point
+        ) -> Battery.State:
+        """/ @brief Update the estimate with a reading taken at a given time
+        / @param reading The pack's voltage, current and charger state
+        / @param now When the reading was taken (steady clock)
+        / @return The estimate
+        """
+        pass
+
+    def state(self) -> Battery.State:
+        """/ @brief The estimate after the last update()
+        / @return The estimate
+        """
+        pass
+
+    def reset(self) -> None:
+        """/ @brief Forget the pack: the next reading starts a new estimate (call it
+        /        when the pack is removed or replaced). The learned resistance goes
+        /        back to Config::internal_resistance_ohm.
+        """
+        pass
+
+    def soc_from_rest_voltage(self, pack_voltage_v: float) -> float:
+        """/ @brief The SoC the rest curve gives for a pack voltage
+        / @param pack_voltage_v The pack's rest (open-circuit) voltage
+        / @return SoC in percent, 0 - 100
+        """
+        pass
+
+    def config(self) -> Battery.Config:
+        """/ @brief The configuration in use (full_current_ma filled in)
+        / @return The configuration
+        """
+        pass
+
+    def __init__(self) -> None:
+        """Auto-generated default constructor"""
+        pass
+
+
+####################    </generated_from:battery.hpp>    ####################
+
+
+####################    <generated_from:battery_lipo.hpp>    ####################
+
+
+
+class BatteryLipo(Battery):
+    """/ @brief A lithium polymer (LiPo, pouch cell) pack: 3.7 V nominal, 4.2 V full
+    /        per cell.
+    /
+    / @details Battery with a LiPo cell's typical rest-voltage curve. Real cells
+    / differ, and so do the same cells with age and temperature. For a better
+    / estimate, measure your cell's curve and construct an espp::Battery with it,
+    / starting from BatteryLipo::default_config().
+    /
+    / \section battery_lipo_ex1 Battery Example
+    / \snippet battery_example.cpp battery example
+    """
+    #/ A LiPo cell's typical rest (open-circuit) voltage -> SoC
+    rest_curve: inline Curve = Curve(
+          {3.27, 0.00}, {3.61, 0.05}, {3.69, 0.10}, {3.71, 0.15}, {3.73, 0.20},
+          {3.75, 0.25}, {3.77, 0.30}, {3.79, 0.35}, {3.80, 0.40}, {3.82, 0.45},
+          {3.84, 0.50}, {3.85, 0.55}, {3.87, 0.60}, {3.91, 0.65}, {3.95, 0.70},
+          {3.98, 0.75}, {4.02, 0.80}, {4.08, 0.85}, {4.11, 0.90}, {4.15, 0.95},
+          {4.20, 1.00},
+      )                                                                        # (C++ static member) # (const)
+
+    class Config:
+        """/ The common settings of a LiPo pack (the rest of Battery::Config keeps its
+        / defaults)
+        """
+        num_cells: int = int(1)                                                #/< Cells in series
+        capacity_mah: float = float(1000.0)                                    #/< The pack's capacity
+        internal_resistance_ohm: float = float(0.1)                            #/< The pack's (cells, protection, wiring), until a
+        #/< current step measures it
+        log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)  #/< Log verbosity
+        def __init__(
+            self,
+            num_cells: int = int(1),
+            capacity_mah: float = float(1000.0),
+            internal_resistance_ohm: float = float(0.1),
+            log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)
+            ) -> None:
+            """Auto-generated default constructor with named params"""
+            pass
+
+    @staticmethod
+    def default_config(config: BatteryLipo.Config) -> Battery.Config:
+        """/ @brief A Battery::Config for a LiPo pack, to customize further
+        / @param config The common settings
+        / @return The full configuration, with the LiPo curve and full voltage
+        """
+        pass
+
+    def __init__(self) -> None:
+        """Auto-generated default constructor"""
+        pass
+
+
+####################    </generated_from:battery_lipo.hpp>    ####################
+
+
+####################    <generated_from:battery_lion.hpp>    ####################
+
+
+
+class BatteryLion(Battery):
+    """/ @brief A lithium-ion (Li-ion, cylindrical NMC cell: 18650, 21700, camera
+    /        packs such as the NP-F series) pack: 3.6-3.7 V nominal, 4.2 V full
+    /        per cell.
+    /
+    / @details Battery with a typical NMC cell's rest-voltage curve. It sits lower
+    / than a LiPo's through the middle of the charge (3.80 V is ~50 % here, ~40 %
+    / on BatteryLipo's). Real cells differ, and so do the same cells with age and
+    / temperature. For a better estimate, measure your cell's curve and construct
+    / an espp::Battery with it, starting from BatteryLion::default_config().
+    /
+    / \section battery_lion_ex1 Battery Example
+    / \snippet battery_example.cpp battery example
+    """
+    #/ A Li-ion (NMC) cell's typical rest (open-circuit) voltage -> SoC
+    rest_curve: inline Curve = Curve(
+          {3.00, 0.00}, {3.30, 0.02}, {3.45, 0.05}, {3.53, 0.10}, {3.62, 0.20},
+          {3.68, 0.30}, {3.74, 0.40}, {3.80, 0.50}, {3.87, 0.60}, {3.94, 0.70},
+          {4.02, 0.80}, {4.10, 0.90}, {4.19, 1.00},
+      )                                                                        # (C++ static member) # (const)
+
+    class Config:
+        """/ The common settings of a Li-ion pack (the rest of Battery::Config keeps
+        / its defaults)
+        """
+        num_cells: int = int(1)                                                #/< Cells in series
+        capacity_mah: float = float(2000.0)                                    #/< The pack's capacity
+        internal_resistance_ohm: float = float(0.1)                            #/< The pack's (cells, protection, wiring), until a
+        #/< current step measures it
+        log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)  #/< Log verbosity
+        def __init__(
+            self,
+            num_cells: int = int(1),
+            capacity_mah: float = float(2000.0),
+            internal_resistance_ohm: float = float(0.1),
+            log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)
+            ) -> None:
+            """Auto-generated default constructor with named params"""
+            pass
+
+    @staticmethod
+    def default_config(config: BatteryLion.Config) -> Battery.Config:
+        """/ @brief A Battery::Config for a Li-ion pack, to customize further
+        / @param config The common settings
+        / @return The full configuration, with the Li-ion curve and full voltage
+        """
+        pass
+
+    def __init__(self) -> None:
+        """Auto-generated default constructor"""
+        pass
+
+
+####################    </generated_from:battery_lion.hpp>    ####################
+
+
 ####################    <generated_from:bezier.hpp>    ####################
 
 

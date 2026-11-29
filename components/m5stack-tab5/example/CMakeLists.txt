@@ -19,6 +19,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/audio"
   "../../../components/base_component"
   "../../../components/base_peripheral"
+  "../../../components/battery"
   # "../../../components/ble_gatt_server"
   "../../../components/bmi270"
   # "../../../components/esp-nimble-cpp"

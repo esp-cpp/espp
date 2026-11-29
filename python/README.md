@@ -87,6 +87,13 @@ This section gives a brief overview of what the scripts in this folder do.
   `[topic] [advertised_ipv4]` (a real interface IP is needed for cross-host
   discovery). Note: RTPS discovery is multicast, so these require a
   multicast-capable network.
+- `battery_test.py`: Self-checking test for the `espp.Battery` binding (and the
+  `espp.BatteryLipo` / `espp.BatteryLion` presets): the Config / Reading / State
+  structs and their keyword arguments, both `update()` overloads (now, or at a
+  simulated steady-clock time given as a `timedelta`), and a short charge, full,
+  discharge run. The estimator itself is tested in C++
+  (`pc/tests/battery.cpp`). Part of the wheel test command. Exits 0 on full
+  pass, 1 on any failure.
 - `cobs_demo.py`: Demonstration of ESPP COBS functionality with native Python data types.
 - `persistent_data_test.py`: Self-checking test for `espp.persistent_data`, the
   pure-Python counterpart of the `persistent_data` component (versioned,

@@ -16,6 +16,9 @@ extern "C" {
 #include <cli/clifilesession.h>
 
 #include "base_component.hpp"
+#include "battery.hpp"
+#include "battery_lion.hpp"
+#include "battery_lipo.hpp"
 #include "bezier.hpp"
 #include "butterworth_filter.hpp"
 #include "cdr.hpp"

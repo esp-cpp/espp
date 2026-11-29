@@ -1,0 +1,22 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "Battery state of charge estimation (rest-voltage curves and charge counting) for ESP-IDF"
+url: "https://github.com/esp-cpp/espp/tree/main/components/battery"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/battery/battery.html"
+examples:
+  - path: example
+tags:
+  - cpp
+  - Component
+  - Battery
+  - Power
+  - LiPo
+  - Li-ion
+dependencies:
+  idf:
+    version: '>=5.0'
+  espp/base_component: '>=1.0'
+  espp/math: '>=1.0'

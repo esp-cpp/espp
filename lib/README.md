@@ -202,6 +202,12 @@ by hand:
 - bogus implicit default constructors (`Logger`, `Task`, the RTSP packetizers, ...),
 - template-class nested args (`RangeMapper<int>`, `Bezier<espp::Vector2f>`, `Vector2d<float>`),
 - static/instance method duplicates (`Task::get_id`),
+- base classes litgen leaves out (`UdpSocket` / `TcpSocket` from `Socket`,
+  `BatteryLipo` / `BatteryLion` from `Battery`; `_BASE_CLASS_FIX`, also in the
+  `.pyi` stub),
+- overloads lost to the srcML inner-struct bug, which swallows the declaration
+  after such a class's constructor (`Battery::update(reading)`;
+  `_LOST_OVERLOAD_FIX`),
 - `std::shared_ptr` holders + bases (the RTP packetizer hierarchy, `JpegFrame`),
 - unqualified RTSP nested types / nested-struct statics in named-ctor defaults
   (`espp::RtspClient::frame_callback_t`, `espp::RtspServer::Config::default_*`, ...),
