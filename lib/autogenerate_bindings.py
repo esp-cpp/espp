@@ -51,6 +51,9 @@ _IMPLICIT_CTOR_FIX = {
     ),
     "pyClassThreadPool": ".def(py::init<const espp::ThreadPool::Config &>())",
     "pyClassTrajectoryPlanner": ".def(py::init<const espp::TrajectoryPlanner::Config &>())",
+    "pyClassBattery": ".def(py::init<const espp::Battery::Config &>())",
+    "pyClassBatteryLipo": ".def(py::init<const espp::BatteryLipo::Config &>())",
+    "pyClassBatteryLion": ".def(py::init<const espp::BatteryLion::Config &>())",
     "pyClassBezier_espp_Vector2f": (
         ".def(py::init<const espp::Bezier<espp::Vector2f>::Config &>())\n"
         "      .def(py::init<const espp::Bezier<espp::Vector2f>::WeightedConfig &>())"
@@ -347,12 +350,15 @@ def _add_gil_release_guards(code: str) -> str:
     return code
 
 
-# litgen does not emit base classes for the socket hierarchy; declare them so the
-# python-side UdpSocket/TcpSocket inherit the base Socket methods (set_dscp,
-# set_receive_timeout, native_handle, ...).
+# litgen does not emit base classes; declare them so the python-side
+# UdpSocket/TcpSocket inherit the base Socket methods (set_dscp,
+# set_receive_timeout, native_handle, ...) and the battery presets Battery's
+# (update, state, ...).
 _BASE_CLASS_FIX = {
     "py::class_<espp::TcpSocket>(": "py::class_<espp::TcpSocket, espp::Socket>(",
     "py::class_<espp::UdpSocket>(": "py::class_<espp::UdpSocket, espp::Socket>(",
+    "py::class_<espp::BatteryLipo>(": "py::class_<espp::BatteryLipo, espp::Battery>(",
+    "py::class_<espp::BatteryLion>(": "py::class_<espp::BatteryLion, espp::Battery>(",
 }
 
 
@@ -362,11 +368,12 @@ def _fix_base_classes(code: str) -> str:
     # would silently regress; > 1 means the pattern matched something it
     # should not have. Warn loudly either way so regeneration surfaces it.
     for old, new in _BASE_CLASS_FIX.items():
-        n = code.count(old)
+        # litgen may break the line between the template arguments and the `(`
+        pattern = re.escape(old[:-1]) + r"(\s*)\("
+        code, n = re.subn(pattern, lambda m, head=new[:-1]: head + m.group(1) + "(", code)
         if n != 1:
             print(f"WARNING: base-class fix `{old}` applied {n} times (expected 1); "
-                  "python UdpSocket/TcpSocket may not inherit Socket - update _BASE_CLASS_FIX")
-        code = code.replace(old, new)
+                  "the python class may not inherit its base - update _BASE_CLASS_FIX")
     return code
 
 
@@ -378,7 +385,63 @@ def _fix_base_classes(code: str) -> str:
 _STUB_FIX = {
     "\nclass TcpSocket:\n": "\nclass TcpSocket(Socket):\n",
     "\nclass UdpSocket:\n": "\nclass UdpSocket(Socket):\n",
+    "\nclass BatteryLipo:\n": "\nclass BatteryLipo(Battery):\n",
+    "\nclass BatteryLion:\n": "\nclass BatteryLion(Battery):\n",
+    # Battery.update(reading), lost to the srcML bug (see _LOST_OVERLOAD_FIX)
+    (
+        "\n    def update(\n"
+        "        self,\n"
+        "        reading: Battery.Reading,\n"
+        "        now: std.chrono.steady_clock.time_point\n"
+    ): (
+        "\n    @overload\n"
+        "    def update(self, reading: Battery.Reading) -> Battery.State:\n"
+        '        """/ @brief Update the estimate with a reading taken now\n'
+        "        / @param reading The pack's voltage, current and charger state\n"
+        "        / @return The estimate\n"
+        '        """\n'
+        "        pass\n"
+        "\n"
+        "    @overload\n"
+        "    def update(\n"
+        "        self,\n"
+        "        reading: Battery.Reading,\n"
+        "        now: std.chrono.steady_clock.time_point\n"
+    ),
 }
+
+
+# The srcML inner-struct bug (above) also swallows the declaration right after
+# such a class's constructor: Battery loses update(reading), leaving a bare
+# `&espp::Battery::update` for the remaining update(reading, now) that is
+# ambiguous between the two overloads. Bind both, by exact text (exactly once).
+_LOST_OVERLOAD_FIX = {
+    (
+        '.def("update",\n'
+        '          &espp::Battery::update,\n'
+        '          py::arg("reading"), py::arg("now"),'
+    ): (
+        '.def("update",\n'
+        '          py::overload_cast<const espp::Battery::Reading &>(&espp::Battery::update),\n'
+        '          py::arg("reading"),\n'
+        '          "/ @brief Update the estimate with a reading taken now\\n/ @param reading The '
+        'pack\'s voltage, current and charger state\\n/ @return The estimate")\n'
+        '      .def("update",\n'
+        '          py::overload_cast<const espp::Battery::Reading &, '
+        'std::chrono::steady_clock::time_point>(&espp::Battery::update),\n'
+        '          py::arg("reading"), py::arg("now"),'
+    ),
+}
+
+
+def _fix_lost_overloads(code: str) -> str:
+    for old, new in _LOST_OVERLOAD_FIX.items():
+        n = code.count(old)
+        if n != 1:
+            print(f"WARNING: lost-overload fix {old.splitlines()[1].strip()!r} applied {n} times "
+                  "(expected 1) - update _LOST_OVERLOAD_FIX")
+        code = code.replace(old, new)
+    return code
 
 
 def _postprocess_generated_stub(code: str) -> str:
@@ -397,6 +460,7 @@ def _postprocess_generated_stub(code: str) -> str:
 def _postprocess_generated(code: str) -> str:
     code = _fix_implicit_default_ctors(code)
     code = _fix_base_classes(code)
+    code = _fix_lost_overloads(code)
     code = _fix_template_class_nested(code)
     code = _remove_static_instance_dups(code)
     code = _fix_class_holders(code)
@@ -533,6 +597,11 @@ def autogenerate() -> None:
                     include_dir + "ftp/include/ftp_server.hpp",
                     # include_dir + "ftp/include/ftp_client_session.hpp", can't deal with tcpsocket unique ptr in constructor
                     include_dir + "logger/include/logger.hpp",
+                    # battery after logger: its Configs' log_level defaults need
+                    # Logger::Verbosity registered first
+                    include_dir + "battery/include/battery.hpp",
+                    include_dir + "battery/include/battery_lipo.hpp",
+                    include_dir + "battery/include/battery_lion.hpp",
                     include_dir + "math/include/bezier.hpp", # have to set class template options
                     include_dir + "math/include/fast_math.hpp",
                     include_dir + "math/include/gaussian.hpp",

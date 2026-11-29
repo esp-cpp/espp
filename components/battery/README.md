@@ -43,3 +43,31 @@ can be described. The chemistry presets supply typical curves:
 The [example](./example) simulates a 2S, 2000 mAh Li-ion pack on a CC / CV
 charger. It compares the voltage-only SoC with the estimate, while charging
 and after the charge.
+
+## Python and PC
+
+`espp.Battery`, `espp.BatteryLipo` and `espp.BatteryLion` are in the
+cross-platform library ([lib](../../lib)) and its Python package, for
+desktop tools or for fitting a curve to logged readings. Durations are
+`datetime.timedelta`s, curves lists of `(volts, soc)` tuples, and
+`update(reading, now)` takes a simulated steady-clock time (a `timedelta`) as
+well as `update(reading)` for now:
+
+```python
+from datetime import timedelta
+import espp
+
+pack = espp.BatteryLipo(espp.BatteryLipo.Config(num_cells=2, capacity_mah=1500))
+state = pack.update(espp.Battery.Reading(voltage_v=7.9, charge_current_ma=-250),
+                    timedelta(seconds=1))
+print(f"{state.soc_percent:.0f} %")
+```
+
+## Tests
+
+[pc/tests/battery.cpp](../../pc/tests/battery.cpp) tests the estimator on the
+host against the installed library, on a simulated clock, and runs (under ASan
+and UBSan) in the `Battery host test` workflow whenever this component, `math`,
+`base_component` or `logger` changes.
+[python/battery_test.py](../../python/battery_test.py) tests the Python binding
+in every wheel build.

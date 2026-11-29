@@ -32,7 +32,7 @@ public:
     float capacity_mah{1000.0f};         ///< The pack's capacity
     float internal_resistance_ohm{0.1f}; ///< The pack's (cells, protection, wiring), until a
                                          ///< current step measures it
-    Logger::Verbosity log_level{Logger::Verbosity::WARN}; ///< Log verbosity
+    espp::Logger::Verbosity log_level{espp::Logger::Verbosity::WARN}; ///< Log verbosity
   };
 
   /// @brief A Battery::Config for a LiPo pack, to customize further

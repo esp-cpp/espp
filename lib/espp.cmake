@@ -283,6 +283,7 @@ set(ESPP_EXTERNAL_INCLUDES_SEPARATE
 set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/base_component/include
   ${ESPP_COMPONENTS}/base_peripheral/include
+  ${ESPP_COMPONENTS}/battery/include
   ${ESPP_COMPONENTS}/cdr/include
   ${ESPP_COMPONENTS}/cdr/detail/cdr/include
   ${ESPP_COMPONENTS}/reflect_cpp/detail/reflect-cpp/include

@@ -492,6 +492,305 @@ void py_init_module_espp(py::module &m) {
           " @return time in seconds since the start of the logging system.\n");
   ////////////////////    </generated_from:logger.hpp>    ////////////////////
 
+  ////////////////////    <generated_from:battery.hpp>    ////////////////////
+  auto pyClassBattery = py::class_<espp::Battery>(
+      m, "Battery", py::dynamic_attr(),
+      "/ @brief State of charge (SoC) of a rechargeable battery pack, estimated from\n/        its "
+      "voltage and, where the board measures it, its current.\n/\n/ @details A pack's voltage only "
+      "tells its state of charge at rest. Charging\n/ lifts it (the charge current through the "
+      "pack's resistance, plus\n/ polarization that takes minutes to relax), and a load pulls it "
+      "down. A\n/ charger in its constant-voltage stage holds it at the full voltage whatever\n/ "
+      "the charge. So a voltage-only estimate reads 95-100 % for a pack that is\n/ much emptier as "
+      "soon as it starts charging. This class instead combines:\n/\n/ - **The rest voltage.** The "
+      "cell's rest (open-circuit) voltage curve at the\n/   measured voltage, corrected by the "
+      "current through the pack's resistance\n/   (I x R). The resistance is learned from the "
+      "voltage step of every\n/   current step (a charger switching on or off). At rest (the "
+      "charger off\n/   and no current for Config::rest_time) the estimate is this value.\n/ - "
+      "**Counting.** While current flows, the charge in or out (current x time /\n/   capacity) "
+      "moves the estimate. Meanwhile it is pulled slowly\n/   (Config::voltage_correction_time) "
+      "toward the rest-voltage estimate, so a\n/   poor starting point heals instead of "
+      "persisting. The rest-voltage estimate\n/   also bounds it: from above while charging (the "
+      "voltage still reads high\n/   by the polarization), from below while discharging.\n/ - "
+      "**The end of a charge.** 100 % once the charger reports it is done\n/   "
+      "(Reading::charge_complete), or once the current has tapered below\n/   "
+      "Config::full_current_ma at the full voltage. It holds 100 % until a rest\n/   reading falls "
+      "below Config::full_hold_percent, so a full pack does not drop\n/   to its relaxed ~95 % the "
+      "moment charging stops, or until the pack\n/   discharges: a device that runs on it never "
+      "rests, so counting takes over\n/   from 100 %.\n/ - **Voltage only** "
+      "(Reading::current_measured False): the rest curve, or\n/   Config::charge_curve while the "
+      "charger is on.\n/\n/ Call update() with each reading of the battery, every second or few. "
+      "The\n/ class holds no hardware. Each chemistry preset (BatteryLipo, BatteryLion)\n/ "
+      "supplies its cell curve, and any Config may be customized with other curves\n/ "
+      "(espp::piecewise_linear points: cell volts -> SoC in [0, 1]).\n/\n/ \\section battery_ex1 "
+      "Battery Example\n/ \\snippet battery_example.cpp battery example");
+
+  { // inner classes & enums of Battery
+    auto pyClassBattery_ClassConfig =
+        py::class_<espp::Battery::Config>(pyClassBattery, "Config", py::dynamic_attr(),
+                                          "/ Configuration of the pack and of the estimate")
+            .def(
+                py::init<>(
+                    [](std::string_view name = {"Battery"}, size_t num_cells = {1},
+                       float capacity_mah = {1000.0f}, espp::Battery::Curve rest_curve = {},
+                       espp::Battery::Curve charge_curve = {}, float full_cell_voltage = {4.2f},
+                       float full_current_ma = {0.0f}, float full_hold_percent = {95.0f},
+                       float internal_resistance_ohm = {0.1f},
+                       float resistance_learn_rate = {0.25f}, float charge_efficiency = {0.99f},
+                       std::chrono::milliseconds voltage_correction_time = std::chrono::minutes(10),
+                       std::chrono::milliseconds rest_time = std::chrono::seconds(60),
+                       float rest_current_ma = {5.0f},
+                       std::chrono::milliseconds max_count_gap = std::chrono::minutes(5),
+                       espp::Logger::Verbosity log_level = {espp::Logger::Verbosity::WARN}) {
+                      auto r_ctor_ = std::make_unique<espp::Battery::Config>();
+                      r_ctor_->name = name;
+                      r_ctor_->num_cells = num_cells;
+                      r_ctor_->capacity_mah = capacity_mah;
+                      r_ctor_->rest_curve = rest_curve;
+                      r_ctor_->charge_curve = charge_curve;
+                      r_ctor_->full_cell_voltage = full_cell_voltage;
+                      r_ctor_->full_current_ma = full_current_ma;
+                      r_ctor_->full_hold_percent = full_hold_percent;
+                      r_ctor_->internal_resistance_ohm = internal_resistance_ohm;
+                      r_ctor_->resistance_learn_rate = resistance_learn_rate;
+                      r_ctor_->charge_efficiency = charge_efficiency;
+                      r_ctor_->voltage_correction_time = voltage_correction_time;
+                      r_ctor_->rest_time = rest_time;
+                      r_ctor_->rest_current_ma = rest_current_ma;
+                      r_ctor_->max_count_gap = max_count_gap;
+                      r_ctor_->log_level = log_level;
+                      return r_ctor_;
+                    }),
+                py::arg("name") = std::string_view{"Battery"}, py::arg("num_cells") = size_t{1},
+                py::arg("capacity_mah") = float{1000.0f},
+                py::arg("rest_curve") = espp::Battery::Curve{},
+                py::arg("charge_curve") = espp::Battery::Curve{},
+                py::arg("full_cell_voltage") = float{4.2f},
+                py::arg("full_current_ma") = float{0.0f},
+                py::arg("full_hold_percent") = float{95.0f},
+                py::arg("internal_resistance_ohm") = float{0.1f},
+                py::arg("resistance_learn_rate") = float{0.25f},
+                py::arg("charge_efficiency") = float{0.99f},
+                py::arg("voltage_correction_time") = std::chrono::minutes(10),
+                py::arg("rest_time") = std::chrono::seconds(60),
+                py::arg("rest_current_ma") = float{5.0f},
+                py::arg("max_count_gap") = std::chrono::minutes(5),
+                py::arg("log_level") = espp::Logger::Verbosity{espp::Logger::Verbosity::WARN})
+            .def_readwrite("name", &espp::Battery::Config::name, "/< Name, for the logger's tag")
+            .def_readwrite("num_cells", &espp::Battery::Config::num_cells, "/< Cells in series")
+            .def_readwrite("capacity_mah", &espp::Battery::Config::capacity_mah,
+                           "/< The pack's capacity")
+            .def_readwrite("rest_curve", &espp::Battery::Config::rest_curve,
+                           "/< Per cell: rest (open-circuit) voltage -> SoC")
+            .def_readwrite("charge_curve", &espp::Battery::Config::charge_curve,
+                           "/< Optional, per cell: voltage while charging -> SoC,")
+            .def_readwrite("full_cell_voltage", &espp::Battery::Config::full_cell_voltage,
+                           "/< The charger's constant-voltage level, per cell")
+            .def_readwrite("full_current_ma", &espp::Battery::Config::full_current_ma,
+                           "/< The charge is complete once the current tapers below")
+            .def_readwrite("full_hold_percent", &espp::Battery::Config::full_hold_percent,
+                           "/< After a completed charge, 100 % until a rest")
+            .def_readwrite("internal_resistance_ohm",
+                           &espp::Battery::Config::internal_resistance_ohm,
+                           "/< The pack's (cells, protection, wiring), for the")
+            .def_readwrite("resistance_learn_rate", &espp::Battery::Config::resistance_learn_rate,
+                           "/< How far each measured step moves the resistance")
+            .def_readwrite("charge_efficiency", &espp::Battery::Config::charge_efficiency,
+                           "/< Fraction of the charge in that the pack keeps")
+            .def_readwrite("voltage_correction_time",
+                           &espp::Battery::Config::voltage_correction_time,
+                           "/< Time constant of the pull toward the rest-voltage")
+            .def_readwrite("rest_time", &espp::Battery::Config::rest_time, "/< Charger off and no")
+            .def_readwrite("rest_current_ma", &espp::Battery::Config::rest_current_ma,
+                           "/< Below this (either way) no current is flowing")
+            .def_readwrite("max_count_gap", &espp::Battery::Config::max_count_gap,
+                           "/< Longer gaps between")
+            .def_readwrite("log_level", &espp::Battery::Config::log_level, "/< Log verbosity");
+    auto pyClassBattery_ClassReading =
+        py::class_<espp::Battery::Reading>(pyClassBattery, "Reading", py::dynamic_attr(),
+                                           "/ One reading of the pack")
+            .def(py::init<>([](float voltage_v = {0.0f}, float charge_current_ma = {0.0f},
+                               bool charger_on = {false}, bool charge_complete = {false},
+                               bool current_measured = {true}) {
+                   auto r_ctor_ = std::make_unique<espp::Battery::Reading>();
+                   r_ctor_->voltage_v = voltage_v;
+                   r_ctor_->charge_current_ma = charge_current_ma;
+                   r_ctor_->charger_on = charger_on;
+                   r_ctor_->charge_complete = charge_complete;
+                   r_ctor_->current_measured = current_measured;
+                   return r_ctor_;
+                 }),
+                 py::arg("voltage_v") = float{0.0f}, py::arg("charge_current_ma") = float{0.0f},
+                 py::arg("charger_on") = bool{false}, py::arg("charge_complete") = bool{false},
+                 py::arg("current_measured") = bool{true})
+            .def_readwrite("voltage_v", &espp::Battery::Reading::voltage_v, "/< The pack's voltage")
+            .def_readwrite("charge_current_ma", &espp::Battery::Reading::charge_current_ma,
+                           "/< Current into the pack: positive while charging,")
+            .def_readwrite("charger_on", &espp::Battery::Reading::charger_on,
+                           "/< Whether the charger is charging (or may be: enabled,")
+            .def_readwrite("charge_complete", &espp::Battery::Reading::charge_complete,
+                           "/< The charger reports the charge done (its status pin)")
+            .def_readwrite("current_measured", &espp::Battery::Reading::current_measured,
+                           "/< False: charge_current_ma is not known (voltage only)");
+    auto pyClassBattery_ClassState =
+        py::class_<espp::Battery::State>(pyClassBattery, "State", py::dynamic_attr(),
+                                         "/ The estimate after a reading")
+            .def(py::init<>([](float soc_percent = {0.0f}, float voltage_soc_percent = {0.0f},
+                               float resistance_ohm = {0.0f}, float counted_mah = {0.0f},
+                               bool charging = {false}, bool full = {false},
+                               bool at_rest = {false}) {
+                   auto r_ctor_ = std::make_unique<espp::Battery::State>();
+                   r_ctor_->soc_percent = soc_percent;
+                   r_ctor_->voltage_soc_percent = voltage_soc_percent;
+                   r_ctor_->resistance_ohm = resistance_ohm;
+                   r_ctor_->counted_mah = counted_mah;
+                   r_ctor_->charging = charging;
+                   r_ctor_->full = full;
+                   r_ctor_->at_rest = at_rest;
+                   return r_ctor_;
+                 }),
+                 py::arg("soc_percent") = float{0.0f}, py::arg("voltage_soc_percent") = float{0.0f},
+                 py::arg("resistance_ohm") = float{0.0f}, py::arg("counted_mah") = float{0.0f},
+                 py::arg("charging") = bool{false}, py::arg("full") = bool{false},
+                 py::arg("at_rest") = bool{false})
+            .def_readwrite("soc_percent", &espp::Battery::State::soc_percent,
+                           "/< The estimate, 0 - 100")
+            .def_readwrite("voltage_soc_percent", &espp::Battery::State::voltage_soc_percent,
+                           "/< The rest curve alone at the I x R corrected voltage")
+            .def_readwrite("resistance_ohm", &espp::Battery::State::resistance_ohm,
+                           "/< The pack's resistance in use (learned)")
+            .def_readwrite("counted_mah", &espp::Battery::State::counted_mah,
+                           "/< Charge counted since the last rest reading (in: +)")
+            .def_readwrite("charging", &espp::Battery::State::charging,
+                           "/< Charge current is flowing (or, not measured, the charger")
+            .def_readwrite("full", &espp::Battery::State::full,
+                           "/< A charge completed (and holds: full_hold_percent)")
+            .def_readwrite("at_rest", &espp::Battery::State::at_rest,
+                           "/< The last reading was a rest reading");
+  } // end of inner classes & enums of Battery
+
+  pyClassBattery.def(py::init<const espp::Battery::Config &>())
+      .def("update", py::overload_cast<const espp::Battery::Reading &>(&espp::Battery::update),
+           py::arg("reading"),
+           "/ @brief Update the estimate with a reading taken now\n/ @param reading The pack's "
+           "voltage, current and charger state\n/ @return The estimate")
+      .def("update",
+           py::overload_cast<const espp::Battery::Reading &, std::chrono::steady_clock::time_point>(
+               &espp::Battery::update),
+           py::arg("reading"), py::arg("now"),
+           "/ @brief Update the estimate with a reading taken at a given time\n/ @param reading "
+           "The pack's voltage, current and charger state\n/ @param now When the reading was taken "
+           "(steady clock)\n/ @return The estimate")
+      .def("state", &espp::Battery::state,
+           "/ @brief The estimate after the last update()\n/ @return The estimate")
+      .def("reset", &espp::Battery::reset,
+           "/ @brief Forget the pack: the next reading starts a new estimate (call it\n/        "
+           "when the pack is removed or replaced). The learned resistance goes\n/        back to "
+           "Config::internal_resistance_ohm.")
+      .def("soc_from_rest_voltage", &espp::Battery::soc_from_rest_voltage,
+           py::arg("pack_voltage_v"),
+           "/ @brief The SoC the rest curve gives for a pack voltage\n/ @param pack_voltage_v The "
+           "pack's rest (open-circuit) voltage\n/ @return SoC in percent, 0 - 100")
+      .def("config", &espp::Battery::config,
+           "/ @brief The configuration in use (full_current_ma filled in)\n/ @return The "
+           "configuration");
+  ////////////////////    </generated_from:battery.hpp>    ////////////////////
+
+  ////////////////////    <generated_from:battery_lipo.hpp>    ////////////////////
+  auto pyClassBatteryLipo = py::class_<espp::BatteryLipo, espp::Battery>(
+      m, "BatteryLipo", py::dynamic_attr(),
+      "/ @brief A lithium polymer (LiPo, pouch cell) pack: 3.7 V nominal, 4.2 V full\n/        per "
+      "cell.\n/\n/ @details Battery with a LiPo cell's typical rest-voltage curve. Real cells\n/ "
+      "differ, and so do the same cells with age and temperature. For a better\n/ estimate, "
+      "measure your cell's curve and construct an espp::Battery with it,\n/ starting from "
+      "BatteryLipo::default_config().\n/\n/ \\section battery_lipo_ex1 Battery Example\n/ "
+      "\\snippet battery_example.cpp battery example");
+
+  { // inner classes & enums of BatteryLipo
+    auto pyClassBatteryLipo_ClassConfig =
+        py::class_<espp::BatteryLipo::Config>(pyClassBatteryLipo, "Config", py::dynamic_attr(),
+                                              "/ The common settings of a LiPo pack (the rest of "
+                                              "Battery::Config keeps its\n/ defaults)")
+            .def(
+                py::init<>([](size_t num_cells = {1}, float capacity_mah = {1000.0f},
+                              float internal_resistance_ohm = {0.1f},
+                              espp::Logger::Verbosity log_level = {espp::Logger::Verbosity::WARN}) {
+                  auto r_ctor_ = std::make_unique<espp::BatteryLipo::Config>();
+                  r_ctor_->num_cells = num_cells;
+                  r_ctor_->capacity_mah = capacity_mah;
+                  r_ctor_->internal_resistance_ohm = internal_resistance_ohm;
+                  r_ctor_->log_level = log_level;
+                  return r_ctor_;
+                }),
+                py::arg("num_cells") = size_t{1}, py::arg("capacity_mah") = float{1000.0f},
+                py::arg("internal_resistance_ohm") = float{0.1f},
+                py::arg("log_level") = espp::Logger::Verbosity{espp::Logger::Verbosity::WARN})
+            .def_readwrite("num_cells", &espp::BatteryLipo::Config::num_cells, "/< Cells in series")
+            .def_readwrite("capacity_mah", &espp::BatteryLipo::Config::capacity_mah,
+                           "/< The pack's capacity")
+            .def_readwrite("internal_resistance_ohm",
+                           &espp::BatteryLipo::Config::internal_resistance_ohm,
+                           "/< The pack's (cells, protection, wiring), until a")
+            .def_readwrite("log_level", &espp::BatteryLipo::Config::log_level, "/< Log verbosity");
+  } // end of inner classes & enums of BatteryLipo
+
+  pyClassBatteryLipo.def(py::init<const espp::BatteryLipo::Config &>())
+      .def_readonly_static("rest_curve", &espp::BatteryLipo::rest_curve,
+                           "/ A LiPo cell's typical rest (open-circuit) voltage -> SoC")
+      .def_static("default_config", &espp::BatteryLipo::default_config, py::arg("config"),
+                  "/ @brief A Battery::Config for a LiPo pack, to customize further\n/ @param "
+                  "config The common settings\n/ @return The full configuration, with the LiPo "
+                  "curve and full voltage");
+  ////////////////////    </generated_from:battery_lipo.hpp>    ////////////////////
+
+  ////////////////////    <generated_from:battery_lion.hpp>    ////////////////////
+  auto pyClassBatteryLion = py::class_<espp::BatteryLion, espp::Battery>(
+      m, "BatteryLion", py::dynamic_attr(),
+      "/ @brief A lithium-ion (Li-ion, cylindrical NMC cell: 18650, 21700, camera\n/        packs "
+      "such as the NP-F series) pack: 3.6-3.7 V nominal, 4.2 V full\n/        per cell.\n/\n/ "
+      "@details Battery with a typical NMC cell's rest-voltage curve. It sits lower\n/ than a "
+      "LiPo's through the middle of the charge (3.80 V is ~50 % here, ~40 %\n/ on BatteryLipo's). "
+      "Real cells differ, and so do the same cells with age and\n/ temperature. For a better "
+      "estimate, measure your cell's curve and construct\n/ an espp::Battery with it, starting "
+      "from BatteryLion::default_config().\n/\n/ \\section battery_lion_ex1 Battery Example\n/ "
+      "\\snippet battery_example.cpp battery example");
+
+  { // inner classes & enums of BatteryLion
+    auto pyClassBatteryLion_ClassConfig =
+        py::class_<espp::BatteryLion::Config>(pyClassBatteryLion, "Config", py::dynamic_attr(),
+                                              "/ The common settings of a Li-ion pack (the rest of "
+                                              "Battery::Config keeps\n/ its defaults)")
+            .def(
+                py::init<>([](size_t num_cells = {1}, float capacity_mah = {2000.0f},
+                              float internal_resistance_ohm = {0.1f},
+                              espp::Logger::Verbosity log_level = {espp::Logger::Verbosity::WARN}) {
+                  auto r_ctor_ = std::make_unique<espp::BatteryLion::Config>();
+                  r_ctor_->num_cells = num_cells;
+                  r_ctor_->capacity_mah = capacity_mah;
+                  r_ctor_->internal_resistance_ohm = internal_resistance_ohm;
+                  r_ctor_->log_level = log_level;
+                  return r_ctor_;
+                }),
+                py::arg("num_cells") = size_t{1}, py::arg("capacity_mah") = float{2000.0f},
+                py::arg("internal_resistance_ohm") = float{0.1f},
+                py::arg("log_level") = espp::Logger::Verbosity{espp::Logger::Verbosity::WARN})
+            .def_readwrite("num_cells", &espp::BatteryLion::Config::num_cells, "/< Cells in series")
+            .def_readwrite("capacity_mah", &espp::BatteryLion::Config::capacity_mah,
+                           "/< The pack's capacity")
+            .def_readwrite("internal_resistance_ohm",
+                           &espp::BatteryLion::Config::internal_resistance_ohm,
+                           "/< The pack's (cells, protection, wiring), until a")
+            .def_readwrite("log_level", &espp::BatteryLion::Config::log_level, "/< Log verbosity");
+  } // end of inner classes & enums of BatteryLion
+
+  pyClassBatteryLion.def(py::init<const espp::BatteryLion::Config &>())
+      .def_readonly_static("rest_curve", &espp::BatteryLion::rest_curve,
+                           "/ A Li-ion (NMC) cell's typical rest (open-circuit) voltage -> SoC")
+      .def_static("default_config", &espp::BatteryLion::default_config, py::arg("config"),
+                  "/ @brief A Battery::Config for a Li-ion pack, to customize further\n/ @param "
+                  "config The common settings\n/ @return The full configuration, with the Li-ion "
+                  "curve and full voltage");
+  ////////////////////    </generated_from:battery_lion.hpp>    ////////////////////
+
   ////////////////////    <generated_from:bezier.hpp>    ////////////////////
   auto pyClassBezier_espp_Vector2f = py::class_<espp::Bezier<espp::Vector2f>>(
       m, "Bezier_espp_Vector2f", py::dynamic_attr(),

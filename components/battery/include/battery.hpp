@@ -5,6 +5,7 @@
 #include <cmath>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -60,15 +61,15 @@ public:
 
   /// Configuration of the pack and of the estimate
   struct Config {
-    std::string_view name{"Battery"}; ///< Name, for the logger's tag
-    size_t num_cells{1};              ///< Cells in series
-    float capacity_mah{1000.0f};      ///< The pack's capacity
-    Curve rest_curve{};               ///< Per cell: rest (open-circuit) voltage -> SoC
-    Curve charge_curve{};          ///< Optional, per cell: voltage while charging -> SoC, used only
-                                   ///< when the current is not measured
-    float full_cell_voltage{4.2f}; ///< The charger's constant-voltage level, per cell
-    float full_current_ma{0.0f};   ///< The charge is complete once the current tapers below
-                                   ///< this at the full voltage (0: capacity / 20)
+    std::string_view name{"Battery"};    ///< Name, for the logger's tag
+    size_t num_cells{1};                 ///< Cells in series
+    float capacity_mah{1000.0f};         ///< The pack's capacity
+    espp::Battery::Curve rest_curve{};   ///< Per cell: rest (open-circuit) voltage -> SoC
+    espp::Battery::Curve charge_curve{}; ///< Optional, per cell: voltage while charging -> SoC,
+                                         ///< used only when the current is not measured
+    float full_cell_voltage{4.2f};       ///< The charger's constant-voltage level, per cell
+    float full_current_ma{0.0f};         ///< The charge is complete once the current tapers below
+                                         ///< this at the full voltage (0: capacity / 20)
     float full_hold_percent{95.0f};      ///< After a completed charge, 100 % until a rest
                                          ///< reading falls below this (or the pack
                                          ///< discharges)
@@ -77,16 +78,17 @@ public:
     float resistance_learn_rate{0.25f};  ///< How far each measured step moves the resistance
                                          ///< (0: keep internal_resistance_ohm)
     float charge_efficiency{0.99f};      ///< Fraction of the charge in that the pack keeps
-    std::chrono::milliseconds voltage_correction_time{
-        std::chrono::minutes(10)}; ///< Time
-                                   ///< constant of the pull toward the rest-voltage
-                                   ///< estimate while current flows (0: none)
-    std::chrono::milliseconds rest_time{std::chrono::seconds(60)}; ///< Charger off and no
-                                                                   ///< current this long: at rest
+    // (the durations are copy-initialized: the bindings generator, litgen /
+    // srcML, misreads a brace initializer that holds a call as a function)
+    std::chrono::milliseconds voltage_correction_time =
+        std::chrono::minutes(10); ///< Time constant of the pull toward the rest-voltage
+                                  ///< estimate while current flows (0: none)
+    std::chrono::milliseconds rest_time = std::chrono::seconds(60); ///< Charger off and no
+                                                                    ///< current this long: at rest
     float rest_current_ma{5.0f}; ///< Below this (either way) no current is flowing
-    std::chrono::milliseconds max_count_gap{std::chrono::minutes(5)}; ///< Longer gaps between
-                                                                      ///< readings count nothing
-    Logger::Verbosity log_level{Logger::Verbosity::WARN};             ///< Log verbosity
+    std::chrono::milliseconds max_count_gap = std::chrono::minutes(5); ///< Longer gaps between
+                                                                       ///< readings count nothing
+    espp::Logger::Verbosity log_level{espp::Logger::Verbosity::WARN};  ///< Log verbosity
   };
 
   /// One reading of the pack
@@ -116,13 +118,11 @@ public:
   /// @param config The pack and estimate configuration
   explicit Battery(const Config &config)
       : BaseComponent(config.name, config.log_level)
-      , config_(config)
+      , config_(sanitized(config))
+      , name_(config.name)
       , resistance_ohm_(std::max(0.0f, config.internal_resistance_ohm)) {
-    config_.num_cells = std::max<size_t>(1, config_.num_cells);
-    config_.capacity_mah = std::max(1.0f, config_.capacity_mah);
-    if (config_.full_current_ma <= 0.0f) {
-      config_.full_current_ma = config_.capacity_mah / 20.0f;
-    }
+    // config() hands out the name: keep its characters here, not the caller's
+    config_.name = name_;
     if (config_.rest_curve.empty()) {
       logger_.warn("no rest curve: the SoC will read 0 %");
     }
@@ -301,12 +301,24 @@ public:
   const Config &config() const { return config_; }
 
 protected:
+  // the configuration with its limits applied: at least one cell and 1 mAh,
+  // and the full current from the capacity when it is not given
+  static Config sanitized(Config config) {
+    config.num_cells = std::max<size_t>(1, config.num_cells);
+    config.capacity_mah = std::max(1.0f, config.capacity_mah);
+    if (config.full_current_ma <= 0.0f) {
+      config.full_current_ma = config.capacity_mah / 20.0f;
+    }
+    return config;
+  }
+
   float soc_from_rest_voltage_locked(float pack_voltage_v) const {
     const float cell_v = pack_voltage_v / static_cast<float>(config_.num_cells);
     return 100.0f * piecewise_linear(config_.rest_curve, cell_v);
   }
 
   Config config_;
+  std::string name_; ///< what config_.name views
   mutable std::mutex mutex_;
   State state_{};
   bool have_soc_{false};
