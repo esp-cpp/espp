@@ -1,9 +1,8 @@
 // Host-buildable unit tests for the espp OTA stream protocol helpers. The raw
 // frame codec (magic/flags/module/type/len/crc, StreamParser resync, ...) is
 // tested by components/stream_frame/test; this file exercises the OTA-specific
-// make_*/parse_* helpers layered on top. Build & run:
-//   c++ -std=c++23 -Werror -I components/ota/include -I components/stream_frame/include \
-//       components/ota/test/ota_protocol_host_test.cpp -o test && ./test
+// make_*/parse_* helpers layered on top. From the repository root:
+//   ./run_host_tests.sh ota_protocol_host_test
 //
 // No ESP-IDF headers required.
 
@@ -14,19 +13,12 @@
 #include <string>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "detail/ota_stream_protocol.hpp"
 
 namespace ota = espp::detail::ota_stream;
 using ota::MessageType;
-
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
 
 // Parse a single OTA frame out of an encoded buffer.
 static bool parse_one(const std::vector<uint8_t> &encoded, ota::Frame &out) {
@@ -38,8 +30,7 @@ static bool parse_one(const std::vector<uint8_t> &encoded, ota::Frame &out) {
   return true;
 }
 
-static void test_requests_are_module0_requests() {
-  std::printf("test_requests_are_module0_requests\n");
+TEST_CASE("requests are module0 requests") {
   struct Case {
     std::vector<uint8_t> frame;
     MessageType type;
@@ -68,20 +59,19 @@ static void test_requests_are_module0_requests() {
   // DATA payload is the raw image bytes.
   ota::Frame data{};
   CHECK(parse_one(ota::make_data(img), data));
-  CHECK(data.payload.size() == sizeof(img) &&
-        std::memcmp(data.payload.data(), img, sizeof(img)) == 0);
+  CHECK((data.payload.size() == sizeof(img) &&
+         std::memcmp(data.payload.data(), img, sizeof(img)) == 0));
 }
 
-static void test_replies_carry_reply_flag() {
-  std::printf("test_replies_carry_reply_flag\n");
+TEST_CASE("replies carry reply flag") {
   ota::Frame ok{}, err{}, prog{};
   CHECK(parse_one(ota::make_ok(6u), ok));
-  CHECK(ok.module == ota::kModule && ok.type == static_cast<uint8_t>(MessageType::Ok));
+  CHECK((ok.module == ota::kModule && ok.type == static_cast<uint8_t>(MessageType::Ok)));
   CHECK(ok.is_reply()); // replies are device -> host
   CHECK(ota::parse_u32_payload(ok).value_or(0) == 6u);
 
   CHECK(parse_one(ota::make_error(5u, "flash write failed"), err));
-  CHECK(err.is_reply() && err.type == static_cast<uint8_t>(MessageType::Error));
+  CHECK((err.is_reply() && err.type == static_cast<uint8_t>(MessageType::Error)));
   const auto info = ota::parse_error(err);
   CHECK(info.has_value());
   if (info.has_value()) {
@@ -90,22 +80,21 @@ static void test_replies_carry_reply_flag() {
   }
 
   CHECK(parse_one(ota::make_progress(4096u, 8192u), prog));
-  CHECK(prog.is_reply() && prog.type == static_cast<uint8_t>(MessageType::Progress));
+  CHECK((prog.is_reply() && prog.type == static_cast<uint8_t>(MessageType::Progress)));
   const auto p = ota::parse_progress(prog);
   CHECK(p.has_value());
   if (p.has_value()) {
-    CHECK(p->written == 4096u && p->total == 8192u);
+    CHECK((p->written == 4096u && p->total == 8192u));
   }
 }
 
-static void test_status_reply() {
-  std::printf("test_status_reply\n");
+TEST_CASE("status reply") {
   // Full STATUS: both flags set + version + project round-trip.
   ota::Frame s{};
   CHECK(parse_one(ota::make_status(ota::kStatusPendingVerify | ota::kStatusRollbackSupported,
                                    "v1.2.3", "ota_example"),
                   s));
-  CHECK(s.is_reply() && s.type == static_cast<uint8_t>(MessageType::Status));
+  CHECK((s.is_reply() && s.type == static_cast<uint8_t>(MessageType::Status)));
   auto info = ota::parse_status(s);
   CHECK(info.has_value());
   if (info.has_value()) {
@@ -123,7 +112,7 @@ static void test_status_reply() {
   if (info2.has_value()) {
     CHECK(!info2->pending_verify());
     CHECK(!info2->rollback_supported());
-    CHECK(info2->version.empty() && info2->project_name.empty());
+    CHECK((info2->version.empty() && info2->project_name.empty()));
   }
 
   // Only the rollback-supported flag set (a confirmed image on a rollback build).
@@ -132,12 +121,11 @@ static void test_status_reply() {
   auto info3 = ota::parse_status(s3);
   CHECK(info3.has_value());
   if (info3.has_value()) {
-    CHECK(!info3->pending_verify() && info3->rollback_supported());
+    CHECK((!info3->pending_verify() && info3->rollback_supported()));
   }
 }
 
-static void test_malformed_status_payloads() {
-  std::printf("test_malformed_status_payloads\n");
+TEST_CASE("malformed status payloads") {
   // Empty payload -> nullopt (no flags byte).
   ota::Frame empty{};
   CHECK(!ota::parse_status(empty).has_value());
@@ -148,7 +136,7 @@ static void test_malformed_status_payloads() {
   auto a = ota::parse_status(flags_only);
   CHECK(a.has_value());
   if (a.has_value()) {
-    CHECK(a->pending_verify() && a->version.empty() && a->project_name.empty());
+    CHECK((a->pending_verify() && a->version.empty() && a->project_name.empty()));
   }
 
   // Truncated version string (declares len 5, only 2 bytes present): clamp, don't
@@ -169,12 +157,11 @@ static void test_malformed_status_payloads() {
   auto c = ota::parse_status(missing_proj);
   CHECK(c.has_value());
   if (c.has_value()) {
-    CHECK(c->version == "x" && c->project_name.empty());
+    CHECK((c->version == "x" && c->project_name.empty()));
   }
 }
 
-static void test_malformed_reply_payloads() {
-  std::printf("test_malformed_reply_payloads\n");
+TEST_CASE("malformed reply payloads") {
   ota::Frame f{};
   f.payload = {0x01, 0x02};
   CHECK(!ota::parse_u32_payload(f).has_value()); // needs exactly 4 bytes
@@ -190,15 +177,14 @@ static void test_malformed_reply_payloads() {
   const auto info = ota::parse_error(e2);
   CHECK(info.has_value());
   if (info.has_value()) {
-    CHECK(info->code == 5u && info->message.empty());
+    CHECK((info->code == 5u && info->message.empty()));
   }
 }
 
 // Every builder takes an optional module id (default kModule) so a device that
 // serves OTA on another dispatcher id (OtaService::Config::module) stamps its
 // replies -- and a host driving it stamps its requests -- on that id.
-static void test_builders_take_a_module_id() {
-  std::printf("test_builders_take_a_module_id\n");
+TEST_CASE("builders take a module id") {
   constexpr uint8_t kOther = 0x20;
   const uint8_t img[] = {0xE9};
   const std::vector<uint8_t> frames[] = {
@@ -223,20 +209,5 @@ static void test_builders_take_a_module_id() {
   // device does not answer discovery; otherwise they locate OTA by protocol id).
   ota::Frame d{};
   CHECK(parse_one(ota::make_ok(1u), d));
-  CHECK(d.module == ota::kModule && ota::kModule == 0);
-}
-
-int main() {
-  test_requests_are_module0_requests();
-  test_replies_carry_reply_flag();
-  test_builders_take_a_module_id();
-  test_status_reply();
-  test_malformed_status_payloads();
-  test_malformed_reply_payloads();
-  if (g_failures == 0) {
-    std::printf("ALL TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("%d FAILURE(S)\n", g_failures);
-  return 1;
+  CHECK((d.module == ota::kModule && ota::kModule == 0));
 }

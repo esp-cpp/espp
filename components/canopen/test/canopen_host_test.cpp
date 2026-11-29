@@ -1,6 +1,6 @@
 // Host-buildable unit tests for the CANopen (CiA 301) wire core and the
-// CiA 402 statusword decoding. Build & run with:
-//   c++ -std=c++23 -I../include canopen_host_test.cpp -o test && ./test
+// CiA 402 statusword decoding. From the repository root:
+//   ./run_host_tests.sh canopen_host_test
 //
 // These tests exercise espp::detail::canopen / espp::detail::ds402 directly so
 // they need no ESP-IDF headers.
@@ -12,31 +12,23 @@
 #include <string>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "detail/canopen_core.hpp"
 
 namespace co = espp::detail::canopen;
 namespace ds = espp::detail::ds402;
 using espp::detail::CanFrame;
 
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
-
 static bool bytes_equal(const CanFrame &f, std::span<const uint8_t> expected) {
   return f.dlc == expected.size() && std::equal(expected.begin(), expected.end(), f.data.begin());
 }
 
-static void test_nmt() {
-  std::printf("test_nmt\n");
+TEST_CASE("nmt") {
   // golden: NMT start node 5 -> id 0x000, data [0x01, 0x05]
   auto f = co::make_nmt(co::NmtCommand::Start, 5);
   CHECK(f.id == 0x000);
-  CHECK(!f.extended && !f.rtr);
+  CHECK((!f.extended && !f.rtr));
   const uint8_t start5[] = {0x01, 0x05};
   CHECK(bytes_equal(f, start5));
 
@@ -52,8 +44,7 @@ static void test_nmt() {
   CHECK(co::make_nmt(co::NmtCommand::ResetCommunication, 7).data[0] == 0x82);
 }
 
-static void test_sync_and_pdo() {
-  std::printf("test_sync_and_pdo\n");
+TEST_CASE("sync and pdo") {
   auto sync = co::make_sync();
   CHECK(sync.id == 0x080);
   CHECK(sync.dlc == 0);
@@ -65,8 +56,7 @@ static void test_sync_and_pdo() {
   CHECK(bytes_equal(pdo, payload));
 }
 
-static void test_heartbeat() {
-  std::printf("test_heartbeat\n");
+TEST_CASE("heartbeat") {
   CanFrame f;
   f.id = 0x705;
   f.dlc = 1;
@@ -74,19 +64,19 @@ static void test_heartbeat() {
 
   f.data[0] = 0x05;
   auto state = co::parse_heartbeat(f, node);
-  CHECK(state.has_value() && *state == co::NmtState::Operational && node == 5);
+  CHECK((state.has_value() && *state == co::NmtState::Operational && node == 5));
 
   f.data[0] = 0x00; // boot-up
   state = co::parse_heartbeat(f, node);
-  CHECK(state.has_value() && *state == co::NmtState::BootUp);
+  CHECK((state.has_value() && *state == co::NmtState::BootUp));
 
   f.data[0] = 0x7F;
   state = co::parse_heartbeat(f, node);
-  CHECK(state.has_value() && *state == co::NmtState::PreOperational);
+  CHECK((state.has_value() && *state == co::NmtState::PreOperational));
 
   f.data[0] = 0x04;
   state = co::parse_heartbeat(f, node);
-  CHECK(state.has_value() && *state == co::NmtState::Stopped);
+  CHECK((state.has_value() && *state == co::NmtState::Stopped));
 
   // not a heartbeat: SDO response id
   f.id = 0x585;
@@ -96,8 +86,7 @@ static void test_heartbeat() {
   CHECK(!co::parse_heartbeat(f, node).has_value());
 }
 
-static void test_sdo_expedited_download() {
-  std::printf("test_sdo_expedited_download\n");
+TEST_CASE("sdo expedited download") {
   // golden: write u32 0x12345678 to 0x60FF:00 on node 3
   //   -> id 0x603, data [0x23, 0xFF, 0x60, 0x00, 0x78, 0x56, 0x34, 0x12]
   const uint8_t val32[] = {0x78, 0x56, 0x34, 0x12}; // LE for 0x12345678
@@ -124,11 +113,10 @@ static void test_sdo_expedited_download() {
   resp.data = {0x60, 0xFF, 0x60, 0x00, 0x00, 0x00, 0x00, 0x00};
   auto r = co::parse_sdo_response(resp);
   CHECK(r.type == co::SdoResponse::Type::DownloadOk);
-  CHECK(r.index == 0x60FF && r.subindex == 0x00);
+  CHECK((r.index == 0x60FF && r.subindex == 0x00));
 }
 
-static void test_sdo_expedited_upload() {
-  std::printf("test_sdo_expedited_upload\n");
+TEST_CASE("sdo expedited upload") {
   // request: read 0x6041:00 from node 3 -> id 0x603, [0x40, 0x41, 0x60, 0x00, ...]
   auto req = co::make_sdo_upload_request(3, 0x6041, 0x00);
   CHECK(req.id == 0x603);
@@ -142,7 +130,7 @@ static void test_sdo_expedited_upload() {
   resp.data = {0x4B, 0x41, 0x60, 0x00, 0x37, 0x06, 0x00, 0x00};
   auto r = co::parse_sdo_response(resp);
   CHECK(r.type == co::SdoResponse::Type::ExpeditedUpload);
-  CHECK(r.index == 0x6041 && r.subindex == 0x00);
+  CHECK((r.index == 0x6041 && r.subindex == 0x00));
   CHECK(r.len == 2);
   CHECK(co::get_le(r.data.data(), r.len) == 0x0637);
 
@@ -161,8 +149,7 @@ static void test_sdo_expedited_upload() {
   CHECK(r.data[0] == 0xA5);
 }
 
-static void test_sdo_abort() {
-  std::printf("test_sdo_abort\n");
+TEST_CASE("sdo abort") {
   // abort: object does not exist (0x06020000) for 0x60FF:00
   CanFrame resp;
   resp.id = 0x583;
@@ -170,7 +157,7 @@ static void test_sdo_abort() {
   resp.data = {0x80, 0xFF, 0x60, 0x00, 0x00, 0x00, 0x02, 0x06};
   auto r = co::parse_sdo_response(resp);
   CHECK(r.type == co::SdoResponse::Type::Abort);
-  CHECK(r.index == 0x60FF && r.subindex == 0x00);
+  CHECK((r.index == 0x60FF && r.subindex == 0x00));
   CHECK(r.abort_code == 0x06020000);
   CHECK(std::strcmp(co::sdo_abort_to_string(r.abort_code),
                     "object does not exist in the object dictionary") == 0);
@@ -188,10 +175,10 @@ static void test_sdo_abort() {
   CHECK(bytes_equal(f, golden));
 }
 
-static void test_sdo_segmented_upload() {
-  std::printf("test_sdo_segmented_upload\n");
+TEST_CASE("sdo segmented upload") {
   // segmented upload of the 10-char device name "MCP266 2x6" from 0x1008:00
   const std::string name = "MCP266 2x6";
+  // cppcheck-suppress knownConditionTrueFalse // documents the size the frames below rely on
   CHECK(name.size() == 10);
 
   // initiate response: scs=2, e=0, s=1 -> 0x41, size = 10
@@ -201,8 +188,8 @@ static void test_sdo_segmented_upload() {
   init.data = {0x41, 0x08, 0x10, 0x00, 0x0A, 0x00, 0x00, 0x00};
   auto r = co::parse_sdo_response(init);
   CHECK(r.type == co::SdoResponse::Type::SegmentedUploadInit);
-  CHECK(r.index == 0x1008 && r.subindex == 0x00);
-  CHECK(r.size_indicated && r.total_size == 10);
+  CHECK((r.index == 0x1008 && r.subindex == 0x00));
+  CHECK((r.size_indicated && r.total_size == 10));
 
   co::SdoSegmentedUpload assembler;
   CHECK(assembler.start(r));
@@ -222,7 +209,7 @@ static void test_sdo_segmented_upload() {
   seg1.data = {0x00, 'M', 'C', 'P', '2', '6', '6', ' '};
   r = co::parse_sdo_response(seg1);
   CHECK(r.type == co::SdoResponse::Type::UploadSegment);
-  CHECK(r.toggle == false && !r.last && r.len == 7);
+  CHECK((r.toggle == false && !r.last && r.len == 7));
   CHECK(assembler.consume(r));
   CHECK(!assembler.done());
   CHECK(assembler.next_toggle() == true);
@@ -239,7 +226,7 @@ static void test_sdo_segmented_upload() {
   seg2.data = {0x19, '2', 'x', '6', 0x00, 0x00, 0x00, 0x00};
   r = co::parse_sdo_response(seg2);
   CHECK(r.type == co::SdoResponse::Type::UploadSegment);
-  CHECK(r.toggle == true && r.last && r.len == 3);
+  CHECK((r.toggle == true && r.last && r.len == 3));
   CHECK(assembler.consume(r));
   CHECK(assembler.done());
   CHECK(assembler.data() == name);
@@ -253,19 +240,17 @@ static void test_sdo_segmented_upload() {
   CHECK(!bad.done());
 }
 
-static void test_le_helpers() {
-  std::printf("test_le_helpers\n");
+TEST_CASE("le helpers") {
   uint8_t buf[4] = {0, 0, 0, 0};
   co::put_le(0xAABBCCDD, buf, 4);
-  CHECK(buf[0] == 0xDD && buf[1] == 0xCC && buf[2] == 0xBB && buf[3] == 0xAA);
+  CHECK((buf[0] == 0xDD && buf[1] == 0xCC && buf[2] == 0xBB && buf[3] == 0xAA));
   CHECK(co::get_le(buf, 4) == 0xAABBCCDD);
   co::put_le(0x1234, buf, 2);
-  CHECK(buf[0] == 0x34 && buf[1] == 0x12);
+  CHECK((buf[0] == 0x34 && buf[1] == 0x12));
   CHECK(co::get_le(buf, 2) == 0x1234);
 }
 
-static void test_ds402_decode() {
-  std::printf("test_ds402_decode\n");
+TEST_CASE("ds402 decode") {
   // vectors derived from the CiA 402 state masks (0x4F / 0x6F)
   CHECK(ds::decode_state(0x0637) == ds::State::OperationEnabled);    // 0x37 & 0x6F == 0x27
   CHECK(ds::decode_state(0x0200) == ds::State::NotReadyToSwitchOn);  // & 0x4F == 0x00
@@ -285,8 +270,7 @@ static void test_ds402_decode() {
 
 // SDO frames are specified as exactly 8 bytes (CiA 301); anything shorter must
 // parse as Unknown instead of decoding missing bytes as protocol fields.
-static void test_sdo_malformed_dlc() {
-  std::printf("test_sdo_malformed_dlc\n");
+TEST_CASE("sdo malformed dlc") {
   CanFrame f;
   f.id = 0x583;
   f.data = {0x4B, 0x41, 0x60, 0x00, 0x37, 0x06, 0x00, 0x00};
@@ -309,8 +293,7 @@ static void test_sdo_malformed_dlc() {
 // The initiate response's total_size is remote-supplied: the assembler must
 // refuse an oversized reservation up front and stop an un-sized (or lying)
 // transfer from growing past the cap while appending.
-static void test_sdo_segmented_size_cap() {
-  std::printf("test_sdo_segmented_size_cap\n");
+TEST_CASE("sdo segmented size cap") {
   co::SdoResponse init;
   init.type = co::SdoResponse::Type::SegmentedUploadInit;
   init.size_indicated = true;
@@ -342,8 +325,7 @@ static void test_sdo_segmented_size_cap() {
 // objects (0x6000-0x6FFF) shift by the axis offset; everything else is
 // returned unchanged; an offset that would overflow the 16-bit index space is
 // not applied.
-static void test_axis_offset() {
-  std::printf("test_axis_offset\n");
+TEST_CASE("axis offset") {
   // named bounds are the expected CiA 402 device-profile range
   CHECK(ds::OBJ_DEVICE_PROFILE_MIN == 0x6000);
   CHECK(ds::OBJ_DEVICE_PROFILE_MAX == 0x6FFF);
@@ -374,26 +356,4 @@ static void test_axis_offset() {
   CHECK(ds::apply_axis_offset(0x6FFF, 0x9001) == 0x6FFF); // 0x6FFF + 0x9001 = 0x10000
   CHECK(ds::apply_axis_offset(0x6FFF, 0x9000) == 0xFFFF); // exactly 0xFFFF still fits
   CHECK(ds::apply_axis_offset(0x6000, 0xA000) == 0x6000); // overflow for this index
-}
-
-int main() {
-  test_nmt();
-  test_sync_and_pdo();
-  test_heartbeat();
-  test_sdo_expedited_download();
-  test_sdo_expedited_upload();
-  test_sdo_abort();
-  test_sdo_malformed_dlc();
-  test_sdo_segmented_size_cap();
-  test_sdo_segmented_upload();
-  test_le_helpers();
-  test_axis_offset();
-  test_ds402_decode();
-
-  if (g_failures == 0) {
-    std::printf("ALL TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("%d FAILURE(S)\n", g_failures);
-  return 1;
 }

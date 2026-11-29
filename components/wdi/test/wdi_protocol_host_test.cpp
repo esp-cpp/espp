@@ -1,27 +1,18 @@
 // Host-side unit test for the WDI (Wheelchair Digital Interface) protocol core.
 // Builds with just a C++23 standard library (no ESP-IDF):
 //
-//   c++ -std=c++23 -Wall -Wextra -Werror -I components/wdi/include \
-//       components/wdi/test/wdi_protocol_host_test.cpp -o wdi_test && ./wdi_test
+//   ./run_host_tests.sh wdi_protocol_host_test
 
 #include <cstdio>
 #include <vector>
+
+#include <doctest/doctest.h>
 
 #include "detail/wdi_protocol.hpp"
 
 namespace wdi = espp::wdi;
 
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
-
-static void test_sizes() {
-  std::printf("test_sizes\n");
+TEST_CASE("sizes") {
   CHECK(wdi::kControlSize == 18);
   CHECK(wdi::kFeedbackSize == 19);
   CHECK(wdi::kRequestFeedbackSize == 1);
@@ -29,8 +20,7 @@ static void test_sizes() {
   CHECK(wdi::kKeepaliveResponseSize == 16);
 }
 
-static void test_control_roundtrip() {
-  std::printf("test_control_roundtrip\n");
+TEST_CASE("control roundtrip") {
   wdi::ControlReport c;
   c.x = -127;
   c.y = 100;
@@ -49,24 +39,23 @@ static void test_control_roundtrip() {
   CHECK(bytes[2] == static_cast<uint8_t>(c.standard1));
   CHECK(bytes[5] == static_cast<uint8_t>(c.standard1 >> 24));
   // vendor1 little-endian at bytes 10..13 (0xDEADBEEF -> EF BE AD DE).
-  CHECK(bytes[10] == 0xEF && bytes[11] == 0xBE && bytes[12] == 0xAD && bytes[13] == 0xDE);
+  CHECK((bytes[10] == 0xEF && bytes[11] == 0xBE && bytes[12] == 0xAD && bytes[13] == 0xDE));
 
   auto parsed = wdi::ControlReport::parse(bytes);
   CHECK(parsed.has_value());
   if (parsed.has_value()) {
-    CHECK(parsed->x == -127 && parsed->y == 100);
+    CHECK((parsed->x == -127 && parsed->y == 100));
     CHECK(parsed->has(wdi::ControlBit::DriveEnable));
     CHECK(parsed->has(wdi::ControlBit::SpeedUp));
     CHECK(parsed->has(wdi::ControlBit::Tilt));
     CHECK(parsed->has(wdi::ControlBit::Modifier));
     CHECK(!parsed->has(wdi::ControlBit::Stop));
-    CHECK(parsed->vendor1 == 0xDEADBEEF && parsed->vendor2 == 0x01020304);
+    CHECK((parsed->vendor1 == 0xDEADBEEF && parsed->vendor2 == 0x01020304));
     CHECK(!parsed->is_release());
   }
 }
 
-static void test_control_release_and_bad_size() {
-  std::printf("test_control_release_and_bad_size\n");
+TEST_CASE("control release and bad size") {
   wdi::ControlReport zero;
   CHECK(zero.is_release());
   const std::array<uint8_t, wdi::kControlSize> all_zero{};
@@ -78,8 +67,7 @@ static void test_control_release_and_bad_size() {
   CHECK(!wdi::ControlReport::parse(long_buf).has_value());
 }
 
-static void test_feedback_roundtrip() {
-  std::printf("test_feedback_roundtrip\n");
+TEST_CASE("feedback roundtrip") {
   wdi::FeedbackReport f;
   f.set(wdi::FeedbackBit::DriveEnabled);
   f.set(wdi::FeedbackBit::ModeDrive);
@@ -97,7 +85,7 @@ static void test_feedback_roundtrip() {
   // Byte 13: high nibble whole(3), low nibble tenths(7) -> 0x37.
   CHECK(bytes[13] == 0x37);
   CHECK(bytes[14] == 42);
-  CHECK(bytes[15] == 0 && bytes[18] == 0); // reserved stays zero
+  CHECK((bytes[15] == 0 && bytes[18] == 0)); // reserved stays zero
 
   auto parsed = wdi::FeedbackReport::parse(bytes);
   CHECK(parsed.has_value());
@@ -106,16 +94,15 @@ static void test_feedback_roundtrip() {
     CHECK(parsed->has(wdi::FeedbackBit::ModeDrive));
     CHECK(parsed->has(wdi::FeedbackBit::LimitedSpeed));
     CHECK(!parsed->has(wdi::FeedbackBit::NoMovement));
-    CHECK(parsed->speed == 5 && parsed->profile == 2);
-    CHECK(parsed->velocity_whole == 3 && parsed->velocity_tenths == 7);
+    CHECK((parsed->speed == 5 && parsed->profile == 2));
+    CHECK((parsed->velocity_whole == 3 && parsed->velocity_tenths == 7));
     // 3 + 7/10 = 3.7
-    CHECK(parsed->velocity_mph() > 3.69f && parsed->velocity_mph() < 3.71f);
+    CHECK((parsed->velocity_mph() > 3.69f && parsed->velocity_mph() < 3.71f));
     CHECK(parsed->odometer == 42);
   }
 }
 
-static void test_feedback_nibble_clamping() {
-  std::printf("test_feedback_nibble_clamping\n");
+TEST_CASE("feedback nibble clamping") {
   // Values that would overflow a nibble are masked to 4 bits on serialize, so a
   // round-trip is stable within the valid range and never corrupts adjacent
   // nibbles.
@@ -130,12 +117,11 @@ static void test_feedback_nibble_clamping() {
   auto parsed = wdi::FeedbackReport::parse(bytes);
   CHECK(parsed.has_value());
   if (parsed.has_value())
-    CHECK(parsed->speed == 15 && parsed->profile == 15 && parsed->velocity_whole == 15 &&
-          parsed->velocity_tenths == 9);
+    CHECK((parsed->speed == 15 && parsed->profile == 15 && parsed->velocity_whole == 15 &&
+           parsed->velocity_tenths == 9));
 }
 
-static void test_host_uuid() {
-  std::printf("test_host_uuid\n");
+TEST_CASE("host uuid") {
   // Manufacturer id is big-endian in bytes 0..1: 0x000B = LUCI Mobility.
   std::array<uint8_t, wdi::kKeepaliveResponseSize> raw{};
   raw[0] = 0x00;
@@ -150,19 +136,4 @@ static void test_host_uuid() {
     CHECK(u->serialize() == raw); // stored verbatim (big-endian on the wire)
   }
   CHECK(!wdi::HostUuid::parse(std::vector<uint8_t>(15, 0)).has_value());
-}
-
-int main() {
-  test_sizes();
-  test_control_roundtrip();
-  test_control_release_and_bad_size();
-  test_feedback_roundtrip();
-  test_feedback_nibble_clamping();
-  test_host_uuid();
-  if (g_failures == 0) {
-    std::printf("ALL WDI PROTOCOL TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("%d FAILURE(S)\n", g_failures);
-  return 1;
 }

@@ -1,6 +1,6 @@
 // Host-buildable unit tests for the ODrive legacy native (Fibre endpoint)
-// protocol wire core. Build & run with:
-//   c++ -std=c++23 -I../include odrive_native_host_test.cpp -o test && ./test
+// protocol wire core. From the repository root:
+//   ./run_host_tests.sh odrive_native_host_test
 //
 // These tests exercise espp::detail::OdriveNativeCore directly so they need no
 // ESP-IDF headers.
@@ -13,19 +13,12 @@
 #include <string>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "detail/odrive_native_core.hpp"
 
 using espp::detail::odrive_crc16;
 using espp::detail::OdriveNativeCore;
-
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
 
 // --- packet building helpers ---------------------------------------------
 static void put_u16(std::vector<uint8_t> &v, uint16_t x) {
@@ -50,8 +43,7 @@ static std::vector<uint8_t> make_packet(uint16_t seq, uint16_t endpoint_id, bool
   return p;
 }
 
-static void test_crc_golden() {
-  std::printf("test_crc_golden\n");
+TEST_CASE("crc golden") {
   CHECK(odrive_crc16(std::string_view("")) == 0x1337);
   const uint8_t zero = 0x00;
   CHECK(odrive_crc16(std::span<const uint8_t>(&zero, 1)) == 0xe150);
@@ -65,8 +57,7 @@ static void test_crc_golden() {
         0x59ec);
 }
 
-static void test_endpoint0_read() {
-  std::printf("test_endpoint0_read\n");
+TEST_CASE("endpoint0 read") {
   OdriveNativeCore core;
   float vbus = 24.0f;
   core.register_float_property("vbus_voltage", [&]() { return vbus; });
@@ -104,8 +95,7 @@ static void test_endpoint0_read() {
   CHECK((resp2_seq & 0x8000) != 0);
 }
 
-static void test_float_write_then_read() {
-  std::printf("test_float_write_then_read\n");
+TEST_CASE("float write then read") {
   OdriveNativeCore core;
   float stored = 0.0f;
   bool getter_called = false, setter_called = false;
@@ -146,8 +136,7 @@ static void test_float_write_then_read() {
   CHECK(readback == wrote);
 }
 
-static void test_canary_rejection() {
-  std::printf("test_canary_rejection\n");
+TEST_CASE("canary rejection") {
   OdriveNativeCore core;
   float stored = 1.0f;
   bool setter_called = false;
@@ -173,8 +162,7 @@ static void test_canary_rejection() {
   CHECK(stored == 1.0f); // no state change
 }
 
-static void test_no_response() {
-  std::printf("test_no_response\n");
+TEST_CASE("no response") {
   OdriveNativeCore core;
   core.register_float_property("vbus_voltage", [&]() { return 24.0f; });
   const uint16_t crc = core.json_crc();
@@ -185,8 +173,7 @@ static void test_no_response() {
   CHECK(resp.empty());
 }
 
-static void test_unknown_endpoint_ignored() {
-  std::printf("test_unknown_endpoint_ignored\n");
+TEST_CASE("unknown endpoint ignored") {
   OdriveNativeCore core;
   core.register_float_property("vbus_voltage", [&]() { return 24.0f; });
   const uint16_t crc = core.json_crc();
@@ -196,19 +183,4 @@ static void test_unknown_endpoint_ignored() {
                          std::span<const uint8_t>{}, crc);
   auto resp = core.process_bytes(req);
   CHECK(resp.empty());
-}
-
-int main() {
-  test_crc_golden();
-  test_endpoint0_read();
-  test_float_write_then_read();
-  test_canary_rejection();
-  test_no_response();
-  test_unknown_endpoint_ignored();
-  if (g_failures == 0) {
-    std::printf("\nALL TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("\n%d CHECK(S) FAILED\n", g_failures);
-  return 1;
 }

@@ -1,25 +1,17 @@
 // Host-side unit test for the WDI device role (WdiDevice). Deterministic: uses a
 // fake clock and a mock send callback (no ESP-IDF, no real time).
 //
-//   c++ -std=c++23 -Wall -Wextra -Werror -I components/wdi/include \
-//       components/wdi/test/wdi_device_host_test.cpp -o wdi_dev_test && ./wdi_dev_test
+//   ./run_host_tests.sh wdi_device_host_test
 
 #include <cstdio>
 #include <optional>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "wdi.hpp"
 
 namespace wdi = espp::wdi;
-
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
 
 // A recorded outgoing report.
 struct Sent {
@@ -50,8 +42,7 @@ struct Harness {
   }
 };
 
-static void test_control_send_and_reset() {
-  std::printf("test_control_send_and_reset\n");
+TEST_CASE("control send and reset") {
   Harness h;
   auto dev = h.make();
 
@@ -68,8 +59,7 @@ static void test_control_send_and_reset() {
   CHECK(h.sent.size() == 1);
 }
 
-static void test_keepalive_timing() {
-  std::printf("test_keepalive_timing\n");
+TEST_CASE("keepalive timing") {
   Harness h;
   auto dev = h.make();
   dev.send_control(wdi::ControlReport{}); // reset timer at now=1000
@@ -83,7 +73,7 @@ static void test_keepalive_timing() {
   CHECK(dev.poll());
   CHECK(h.sent.size() == base + 1);
   CHECK(h.sent.back().id == wdi::ReportId::Keepalive);
-  CHECK(h.sent.back().payload.size() == 1 && h.sent.back().payload[0] == wdi::kTriggerValue);
+  CHECK((h.sent.back().payload.size() == 1 && h.sent.back().payload[0] == wdi::kTriggerValue));
 
   // The keepalive itself reset the timer, so the next one is a full interval away.
   CHECK(!dev.poll());
@@ -92,8 +82,7 @@ static void test_keepalive_timing() {
   CHECK(h.sent.size() == base + 2);
 }
 
-static void test_request_feedback_resets_timer() {
-  std::printf("test_request_feedback_resets_timer\n");
+TEST_CASE("request feedback resets timer") {
   Harness h;
   auto dev = h.make();
   dev.send_control(wdi::ControlReport{});
@@ -106,8 +95,7 @@ static void test_request_feedback_resets_timer() {
   CHECK(h.sent.size() == n);
 }
 
-static void test_failed_send_does_not_reset_timer() {
-  std::printf("test_failed_send_does_not_reset_timer\n");
+TEST_CASE("failed send does not reset timer") {
   Harness h;
   auto dev = h.make();
   dev.send_control(wdi::ControlReport{}); // ok, timer reset at now=1000
@@ -119,8 +107,7 @@ static void test_failed_send_does_not_reset_timer() {
   CHECK(h.sent.back().id == wdi::ReportId::Keepalive);
 }
 
-static void test_handle_feedback_and_uuid() {
-  std::printf("test_handle_feedback_and_uuid\n");
+TEST_CASE("handle feedback and uuid") {
   Harness h;
   auto dev = h.make();
 
@@ -134,7 +121,7 @@ static void test_handle_feedback_and_uuid() {
   CHECK(h.last_feedback.has_value());
   CHECK(dev.last_feedback().has_value());
   if (h.last_feedback)
-    CHECK(h.last_feedback->has(wdi::FeedbackBit::DriveEnabled) && h.last_feedback->speed == 4);
+    CHECK((h.last_feedback->has(wdi::FeedbackBit::DriveEnabled) && h.last_feedback->speed == 4));
 
   std::array<uint8_t, wdi::kKeepaliveResponseSize> uuid{};
   uuid[0] = 0x00;
@@ -154,18 +141,4 @@ static void test_handle_feedback_and_uuid() {
   // An Input-report id fed to handle_output (wrong direction) is ignored.
   dev.handle_output(wdi::ReportId::Control, std::vector<uint8_t>(wdi::kControlSize, 0));
   // (no crash / no callback expectations)
-}
-
-int main() {
-  test_control_send_and_reset();
-  test_keepalive_timing();
-  test_request_feedback_resets_timer();
-  test_failed_send_does_not_reset_timer();
-  test_handle_feedback_and_uuid();
-  if (g_failures == 0) {
-    std::printf("ALL WDI DEVICE TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("%d FAILURE(S)\n", g_failures);
-  return 1;
 }

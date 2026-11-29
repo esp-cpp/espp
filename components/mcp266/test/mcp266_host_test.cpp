@@ -1,6 +1,5 @@
-// Host-buildable unit tests for the MCP266 CANopen mapping core. Build & run:
-//   c++ -std=c++23 -I../include -I../../motor_controller/include \
-//       mcp266_host_test.cpp -o test && ./test
+// Host-buildable unit tests for the MCP266 CANopen mapping core. From the repository root:
+//   ./run_host_tests.sh mcp266_host_test
 // (the -I../../motor_controller/include is for the shared BasicmicroCommand table)
 //
 // These tests exercise detail/mcp266_core.hpp directly (no ESP-IDF headers).
@@ -13,21 +12,13 @@
 #include <cstdio>
 #include <limits>
 
+#include <doctest/doctest.h>
+
 #include "detail/mcp266_core.hpp"
 
 using namespace espp::detail::mcp266;
 
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
-
-static void test_command_object() {
-  std::printf("test_command_object\n");
+TEST_CASE("command object") {
   // command N mirrors to 0x2000 + N (verified anchors)
   CHECK(command_object(61) == 0x203D);  // set M1 position PID
   CHECK(command_object(62) == 0x203E);  // set M2 position PID
@@ -52,8 +43,7 @@ static void test_command_object() {
   CHECK(kPositionGainScale == 1024);
 }
 
-static void test_axis_objects() {
-  std::printf("test_axis_objects\n");
+TEST_CASE("axis objects") {
   const auto m1 = axis_m1();
   const auto m2 = axis_m2();
   // M1 at the standard offset, M2 mirrored at +0x800
@@ -79,8 +69,7 @@ static void test_axis_objects() {
   CHECK(static_cast<uint16_t>(0x607A + m2.object_offset) == 0x687A); // target position
 }
 
-static void test_position_pid_remap() {
-  std::printf("test_position_pid_remap\n");
+TEST_CASE("position pid remap") {
   // readback order [P, I, D, MaxI, Deadzone, MinPos, MaxPos] ->
   // setter order   [D, P, I, MaxI, Deadzone, MinPos, MaxPos]
   const std::array<int32_t, 7> readback{100, 20, 3, 4, 5, -1000, 1000};
@@ -97,8 +86,7 @@ static void test_position_pid_remap() {
   static_assert(position_pid_readback_to_setter({7, 8, 9, 0, 0, 0, 0})[1] == 7);
 }
 
-static void test_scale_position_gain() {
-  std::printf("test_scale_position_gain\n");
+TEST_CASE("scale position gain") {
   // round-to-nearest (not truncate) and clamp to the full unsigned 32-bit
   // range of the record's gain fields, matching espp::Basicmicro's
   // scale_pid_gain()
@@ -127,17 +115,4 @@ static void test_scale_position_gain() {
   CHECK(position_gain_from_bits(bits) == 4194303.0f);
   CHECK(position_gain_from_bits(position_gain_bits(2048)) == 2.0f);
   static_assert(position_gain_from_bits(position_gain_bits(UINT32_MAX)) > 0.0f);
-}
-
-int main() {
-  test_command_object();
-  test_axis_objects();
-  test_position_pid_remap();
-  test_scale_position_gain();
-  if (g_failures) {
-    std::printf("%d FAILURES\n", g_failures);
-    return 1;
-  }
-  std::printf("ALL PASSED\n");
-  return 0;
 }
