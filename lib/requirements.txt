@@ -1,1 +1,6 @@
-litgen@git+https://github.com/pthom/litgen
+# Pinned: litgen's output changes between versions, and CI checks that regenerating the bindings
+# with exactly these versions reproduces the committed files (.github/workflows/python_bindings.yml).
+litgen @ git+https://github.com/pthom/litgen@1069cbc972f96411c3e90297e8cd9db02e2f6def
+srcml-caller==0.5.0
+# autogenerate_bindings.py formats its output with the repository's pinned clang-format hook
+pre-commit

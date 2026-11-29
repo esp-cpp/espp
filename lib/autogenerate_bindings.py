@@ -21,7 +21,75 @@ import re
 _TRAILING_REQUIRES = re.compile(r"(\)\s*(?:const\s*)?(?:noexcept\s*)?)requires\b[^{};]*?(?=[{;])")
 
 
+# Preprocessor conditions the python module is built with, resolved before parsing. srcmlcpp drops
+# every #if region it is not told to keep, which would lose e.g. BaseComponent::set_log_tag() and
+# Logger::set_tag() (only declared when ESPP_LOGGER_MUTABLE_TAG, which host / python builds turn on;
+# see logger.hpp). Each `#if NAME` block becomes its #if branch (value true) or its #else branch.
+_RESOLVED_CONDITIONS = {"ESPP_LOGGER_MUTABLE_TAG": True}
+
+
+def _resolve_conditions(code: str) -> str:
+    out = []
+    # one entry per open #if we are resolving or nested inside: (resolved?, keep this branch?)
+    stack = []
+    for line in code.splitlines(keepends=True):
+        directive = re.match(r"\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b\s*(\w*)", line)
+        if directive:
+            kind, name = directive.groups()
+            if kind in ("if", "ifdef", "ifndef"):
+                if kind == "if" and name in _RESOLVED_CONDITIONS:
+                    stack.append((True, _RESOLVED_CONDITIONS[name]))
+                    continue
+                stack.append((False, True))
+            elif kind == "elif" and stack and stack[-1][0]:
+                raise ValueError(f"#elif in a resolved #if block is not supported: {line!r}")
+            elif kind == "else" and stack and stack[-1][0]:
+                stack[-1] = (True, not stack[-1][1])
+                continue
+            elif kind == "endif" and stack:
+                resolved, _ = stack.pop()
+                if resolved:
+                    continue
+        if all(keep for resolved, keep in stack if resolved):
+            out.append(line)
+    return "".join(out)
+
+
+# litgen leaves a struct member out of the struct's python constructor when its type's spelling
+# contains a space, so ThreadPool::Config's `std::array<std::size_t, kNumBands>` members would only
+# be settable after construction. Spell them without the space, and with the namespace-scope
+# constant (kNumBands is ThreadPool's own alias of it), so the generated lambda compiles.
+_TYPE_SPELLINGS = {
+    "std::array<std::size_t, kNumBands>": "std::array<std::size_t,espp::kNumQosBands>",
+}
+
+
+# A member's trailing comment that wraps onto more lines - `///< ...` continued by more `///<`
+# lines, or a `/**< ... */` block - reaches litgen as its first line only, and the rest lands in
+# the .pyi stub as bare text (a syntax error). Join each such comment onto one line.
+_CONTINUED_TRAILING = re.compile(r"(///<[^\n]*)\n[ \t]*///<")
+_TRAILING_BLOCK = re.compile(r"/\*\*<.*?\*/", re.DOTALL)
+
+
+def _join_trailing_comments(code: str) -> str:
+    while True:
+        code, n = _CONTINUED_TRAILING.subn(r"\1", code)
+        if n == 0:
+            break
+    return _TRAILING_BLOCK.sub(lambda m: re.sub(r"\s*\n\s*", " ", m.group(0)), code)
+
+
+# `static inline const T name = ...` makes litgen name the stub type `inline T`, which is not
+# python; `inline` changes nothing for the bindings.
+_STATIC_INLINE = re.compile(r"\bstatic inline const\b")
+
+
 def _code_preprocess(code: str) -> str:
+    code = _resolve_conditions(code)
+    for old, new in _TYPE_SPELLINGS.items():
+        code = code.replace(old, new)
+    code = _join_trailing_comments(code)
+    code = _STATIC_INLINE.sub("static const", code)
     return _TRAILING_REQUIRES.sub(r"\1", code)
 
 
@@ -90,6 +158,11 @@ def _fix_implicit_default_ctors(code: str) -> str:
         )
         new_line = (f"\n  {chain_head}\n      {replacement}\n") if replacement else f"\n  {chain_head}\n"
         code, n = pattern.subn(lambda m, nl=new_line: nl, code)
+        if n == 0 and replacement:
+            # No bogus constructor to replace (e.g. a protected constructor in the header stops
+            # litgen from emitting one), but no real one either: add it after the chain head.
+            bare = re.compile(r"\n  " + re.escape(chain_head) + r"\n(?!      \.def\(py::init)")
+            code, n = bare.subn(lambda m, nl=new_line: nl, code)
         if n != 1:
             print(f"WARNING: implicit-ctor fix for {chain_head} applied {n} times (expected 1)")
     return code
@@ -217,6 +290,26 @@ _RTSP_QUALIFICATIONS = [
     # RtspServer's ctor default references RtspSession::Config::... unqualified; prepend espp::.
     (r"(?<![:\w])RtspSession::Config::", r"espp::RtspSession::Config::"),
 ]
+
+
+# litgen names ThreadPool's nested Job type and QosBand unqualified in py::overload_cast<...>.
+_THREAD_POOL_QUALIFICATIONS = [
+    (r"py::overload_cast<Job &&", "py::overload_cast<espp::ThreadPool::Job &&"),
+    (r"(py::overload_cast<espp::ThreadPool::Job &&, )QosBand>", r"\1espp::QosBand>"),
+]
+
+# A defaulted std::chrono duration member becomes a `= {N}` lambda default, which does not compile
+# (the duration's constructor is explicit); spell the type out.
+_CHRONO_DEFAULT = re.compile(r"(std::chrono::(\w+) \w+ = )\{([^{}]*)\}")
+
+
+def _fix_qualifications(code: str) -> str:
+    for pattern, replacement in _THREAD_POOL_QUALIFICATIONS:
+        code, n = re.subn(pattern, replacement, code)
+        if n == 0:
+            print(f"WARNING: qualification fix {pattern!r} matched nothing")
+    code = _CHRONO_DEFAULT.sub(r"\1std::chrono::\2{\3}", code)
+    return code
 
 
 def _fix_rtsp_qualifications(code: str) -> str:
@@ -444,7 +537,40 @@ def _fix_lost_overloads(code: str) -> str:
     return code
 
 
+# Regex fixes the stub needs to be valid python (applied to every match): litgen keeps C's
+# `struct` keyword in elaborated type names (`-> struct sockaddr_in`), and copies a default
+# written with designated initializers (`.name = "x",` on its own line) as is; in python those
+# are keyword arguments; a `///<` comment inside such a default is copied verbatim too.
+_STUB_SYNTAX_FIX = [
+    (re.compile(r"(->|:) struct (\w+)"), r"\1 \2"),
+    (re.compile(r"///<"), "#"),
+    (re.compile(r"(^\s+|\(\s*|,\s*)\.(\w+) = ", re.MULTILINE), r"\1\2="),
+]
+
+
+# A std::function signature written with parameter names (`std::function<std::string(const
+# std::string &path, int id)>`) reaches the stub as `std.function[str( str path, int id)]`: keep
+# only the types.
+_STUB_FUNCTION_SIGNATURE = re.compile(r"(std\.function\[[\w.\[\]]*\()([^()]*)(\)\])")
+
+
+_STUB_DOCSTRING = re.compile(r'(""")(.*?)(""")', re.DOTALL)
+
+
+def _drop_signature_param_names(match: re.Match) -> str:
+    params = [p.strip() for p in match.group(2).split(",") if p.strip()]
+    types = [p.rsplit(" ", 1)[0] if " " in p else p for p in params]
+    return match.group(1) + ", ".join(types) + match.group(3)
+
+
 def _postprocess_generated_stub(code: str) -> str:
+    for pattern, replacement in _STUB_SYNTAX_FIX:
+        code = pattern.sub(replacement, code)
+    code = _STUB_FUNCTION_SIGNATURE.sub(_drop_signature_param_names, code)
+    # Docstrings carry doxygen commands (`\\param`, `\\sa`): escape their backslashes, which
+    # python would otherwise read as (invalid) escape sequences.
+    code = _STUB_DOCSTRING.sub(lambda m: m.group(1) + m.group(2).replace("\\", "\\\\") + m.group(3),
+                               code)
     # Same exactly-once contract (and loud warning) as _fix_base_classes: a
     # count of 0 means litgen's stub output drifted and the committed
     # inheritance would silently regress on regeneration.
@@ -465,6 +591,7 @@ def _postprocess_generated(code: str) -> str:
     code = _remove_static_instance_dups(code)
     code = _fix_class_holders(code)
     code = _fix_rtsp_qualifications(code)
+    code = _fix_qualifications(code)
     code = _add_gil_release_guards(code)
     code = _use_stop_on_exit_holders(code)
     return code
@@ -514,6 +641,9 @@ def my_litgen_options() -> "litgen.LitgenOptions":
     # litgen would otherwise bind them for Vector2d<int> too, which does not compile. These names are
     # unique to Vector2d, so excluding them globally is safe.
     options.fn_exclude_by_name__regex = r"^(inv_magnitude|angle|signed_angle|rotated)$"
+    # Socket::set_option(level, name, const void *value, size): a raw-pointer option setter that
+    # python cannot call usefully (the typed setters next to it cover the common options).
+    options.fn_exclude_by_name_and_signature = {"set_option": "int, int, const void *, size_t"}
 
     # we'd like the following classes to be able to pick up new attributes
     # dynamically (within python):
@@ -578,6 +708,29 @@ def my_litgen_options() -> "litgen.LitgenOptions":
     options.srcmlcpp_options.code_preprocess_function = _code_preprocess
 
     return options
+
+
+def _format_with_repo_clang_format(repository_dir: str, path: str) -> None:
+    """Format the generated C++ the way the commit hook will, so the file is committed as generated.
+
+    Runs the repository's pre-commit clang-format hook (pinned in .pre-commit-config.yaml), not
+    whatever clang-format is on PATH: versions format differently.
+    """
+    import shutil
+    import subprocess
+
+    pre_commit = shutil.which("pre-commit")
+    if pre_commit is None:
+        raise SystemExit(
+            "pre-commit not found: install it (pip install pre-commit) so the generated bindings "
+            "are formatted with the repository's pinned clang-format")
+    rel = os.path.relpath(path, repository_dir)
+    # exit code 1 means "files were modified", which is the point
+    result = subprocess.run([pre_commit, "run", "clang-format", "--files", rel], cwd=repository_dir,
+                            capture_output=True, text=True)
+    if result.returncode not in (0, 1):
+        raise SystemExit(f"clang-format failed:\n{result.stdout}{result.stderr}")
+    print(f"Formatted {path} with the pre-commit clang-format hook")
 
 
 def autogenerate() -> None:
@@ -718,6 +871,8 @@ def autogenerate() -> None:
     with open(stub_file, "w") as f:
         f.write(stub)
     print(f"Post-processed {stub_file}")
+
+    _format_with_repo_clang_format(repository_dir, pydef_file)
     # NOTE: all fixups are applied statically in _postprocess_generated() above, so the generated
     # file compiles with no manual edits and without a build step. fix_generated_bindings.py is kept
     # as an optional diagnostic: if a future litgen version introduces *new* unqualified names, run
