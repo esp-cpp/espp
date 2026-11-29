@@ -9,8 +9,11 @@ documented).
 
 clang reports each one with a precise `... 'Y'; did you mean 'espp::X::Y'?` suggestion. This script
 compiles the generated file (syntax-only, all errors at once), applies those suggestions
-positionally, and repeats until the file compiles cleanly. Run it after autogenerate_bindings.py
-(which autogenerate invokes automatically).
+positionally, and repeats until the file compiles cleanly.
+
+It is a diagnostic only: autogenerate_bindings.py does NOT run it, and its edits must not be
+committed. Use what it reports to extend the static fixes in autogenerate_bindings.py, which are
+what make the generated file compile (CI checks that regenerating changes nothing).
 """
 from __future__ import annotations
 

@@ -20,58 +20,61 @@ class BaseComponent:
     """
     def get_name(self) -> str:
         """/ Get the name of the component
-        / \return A const reference to the name of the component
-        / \note This is the tag of the logger
+        / \\return A const reference to the name of the component
+        / \\note This is the tag of the logger
         """
         pass
 
     def set_log_tag(self, tag: str) -> None:
         """/ Set the tag for the logger
-        / \param tag The tag to use for the logger
+        / \\param tag The tag to use for the logger
+        / \\note Only with ESPP_LOGGER_MUTABLE_TAG (on ESP-IDF the
+        /       CONFIG_ESPP_LOGGER_MUTABLE_TAG Kconfig option); otherwise pass
+        /       the tag to the constructor.
         """
         pass
 
     def get_log_level(self) -> Logger.Verbosity:
         """/ Get the log level for the logger
-        / \return The verbosity level of the logger
-        / \sa Logger::Verbosity
-        / \sa Logger::set_verbosity
+        / \\return The verbosity level of the logger
+        / \\sa Logger::Verbosity
+        / \\sa Logger::set_verbosity
         """
         pass
 
     def set_log_level(self, level: Logger.Verbosity) -> None:
         """/ Set the log level for the logger
-        / \param level The verbosity level to use for the logger
-        / \sa Logger::Verbosity
-        / \sa Logger::set_verbosity
+        / \\param level The verbosity level to use for the logger
+        / \\sa Logger::Verbosity
+        / \\sa Logger::set_verbosity
         """
         pass
 
     def set_log_verbosity(self, level: Logger.Verbosity) -> None:
         """/ Set the log verbosity for the logger
-        / \param level The verbosity level to use for the logger
-        / \note This is a convenience method that calls set_log_level
-        / \sa set_log_level
-        / \sa Logger::Verbosity
-        / \sa Logger::set_verbosity
+        / \\param level The verbosity level to use for the logger
+        / \\note This is a convenience method that calls set_log_level
+        / \\sa set_log_level
+        / \\sa Logger::Verbosity
+        / \\sa Logger::set_verbosity
         """
         pass
 
     def get_log_verbosity(self) -> Logger.Verbosity:
         """/ Get the log verbosity for the logger
-        / \return The verbosity level of the logger
-        / \note This is a convenience method that calls get_log_level
-        / \sa get_log_level
-        / \sa Logger::Verbosity
-        / \sa Logger::get_verbosity
+        / \\return The verbosity level of the logger
+        / \\note This is a convenience method that calls get_log_level
+        / \\sa get_log_level
+        / \\sa Logger::Verbosity
+        / \\sa Logger::get_verbosity
         """
         pass
 
     def set_log_rate_limit(self, rate_limit: std.chrono.duration[float]) -> None:
         """/ Set the rate limit for the logger
-        / \param rate_limit The rate limit to use for the logger
-        / \note Only calls to the logger that have _rate_limit suffix will be rate limited
-        / \sa Logger::set_rate_limit
+        / \\param rate_limit The rate limit to use for the logger
+        / \\note Only calls to the logger that have _rate_limit suffix will be rate limited
+        / \\sa Logger::set_rate_limit
         """
         pass
 
@@ -406,7 +409,7 @@ class Rgb:
         """*
            * @brief Perform additive color blending (averaging)
            * @param rhs Other color to add to this color to create the resultant color
-           * @return Resultant color from blending this color with the \p rhs color.
+           * @return Resultant color from blending this color with the \\p rhs color.
 
         """
         pass
@@ -561,8 +564,8 @@ class EventManager:
      *       and then deserialize your data from bytes in the subscriber
      *       callbacks.
      *
-     * \section event_manager_ex1 Event Manager Example
-     * \snippet event_manager_example.cpp event manager example
+     * \\section event_manager_ex1 Event Manager Example
+     * \\snippet event_manager_example.cpp event manager example
 
     """
 
@@ -579,7 +582,7 @@ class EventManager:
 
     def add_publisher(self, topic: str, component: str) -> bool:
         """*
-           * @brief Register a publisher for \p component on \p topic.
+           * @brief Register a publisher for \\p component on \\p topic.
            * @param topic Topic name for the data being published.
            * @param component Name of the component publishing data.
            * @return True if the publisher was added, False if it was already
@@ -597,11 +600,11 @@ class EventManager:
         stack_size_bytes: int = 8192
         ) -> bool:
         """*
-           * @brief Register a subscriber for \p component on \p topic.
+           * @brief Register a subscriber for \\p component on \\p topic.
            * @param topic Topic name for the data being subscribed to.
            * @param component Name of the component subscribing to the data.
            * @param callback The event_callback_fn to be called when receiving data on
-           *        \p topic.
+           *        \\p topic.
            * @param stack_size_bytes The stack size in bytes to use for the subscriber
            * @note The stack size is only used when the topic's thread is created. If
            *       a subscriber is already registered for that topic (or the topic's
@@ -622,11 +625,11 @@ class EventManager:
         task_config: Task.BaseConfig
         ) -> bool:
         """*
-           * @brief Register a subscriber for \p component on \p topic.
+           * @brief Register a subscriber for \\p component on \\p topic.
            * @param topic Topic name for the data being subscribed to.
            * @param component Name of the component subscribing to the data.
            * @param callback The event_callback_fn to be called when receiving data on
-           *        \p topic.
+           *        \\p topic.
            * @param task_config The task configuration to use for the subscriber.
            * @note The task_config is only used when the topic's thread is created. If
            *       a subscriber is already registered for that topic (or the topic's
@@ -642,10 +645,10 @@ class EventManager:
 
     def publish(self, topic: str, data: List[int]) -> bool:
         """*
-           * @brief Publish \p data on \p topic.
+           * @brief Publish \\p data on \\p topic.
            * @param topic Topic to publish data on.
            * @param data Data to publish, within a vector container.
-           * @return True if \p data was successfully published to \p topic, False
+           * @return True if \\p data was successfully published to \\p topic, False
            *         otherwise. Publish will not occur (and will return False) if
            *         there are no subscribers for this topic.
 
@@ -654,8 +657,8 @@ class EventManager:
 
     def remove_publisher(self, topic: str, component: str) -> bool:
         """*
-           * @brief Remove \p component's publisher for \p topic.
-           * @param topic The topic that \p component was publishing on.
+           * @brief Remove \\p component's publisher for \\p topic.
+           * @param topic The topic that \\p component was publishing on.
            * @param component The component for which the publisher was registered.
            * @return True if the publisher was removed, False if it was not
            *         registered.
@@ -665,7 +668,7 @@ class EventManager:
 
     def remove_subscriber(self, topic: str, component: str) -> bool:
         """*
-           * @brief Remove \p component's subscriber for \p topic.
+           * @brief Remove \\p component's subscriber for \\p topic.
            * @details When it returns, the callback is not running and will not be
            *          called again, and it has been destroyed unless it was still
            *          running (it is then destroyed on the topic's thread once it
@@ -675,7 +678,7 @@ class EventManager:
            *          of two topics removing each other's subscribers). Removing the
            *          topic's last subscriber stops the topic's thread and drops any
            *          data still queued for it.
-           * @param topic The topic that \p component was subscribing to.
+           * @param topic The topic that \\p component was subscribing to.
            * @param component The component for which the subscriber was registered.
            * @return True if the subscriber was removed, False if it was not
            *         registered. It waits for the callback in both cases: one that
@@ -707,28 +710,28 @@ class EventManager:
 
 
 class FtpServer:
-    """/ \brief A class that implements a FTP server."""
+    """/ \\brief A class that implements a FTP server."""
     def __init__(self, ip_address: str, port: int, root: std.filesystem.path) -> None:
-        """/ \brief A class that implements a FTP server.
-        / \note The IP Address is not currently used to select the right
+        """/ \\brief A class that implements a FTP server.
+        / \\note The IP Address is not currently used to select the right
         /       interface, but is instead passed to the FtpClientSession so that
         /       it can be used in the PASV command.
-        / \param ip_address The IP address to listen on.
-        / \param port The port to listen on.
-        / \param root The root directory of the FTP server.
+        / \\param ip_address The IP address to listen on.
+        / \\param port The port to listen on.
+        / \\param root The root directory of the FTP server.
         """
         pass
 
 
     def start(self) -> bool:
-        """/ \brief Start the FTP server.
+        """/ \\brief Start the FTP server.
         / Bind to the port and start accepting connections.
-        / \return True if the server was started, False otherwise.
+        / \\return True if the server was started, False otherwise.
         """
         pass
 
     def stop(self) -> None:
-        """/ \brief Stop the FTP server."""
+        """/ \\brief Stop the FTP server."""
         pass
 
 
@@ -762,12 +765,12 @@ class Logger:
      * various types of interactive output or to maintian context with long-running
      * logs.
      *
-     * \section logger_ex1 Basic Example
-     * \snippet logger_example.cpp Logger example
-     * \section logger_ex2 Threaded Logging and Verbosity Example
-     * \snippet logger_example.cpp MultiLogger example
-     * \section logger_ex3 Cursor Commands Example
-     * \snippet logger_example.cpp Cursor Commands example
+     * \\section logger_ex1 Basic Example
+     * \\snippet logger_example.cpp Logger example
+     * \\section logger_ex2 Threaded Logging and Verbosity Example
+     * \\snippet logger_example.cpp MultiLogger example
+     * \\section logger_ex3 Cursor Commands Example
+     * \\snippet logger_example.cpp Cursor Commands example
 
     """
     class Verbosity(enum.IntEnum):
@@ -789,8 +792,7 @@ class Logger:
         """
         tag: str                                                                #*< The TAG that will be prepended to all logs.
         include_time: bool = bool(True)                                         #*< Include the time in the log.
-        rate_limit: std.chrono.duration[float] = std.chrono.duration<float>(0)  #*< The rate limit for the logger. Optional, if <= 0 no
-        rate limit. @note Only calls that have _rate_limited suffixed will be rate limited.
+        rate_limit: std.chrono.duration[float] = std.chrono.duration<float>(0)  #*< The rate limit for the logger. Optional, if <= 0 no rate limit. @note Only calls that have _rate_limited suffixed will be rate limited.
         level: Logger.Verbosity = Logger.Verbosity.warn                         #*< The verbosity level for the logger.
         def __init__(
             self,
@@ -808,7 +810,7 @@ class Logger:
         """*
            * @brief Get the current verbosity for the logger.
            * @return The current verbosity level.
-           * \sa Logger::Verbosity
+           * \\sa Logger::Verbosity
            *
 
         """
@@ -816,7 +818,7 @@ class Logger:
 
     def set_verbosity(self, level: Logger.Verbosity) -> None:
         """*
-           * @brief Change the verbosity for the logger. \sa Logger::Verbosity
+           * @brief Change the verbosity for the logger. \\sa Logger::Verbosity
            * @param level new verbosity level
 
         """
@@ -826,6 +828,9 @@ class Logger:
         """*
            * @brief Change the tag for the logger.
            * @param tag The new tag.
+           * @note Only with ESPP_LOGGER_MUTABLE_TAG (on ESP-IDF the
+           *       CONFIG_ESPP_LOGGER_MUTABLE_TAG Kconfig option); otherwise set the
+           *       tag in the Config.
 
         """
         pass
@@ -935,8 +940,8 @@ class Battery:
     / supplies its cell curve, and any Config may be customized with other curves
     / (espp::piecewise_linear points: cell volts -> SoC in [0, 1]).
     /
-    / \section battery_ex1 Battery Example
-    / \snippet battery_example.cpp battery example
+    / \\section battery_ex1 Battery Example
+    / \\snippet battery_example.cpp battery example
     """
 
     class Config:
@@ -945,28 +950,19 @@ class Battery:
         num_cells: int = int(1)                                                    #/< Cells in series
         capacity_mah: float = float(1000.0)                                        #/< The pack's capacity
         rest_curve: Battery.Curve = Battery.Curve()                                #/< Per cell: rest (open-circuit) voltage -> SoC
-        charge_curve: Battery.Curve = Battery.Curve()                              #/< Optional, per cell: voltage while charging -> SoC,
-        #/< used only when the current is not measured
+        charge_curve: Battery.Curve = Battery.Curve()                              #/< Optional, per cell: voltage while charging -> SoC, used only when the current is not measured
         full_cell_voltage: float = float(4.2)                                      #/< The charger's constant-voltage level, per cell
-        full_current_ma: float = float(0.0)                                        #/< The charge is complete once the current tapers below
-        #/< this at the full voltage (0: capacity / 20)
-        full_hold_percent: float = float(95.0)                                     #/< After a completed charge, 100 % until a rest
-        #/< reading falls below this (or the pack has
-        #/< discharged 1 % of its capacity)
-        internal_resistance_ohm: float = float(0.1)                                #/< The pack's (cells, protection, wiring), for the
-        #/< I x R correction, until a current step measures it
-        resistance_learn_rate: float = float(0.25)                                 #/< How far each measured step moves the resistance
-        #/< (0: keep internal_resistance_ohm)
+        full_current_ma: float = float(0.0)                                        #/< The charge is complete once the current tapers below this at the full voltage (0: capacity / 20)
+        full_hold_percent: float = float(95.0)                                     #/< After a completed charge, 100 % until a rest reading falls below this (or the pack has discharged 1 % of its capacity)
+        internal_resistance_ohm: float = float(0.1)                                #/< The pack's (cells, protection, wiring), for the I x R correction, until a current step measures it
+        resistance_learn_rate: float = float(0.25)                                 #/< How far each measured step moves the resistance (0: keep internal_resistance_ohm)
         charge_efficiency: float = float(0.99)                                     #/< Fraction of the charge in that the pack keeps
         # (the durations are copy-initialized: the bindings generator, litgen /
         # srcML, misreads a brace initializer that holds a call as a function)
-        voltage_correction_time: std.chrono.milliseconds = std.chrono.minutes(10)  #/< Time constant of the pull toward the rest-voltage
-        #/< estimate while current flows (0: none)
-        rest_time: std.chrono.milliseconds = std.chrono.seconds(60)                #/< Charger off and no
-        #/< current this long: at rest
+        voltage_correction_time: std.chrono.milliseconds = std.chrono.minutes(10)  #/< Time constant of the pull toward the rest-voltage estimate while current flows (0: none)
+        rest_time: std.chrono.milliseconds = std.chrono.seconds(60)                #/< Charger off and no current this long: at rest
         rest_current_ma: float = float(5.0)                                        #/< Below this (either way) no current is flowing
-        max_count_gap: std.chrono.milliseconds = std.chrono.minutes(5)             #/< Longer gaps between
-        #/< readings count nothing
+        max_count_gap: std.chrono.milliseconds = std.chrono.minutes(5)             #/< Longer gaps between readings count nothing
         log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)      #/< Log verbosity
         def __init__(
             self,
@@ -993,12 +989,9 @@ class Battery:
     class Reading:
         """/ One reading of the pack"""
         voltage_v: float = float(0.0)                                              #/< The pack's voltage
-        charge_current_ma: float = float(0.0)                                      #/< Current into the pack: positive while charging,
-        #/< negative while discharging (if the board sees it)
-        charger_on: bool = bool(False)                                             #/< Whether the charger is charging (or may be: enabled,
-        #/< not paused, and its status, if known, says charging)
-        charge_complete: bool = bool(False)                                        #/< The charger reports the charge done (its status pin;
-        #/< not while the pack discharges)
+        charge_current_ma: float = float(0.0)                                      #/< Current into the pack: positive while charging, negative while discharging (if the board sees it)
+        charger_on: bool = bool(False)                                             #/< Whether the charger is charging (or may be: enabled, not paused, and its status, if known, says charging)
+        charge_complete: bool = bool(False)                                        #/< The charger reports the charge done (its status pin; not while the pack discharges)
         current_measured: bool = bool(True)                                        #/< False: charge_current_ma is not known (voltage only)
         def __init__(
             self,
@@ -1017,8 +1010,7 @@ class Battery:
         voltage_soc_percent: float = float(0.0)                                    #/< The rest curve alone at the I x R corrected voltage
         resistance_ohm: float = float(0.0)                                         #/< The pack's resistance in use (learned)
         counted_mah: float = float(0.0)                                            #/< Charge counted since the last rest reading (in: +)
-        charging: bool = bool(False)                                               #/< Charge current is flowing (or, not measured, the charger
-        #/< is on)
+        charging: bool = bool(False)                                               #/< Charge current is flowing (or, not measured, the charger is on)
         full: bool = bool(False)                                                   #/< A charge completed (and holds: full_hold_percent)
         at_rest: bool = bool(False)                                                #/< The last reading was a rest reading
         def __init__(
@@ -1103,11 +1095,11 @@ class BatteryLipo(Battery):
     / estimate, measure your cell's curve and construct an espp::Battery with it,
     / starting from BatteryLipo::default_config().
     /
-    / \section battery_lipo_ex1 Battery Example
-    / \snippet battery_example.cpp battery example
+    / \\section battery_lipo_ex1 Battery Example
+    / \\snippet battery_example.cpp battery example
     """
     #/ A LiPo cell's typical rest (open-circuit) voltage -> SoC
-    rest_curve: inline Curve = Curve(
+    rest_curve: Curve = Curve(
           {3.27, 0.00}, {3.61, 0.05}, {3.69, 0.10}, {3.71, 0.15}, {3.73, 0.20},
           {3.75, 0.25}, {3.77, 0.30}, {3.79, 0.35}, {3.80, 0.40}, {3.82, 0.45},
           {3.84, 0.50}, {3.85, 0.55}, {3.87, 0.60}, {3.91, 0.65}, {3.95, 0.70},
@@ -1121,8 +1113,7 @@ class BatteryLipo(Battery):
         """
         num_cells: int = int(1)                                                #/< Cells in series
         capacity_mah: float = float(1000.0)                                    #/< The pack's capacity
-        internal_resistance_ohm: float = float(0.1)                            #/< The pack's (cells, protection, wiring), until a
-        #/< current step measures it
+        internal_resistance_ohm: float = float(0.1)                            #/< The pack's (cells, protection, wiring), until a current step measures it
         log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)  #/< Log verbosity
         def __init__(
             self,
@@ -1165,11 +1156,11 @@ class BatteryLion(Battery):
     / temperature. For a better estimate, measure your cell's curve and construct
     / an espp::Battery with it, starting from BatteryLion::default_config().
     /
-    / \section battery_lion_ex1 Battery Example
-    / \snippet battery_example.cpp battery example
+    / \\section battery_lion_ex1 Battery Example
+    / \\snippet battery_example.cpp battery example
     """
     #/ A Li-ion (NMC) cell's typical rest (open-circuit) voltage -> SoC
-    rest_curve: inline Curve = Curve(
+    rest_curve: Curve = Curve(
           {3.00, 0.00}, {3.30, 0.02}, {3.45, 0.05}, {3.53, 0.10}, {3.62, 0.20},
           {3.68, 0.30}, {3.74, 0.40}, {3.80, 0.50}, {3.87, 0.60}, {3.94, 0.70},
           {4.02, 0.80}, {4.10, 0.90}, {4.19, 1.00},
@@ -1181,8 +1172,7 @@ class BatteryLion(Battery):
         """
         num_cells: int = int(1)                                                #/< Cells in series
         capacity_mah: float = float(2000.0)                                    #/< The pack's capacity
-        internal_resistance_ohm: float = float(0.1)                            #/< The pack's (cells, protection, wiring), until a
-        #/< current step measures it
+        internal_resistance_ohm: float = float(0.1)                            #/< The pack's (cells, protection, wiring), until a current step measures it
         log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)  #/< Log verbosity
         def __init__(
             self,
@@ -1226,17 +1216,17 @@ class Bezier_espp_Vector2f:  # Python specialization for Bezier<espp::Vector2f>
      * @tparam T The type of the control points, e.g. float or Vector2d<float>.
      * @note The bezier curve is defined by 4 control points, P0, P1, P2, P3.
      *      The curve is defined by the equation:
-     *      \f$B(t) = (1-t)^3 * P0 + 3 * (1-t)^2 * t * P1 + 3 * (1-t) * t^2 * P2 + t^3 * P3\f$
+     *      \\f$B(t) = (1-t)^3 * P0 + 3 * (1-t)^2 * t * P1 + 3 * (1-t) * t^2 * P2 + t^3 * P3\\f$
      *      where t is the evaluation parameter, [0, 1].
      *
      * @note The weighted bezier curve is defined by 4 control points, P0, P1, P2, P3
      *      and 4 weights, W0, W1, W2, W3.
      *      The curve is defined by the equation:
-     *      \f$B(t) = (W0 * (1-t)^3 * P0 + W1 * 3 * (1-t)^2 * t * P1 + W2 * 3 * (1-t) * t^2 * P2 + W3 *
-     * t^3 * P3) / (W0 + W1 + W2 + W3)\f$ where t is the evaluation parameter, [0, 1].
+     *      \\f$B(t) = (W0 * (1-t)^3 * P0 + W1 * 3 * (1-t)^2 * t * P1 + W2 * 3 * (1-t) * t^2 * P2 + W3 *
+     * t^3 * P3) / (W0 + W1 + W2 + W3)\\f$ where t is the evaluation parameter, [0, 1].
      *
-     * \section bezier_ex1 Example
-     * \snippet math_example.cpp bezier example
+     * \\section bezier_ex1 Example
+     * \\snippet math_example.cpp bezier example
 
     """
     class Config:
@@ -1266,10 +1256,10 @@ class Bezier_espp_Vector2f:  # Python specialization for Bezier<espp::Vector2f>
 
     def __call__(self, t: float) -> Vector2f:
         """*
-           * @brief Evaluate the bezier at \p t.
+           * @brief Evaluate the bezier at \\p t.
            * @note Convienience wrapper around the at() method.
            * @param t The evaluation parameter, [0, 1].
-           * @return The bezier evaluated at \p t.
+           * @return The bezier evaluated at \\p t.
 
         """
         pass
@@ -1429,7 +1419,7 @@ def fast_ln(x: float) -> float:
 def fast_sin(angle: float) -> float:
     """*
      * @brief Fast approximation of sin(angle) (radians).
-     * @note \p Angle must be in the range [0, 2PI].
+     * @note \\p Angle must be in the range [0, 2PI].
      * @param angle Angle in radians [0, 2*PI]
      * @return Approximation of sin(value)
 
@@ -1439,7 +1429,7 @@ def fast_sin(angle: float) -> float:
 def fast_cos(angle: float) -> float:
     """*
      * @brief Fast approximation of cos(angle) (radians).
-     * @note \p Angle must be in the range [0, 2PI].
+     * @note \\p Angle must be in the range [0, 2PI].
      * @param angle Angle in radians [0, 2*PI]
      * @return Approximation of cos(value)
 
@@ -1455,14 +1445,14 @@ def fast_cos(angle: float) -> float:
 class Gaussian:
     """*
      * @brief Implements a gaussian function
-     *        \f$y(t)=\alpha\exp(-\frac{(t-\beta)^2}{2\gamma^2})\f$.
+     *        \\f$y(t)=\\alpha\\exp(-\\frac{(t-\\beta)^2}{2\\gamma^2})\\f$.
      * @details Alows you to store the alpha, beta, and gamma coefficients as well
      *          as update them dynamically.
      *
-     * \section gaussian_ex1 Example
-     * \snippet math_example.cpp gaussian example
-     * \section gaussian_ex2 Fade-In/Fade-Out Example
-     * \snippet math_example.cpp gaussian fade in fade out example
+     * \\section gaussian_ex1 Example
+     * \\snippet math_example.cpp gaussian example
+     * \\section gaussian_ex2 Fade-In/Fade-Out Example
+     * \\snippet math_example.cpp gaussian fade in fade out example
 
     """
     class Config:
@@ -1470,8 +1460,7 @@ class Gaussian:
            * @brief Configuration structure for initializing the gaussian.
 
         """
-        gamma: float               #/< Slope of the gaussian, range [0, 1]. 0 is more of a thin spike from 0 up to
-        #/< max output (alpha), 1 is more of a small wave around the max output (alpha).
+        gamma: float               #/< Slope of the gaussian, range [0, 1]. 0 is more of a thin spike from 0 up to max output (alpha), 1 is more of a small wave around the max output (alpha).
         alpha: float = float(1.0)  #/< Max amplitude of the gaussian output, defautls to 1.0.
         beta: float = float(0.5)   #/< Beta value for the gaussian, default to be symmetric at 0.5 in range [0,1].
 
@@ -1489,10 +1478,10 @@ class Gaussian:
 
     def __call__(self, t: float) -> float:
         """*
-           * @brief Evaluate the gaussian at \p t.
+           * @brief Evaluate the gaussian at \\p t.
            * @note Convienience wrapper around the at() method.
            * @param t The evaluation parameter, [0, 1].
-           * @return The gaussian evaluated at \p t.
+           * @return The gaussian evaluated at \\p t.
 
         """
         pass
@@ -1603,15 +1592,15 @@ class RangeMapper_int:  # Python specialization for RangeMapper<int>
      *       between the input distribution and the output distribution at the
      *       input center. Noise around the input's center value will create
      *       oscillations in the output which will jump between output maximum
-     *       and output minimum. Therefore it is advised to use \p invert_input
+     *       and output minimum. Therefore it is advised to use \\p invert_input
      *       sparignly, and to set the values robustly.
      *
      *        The RangeMapper can be optionally configured to invert the output,
      *        so that after converting from the input range to the output range,
      *        it will flip the sign on the output.
      *
-     * \section range_mapper_ex1 Example
-     * \snippet math_example.cpp range_mapper example
+     * \\section range_mapper_ex1 Example
+     * \\snippet math_example.cpp range_mapper example
 
     """
     class Config:
@@ -1625,13 +1614,10 @@ class RangeMapper_int:  # Python specialization for RangeMapper<int>
         center_deadband: int = 0     #*< Deadband amount around (+-) the center for which output will be 0.
         minimum: int                 #*< Minimum value for the input range.
         maximum: int                 #*< Maximum value for the input range.
-        range_deadband: int = 0      #*< Deadband amount around the minimum and maximum for which output will
-                                     be min/max output.
+        range_deadband: int = 0      #*< Deadband amount around the minimum and maximum for which output will be min/max output.
         output_center: int = 0       #*< The center for the output. Default 0.
-        output_range: int = 1        #*< The range (+/-) from the center for the output. Default 1. @note Will
-                                     be passed through std::abs() to ensure it is positive.
-        invert_output: bool = False  #*< Whether to invert the output (default False). @note If True will flip the sign
-                          of the output after converting from the input distribution.
+        output_range: int = 1        #*< The range (+/-) from the center for the output. Default 1. @note Will be passed through std::abs() to ensure it is positive.
+        invert_output: bool = False  #*< Whether to invert the output (default False). @note If True will flip the sign of the output after converting from the input distribution.
         def __init__(
             self,
             center: int = int(),
@@ -1754,7 +1740,7 @@ class RangeMapper_int:  # Python specialization for RangeMapper<int>
 
     def map(self, v: int) -> int:
         """*
-           * @brief Map a value \p v from the input distribution into the configured
+           * @brief Map a value \\p v from the input distribution into the configured
            *        output range (centered, default [-1,1]).
            * @param v Value from the (possibly uncentered and possibly inverted -
            *        defined by the previously configured Config) input distribution
@@ -1765,7 +1751,7 @@ class RangeMapper_int:  # Python specialization for RangeMapper<int>
 
     def unmap(self, v: int) -> int:
         """*
-           * @brief Unmap a value \p v from the configured output range (centered,
+           * @brief Unmap a value \\p v from the configured output range (centered,
            *        default [-1,1]) back into the input distribution.
            * @param v Value from the centered output distribution.
            * @return Value within the input distribution.
@@ -1797,15 +1783,15 @@ class RangeMapper_float:  # Python specialization for RangeMapper<float>
      *       between the input distribution and the output distribution at the
      *       input center. Noise around the input's center value will create
      *       oscillations in the output which will jump between output maximum
-     *       and output minimum. Therefore it is advised to use \p invert_input
+     *       and output minimum. Therefore it is advised to use \\p invert_input
      *       sparignly, and to set the values robustly.
      *
      *        The RangeMapper can be optionally configured to invert the output,
      *        so that after converting from the input range to the output range,
      *        it will flip the sign on the output.
      *
-     * \section range_mapper_ex1 Example
-     * \snippet math_example.cpp range_mapper example
+     * \\section range_mapper_ex1 Example
+     * \\snippet math_example.cpp range_mapper example
 
     """
     class Config:
@@ -1819,13 +1805,10 @@ class RangeMapper_float:  # Python specialization for RangeMapper<float>
         center_deadband: float = 0   #*< Deadband amount around (+-) the center for which output will be 0.
         minimum: float               #*< Minimum value for the input range.
         maximum: float               #*< Maximum value for the input range.
-        range_deadband: float = 0    #*< Deadband amount around the minimum and maximum for which output will
-                                     be min/max output.
+        range_deadband: float = 0    #*< Deadband amount around the minimum and maximum for which output will be min/max output.
         output_center: float = 0     #*< The center for the output. Default 0.
-        output_range: float = 1      #*< The range (+/-) from the center for the output. Default 1. @note Will
-                                     be passed through std::abs() to ensure it is positive.
-        invert_output: bool = False  #*< Whether to invert the output (default False). @note If True will flip the sign
-                          of the output after converting from the input distribution.
+        output_range: float = 1      #*< The range (+/-) from the center for the output. Default 1. @note Will be passed through std::abs() to ensure it is positive.
+        invert_output: bool = False  #*< Whether to invert the output (default False). @note If True will flip the sign of the output after converting from the input distribution.
         def __init__(
             self,
             center: float = float(),
@@ -1948,7 +1931,7 @@ class RangeMapper_float:  # Python specialization for RangeMapper<float>
 
     def map(self, v: float) -> float:
         """*
-           * @brief Map a value \p v from the input distribution into the configured
+           * @brief Map a value \\p v from the input distribution into the configured
            *        output range (centered, default [-1,1]).
            * @param v Value from the (possibly uncentered and possibly inverted -
            *        defined by the previously configured Config) input distribution
@@ -1959,7 +1942,7 @@ class RangeMapper_float:  # Python specialization for RangeMapper<float>
 
     def unmap(self, v: float) -> float:
         """*
-           * @brief Unmap a value \p v from the configured output range (centered,
+           * @brief Unmap a value \\p v from the configured output range (centered,
            *        default [-1,1]) back into the input distribution.
            * @param v Value from the centered output distribution.
            * @return Value within the input distribution.
@@ -1989,8 +1972,8 @@ class Vector2d_int:  # Python specialization for Vector2d<int>
      * Provides getters/setters, index operator, and vector / scalar math
      * utilities.
      *
-     * \section vector_ex1 Example
-     * \snippet math_example.cpp vector2d example
+     * \\section vector_ex1 Example
+     * \\snippet math_example.cpp vector2d example
 
     """
     @overload
@@ -2042,7 +2025,7 @@ class Vector2d_int:  # Python specialization for Vector2d<int>
     def x(self, v: int) -> None:
         """*
            * @brief Setter for the x value.
-           * @param v New value for \c x.
+           * @param v New value for \\c x.
 
         """
         pass
@@ -2060,7 +2043,7 @@ class Vector2d_int:  # Python specialization for Vector2d<int>
     def y(self, v: int) -> None:
         """*
            * @brief Setter for the y value.
-           * @param v New value for \c y.
+           * @param v New value for \\c y.
 
         """
         pass
@@ -2070,8 +2053,8 @@ class Vector2d_int:  # Python specialization for Vector2d<int>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2079,8 +2062,8 @@ class Vector2d_int:  # Python specialization for Vector2d<int>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2088,8 +2071,8 @@ class Vector2d_int:  # Python specialization for Vector2d<int>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2097,8 +2080,8 @@ class Vector2d_int:  # Python specialization for Vector2d<int>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2106,8 +2089,8 @@ class Vector2d_int:  # Python specialization for Vector2d<int>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2126,7 +2109,7 @@ class Vector2d_int:  # Python specialization for Vector2d<int>
            * @brief Index operator for vector elements.
            * @note Returns a mutable reference to the element.
            * @param index The index to return.
-           * @return Mutable reference to the element at \p index.
+           * @return Mutable reference to the element at \\p index.
 
         """
         pass
@@ -2267,8 +2250,8 @@ class Vector2d_float:  # Python specialization for Vector2d<float>
      * Provides getters/setters, index operator, and vector / scalar math
      * utilities.
      *
-     * \section vector_ex1 Example
-     * \snippet math_example.cpp vector2d example
+     * \\section vector_ex1 Example
+     * \\snippet math_example.cpp vector2d example
 
     """
     @overload
@@ -2320,7 +2303,7 @@ class Vector2d_float:  # Python specialization for Vector2d<float>
     def x(self, v: float) -> None:
         """*
            * @brief Setter for the x value.
-           * @param v New value for \c x.
+           * @param v New value for \\c x.
 
         """
         pass
@@ -2338,7 +2321,7 @@ class Vector2d_float:  # Python specialization for Vector2d<float>
     def y(self, v: float) -> None:
         """*
            * @brief Setter for the y value.
-           * @param v New value for \c y.
+           * @param v New value for \\c y.
 
         """
         pass
@@ -2348,8 +2331,8 @@ class Vector2d_float:  # Python specialization for Vector2d<float>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2357,8 +2340,8 @@ class Vector2d_float:  # Python specialization for Vector2d<float>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2366,8 +2349,8 @@ class Vector2d_float:  # Python specialization for Vector2d<float>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2375,8 +2358,8 @@ class Vector2d_float:  # Python specialization for Vector2d<float>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2384,8 +2367,8 @@ class Vector2d_float:  # Python specialization for Vector2d<float>
         """*
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
-           * @return -1 if this vector is less than \p other, 0 if they are equal, 1 if
-           *         this vector is greater than \p other.
+           * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
+           *         this vector is greater than \\p other.
 
         """
         pass
@@ -2404,7 +2387,7 @@ class Vector2d_float:  # Python specialization for Vector2d<float>
            * @brief Index operator for vector elements.
            * @note Returns a mutable reference to the element.
            * @param index The index to return.
-           * @return Mutable reference to the element at \p index.
+           * @return Mutable reference to the element at \\p index.
 
         """
         pass
@@ -2612,8 +2595,7 @@ class Ndef:
         absolute_uri = enum.auto()                                                               # (= 0x03)  #/< Type field contains an absolute URI (RFC 3986)
         external_type = enum.auto()                                                              # (= 0x04)  #/< Type field Contains an external type name
         unknown = enum.auto()                                                                    # (= 0x05)  #/< Payload type is unknown, type length must be 0.
-        unchanged = enum.auto()                                                                  # (= 0x06)  #/< Indicates the payload is an intermediate or final chunk of a chunked NDEF
-        #/< record, type length must be 0.
+        unchanged = enum.auto()                                                                  # (= 0x06)  #/< Indicates the payload is an intermediate or final chunk of a chunked NDEF record, type length must be 0.
         reserved = enum.auto()                                                                   # (= 0x07)  #/< Reserved by the NFC forum for future use
 
     class Uic(enum.IntEnum):
@@ -2714,9 +2696,7 @@ class Ndef:
            *        out of band (OOB) pairing NDEF records.
 
         """
-        flags = enum.auto()                                                                      # (= 0x01)  #/< BT flags: b0: LE limited discoverable mode, b1: LE general discoverable mode,
-        #/< b2: BR/EDR not supported, b3: Simultaneous LE & BR/EDR controller, b4:
-        #/< simultaneous LE & BR/EDR Host
+        flags = enum.auto()                                                                      # (= 0x01)  #/< BT flags: b0: LE limited discoverable mode, b1: LE general discoverable mode, b2: BR/EDR not supported, b3: Simultaneous LE & BR/EDR controller, b4: simultaneous LE & BR/EDR Host
         uuids_16_bit_partial = enum.auto()                                                       # (= 0x02)  #/< Incomplete list of 16 bit service class UUIDs
         uuids_16_bit_complete = enum.auto()                                                      # (= 0x03)  #/< Complete list of 16 bit service class UUIDs
         uuids_32_bit_partial = enum.auto()                                                       # (= 0x04)  #/< Incomplete list of 32 bit service class UUIDs
@@ -2730,9 +2710,7 @@ class Ndef:
         sp_hash_c192 = enum.auto()                                                               # (= 0x0E)  #/< Simple Pairing Hash C-192
         sp_random_r192 = enum.auto()                                                             # (= 0x0F)  #/< Simple Pairing Randomizer R-192
         security_manager_tk = enum.auto()                                                        # (= 0x10)  #/< Security Manager TK Value (LE Legacy Pairing)
-        security_manager_flags = enum.auto()                                                     # (= 0x11)  #/< Flags (1 B), b0: OOB flags field (1 = 00B data present, 0 not), b1: LE Supported
-        #/< (host), b2: Simultaneous LE & BR/EDR to same device capable (host), b3: address
-        #/< type (0 = public, 1 = random)
+        security_manager_flags = enum.auto()                                                     # (= 0x11)  #/< Flags (1 B), b0: OOB flags field (1 = 00B data present, 0 not), b1: LE Supported (host), b2: Simultaneous LE & BR/EDR to same device capable (host), b3: address type (0 = public, 1 = random)
         appearance = enum.auto()                                                                 # (= 0x19)  #/< Appearance
         mac = enum.auto()                                                                        # (= 0x1B)  #/< Bluetooth Device Address
         le_role = enum.auto()                                                                    # (= 0x1C)  #/< LE Role
@@ -2825,8 +2803,7 @@ class Ndef:
         """
         ssid: str                                                                                #/< SSID for the network
         key: str                                                                                 #/< Security key / password for the network
-        authentication: Ndef.WifiAuthenticationType = Ndef.WifiAuthenticationType.wpa2_personal  #/< Authentication type the network
-        #/< uses.
+        authentication: Ndef.WifiAuthenticationType = Ndef.WifiAuthenticationType.wpa2_personal  #/< Authentication type the network uses.
         encryption: Ndef.WifiEncryptionType = Ndef.WifiEncryptionType.aes                        #/< Encryption type the network uses.
         mac_address: int = 0xFFFFFFFFFFFF                                                        #/< Broadcast MAC address FF:FF:FF:FF:FF:FF
         def __init__(
@@ -3013,24 +2990,19 @@ class Pid:
      *         thread-safe, so you can update(), clear(), and change_gains() from
      *         multiple threads if needed.
      *
-     * \section pid_ex1 Basic PID Example
-     * \snippet pid_example.cpp pid example
-     * \section pid_ex2 Complex PID Example
-     * \snippet pid_example.cpp complex pid example
+     * \\section pid_ex1 Basic PID Example
+     * \\snippet pid_example.cpp pid example
+     * \\section pid_ex2 Complex PID Example
+     * \\snippet pid_example.cpp complex pid example
 
     """
     class Config:
         kp: float                                                              #*< Proportional gain.
         ki: float                                                              #*< Integral gain. @note should not be pre-multiplied by the time constant.
         kd: float                                                              #*< Derivative gain. @note should not be pre-divided by the time-constant.
-        integrator_min: float                                                  #*< Minimum value the integrator can wind down to. @note Operates at the
-                                     same scale as \p output_min and \p output_max. Could be 0 or negative.
-                                     Can have different magnitude from integrator_max for asymmetric
-                                     response.
-        integrator_max: float                                                  #*< Maximum value the integrator can wind up to. @note Operates at the
-                                     same scale as \p output_min and \p output_max.
-        output_min: float                                                      #*< Limit the minimum output value. Can be a different magnitude from output
-                                 max for asymmetric output behavior.
+        integrator_min: float                                                  #*< Minimum value the integrator can wind down to. @note Operates at the same scale as \p output_min and \p output_max. Could be 0 or negative. Can have different magnitude from integrator_max for asymmetric response.
+        integrator_max: float                                                  #*< Maximum value the integrator can wind up to. @note Operates at the same scale as \p output_min and \p output_max.
+        output_min: float                                                      #*< Limit the minimum output value. Can be a different magnitude from output max for asymmetric output behavior.
         output_max: float                                                      #*< Limit the maximum output value.
         log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)  #*< Verbosity for the adc logger.
         def __init__(
@@ -3098,54 +3070,99 @@ class Pid:
 
 ####################    <generated_from:qos_band.hpp>    ####################
 
+
+
 class QosBand(enum.IntEnum):
     """*
-     * @brief Priority band for queued work. Critical is the most urgent and Low the
-     * least; Normal is the default for band-less submissions.
+     * @brief Bucketed priority band ("quality of service" class) for schedulable
+     *        work such as espp::ThreadPool jobs and espp::SocketReactor
+     *        registrations.
+     *
+     * Bands are deliberately coarse (four fixed buckets, Linux-scheduler style
+     * "bands" rather than fine-grained priorities): lower numeric value = more
+     * urgent. QosBand::Normal is the default everywhere and preserves the
+     * pre-band, single-FIFO-queue behavior when no other band is used.
 
     """
-    Critical = enum.auto()                               # (= 0)  #*< Most urgent.
-    High = enum.auto()                                   # (= 1)
-    Normal = enum.auto()                                 # (= 2)  #*< Default for band-less submissions.
-    Low = enum.auto()                                    # (= 3)  #*< Least urgent.
+    critical = enum.auto() # (= 0)  #/< Most urgent. Serviced before all other bands.
+    high = enum.auto()     # (= 1)  #/< Urgent, but yields to Critical.
+    normal = enum.auto()   # (= 2)  #/< Default band; matches the pre-band FIFO behavior.
+    low = enum.auto()      # (= 3)  #/< Background / bulk work; serviced only when the more urgent bands are empty (subject to aging, see espp::ThreadPool).
+
+
 
 ####################    </generated_from:qos_band.hpp>    ####################
 
 
 ####################    <generated_from:dscp.hpp>    ####################
 
-class Dscp(enum.IntEnum):
-    """*
-     * @brief Standard DiffServ code points (DSCP) for IP traffic marking - the 6-bit field
-     * in the IP TOS / Traffic Class byte (RFC 2474). E.g. Dscp.Ef = expedited forwarding
-     * for latency-critical flows; Dscp.Cs1 = low-priority data; Dscp.Af41 = high-priority
-     * assured forwarding with low drop probability.
 
+
+class Dscp(enum.IntEnum):
+    """/ @brief Standard DiffServ code points (DSCP) for IP traffic marking.
+    /
+    / A DSCP is the 6-bit field carried in the upper bits of the IP TOS /
+    / Traffic Class byte (RFC 2474); network devices use it to prioritize,
+    / queue, or drop traffic. The named values below are the IANA-registered
+    / per-hop behaviors, so application code can write `Dscp::Ef` instead of a
+    / magic number:
+    /
+    / - **CS0..CS7** - class selectors (RFC 2474): backwards-compatible with the
+    /   legacy IP precedence bits. CS0 (0) is default/best-effort forwarding;
+    /   higher classes are conventionally more important (CS6/CS7 are typically
+    /   reserved for network control traffic).
+    / - **AF11..AF43** - assured forwarding (RFC 2597): four classes (AF1x
+    /   lowest priority .. AF4x highest), each with three drop precedences
+    /   (x1 = lowest drop probability .. x3 = highest). E.g. AF41 = high
+    /   priority, low drop probability.
+    / - **EF** - expedited forwarding (RFC 3246): the standard marking for
+    /   low-latency, low-jitter traffic (e.g. voice / control loops).
+    / - **VoiceAdmit** - capacity-admitted EF traffic (RFC 5865).
+    / - **LE** - lower effort (RFC 8622): scavenger-class traffic that should
+    /   yield to everything else (e.g. bulk background transfers).
+    /
+    / Enumerator names are CamelCase (Ef, Cs5, Af41) rather than the all-caps
+    / RFC names (EF, CS5, AF41) because platform headers define macros with the
+    / all-caps names (e.g. newlib's <sys/termios.h> defines CS5/CS6/CS7), which
+    / would break the enum wherever both headers are included.
+    /
+    / A custom (non-standard) code point can still be expressed with
+    / `static_cast<Dscp>(value)` for values 0-63; consumers reject out-of-range
+    / values.
     """
-    Cs0 = 0                                              #*< Class selector 0 - default / best-effort forwarding.
-    Default = 0                                          #*< Alias for CS0.
-    Le = 1                                               #*< Lower effort / scavenger (RFC 8622).
-    Cs1 = 8                                              #*< Class selector 1 (conventionally low-priority data).
-    Af11 = 10                                            #*< Assured forwarding: class 1, low drop precedence.
-    Af12 = 12                                            #*< Assured forwarding: class 1, medium drop precedence.
-    Af13 = 14                                            #*< Assured forwarding: class 1, high drop precedence.
-    Cs2 = 16                                             #*< Class selector 2 (conventionally OAM / management).
-    Af21 = 18                                            #*< Assured forwarding: class 2, low drop precedence.
-    Af22 = 20                                            #*< Assured forwarding: class 2, medium drop precedence.
-    Af23 = 22                                            #*< Assured forwarding: class 2, high drop precedence.
-    Cs3 = 24                                             #*< Class selector 3 (conventionally call signaling).
-    Af31 = 26                                            #*< Assured forwarding: class 3, low drop precedence.
-    Af32 = 28                                            #*< Assured forwarding: class 3, medium drop precedence.
-    Af33 = 30                                            #*< Assured forwarding: class 3, high drop precedence.
-    Cs4 = 32                                             #*< Class selector 4 (conventionally real-time interactive).
-    Af41 = 34                                            #*< Assured forwarding: class 4, low drop precedence.
-    Af42 = 36                                            #*< Assured forwarding: class 4, medium drop precedence.
-    Af43 = 38                                            #*< Assured forwarding: class 4, high drop precedence.
-    Cs5 = 40                                             #*< Class selector 5 (conventionally broadcast video).
-    VoiceAdmit = 44                                      #*< Capacity-admitted EF traffic (RFC 5865).
-    Ef = 46                                              #*< Expedited forwarding (RFC 3246) - low-latency/low-jitter.
-    Cs6 = 48                                             #*< Class selector 6 (network control - use with care).
-    Cs7 = 56                                             #*< Class selector 7 (reserved network control).
+    cs0 = enum.auto()         # (= 0)  #/< Class selector 0 - default / best-effort forwarding.
+    default = enum.auto()     # (= Cs0)  #/< Alias for CS0.
+    le = enum.auto()          # (= 1)  #/< Lower effort / scavenger (RFC 8622).
+    cs1 = enum.auto()         # (= 8)  #/< Class selector 1 (conventionally low-priority data).
+    af11 = enum.auto()        # (= 10)  #/< Assured forwarding: class 1, low drop precedence.
+    af12 = enum.auto()        # (= 12)  #/< Assured forwarding: class 1, medium drop precedence.
+    af13 = enum.auto()        # (= 14)  #/< Assured forwarding: class 1, high drop precedence.
+    cs2 = enum.auto()         # (= 16)  #/< Class selector 2 (conventionally OAM / management).
+    af21 = enum.auto()        # (= 18)  #/< Assured forwarding: class 2, low drop precedence.
+    af22 = enum.auto()        # (= 20)  #/< Assured forwarding: class 2, medium drop precedence.
+    af23 = enum.auto()        # (= 22)  #/< Assured forwarding: class 2, high drop precedence.
+    cs3 = enum.auto()         # (= 24)  #/< Class selector 3 (conventionally call signaling).
+    af31 = enum.auto()        # (= 26)  #/< Assured forwarding: class 3, low drop precedence.
+    af32 = enum.auto()        # (= 28)  #/< Assured forwarding: class 3, medium drop precedence.
+    af33 = enum.auto()        # (= 30)  #/< Assured forwarding: class 3, high drop precedence.
+    cs4 = enum.auto()         # (= 32)  #/< Class selector 4 (conventionally real-time interactive).
+    af41 = enum.auto()        # (= 34)  #/< Assured forwarding: class 4, low drop precedence.
+    af42 = enum.auto()        # (= 36)  #/< Assured forwarding: class 4, medium drop precedence.
+    af43 = enum.auto()        # (= 38)  #/< Assured forwarding: class 4, high drop precedence.
+    cs5 = enum.auto()         # (= 40)  #/< Class selector 5 (conventionally broadcast video).
+    voice_admit = enum.auto() # (= 44)  #/< Capacity-admitted EF traffic (RFC 5865).
+    ef = enum.auto()          # (= 46)  #/< Expedited forwarding (RFC 3246) - low-latency/low-jitter.
+    cs6 = enum.auto()         # (= 48)  #/< Class selector 6 (network control - use with care).
+    cs7 = enum.auto()         # (= 56)  #/< Class selector 7 (reserved network control).
+
+def dscp_to_tos(dscp: Dscp) -> int:
+    """/ @brief Convert a DSCP code point to the IP TOS / Traffic Class byte value
+    /        that carries it (DSCP occupies the upper 6 bits - RFC 2474).
+    / @param dscp The code point to convert.
+    / @return The TOS byte value (dscp << 2), e.g. Dscp::Ef -> 184 (0xB8).
+    """
+    pass
+
 
 ####################    </generated_from:dscp.hpp>    ####################
 
@@ -3186,7 +3203,7 @@ class Socket:
             """
             pass
 
-        def ipv4_ptr(self) -> struct sockaddr_in:
+        def ipv4_ptr(self) -> sockaddr_in:
             """*
                  * @brief Gives access to IPv4 sockaddr structure (sockaddr_in) for use
                  *        with low level socket calls like sendto / recvfrom.
@@ -3204,7 +3221,7 @@ class Socket:
             pass
 
         @overload
-        def from_sockaddr(self, source_address: struct sockaddr_storage) -> None:
+        def from_sockaddr(self, source_address: sockaddr_storage) -> None:
             """*
                  * @brief Fill this Info from the provided sockaddr struct.
                  * @param &source_address sockaddr info filled out by recvfrom.
@@ -3212,7 +3229,7 @@ class Socket:
             """
             pass
         @overload
-        def from_sockaddr(self, source_address: struct sockaddr_in) -> None:
+        def from_sockaddr(self, source_address: sockaddr_in) -> None:
             """*
                  * @brief Fill this Info from the provided sockaddr struct.
                  * @param &source_address sockaddr info filled out by recvfrom.
@@ -3279,21 +3296,70 @@ class Socket:
         """
         pass
 
+
+
+    def set_receive_buffer_size(self, bytes: int) -> bool:
+        """*
+           * @brief Set the size of the kernel receive buffer (SO_RCVBUF).
+           * @note The kernel may clamp or double the requested value.
+           * @param bytes requested receive buffer size in bytes.
+           * @return True if SO_RCVBUF was successfully set.
+
+        """
+        pass
+
+    def set_send_buffer_size(self, bytes: int) -> bool:
+        """*
+           * @brief Set the size of the kernel send buffer (SO_SNDBUF).
+           * @note The kernel may clamp or double the requested value.
+           * @param bytes requested send buffer size in bytes.
+           * @return True if SO_SNDBUF was successfully set.
+
+        """
+        pass
+
+    def set_reuse_address(self, enable: bool) -> bool:
+        """*
+           * @brief Set (or clear) SO_REUSEADDR on the socket.
+           * @note Unlike enable_reuse()/disable_reuse(), this only touches SO_REUSEADDR
+           *       (not SO_REUSEPORT / SO_BROADCAST).
+           * @param enable True to allow address reuse, False to disallow it.
+           * @return True if SO_REUSEADDR was successfully set.
+
+        """
+        pass
+
+    def get_receive_buffer_size(self) -> Optional[int]:
+        """*
+           * @brief Get the size of the kernel receive buffer (SO_RCVBUF).
+           * @return the receive buffer size in bytes, or std::nullopt on failure.
+
+        """
+        pass
+
     def set_dscp(self, dscp: Dscp) -> bool:
         """*
            * @brief Mark this socket's TRANSMITTED packets with a DSCP code point
-           *        (applied as IP_TOS - RFC 2474). Best-effort: network / driver
-           *        treatment of outgoing traffic (e.g. Dscp.Ef), NOT local scheduling.
-           * @param dscp the espp.Dscp code point to apply.
+           *        (applied as IP_TOS - the DSCP occupies the upper 6 bits of the
+           *        TOS / Traffic Class byte, RFC 2474).
+           * @note Best-effort: affects network / driver treatment of outgoing traffic
+           *       (e.g. Dscp::Ef "expedited forwarding" for latency-critical flows),
+           *       NOT local scheduling. Some platforms may ignore it.
+           * @param dscp the code point to apply. A custom (non-standard) value can be
+           *        expressed with static_cast<Dscp>(0-63); values above 63 are
+           *        rejected (returns False with a log) rather than silently masked to
+           *        a different code point.
            * @return True if IP_TOS was successfully set.
+
         """
         pass
 
     def get_dscp(self) -> Optional[Dscp]:
         """*
            * @brief Get the DSCP code point this socket marks its transmitted packets
-           *        with (read back from IP_TOS; ECN bits discarded).
-           * @return The espp.Dscp code point, or None on failure.
+           *        with (read back from IP_TOS; the lower 2 ECN bits are discarded).
+           * @return the code point, or std::nullopt on failure.
+
         """
         pass
 
@@ -3302,6 +3368,19 @@ class Socket:
            * @brief Allow others to use this address/port combination after we're done
            *        with it.
            * @return True if SO_REUSEADDR and SO_REUSEPORT were successfully set.
+
+        """
+        pass
+
+    def disable_reuse(self) -> bool:
+        """*
+           * @brief Disallow sharing this address/port combination.
+           * espp sockets enable address/port reuse at creation (see Socket::init), so a
+           * second bind of an in-use port silently succeeds. Call this before bind()
+           * when a conflict must fail loudly instead - e.g. RTPS unicast ports, where
+           * each participant needs a unique port and probes the next candidate on bind
+           * failure.
+           * @return True if SO_REUSEADDR and SO_REUSEPORT were successfully cleared.
 
         """
         pass
@@ -3382,15 +3461,15 @@ class TcpSocket(Socket):
      *   @brief Class for managing sending and receiving data using TCP/IP. Can be
      *          used to create client or server sockets.
      *
-     * \section tcp_ex1 TCP Client Example
-     * \snippet socket_example.cpp TCP Client example
-     * \section tcp_ex2 TCP Server Example
-     * \snippet socket_example.cpp TCP Server example
+     * \\section tcp_ex1 TCP Client Example
+     * \\snippet socket_example.cpp TCP Client example
+     * \\section tcp_ex2 TCP Server Example
+     * \\snippet socket_example.cpp TCP Server example
      *
-     * \section tcp_ex3 TCP Client Response Example
-     * \snippet socket_example.cpp TCP Client Response example
-     * \section tcp_ex4 TCP Server Response Example
-     * \snippet socket_example.cpp TCP Server Response example
+     * \\section tcp_ex3 TCP Client Response Example
+     * \\snippet socket_example.cpp TCP Client Response example
+     * \\section tcp_ex4 TCP Server Response Example
+     * \\snippet socket_example.cpp TCP Server Response example
      *
 
     """
@@ -3426,8 +3505,7 @@ class TcpSocket(Socket):
         """
         wait_for_response: bool = False                                        #*< Whether to wait for a response from the remote or not.
         response_size: int = 0                                                 #*< If waiting for a response, this is the maximum size response we will receive.
-        on_response_callback: Socket.response_callback_fn = None               #*< If waiting for a
-                           response, this is an optional handler which is provided the response data.
+        on_response_callback: Socket.response_callback_fn = None               #*< If waiting for a response, this is an optional handler which is provided the response data.
         response_timeout: std.chrono.duration[float] = std.chrono.duration<float>(
                 0.5)                                                           #*< If waiting for a response, this is the maximum timeout to wait.
 
@@ -3601,7 +3679,7 @@ class TcpSocket(Socket):
 
     def bind(self, port: int) -> bool:
         """*
-           * @brief Bind the socket as a server on \p port.
+           * @brief Bind the socket as a server on \\p port.
            * @param port The port to which to bind the socket.
            * @return True if the socket was bound.
 
@@ -3656,20 +3734,20 @@ class UdpSocket(Socket):
      *   https://github.com/espressif/esp-idf/tree/master/examples/protocols/sockets/udp_multicast
      *   for more information on udp multicast sockets.
      *
-     * \section udp_ex1 UDP Client Example
-     * \snippet socket_example.cpp UDP Client example
-     * \section udp_ex2 UDP Server Example
-     * \snippet socket_example.cpp UDP Server example
+     * \\section udp_ex1 UDP Client Example
+     * \\snippet socket_example.cpp UDP Client example
+     * \\section udp_ex2 UDP Server Example
+     * \\snippet socket_example.cpp UDP Server example
      *
-     * \section udp_ex3 UDP Client Response Example
-     * \snippet socket_example.cpp UDP Client Response example
-     * \section udp_ex4 UDP Server Response Example
-     * \snippet socket_example.cpp UDP Server Response example
+     * \\section udp_ex3 UDP Client Response Example
+     * \\snippet socket_example.cpp UDP Client Response example
+     * \\section udp_ex4 UDP Server Response Example
+     * \\snippet socket_example.cpp UDP Server Response example
      *
-     * \section udp_ex5 UDP Multicast Client Example
-     * \snippet socket_example.cpp UDP Multicast Client example
-     * \section udp_ex6 UDP Multicast Server Example
-     * \snippet socket_example.cpp UDP Multicast Server example
+     * \\section udp_ex5 UDP Multicast Client Example
+     * \\snippet socket_example.cpp UDP Multicast Client example
+     * \\section udp_ex6 UDP Multicast Server Example
+     * \\snippet socket_example.cpp UDP Multicast Server example
      *
 
     """
@@ -3678,12 +3756,10 @@ class UdpSocket(Socket):
         buffer_size: int                                                                       #*< Max size of data we can receive at one time.
         is_multicast_endpoint: bool = bool(False)                                              #*< Whether this should be a multicast endpoint.
         multicast_group: str = str("")                                                         #*< If this is a multicast endpoint, this is the group it belongs to.
-        multicast_interface: str = str("")                                                     #*< Optional local IPv4 interface address on which to join the multicast group and
-                        receive its traffic. Empty/"0.0.0.0" lets the OS pick the default interface; set it
-                        on multi-homed hosts to bind multicast to a specific NIC (e.g. wired vs Wi-Fi).
+        multicast_interface: str = str("")                                                     #*< Optional local IPv4 interface address on which to join the multicast group and receive its traffic. Empty/"0.0.0.0" lets the OS pick the default interface; set it on multi-homed hosts to bind multicast to a specific NIC (e.g. wired vs Wi-Fi).
         on_receive_callback: Socket.receive_callback_fn = Socket.receive_callback_fn(None)     #*< Function containing business logic to handle data received.
-        band: QosBand = QosBand.Normal                                                         #*< Priority band for dispatching this socket's receive handling when registered on an espp.SocketReactor (unused by start_receiving()).
-        dscp: Optional[Dscp] = None                                                            #*< Optional espp.Dscp code point (e.g. Dscp.Ef) to mark this socket's TRANSMITTED packets with (applied as IP_TOS by espp.SocketReactor at registration, best-effort).
+        band: QosBand = QosBand(QosBand.normal)                                                #*< Priority band for dispatching this socket's receive handling when registered on an espp::SocketReactor (unused by start_receiving(), which owns a dedicated task). Normal (the default) preserves the pre-band FIFO dispatch behavior.
+        dscp: Optional[Dscp] = Optional[Dscp]()                                                #*< Optional DSCP code point to mark this socket's TRANSMITTED packets with (applied as IP_TOS by espp::SocketReactor at registration, best-effort). Affects network / driver treatment of outgoing traffic (e.g. Dscp::Ef "expedited forwarding" for latency-critical flows, Dscp::Af41), NOT local scheduling - use `band` for that. A non-standard code point can be expressed with static_cast<Dscp>(0-63); out-of-range values are rejected with a warning.
         def __init__(
             self,
             port: int = int(),
@@ -3692,8 +3768,8 @@ class UdpSocket(Socket):
             multicast_group: str = str(""),
             multicast_interface: str = str(""),
             on_receive_callback: Socket.receive_callback_fn = Socket.receive_callback_fn(None),
-            band: QosBand = QosBand.Normal,
-            dscp: Optional[Dscp] = None
+            band: QosBand = QosBand(QosBand.Normal),
+            dscp: Optional[Dscp] = Optional[Dscp]()
             ) -> None:
             """Auto-generated default constructor with named params"""
             pass
@@ -3702,13 +3778,10 @@ class UdpSocket(Socket):
         ip_address: str                                                                        #*< Address to send data to.
         port: int                                                                              #*< Port number to send data to.
         is_multicast_endpoint: bool = bool(False)                                              #*< Whether this should be a multicast endpoint.
-        multicast_interface: str = str("")                                                     #*< Optional local IPv4 interface address to use for outgoing multicast
-                        (IP_MULTICAST_IF). Empty/"0.0.0.0" lets the OS pick the default interface; set it on
-                        multi-homed hosts to send multicast out a specific NIC (e.g. wired vs Wi-Fi).
+        multicast_interface: str = str("")                                                     #*< Optional local IPv4 interface address to use for outgoing multicast (IP_MULTICAST_IF). Empty/"0.0.0.0" lets the OS pick the default interface; set it on multi-homed hosts to send multicast out a specific NIC (e.g. wired vs Wi-Fi).
         wait_for_response: bool = bool(False)                                                  #*< Whether to wait for a response from the remote or not.
         response_size: int = int(0)                                                            #*< If waiting for a response, this is the maximum size response we will receive.
-        on_response_callback: Socket.response_callback_fn = Socket.response_callback_fn(None)  #*< If waiting for a response, this is an optional handler which is provided the
-                             response data.
+        on_response_callback: Socket.response_callback_fn = Socket.response_callback_fn(None)  #*< If waiting for a response, this is an optional handler which is provided the response data.
         response_timeout: std.chrono.duration[float] = std.chrono.duration<float>(
                 0.5)                                                                           #*< If waiting for a response, this is the maximum timeout to wait.
         def __init__(
@@ -3825,7 +3898,7 @@ class UdpSocket(Socket):
 
     def bind(self, receive_config: UdpSocket.ReceiveConfig) -> bool:
         """*
-           * @brief Bind the socket as a server according to \p receive_config (bind to
+           * @brief Bind the socket as a server according to \\p receive_config (bind to
            *        the port and, if requested, join the multicast group), without
            *        starting any receive thread.
            * @note This is called for you by start_receiving(). Use it directly when
@@ -3880,27 +3953,27 @@ class Task:
      * be used to run a specific function on a specific core, as you might want to
      * do when registering an interrupt driver on a specific core.
      *
-     * \section task_ex1 Basic Task Example
-     * \snippet task_example.cpp Task example
-     * \section task_ex2 Task Watchdog Example
-     * \snippet task_example.cpp task watchdog example
-     * \section task_ex3 Many Task Example
-     * \snippet task_example.cpp ManyTask example
-     * \section task_ex4 Long Running Task Example
-     * \snippet task_example.cpp LongRunningTask example
-     * \section task_ex5 Long Running Task Notified Example (Recommended)
-     * \snippet task_example.cpp LongRunningTaskNotified example
-     * \section task_ex6 Task Info Example
-     * \snippet task_example.cpp Task Info example
-     * \section task_ex7 Task Request Stop Example
-     * \snippet task_example.cpp Task Request Stop example
-     * \section task_ex8 Task Priority and Core Affinity Example
-     * \snippet task_example.cpp Task Priority and Core example
+     * \\section task_ex1 Basic Task Example
+     * \\snippet task_example.cpp Task example
+     * \\section task_ex2 Task Watchdog Example
+     * \\snippet task_example.cpp task watchdog example
+     * \\section task_ex3 Many Task Example
+     * \\snippet task_example.cpp ManyTask example
+     * \\section task_ex4 Long Running Task Example
+     * \\snippet task_example.cpp LongRunningTask example
+     * \\section task_ex5 Long Running Task Notified Example (Recommended)
+     * \\snippet task_example.cpp LongRunningTaskNotified example
+     * \\section task_ex6 Task Info Example
+     * \\snippet task_example.cpp Task Info example
+     * \\section task_ex7 Task Request Stop Example
+     * \\snippet task_example.cpp Task Request Stop example
+     * \\section task_ex8 Task Priority and Core Affinity Example
+     * \\snippet task_example.cpp Task Priority and Core example
      *
-     * \section run_on_core_ex1 Run on Core Example
-     * \snippet task_example.cpp run on core example
-     * \section run_on_core_ex2 Run on Core (Non-Blocking) Example
-     * \snippet task_example.cpp run on core nonblocking example
+     * \\section run_on_core_ex1 Run on Core Example
+     * \\snippet task_example.cpp run on core example
+     * \\section run_on_core_ex2 Run on Core (Non-Blocking) Example
+     * \\snippet task_example.cpp run on core nonblocking example
 
     """
 
@@ -3917,16 +3990,18 @@ class Task:
         """
         name: str                                                              #*< Name of the task
         stack_size_bytes: int = int(4096)                                      #*< Stack Size (B) allocated to the task.
-        priority: int = int(0)                                                 #*< Priority of the task, 0 is lowest priority on ESP / FreeRTOS.
+        priority: int = int(0)                                                 #*< Priority of the task; 0 is the lowest, and espp uses the FreeRTOS convention that ~25 is the highest useful "real-time" priority. Platform semantics: on ESP this is the FreeRTOS task priority (clamped to configMAX_PRIORITIES - 1) and is always applied. On host platforms (Linux / macOS / Windows) the priority is stored but only applied to the OS thread when host_realtime is set - see below.
         core_id: int = int(-1)                                                 #*< Core ID of the task, -1 means it is not pinned to any core.
-        host_realtime: bool = False                                            #*< Opt-in to applying the priority to the OS thread on host platforms (SCHED_FIFO on Linux/macOS; ignored on ESP).
+        stack_alloc_caps: int = int(0)                                         #*< ESP only (ignored on host platforms, like core_id): heap capabilities (MALLOC_CAP_*) the task's stack is allocated with; 0 (the default) keeps the pthread default allocation caps (esp_pthread_get_default_config()). Set `MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT` to put the stack in PSRAM on targets where internal RAM is the scarce resource (ESP32-S3 / -P4); that needs CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY (and the task must not run code that requires an internal-RAM stack, such as flash writes with the cache disabled).
+        host_realtime: bool = bool(False)                                      #*< Opt-in to applying the priority to the OS thread on HOST platforms (ignored on ESP, where the FreeRTOS priority is always applied). When False (the default) the thread uses the OS default scheduling, matching espp's historical host behavior. When True: on Linux and macOS, priority 0 resets the thread to the default scheduler (SCHED_OTHER) while priority >= 1 is mapped linearly onto the SCHED_FIFO real-time priority range - giving True preemptive priority scheduling when permitted; on Windows the priority is mapped best-effort onto SetThreadPriority() classes (NORMAL / ABOVE_NORMAL / HIGHEST / TIME_CRITICAL). @warning A SCHED_FIFO thread that spins can starve the rest of the system. On Linux this requires CAP_SYS_NICE or an RLIMIT_RTPRIO allowance (and delivers hard preemption on PREEMPT_RT kernels); without permission the task falls back gracefully to default scheduling with a one-time warning.
         def __init__(
             self,
             name: str = "",
             stack_size_bytes: int = int(4096),
             priority: int = int(0),
             core_id: int = int(-1),
-            host_realtime: bool = False
+            stack_alloc_caps: int = int(0),
+            host_realtime: bool = bool(False)
             ) -> None:
             """Auto-generated default constructor with named params"""
             pass
@@ -3999,14 +4074,19 @@ class Task:
            * @brief Set the priority of the task.
            * @details The new priority is always stored in the task's configuration, so
            *          it will be used the next time the task is started. If the task is
-           *          currently running (ESP only), the change is also applied to the
-           *          live task immediately via vTaskPrioritySet().
-           * @param priority New FreeRTOS priority (0 is lowest priority on ESP /
-           *          FreeRTOS). It is clamped to [0, configMAX_PRIORITIES - 1] on ESP.
+           *          currently running, the change is also applied to the live task
+           *          immediately: via vTaskPrioritySet() on ESP, via
+           *          pthread_setschedparam() (SCHED_FIFO for priority >= 1, default
+           *          scheduling for priority 0) on Linux/macOS, and via
+           *          SetThreadPriority() on Windows. See BaseConfig::priority for the
+           *          per-platform semantics (including the unprivileged-Linux graceful
+           *          fallback).
+           * @param priority New priority (0 is lowest; see BaseConfig::priority). It is
+           *          clamped to [0, configMAX_PRIORITIES - 1] on ESP.
            * @return True if the change was applied to the currently-running task; False
            *          if the task is not running (the new value still takes effect the
-           *          next time the task is started) or the platform does not support
-           *          changing a live task's priority.
+           *          next time the task is started) or the platform / privileges did
+           *          not allow changing the live task's scheduling.
 
         """
         pass
@@ -4017,7 +4097,8 @@ class Task:
            * @details This is the value set at construction or via set_priority(); it
            *          is the priority the task will be started with (and, if the task
            *          is running, the priority that was last requested for it).
-           * @return The configured priority (0 is lowest; see BaseConfig.priority).
+           * @return The configured priority (0 is lowest; see BaseConfig::priority).
+
         """
         pass
 
@@ -4128,22 +4209,22 @@ class Timer:
     /       k-th callback targets start + k*period), so it does not accumulate
     /       drift even when individual iterations jitter.
     /
-    / \section timer_ex1 Timer Example 1
-    / \snippet timer_example.cpp timer example
-    / \section timer_ex2 Timer Watchdog Example
-    / \snippet timer_example.cpp timer watchdog example
-    / \section timer_ex3 Timer Delay Example
-    / \snippet timer_example.cpp timer delay example
-    / \section timer_ex4 Oneshot Timer Example
-    / \snippet timer_example.cpp timer oneshot example
-    / \section timer_ex5 Timer Cancel Itself Example
-    / \snippet timer_example.cpp timer cancel itself example
-    / \section timer_ex6 Oneshot Timer Cancel Itself Then Start again with Delay Example
-    / \snippet timer_example.cpp timer oneshot restart example
-    / \section timer_ex7 Timer Update Period Example
-    / \snippet timer_example.cpp timer update period example
-    / \section timer_ex8 Timer AdvancedConfig Example
-    / \snippet timer_example.cpp timer advanced config example
+    / \\section timer_ex1 Timer Example 1
+    / \\snippet timer_example.cpp timer example
+    / \\section timer_ex2 Timer Watchdog Example
+    / \\snippet timer_example.cpp timer watchdog example
+    / \\section timer_ex3 Timer Delay Example
+    / \\snippet timer_example.cpp timer delay example
+    / \\section timer_ex4 Oneshot Timer Example
+    / \\snippet timer_example.cpp timer oneshot example
+    / \\section timer_ex5 Timer Cancel Itself Example
+    / \\snippet timer_example.cpp timer cancel itself example
+    / \\section timer_ex6 Oneshot Timer Cancel Itself Then Start again with Delay Example
+    / \\snippet timer_example.cpp timer oneshot restart example
+    / \\section timer_ex7 Timer Update Period Example
+    / \\snippet timer_example.cpp timer update period example
+    / \\section timer_ex8 Timer AdvancedConfig Example
+    / \\snippet timer_example.cpp timer advanced config example
     """
 
     class Config:
@@ -4303,14 +4384,14 @@ class TrajectoryPlanner:
      *  This class is thread-safe: set_target(), get_target(), output(), stop(),
      *  and reset() may be called from different threads concurrently.
      *
-     * \section trajectory_planner_ex0 Quick-Start: Full Public API
-     * \snippet trajectory_planner_example.cpp trajectory_planner quickstart
-     * \section trajectory_planner_ex1 S-Curve Driving / Trapezoidal Stop
-     * \snippet trajectory_planner_example.cpp trajectory_planner example
-     * \section trajectory_planner_ex2 High-Speed S-Curve with Centripetal Limiting
-     * \snippet trajectory_planner_example.cpp trajectory_planner jerk example
-     * \section trajectory_planner_ex3 Constraint Validation
-     * \snippet trajectory_planner_example.cpp trajectory_planner validation
+     * \\section trajectory_planner_ex0 Quick-Start: Full Public API
+     * \\snippet trajectory_planner_example.cpp trajectory_planner quickstart
+     * \\section trajectory_planner_ex1 S-Curve Driving / Trapezoidal Stop
+     * \\snippet trajectory_planner_example.cpp trajectory_planner example
+     * \\section trajectory_planner_ex2 High-Speed S-Curve with Centripetal Limiting
+     * \\snippet trajectory_planner_example.cpp trajectory_planner jerk example
+     * \\section trajectory_planner_ex3 Constraint Validation
+     * \\snippet trajectory_planner_example.cpp trajectory_planner validation
 
     """
     class MotionCommand:
@@ -4334,11 +4415,16 @@ class TrajectoryPlanner:
            * @brief Acceleration and jerk limits for one phase of motion.
            *
            * Set max_linear_jerk / max_angular_jerk to 0 for a trapezoidal (ramp)
-           * profile, or to a positive value for an S-curve profile.
+           * profile, or to a positive value for an S-curve profile. The choice is per
+           * axis: a profile may be jerk-limited on one axis and trapezoidal on the
+           * other.
            *
            * @note Using a trapezoidal stopping profile (jerk = 0) is recommended to
            *       avoid S-curve overshoot past zero when the planner decelerates from
-           *       a jerk-limited driving phase.
+           *       a jerk-limited driving phase. The hand-off between the profiles is
+           *       continuous: the next step always resumes from the acceleration
+           *       actually applied on the previous one, and an acceleration beyond the
+           *       new profile's limit is wound back at that profile's jerk limit.
 
         """
         max_linear_acceleration: float = 0.0                                       #*< Linear acceleration limit (m/s^2).
@@ -4364,32 +4450,22 @@ class TrajectoryPlanner:
         max_reverse_linear_velocity: float = 0.0                                   #*< Maximum reverse linear velocity (m/s): the speed at full reverse stick. 0 = the same as max_linear_velocity (symmetric).
         max_angular_velocity: float = 3.14159                                      #*< Maximum angular velocity magnitude (rad/s).
         driving_profile: TrajectoryPlanner.MotionProfile                           #*< Accel/jerk limits used when target != (0, 0).
-        stopping_profile: TrajectoryPlanner.MotionProfile                          #*< Accel/jerk limits used when target
-                                                 == (0, 0). Set jerk to 0 here for a clean trapezoidal stop
-                                                 with no overshoot. Higher acceleration than the
-                                                 driving profile gives faster, firmer braking.
-        enforce_motion_envelope: bool = False                                      #*< When True, enforces (v/vmax)^2+(w/wmax)^2<=1 on
-                                                           output to prevent infeasible combined commands.
-        max_centripetal_acceleration: float = 0.1                                  #*< Maximum centripetal acceleration |v*w| (m/s^2).
-                                                           0 disables the limit. Both v and w are scaled
-                                                           proportionally when the limit is exceeded.
-        output_callback: TrajectoryPlanner.output_callback_t = None                #/**< Optional callback invoked after each update()
-        with the latest MotionCommand output.
-        Leave as None to disable. */
-         --- Periodic task configuration ---
-        planning_period: std.chrono.duration[float] = std.chrono.milliseconds(20)  #*< Planner
-                                                             update rate (default 50 Hz). Recommended: 5-200
-                                                             ms on microcontrollers.
+        stopping_profile: TrajectoryPlanner.MotionProfile                          #*< Accel/jerk limits used when target == (0, 0). Set jerk to 0 here for a clean trapezoidal stop with no overshoot. Higher acceleration than the driving profile gives faster, firmer braking.
+        enforce_motion_envelope: bool = False                                      #*< When True, enforces (v/vmax)^2+(w/wmax)^2<=1 on output to prevent infeasible combined commands.
+        max_centripetal_acceleration: float = 0.1                                  #*< Maximum centripetal acceleration |v*w| (m/s^2). 0 disables the limit. Both v and w are scaled proportionally when the limit is exceeded.
+        output_callback: TrajectoryPlanner.output_callback_t = None                #*< Optional callback invoked after each update() with the latest MotionCommand output. Leave as None to disable.
+        # --- Periodic task configuration ---
+        planning_period: std.chrono.duration[float] = std.chrono.milliseconds(20)  #*< Planner update rate (default 50 Hz). Recommended: 5-200 ms on microcontrollers.
         planning_task_config: Task.BaseConfig = Task.BaseConfig(
-                .name = "TP_planning",
-                .stack_size_bytes = 4096,
-                .priority = 0,
-                .core_id = -1)                                                     #*< Underlying task config for the timer.
+                name="TP_planning",
+                stack_size_bytes=4096,
+                priority=0,
+                core_id=-1)                                                     #*< Underlying task config for the timer.
         callback_task_config: Task.BaseConfig = Task.BaseConfig(
-                .name = "TP_cb",
-                .stack_size_bytes = 8192,
-                .priority = 0,
-                .core_id = -1)                                                     #*< Underlying task config for the callback timer.
+                name="TP_cb",
+                stack_size_bytes=8192,
+                priority=0,
+                core_id=-1)                                                     #*< Underlying task config for the callback timer.
         log_level: Logger.Verbosity = Logger.Verbosity.WARN                        #*< Logger verbosity.
         def __init__(
             self,
@@ -4402,14 +4478,14 @@ class TrajectoryPlanner:
             max_centripetal_acceleration: float = 0.1,
             output_callback: TrajectoryPlanner.output_callback_t = None,
             planning_period: std.chrono.duration[float] = std.chrono.milliseconds(20),
-            planning_task_config: Task.BaseConfig = Task.BaseConfig(.name = "TP_planning",
-                    .stack_size_bytes = 4096,
-                    .priority = 0,
-                    .core_id = -1),
-            callback_task_config: Task.BaseConfig = Task.BaseConfig(.name = "TP_cb",
-                    .stack_size_bytes = 8192,
-                    .priority = 0,
-                    .core_id = -1),
+            planning_task_config: Task.BaseConfig = Task.BaseConfig(name="TP_planning",
+                    stack_size_bytes=4096,
+                    priority=0,
+                    core_id=-1),
+            callback_task_config: Task.BaseConfig = Task.BaseConfig(name="TP_cb",
+                    stack_size_bytes=8192,
+                    priority=0,
+                    core_id=-1),
             log_level: Logger.Verbosity = Logger.Verbosity.WARN
             ) -> None:
             """Auto-generated default constructor with named params"""
@@ -4464,6 +4540,8 @@ class TrajectoryPlanner:
            * @brief Get the current normalized velocity target.
            * @note  If enforce_motion_envelope is enabled the stored target may differ
            *        from the value passed to set_target() (it is projected onto the unit circle).
+           *        A negative linear target is normalized by the reverse limit, so -1 is
+           *        full reverse stick whatever the two limits are.
            * @return Pair of {linear, angular} in [-1, +1].
 
         """
@@ -4504,6 +4582,7 @@ class TrajectoryPlanner:
 
         """
         pass
+
     def start_task(self) -> bool:
         """*
            * @brief Start the periodic planning and callback timers.
@@ -4516,9 +4595,13 @@ class TrajectoryPlanner:
 
         """
         pass
+
     def stop_task(self) -> bool:
         """*
            * @brief Stop the periodic planning and callback timers (joins their tasks).
+           *
+           * The planner can be started again with start_task(); the destructor stops
+           * them itself.
            *
            * @return True if the task was stopped, False if it was not running.
 
@@ -4541,44 +4624,92 @@ class TrajectoryPlanner:
 
 class ThreadPool:
     """*
-     * @brief A thread pool that dispatches submitted jobs to a fixed set of worker threads.
+     * @brief A thread pool that dispatches submitted jobs to a fixed set of worker
+     *        threads, with bucketed priority bands (espp::QosBand).
      *
-     * Workers are implemented as espp::Task instances. Jobs are queued and
-     * consumed in FIFO order. The queue can be optionally bounded; when full,
-     * new submissions are either rejected immediately or blocked until space
+     * Workers are implemented as espp::Task instances. Jobs are queued into one of
+     * four priority bands (QosBand::Critical/High/Normal/Low) and consumed in FIFO
+     * order within a band, with more urgent (lower-index) bands always drained
+     * first. Submitting without a band uses QosBand::Normal, which preserves the
+     * original single-FIFO-queue behavior exactly. The queue can be optionally
+     * bounded (Config::max_queue_size bounds the TOTAL across all bands); when
+     * full, new submissions are either rejected immediately or blocked until space
      * becomes available, depending on the configuration.
      *
-     * \section thread_pool_ex1 Lifecycle: start / stop / is_running / worker_count
-     * \snippet thread_pool_example.cpp lifecycle example
-     * \section thread_pool_ex2 Submit Jobs
-     * \snippet thread_pool_example.cpp submit example
-     * \section thread_pool_ex3 try_submit - Non-Blocking Rejection When Full
-     * \snippet thread_pool_example.cpp try_submit example
-     * \section thread_pool_ex4 Blocking Submit When Full
-     * \snippet thread_pool_example.cpp blocking submit example
-     * \section thread_pool_ex5 Submit Rejected After stop()
-     * \snippet thread_pool_example.cpp submit after stop example
-     * \section thread_pool_ex6 Concurrent start / stop
-     * \snippet thread_pool_example.cpp concurrent lifecycle example
-     * \section thread_pool_ex7 Concurrent submit and try_submit
-     * \snippet thread_pool_example.cpp concurrent submit example
-     * \section thread_pool_ex8 Chained Pools
-     * \snippet thread_pool_example.cpp chained pools example
-     * \section thread_pool_ex9 Self-Submit
-     * \snippet thread_pool_example.cpp self-submit example
+     * **Aging (starvation guard).** With strict band priority a continuous stream
+     * of urgent jobs could starve less urgent bands forever. To prevent this, when
+     * a worker looks for work it first promotes the front entry of any band whose
+     * wait time exceeds Config::aging_threshold up one band (to the back of the
+     * next more-urgent band, with its aging clock restarted). Aging is
+     * deliberately approximate: only band fronts are examined (O(bands) per pop,
+     * no full-queue scans), and because bands are FIFO this is sufficient - the
+     * front is always the longest-waiting entry of its band. aging_threshold is
+     * an ELIGIBILITY interval, not an at-most wait bound: promotion is evaluated
+     * only when a worker next dequeues work, so a hop can happen arbitrarily
+     * later than the threshold if every worker is stuck in a long in-flight job,
+     * and after promotion the entry still waits behind the destination band's
+     * backlog at that moment. What IS guaranteed: since promoted entries enter
+     * ahead of all later arrivals, every queued entry makes progress toward
+     * Critical under any sustained load, so nothing starves. Set aging_threshold
+     * to 0 for strict (starvation-permitting) band priority.
+     *
+     * **Worker bands (True OS preemption, opt-in).** By default all
+     * Config::worker_count workers are identical and service every band. Setting
+     * any element of Config::band_worker_counts non-zero switches to per-band
+     * workers instead: band_worker_counts[k] workers are created for band k, each
+     * running at the espp::Task priority Config::band_task_priorities[k] (a
+     * FreeRTOS priority on ESP; mapped to a SCHED_FIFO real-time priority on
+     * Linux/macOS - see espp::Task::BaseConfig::priority). A band-k worker
+     * services bands 0..k, i.e. its own band and every MORE urgent band. This
+     * means a Critical job can be picked up by any worker, while a band-k worker
+     * never runs work less urgent than band k - with one exception: the deepest
+     * (least urgent) configured band's workers service EVERY band, so that no
+     * band is unreachable when the configuration has no Low-band worker (see
+     * Config::band_worker_counts). The latency guarantee this buys:
+     * because every worker drains band 0 first and the band-0 workers run at the
+     * highest OS priority, a newly arrived Critical job - WHEN the Critical queue
+     * is otherwise empty - waits at most the remaining duration of one
+     * already-running job before a high-OS-priority worker picks it up (and on a
+     * preemptive OS - e.g. FreeRTOS or Linux PREEMPT_RT with granted RT
+     * scheduling - that worker preempts lower-priority ones the moment it becomes
+     * runnable). With a Critical backlog the new job additionally waits behind
+     * the earlier Critical jobs, which drain FIFO across all workers first.
+     *
+     * \\section thread_pool_ex1 Lifecycle: start / stop / is_running / worker_count
+     * \\snippet thread_pool_example.cpp lifecycle example
+     * \\section thread_pool_ex2 Submit Jobs
+     * \\snippet thread_pool_example.cpp submit example
+     * \\section thread_pool_ex3 try_submit - Non-Blocking Rejection When Full
+     * \\snippet thread_pool_example.cpp try_submit example
+     * \\section thread_pool_ex4 Blocking Submit When Full
+     * \\snippet thread_pool_example.cpp blocking submit example
+     * \\section thread_pool_ex5 Submit Rejected After stop()
+     * \\snippet thread_pool_example.cpp submit after stop example
+     * \\section thread_pool_ex6 Concurrent start / stop
+     * \\snippet thread_pool_example.cpp concurrent lifecycle example
+     * \\section thread_pool_ex7 Concurrent submit and try_submit
+     * \\snippet thread_pool_example.cpp concurrent submit example
+     * \\section thread_pool_ex8 Chained Pools
+     * \\snippet thread_pool_example.cpp chained pools example
+     * \\section thread_pool_ex9 Self-Submit
+     * \\snippet thread_pool_example.cpp self-submit example
+     * \\section thread_pool_ex10 Priority Bands
+     * \\snippet thread_pool_example.cpp priority bands example
 
     """
 
+    #/ @brief Number of priority bands (see espp::QosBand).
+    k_num_bands: std.int = kNumQosBands                                          # (C++ static member) # (const)
+
     class Stats:
         """/ @brief Snapshot of pool activity counters."""
-        submitted: std.int = 0                               #/< Total jobs accepted into the queue.
-        executed: std.int = 0                                #/< Total jobs successfully executed.
-        rejected: std.int = 0                                #/< Total jobs rejected (invalid job, stopped/stopping, or queue
-        #/< full) or dropped (due to stop, the enqueued jobs were dropped).
-        band_submitted: List[int]                            #/< Jobs accepted per band (index = QosBand).
-        band_executed: List[int]                             #/< Jobs executed per band (by the band they were popped from, i.e. after any aging promotions).
-        band_aged: List[int]                                 #/< Aging promotions OUT of each band (an entry moved from band i to band i-1).
-        band_rejected: List[int]                             #/< Jobs rejected per band (by the band they were submitted to).
+        submitted: std.int = 0                                                   #/< Total jobs accepted into the queue.
+        executed: std.int = 0                                                    #/< Total jobs executed (counted when a worker begins executing the job, so a job's own side effects always observe it).
+        rejected: std.int = 0                                                    #/< Total jobs rejected (invalid job, stopped/stopping, or queue full) or dropped (due to stop, the enqueued jobs were dropped).
+        band_submitted: List[std.int] = List[std.int]()                          #/< Jobs accepted per band (by the band they were submitted to).
+        band_executed: List[std.int] = List[std.int]()                           #/< Jobs executed per band (by the band they were popped from, i.e. after any aging promotions).
+        band_aged: List[std.int] = List[std.int]()                               #/< Aging promotions OUT of each band (an entry moved from band i to band i-1).
+        band_rejected: List[std.int] = List[std.int]()                           #/< Jobs rejected per band (by the band they were submitted to; on stop(), dropped queued jobs count against the band they were queued in).
         def __init__(
             self,
             submitted: std.int = 0,
@@ -4590,39 +4721,39 @@ class ThreadPool:
 
     class Config:
         """/ @brief Configuration parameters for constructing a ThreadPool."""
-        worker_count: std.int = 1                            #/< Number of worker threads to spawn.
-        max_queue_size: std.int = 0                          #/< Maximum pending jobs (0 = unbounded).
-        auto_start: bool = True                              #/< Start workers immediately on construction.
-        block_on_submit_when_full: bool = False              #/< If True, submit() blocks when the queue is full instead of rejecting.
+        worker_count: std.int = 1                                                #/< Number of worker threads to spawn (ignored when band_worker_counts is set - see below).
+        max_queue_size: std.int = 0                                              #/< Maximum pending jobs TOTAL across all bands (0 = unbounded).
+        auto_start: bool = True                                                  #/< Start workers immediately on construction.
+        block_on_submit_when_full: bool = False                                  #/< If True, submit() blocks when the queue is full instead of rejecting.
+        aging_threshold: std.chrono.milliseconds = std.chrono.milliseconds(100)  #/< Starvation guard: a queued job whose wait exceeds this is promoted up one band (approximate, front-of-band only - see the class docs). 0 disables aging (strict band priority).
+        band_worker_counts: List[std.int] = List[std.int]()                      #/< Opt-in per-band worker counts (index = QosBand). All zero (the default) = disabled: worker_count identical workers service all bands. When any element is non-zero, band k gets band_worker_counts[k] workers at band_task_priorities[k], each servicing bands 0..k. The deepest configured band's workers service ALL bands (with a warning if that band is not Low), so every band is always reachable even with aging_threshold == 0.
+        band_task_priorities: List[std.int] = List[std.int](10, 7, 5, 1)         #/< espp::Task priorities for per-band workers (only used when band_worker_counts is set). Defaults descend from Critical to Low. On ESP these are FreeRTOS priorities and are always applied; on host platforms (Linux/macOS) they map to SCHED_FIFO real-time priorities (see espp::Task::BaseConfig::priority) and are only applied when band_workers_realtime is set.
+        band_workers_realtime: bool = False                                      #/< Opt-in for OS real-time scheduling of per-band workers on HOST platforms (sets espp::Task::BaseConfig::host_realtime on each worker). When False (the default), host per-band workers run at default (non-realtime) scheduling: band ordering is still honored at the queue level (workers pop the most urgent band first), but the OS scheduler does not preempt in favor of the more urgent bands' workers. When True, band_task_priorities are applied as SCHED_FIFO real-time priorities. @warning SCHED_FIFO workers can starve the rest of the system if a job spins; on Linux this additionally requires CAP_SYS_NICE or an RLIMIT_RTPRIO allowance (e.g. under PREEMPT_RT), otherwise the Task falls back to default scheduling with a one-time warning. Ignored on ESP, where FreeRTOS priorities are always applied.
         worker_task_config: Task.BaseConfig = Task.BaseConfig(
-                ///< Base configuration applied to every worker task.
-                .name = "thread_pool_worker",
-                .stack_size_bytes = 4096,
-                .priority = 5,
-                .core_id = -1,
+                # Base configuration applied to every worker task. (For per-band workers the priority field is overridden by band_task_priorities.)
+                name="thread_pool_worker",
+                stack_size_bytes=4096,
+                priority=5,
+                core_id=-1,
             )
-        log_level: Logger.Verbosity = Logger.Verbosity.WARN  #/< Logger verbosity level.
-        aging_threshold: datetime.timedelta                  #/< Starvation guard: a queued job whose wait exceeds this is promoted up one band (default 100ms; 0 disables aging - strict band priority). Pass a datetime.timedelta or float seconds.
-        band_worker_counts: List[int]                        #/< Opt-in per-band worker counts (index = QosBand); all zero (the default) = disabled: identical workers service all bands.
-        band_task_priorities: List[int]                      #/< Task priorities for per-band workers (default [10, 7, 5, 1]; only used when band_worker_counts is set).
-        band_workers_realtime: bool = False                  #/< Opt-in for OS real-time scheduling of per-band workers on host platforms (SCHED_FIFO; see Task.BaseConfig.host_realtime).
+        log_level: Logger.Verbosity = Logger.Verbosity.WARN                      #/< Logger verbosity level.
         def __init__(
             self,
             worker_count: std.int = 1,
             max_queue_size: std.int = 0,
             auto_start: bool = True,
             block_on_submit_when_full: bool = False,
-            worker_task_config: Task.BaseConfig = Task.BaseConfig(///< Base configuration applied to every worker task.
-                    .name = "thread_pool_worker",
-                    .stack_size_bytes = 4096,
-                    .priority = 5,
-                    .core_id = -1,
+            aging_threshold: std.chrono.milliseconds = std.chrono.milliseconds(100),
+            band_worker_counts: List[std.int] = List[std.int](),
+            band_task_priorities: List[std.int] = List[std.int](10, 7, 5, 1),
+            band_workers_realtime: bool = False,
+            worker_task_config: Task.BaseConfig = Task.BaseConfig(# Base configuration applied to every worker task. (For per-band workers the priority field is overridden by band_task_priorities.)
+                    name="thread_pool_worker",
+                    stack_size_bytes=4096,
+                    priority=5,
+                    core_id=-1,
                 ),
-            log_level: Logger.Verbosity = Logger.Verbosity.WARN,
-            aging_threshold: datetime.timedelta = ...,
-            band_worker_counts: List[int] = ...,
-            band_task_priorities: List[int] = ...,
-            band_workers_realtime: bool = False
+            log_level: Logger.Verbosity = Logger.Verbosity.WARN
             ) -> None:
             """Auto-generated default constructor with named params"""
             pass
@@ -4651,7 +4782,7 @@ class ThreadPool:
 
     @overload
     def submit(self, job: Job) -> bool:
-        """/ @brief Submit a job at QosBand.Normal, optionally blocking when the queue is full.
+        """/ @brief Submit a job at QosBand::Normal, optionally blocking when the queue is full.
         /
         / Blocks if Config::block_on_submit_when_full is True and the queue has
         / reached its capacity limit. Otherwise behaves identically to try_submit().
@@ -4659,37 +4790,42 @@ class ThreadPool:
         / @return True if the job was accepted, False if it was rejected.
         """
         pass
-
     @overload
     def submit(self, job: Job, band: QosBand) -> bool:
         """/ @brief Submit a job at the given priority band, optionally blocking when the queue is full.
+        /
+        / Blocks if Config::block_on_submit_when_full is True and the queue has
+        / reached its capacity limit. Otherwise behaves identically to try_submit().
         / @param job Callable to enqueue; moved into the queue on acceptance.
-        / @param band Priority band to enqueue the job at.
+        / @param band Priority band to enqueue the job at (see espp::QosBand).
         / @return True if the job was accepted, False if it was rejected.
         """
         pass
 
+
     @overload
     def try_submit(self, job: Job) -> bool:
-        """/ @brief Attempt to submit a job at QosBand.Normal without blocking.
+        """/ @brief Attempt to submit a job at QosBand::Normal without blocking.
         /
         / Returns immediately with False when the queue is full.
         / @param job Callable to enqueue; moved into the queue on acceptance.
         / @return True if the job was accepted, False if it was rejected.
         """
         pass
-
     @overload
     def try_submit(self, job: Job, band: QosBand) -> bool:
         """/ @brief Attempt to submit a job at the given priority band without blocking.
+        /
+        / Returns immediately with False when the queue is full.
         / @param job Callable to enqueue; moved into the queue on acceptance.
-        / @param band Priority band to enqueue the job at.
+        / @param band Priority band to enqueue the job at (see espp::QosBand).
         / @return True if the job was accepted, False if it was rejected.
         """
         pass
 
+
     def queue_size(self) -> std.int:
-        """/ @brief Return the number of jobs currently waiting in the queue.
+        """/ @brief Return the number of jobs currently waiting in the queue (all bands).
         / @return Pending job count.
         """
         pass
@@ -4702,12 +4838,12 @@ class ThreadPool:
 
     def stats(self) -> ThreadPool.Stats:
         """/ @brief Return a snapshot of the pool's activity counters.
-        / @return Stats struct with submitted, executed, and rejected counts (total and per band).
+        / @return Stats struct with total and per-band submitted / executed / rejected / aged counts.
         """
         pass
 
-    def __init__(self, config: ThreadPool.Config) -> None:
-        """/ @brief Construct the pool with the given configuration."""
+    def __init__(self) -> None:
+        """Auto-generated default constructor"""
         pass
 
 
@@ -4723,10 +4859,10 @@ class Joystick:
     """*
      *  @brief 2-axis Joystick with axis mapping / calibration.
      *
-     * \section joystick_ex1 Basic Circular and Rectangular Joystick Example
-     * \snippet joystick_example.cpp circular joystick example
-     * \section joystick_ex2 ADC Joystick Example
-     * \snippet joystick_example.cpp adc joystick example
+     * \\section joystick_ex1 Basic Circular and Rectangular Joystick Example
+     * \\snippet joystick_example.cpp circular joystick example
+     * \\section joystick_ex2 ADC Joystick Example
+     * \\snippet joystick_example.cpp adc joystick example
 
     """
     class Type(enum.IntEnum):
@@ -4754,20 +4890,10 @@ class Joystick:
         """
         x_calibration: FloatRangeMapper.Config                                 #*< Configuration for the x axis.
         y_calibration: FloatRangeMapper.Config                                 #*< Configuration for the y axis.
-        type: Joystick.Type = Joystick.Type(Joystick.Type.rectangular)         #*< The type of the joystick. See
-                                                         Type enum for more information.
-        center_deadzone_radius: float = float(0)                               #*< The radius of the unit circle's deadzone [0, 1.0] around the center, only used
-                when the joystick is configured as Type::CIRCULAR.
-        range_deadzone: float = float(0)                                       #*< The deadzone around the edge of the unit circle, only used when
-                                  the joystick is configured as Type::CIRCULAR. This scales the output so
-                                  that the output appears to have magnitude 1 (meaning it appears to be on
-                                  the edge of the unit circle) when the joystick value magnitude is within
-                                  the range [1-range_deadzone, 1].
-        get_values: Joystick.get_values_fn = Joystick.get_values_fn(None)      #*< Function to retrieve the latest
-                                                  unmapped joystick values. Required if
-                                                  you want to use update(), unused if
-                                                  you call update(float raw_x, float
-                                                  raw_y).
+        type: Joystick.Type = Joystick.Type(Joystick.Type.rectangular)         #*< The type of the joystick. See Type enum for more information.
+        center_deadzone_radius: float = float(0)                               #*< The radius of the unit circle's deadzone [0, 1.0] around the center, only used when the joystick is configured as Type::CIRCULAR.
+        range_deadzone: float = float(0)                                       #*< The deadzone around the edge of the unit circle, only used when the joystick is configured as Type::CIRCULAR. This scales the output so that the output appears to have magnitude 1 (meaning it appears to be on the edge of the unit circle) when the joystick value magnitude is within the range [1-range_deadzone, 1].
+        get_values: Joystick.get_values_fn = Joystick.get_values_fn(None)      #*< Function to retrieve the latest unmapped joystick values. Required if you want to use update(), unused if you call update(float raw_x, float raw_y).
         log_level: Logger.Verbosity = Logger.Verbosity(Logger.Verbosity.WARN)  #*< Verbosity for the Joystick logger_.
         def __init__(
             self,
@@ -4792,12 +4918,12 @@ class Joystick:
         """*
            *  @brief Set the type of the joystick.
            *  @param type The Type of the joystick.
-           *  @param radius Optional radius parameter used when \p type is
+           *  @param radius Optional radius parameter used when \\p type is
            *         Type::CIRCULAR. When the magnitude of the joystick's mapped
            *         position vector is less than this value, the vector is set to
            *         (0,0).
            *  @param range_deadzone Optional deadzone around the edge of the unit circle
-           *         when \p type is Type::CIRCULAR. This scales the output so that the
+           *         when \\p type is Type::CIRCULAR. This scales the output so that the
            *         output appears to have magnitude 1 (meaning it appears to be on the
            *         edge of the unit circle) if the magnitude of the mapped position
            *         vector is greater than 1-range_deadzone. Example: if the range
@@ -4827,8 +4953,8 @@ class Joystick:
     def set_center_deadzone_radius(self, radius: float) -> None:
         """*
            * @brief Sets the center deadzone radius.
-           * @note Radius is only applied when \p deadzone is Deadzone::CIRCULAR.
-           * @param radius Optional radius parameter used when \p deadzone is
+           * @note Radius is only applied when \\p deadzone is Deadzone::CIRCULAR.
+           * @param radius Optional radius parameter used when \\p deadzone is
            *        Deadzone::CIRCULAR. When the magnitude of the joystick's mapped
            *        position vector is less than this value, the vector is set to
            *        (0,0).
@@ -4847,9 +4973,9 @@ class Joystick:
     def set_range_deadzone(self, range_deadzone: float) -> None:
         """*
            * @brief Sets the range deadzone.
-           * @note Range deadzone is only applied when \p deadzone is Deadzone::CIRCULAR.
+           * @note Range deadzone is only applied when \\p deadzone is Deadzone::CIRCULAR.
            * @param range_deadzone Optional deadzone around the edge of the unit circle
-           *        when \p deadzone is Deadzone::CIRCULAR. This scales the output so
+           *        when \\p deadzone is Deadzone::CIRCULAR. This scales the output so
            *        that the output appears to have magnitude 1 (meaning it appears to
            *        be on the edge of the unit circle) if the magnitude of the mapped
            *        position vector is greater than 1-range_deadzone. Example: if the
@@ -4883,7 +5009,7 @@ class Joystick:
            *        1.0] around the center, only used when the joystick is configured
            *        as Type::CIRCULAR.
            *  @param range_deadzone Optional deadzone around the edge of the unit circle
-           *         when \p type is Type::CIRCULAR. This scales the output so that the
+           *         when \\p type is Type::CIRCULAR. This scales the output so that the
            *         output appears to have magnitude 1 (meaning it appears to be on the
            *         edge of the unit circle) if the magnitude of the mapped position
            *         vector is greater than 1-range_deadzone. Example: if the range
@@ -5118,8 +5244,8 @@ class GenericDepacketizer:
     / This is suitable for audio codecs (PCM, G.711, Opus, etc.) or any payload
     / format that uses simple marker-based framing.
     /
-    / \section generic_depacketizer_ex1 Example
-    / \snippet rtsp_example.cpp generic_depacketizer_test
+    / \\section generic_depacketizer_ex1 Example
+    / \\snippet rtsp_example.cpp generic_depacketizer_test
     """
     class Config:
         """/ Configuration for GenericDepacketizer."""
@@ -5161,8 +5287,8 @@ class GenericPacketizer:
     / frame data into chunks of at most max_payload_size bytes and marks the last
     / chunk with the RTP marker bit.
     /
-    / \section generic_packetizer_ex1 Example
-    / \snippet rtsp_example.cpp generic_packetizer_test
+    / \\section generic_packetizer_ex1 Example
+    / \\snippet rtsp_example.cpp generic_packetizer_test
     """
     class Config:
         """/ Configuration for GenericPacketizer."""
@@ -5248,8 +5374,8 @@ class H264Depacketizer:
     / as one Annex B byte-stream (each NAL prefixed with 0x00 0x00 0x00 0x01)
     / via the frame callback set with set_frame_callback().
     /
-    / \section h264_depacketizer_ex1 Example
-    / \snippet rtsp_example.cpp h264_depacketizer_test
+    / \\section h264_depacketizer_ex1 Example
+    / \\snippet rtsp_example.cpp h264_depacketizer_test
     """
     class Config:
         """/ Configuration for the H264Depacketizer."""
@@ -5301,8 +5427,8 @@ class H264Packetizer:
     / @note This class does not manage RTP headers (sequence numbers, timestamps,
     /       SSRC). The caller wraps each returned chunk into an RtpPacket.
     /
-    / \section h264_packetizer_ex1 Example
-    / \snippet rtsp_example.cpp h264_packetizer_test
+    / \\section h264_packetizer_ex1 Example
+    / \\snippet rtsp_example.cpp h264_packetizer_test
     """
     class Config:
         """/ Configuration for the H264Packetizer."""
@@ -6060,8 +6186,8 @@ class RtspClient:
     / [camera-streamer]https://github.com/esp-cpp/camera-streamer) project, but it
     / should work with any RTSP server that sends JPEG frames over RTP.
     /
-    / \section rtsp_client_ex1 RtspClient Example
-    / \snippet rtsp_example.cpp rtsp_client_example
+    / \\section rtsp_client_ex1 RtspClient Example
+    / \\snippet rtsp_example.cpp rtsp_client_example
     """
     class TrackInfo:
         track_id: int = int(0)
@@ -6091,9 +6217,7 @@ class RtspClient:
         """/ Configuration for the RTSP client"""
         server_address: str                                  #/< The server IP Address to connect to
         rtsp_port: int = int(8554)                           #/< The port of the RTSP server
-        path: str = str("/mjpeg/1")                          #/< The path to the RTSP stream on the server. Will be appended
-        #/< to the server address and port to form the full path of the
-        #/< form "rtsp://<server_address>:<rtsp_port><path>"
+        path: str = str("/mjpeg/1")                          #/< The path to the RTSP stream on the server. Will be appended to the server address and port to form the full path of the form "rtsp://<server_address>:<rtsp_port><path>"
 
         #/ Generic frame callback for any codec (track_id, raw frame data)
         on_frame: frame_callback_t = frame_callback_t(None)
@@ -6132,16 +6256,16 @@ class RtspClient:
         ec: std.error_code
         ) -> str:
         """/ Send an RTSP request to the server
-        / \note This is a blocking call
-        / \note This will parse the response and set the session ID if it is
+        / \\note This is a blocking call
+        / \\note This will parse the response and set the session ID if it is
         /      present in the response. If the response is not a 200 OK, then
         /      an error code will be set and the response will be returned.
         /      If the response is a 200 OK, then the response will be returned
         /      and the error code will be set to success.
-        / \param method The method to use for connecting.
+        / \\param method The method to use for connecting.
         /       Options are "OPTIONS", "DESCRIBE", "SETUP", "PLAY", and "TEARDOWN"
-        / \param path The path to the RTSP stream on the server.
-        / \param extra_headers Any extra headers to send with the request. These
+        / \\param path The path to the RTSP stream on the server.
+        / \\param extra_headers Any extra headers to send with the request. These
         /      will be added to the request after the CSeq and Session headers. The
         /      key is the header name and the value is the header value. For example,
         /      {"Accept": "application/sdp"} will add "Accept: application/sdp" to the
@@ -6150,40 +6274,40 @@ class RtspClient:
         /      The "Accept" header will be added automatically. The "Transport"
         /      header will be added automatically for the "SETUP" method. Defaults to
         /      an empty map.
-        / \param ec The error code to set if an error occurs
-        / \return The response from the server
+        / \\param ec The error code to set if an error occurs
+        / \\return The response from the server
         """
         pass
 
     def connect(self, ec: std.error_code) -> None:
         """/ Connect to the RTSP server
         / Connects to the RTSP server and sends the OPTIONS request.
-        / \param ec The error code to set if an error occurs
+        / \\param ec The error code to set if an error occurs
         """
         pass
 
     def disconnect(self, ec: std.error_code) -> None:
         """/ Disconnect from the RTSP server
         / Disconnects from the RTSP server and sends the TEARDOWN request.
-        / \param ec The error code to set if an error occurs
+        / \\param ec The error code to set if an error occurs
         """
         pass
 
     def describe(self, ec: std.error_code) -> None:
         """/ Describe the RTSP stream
         / Sends the DESCRIBE request to the RTSP server and parses the response.
-        / \param ec The error code to set if an error occurs
+        / \\param ec The error code to set if an error occurs
         """
         pass
 
     @overload
     def setup(self, ec: std.error_code) -> None:
         """/ Setup the RTSP stream
-        / \note Starts the RTP and RTCP threads.
+        / \\note Starts the RTP and RTCP threads.
         / Sends the SETUP request to the RTSP server and parses the response.
-        / \note The default ports are 5000 and 5001 for RTP and RTCP respectively.
-        / \note The default receive timeout is 5 seconds.
-        / \param ec The error code to set if an error occurs
+        / \\note The default ports are 5000 and 5001 for RTP and RTCP respectively.
+        / \\note The default receive timeout is 5 seconds.
+        / \\param ec The error code to set if an error occurs
         """
         pass
     @overload
@@ -6196,11 +6320,11 @@ class RtspClient:
         ) -> None:
         """/ Setup the RTSP stream
         / Sends the SETUP request to the RTSP server and parses the response.
-        / \note Starts the RTP and RTCP threads.
-        / \param rtp_port The RTP client port
-        / \param rtcp_port The RTCP client port
-        / \param receive_timeout The timeout for receiving RTP and RTCP packets
-        / \param ec The error code to set if an error occurs
+        / \\note Starts the RTP and RTCP threads.
+        / \\param rtp_port The RTP client port
+        / \\param rtcp_port The RTCP client port
+        / \\param receive_timeout The timeout for receiving RTP and RTCP packets
+        / \\param ec The error code to set if an error occurs
         """
         pass
 
@@ -6217,27 +6341,27 @@ class RtspClient:
     def play(self, ec: std.error_code) -> None:
         """/ Play the RTSP stream
         / Sends the PLAY request to the RTSP server and parses the response.
-        / \param ec The error code to set if an error occurs
+        / \\param ec The error code to set if an error occurs
         """
         pass
 
     def pause(self, ec: std.error_code) -> None:
         """/ Pause the RTSP stream
         / Sends the PAUSE request to the RTSP server and parses the response.
-        / \param ec The error code to set if an error occurs
+        / \\param ec The error code to set if an error occurs
         """
         pass
 
     def teardown(self, ec: std.error_code) -> None:
         """/ Teardown the RTSP stream
         / Sends the TEARDOWN request to the RTSP server and parses the response.
-        / \param ec The error code to set if an error occurs
+        / \\param ec The error code to set if an error occurs
         """
         pass
 
     def tracks(self) -> List[RtspClient.TrackInfo]:
         """/ Get the parsed SDP track descriptions from the most recent DESCRIBE call.
-        / \return The ordered set of discovered media tracks.
+        / \\return The ordered set of discovered media tracks.
         """
         pass
 
@@ -6264,8 +6388,8 @@ class RtspServer:
     / @see RtspSession
     / @note This class does not currently send RTCP packets
     /
-    / \section rtsp_server_ex1 RtspServer example
-    / \snippet rtsp_example.cpp rtsp_server_example
+    / \\section rtsp_server_ex1 RtspServer example
+    / \\snippet rtsp_example.cpp rtsp_server_example
     """
     class Config:
         """/ @brief Configuration for the RTSP server"""
@@ -6273,16 +6397,11 @@ class RtspServer:
         server_address: str                                                                            #/< The ip address of the server
         port: int                                                                                      #/< The port to listen on
         path: str                                                                                      #/< The path to the RTSP stream
-        max_data_size: int = 1000                                                                      #/< The maximum size of RTP packet data for the MJPEG stream. Frames will be broken
-        #/< up into multiple packets if they are larger than this. It seems that 1500 works
-        #/< well for sending, but is too large for the esp32 (camera-display) to receive
-        #/< properly.
+        max_data_size: int = 1000                                                                      #/< The maximum size of RTP packet data for the MJPEG stream. Frames will be broken up into multiple packets if they are larger than this. It seems that 1500 works well for sending, but is too large for the esp32 (camera-display) to receive properly.
         log_level: Logger.Verbosity = Logger.Verbosity.WARN                                            #/< The log level for the RTSP server
         accept_task_stack_size_bytes: int = default_accept_task_stack_size_bytes                       #/< RTSP accept-task stack size, in bytes
         session_task_stack_size_bytes: int = default_session_task_stack_size_bytes                     #/< RTSP session-dispatch task stack size, in bytes
-        control_task_stack_size_bytes: int = RtspSession.Config.default_control_task_stack_size_bytes  #/< Per-session RTSP
-        #/< control-task stack size, in
-        #/< bytes
+        control_task_stack_size_bytes: int = RtspSession.Config.default_control_task_stack_size_bytes  #/< Per-session RTSP control-task stack size, in bytes
         def __init__(
             self,
             server_address: str = "",
@@ -6437,7 +6556,7 @@ class RtspSession:
         #/ @param session_path Full RTSP path (e.g., "rtsp://ip:port/path")
         #/ @param session_id The session ID
         #/ @param server_address The server address with port
-        sdp_generator: std.function[str( str session_path, int session_id, str server_address)]
+        sdp_generator: std.function[str(str, int, str)]
         log_level: Logger.Verbosity = Logger.Verbosity.WARN                         #/< The log level of the session
         def __init__(
             self,
@@ -6548,9 +6667,6 @@ class RtspSession:
         pass
 
 
-    def __init__(self) -> None:
-        """Auto-generated default constructor"""
-        pass
 
 ####################    </generated_from:rtsp_session.hpp>    ####################
 
@@ -6570,8 +6686,7 @@ class LowpassFilter:
            *  @brief Configuration for the lowpass filter.
 
         """
-        normalized_cutoff_frequency: float  #*< Filter cutoff frequency in the range [0.0, 0.5] (normalizd
-                                                to sample frequency, = 2 * f_cutoff / f_sample).
+        normalized_cutoff_frequency: float  #*< Filter cutoff frequency in the range [0.0, 0.5] (normalizd to sample frequency, = 2 * f_cutoff / f_sample).
         q_factor: float                     #*< Quality (Q) factor of the filter. The higher the Q the better the filter.
         def __init__(
             self,

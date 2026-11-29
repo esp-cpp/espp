@@ -170,9 +170,12 @@ Relevant files:
   which configures litgen and generates the appropriate code. Inside this script
   is where we tell litgen which header files to generate python bindings for.
   Note that the ordering of the header file list is important.
-- [./python_bindings/pybind_espp.cpp](./python_bindings/pybind_espp.cpp): This
-  is where the generated pybind11 c++ code will go. It will need to be modified
-  after generation (see below).
+- [./python_bindings/pybind_espp.cpp](./python_bindings/pybind_espp.cpp) and
+  [./python_bindings/espp/__init__.pyi](./python_bindings/espp/__init__.pyi):
+  the generated pybind11 code and its type stub. **Never edit them by hand**:
+  change the headers or `autogenerate_bindings.py` and regenerate. CI
+  (`.github/workflows/python_bindings.yml`) regenerates them and fails if the
+  result differs from what is committed.
 
 ### Setup
 
@@ -184,6 +187,10 @@ source env/bin/activate
 pip install -r requirements.txt
 ```
 
+`requirements.txt` pins litgen to an exact commit (its output changes between
+versions) and installs `pre-commit`, which the generator uses to format its
+output.
+
 ### Generating python bindings
 
 ```console
@@ -192,12 +199,28 @@ source env/bin/activate
 python autogenerate_bindings.py
 ```
 
-**No manual editing of the generated file is required, and no build/compile step
-is needed to fix it.** `autogenerate_bindings.py` strips C++20 `requires`-clauses
-at parse time (so `Vector2d` and friends parse), then post-processes the
-generated `pybind_espp.cpp` entirely with static string/regex passes
-(`_postprocess_generated`) to fix every litgen/srcmlcpp bug that used to be fixed
-by hand:
+That writes both files, ready to commit: **no manual editing, and no
+build/compile step is needed to fix them.** As its last step it formats
+`pybind_espp.cpp` with the repository's pinned clang-format hook
+(`pre-commit run clang-format`), so the file is committed exactly as generated.
+
+Before parsing, `autogenerate_bindings.py` rewrites the headers' text
+(`_code_preprocess`) where srcmlcpp or litgen would otherwise lose something:
+
+- resolves `#if ESPP_LOGGER_MUTABLE_TAG` to its true branch (python builds turn
+  it on), since srcmlcpp drops every `#if` region (`BaseComponent.set_log_tag`,
+  `Logger.set_tag`; `_RESOLVED_CONDITIONS`),
+- strips C++20 `requires`-clauses (so `Vector2d` and friends parse),
+- spells `std::array<std::size_t, kNumBands>` without the space, which would make
+  litgen leave the member out of the struct's python constructor
+  (`ThreadPool.Config`; `_TYPE_SPELLINGS`),
+- joins a member's trailing comment that wraps onto more lines (`///<` lines,
+  `/**< ... */`) onto one line, so litgen keeps all of it,
+- drops `inline` from `static inline const` members.
+
+It then post-processes the generated `pybind_espp.cpp` with static string/regex
+passes (`_postprocess_generated`) to fix every litgen/srcmlcpp bug that used to
+be fixed by hand:
 
 - bogus implicit default constructors (`Logger`, `Task`, the RTSP packetizers, ...),
 - template-class nested args (`RangeMapper<int>`, `Bezier<espp::Vector2f>`, `Vector2d<float>`),
@@ -212,6 +235,8 @@ by hand:
 - unqualified RTSP nested types / nested-struct statics in named-ctor defaults
   (`espp::RtspClient::frame_callback_t`, `espp::RtspServer::Config::default_*`, ...),
 - `def_readwrite` → `def_readonly` for non-copyable members (`RtspSession::Track` sockets),
+- unqualified `Job` / `QosBand` in `ThreadPool`'s `py::overload_cast`s, and
+  `= {N}` defaults of `std::chrono` durations (their constructor is explicit),
 - `py::call_guard<py::gil_scoped_release>()` on blocking methods (`Task::stop`,
   `Timer::cancel`, socket send/receive/accept, the RTSP request methods, ...).
   Without it, any method that joins the task thread or blocks on I/O deadlocks
@@ -236,8 +261,17 @@ by hand:
   are destroyed while the interpreter is still alive
   (`python/event_manager_test.py`, also in the wheel test command).
 
-The litgen dependency is unpinned and recent versions (0.20–0.22) regressed
-nested-scope/template generation, which is why this automation is needed.
+It also excludes `Socket::set_option(level, name, const void *, size)`, which
+python cannot call usefully, and post-processes the `.pyi` stub so that it is
+valid python (`_postprocess_generated_stub`, checked by CI): C's `struct` in
+type names, designated-initializer defaults as keyword arguments, parameter
+names in `std::function` signatures, and escaped backslashes in docstrings.
+
+Enum values follow litgen's snake_case rule, like `Logger.Verbosity.debug`:
+`QosBand.normal`, `Dscp.ef`.
+
+litgen 0.20–0.22 regressed nested-scope/template generation, which is why this
+automation is needed; the pin keeps its output stable.
 
 [`fix_generated_bindings.py`](./fix_generated_bindings.py) is kept only as an
 optional diagnostic: if a future litgen version introduces *new* unqualified
@@ -246,15 +280,28 @@ names, configure the build with
 the generated file and reports clang's `'Y'; did you mean 'espp::X::Y'?`
 suggestions so you can extend the static maps in `autogenerate_bindings.py`.
 
-### Hand-written components (`cdr`, `rtps`)
+### Hand-written bindings
 
-`cdr` and `rtps` are **not** generated by litgen — they are bound by hand in
-[./python_bindings/cdr_bindings.cpp](./python_bindings/cdr_bindings.cpp) and
-[./python_bindings/rtps_bindings.cpp](./python_bindings/rtps_bindings.cpp)
-(registered via `py_init_cdr` / `py_init_rtps` in `module.cpp`). litgen cannot
-bind them usefully (output-reference reads, non-owning `std::span`,
-`std::function` callbacks), and the hand-written shims give a clean, GIL-correct
-Python API (`CdrWriter`/`CdrReader`, `RtpsParticipant` with
-`publish(topic, bytes)` and `ReaderConfig.on_sample = callable(bytes)`). Edit
-those files directly; regeneration never touches them.
+Some components are **not** generated by litgen. They are bound by hand, and
+`module.cpp` registers them after the generated module (in this order, since
+they use types it registers, such as `Logger.Verbosity`, `UdpSocket` and
+`QosBand`):
+
+- [rtps_bindings.cpp](./python_bindings/rtps_bindings.cpp) (`py_init_rtps`):
+  `RtpsParticipant`, whose `std::function` callbacks take `std::span` and run on
+  engine threads, so they need GIL-correct wrappers.
+- [socket_reactor_bindings.cpp](./python_bindings/socket_reactor_bindings.cpp)
+  (`py_init_socket_reactor`): srcmlcpp cannot parse `SocketReactor`, and its TCP
+  callbacks take `std::unique_ptr<TcpSocket>`.
+- [odrive_native_bindings.cpp](./python_bindings/odrive_native_bindings.cpp)
+  (`py_init_odrive_native`): `std::function` getters with `error_code &`
+  out-parameters and a `std::span` wire API.
+- [dispatcher_bindings.cpp](./python_bindings/dispatcher_bindings.cpp)
+  (`py_init_dispatcher`) and [wdi_bindings.cpp](./python_bindings/wdi_bindings.cpp)
+  (`py_init_wdi`): bytes-friendly APIs in their own submodules (`espp.stream_frame`,
+  `espp.wdi`).
+
+`cdr` has no python bindings: python uses a pycdr2 dataclass with the same wire
+format (see components/cdr/README.md). Edit the hand-written files directly;
+regeneration never touches them.
 

@@ -46,7 +46,10 @@ void py_init_module_espp(py::module &m) {
                "/ Get the name of the component\n/ \\return A const reference to the name of the "
                "component\n/ \note This is the tag of the logger")
           .def("set_log_tag", &espp::BaseComponent::set_log_tag, py::arg("tag"),
-               "/ Set the tag for the logger\n/ \\param tag The tag to use for the logger")
+               "/ Set the tag for the logger\n/ \\param tag The tag to use for the logger\n/ \note "
+               "Only with ESPP_LOGGER_MUTABLE_TAG (on ESP-IDF the\n/       "
+               "CONFIG_ESPP_LOGGER_MUTABLE_TAG Kconfig option); otherwise pass\n/       the tag to "
+               "the constructor.")
           .def("get_log_level", &espp::BaseComponent::get_log_level,
                "/ Get the log level for the logger\n/ \\return The verbosity level of the "
                "logger\n/ \\sa Logger::Verbosity\n/ \\sa Logger::set_verbosity")
@@ -456,7 +459,7 @@ void py_init_module_espp(py::module &m) {
                            "*< Include the time in the log.")
             .def_readwrite(
                 "rate_limit", &espp::Logger::Config::rate_limit,
-                "*< The rate limit for the logger. Optional, if <= 0 no\nrate limit. @note Only "
+                "*< The rate limit for the logger. Optional, if <= 0 no rate limit. @note Only "
                 "calls that have _rate_limited suffixed will be rate limited.")
             .def_readwrite("level", &espp::Logger::Config::level,
                            "*< The verbosity level for the logger.");
@@ -470,7 +473,10 @@ void py_init_module_espp(py::module &m) {
            "*\n   * @brief Change the verbosity for the logger. \\sa Logger::Verbosity\n   * "
            "@param level new verbosity level\n")
       .def("set_tag", &espp::Logger::set_tag, py::arg("tag"),
-           "*\n   * @brief Change the tag for the logger.\n   * @param tag The new tag.\n")
+           "*\n   * @brief Change the tag for the logger.\n   * @param tag The new tag.\n   * "
+           "@note Only with ESPP_LOGGER_MUTABLE_TAG (on ESP-IDF the\n   *       "
+           "CONFIG_ESPP_LOGGER_MUTABLE_TAG Kconfig option); otherwise set the\n   *       tag in "
+           "the Config.\n")
       .def("get_tag", &espp::Logger::get_tag,
            "*\n   * @brief Get the current tag for the logger.\n   * @return A const reference to "
            "the current tag.\n")
@@ -583,28 +589,35 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("rest_curve", &espp::Battery::Config::rest_curve,
                            "/< Per cell: rest (open-circuit) voltage -> SoC")
             .def_readwrite("charge_curve", &espp::Battery::Config::charge_curve,
-                           "/< Optional, per cell: voltage while charging -> SoC,")
+                           "/< Optional, per cell: voltage while charging -> SoC, used only when "
+                           "the current is not measured")
             .def_readwrite("full_cell_voltage", &espp::Battery::Config::full_cell_voltage,
                            "/< The charger's constant-voltage level, per cell")
             .def_readwrite("full_current_ma", &espp::Battery::Config::full_current_ma,
-                           "/< The charge is complete once the current tapers below")
+                           "/< The charge is complete once the current tapers below this at the "
+                           "full voltage (0: capacity / 20)")
             .def_readwrite("full_hold_percent", &espp::Battery::Config::full_hold_percent,
-                           "/< After a completed charge, 100 % until a rest")
+                           "/< After a completed charge, 100 % until a rest reading falls below "
+                           "this (or the pack has discharged 1 % of its capacity)")
             .def_readwrite("internal_resistance_ohm",
                            &espp::Battery::Config::internal_resistance_ohm,
-                           "/< The pack's (cells, protection, wiring), for the")
+                           "/< The pack's (cells, protection, wiring), for the I x R correction, "
+                           "until a current step measures it")
             .def_readwrite("resistance_learn_rate", &espp::Battery::Config::resistance_learn_rate,
-                           "/< How far each measured step moves the resistance")
+                           "/< How far each measured step moves the resistance (0: keep "
+                           "internal_resistance_ohm)")
             .def_readwrite("charge_efficiency", &espp::Battery::Config::charge_efficiency,
                            "/< Fraction of the charge in that the pack keeps")
             .def_readwrite("voltage_correction_time",
                            &espp::Battery::Config::voltage_correction_time,
-                           "/< Time constant of the pull toward the rest-voltage")
-            .def_readwrite("rest_time", &espp::Battery::Config::rest_time, "/< Charger off and no")
+                           "/< Time constant of the pull toward the rest-voltage estimate while "
+                           "current flows (0: none)")
+            .def_readwrite("rest_time", &espp::Battery::Config::rest_time,
+                           "/< Charger off and no current this long: at rest")
             .def_readwrite("rest_current_ma", &espp::Battery::Config::rest_current_ma,
                            "/< Below this (either way) no current is flowing")
             .def_readwrite("max_count_gap", &espp::Battery::Config::max_count_gap,
-                           "/< Longer gaps between")
+                           "/< Longer gaps between readings count nothing")
             .def_readwrite("log_level", &espp::Battery::Config::log_level, "/< Log verbosity");
     auto pyClassBattery_ClassReading =
         py::class_<espp::Battery::Reading>(pyClassBattery, "Reading", py::dynamic_attr(),
@@ -625,11 +638,14 @@ void py_init_module_espp(py::module &m) {
                  py::arg("current_measured") = bool{true})
             .def_readwrite("voltage_v", &espp::Battery::Reading::voltage_v, "/< The pack's voltage")
             .def_readwrite("charge_current_ma", &espp::Battery::Reading::charge_current_ma,
-                           "/< Current into the pack: positive while charging,")
+                           "/< Current into the pack: positive while charging, negative while "
+                           "discharging (if the board sees it)")
             .def_readwrite("charger_on", &espp::Battery::Reading::charger_on,
-                           "/< Whether the charger is charging (or may be: enabled,")
+                           "/< Whether the charger is charging (or may be: enabled, not paused, "
+                           "and its status, if known, says charging)")
             .def_readwrite("charge_complete", &espp::Battery::Reading::charge_complete,
-                           "/< The charger reports the charge done (its status pin;")
+                           "/< The charger reports the charge done (its status pin; not while the "
+                           "pack discharges)")
             .def_readwrite("current_measured", &espp::Battery::Reading::current_measured,
                            "/< False: charge_current_ma is not known (voltage only)");
     auto pyClassBattery_ClassState =
@@ -662,7 +678,7 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("counted_mah", &espp::Battery::State::counted_mah,
                            "/< Charge counted since the last rest reading (in: +)")
             .def_readwrite("charging", &espp::Battery::State::charging,
-                           "/< Charge current is flowing (or, not measured, the charger")
+                           "/< Charge current is flowing (or, not measured, the charger is on)")
             .def_readwrite("full", &espp::Battery::State::full,
                            "/< A charge completed (and holds: full_hold_percent)")
             .def_readwrite("at_rest", &espp::Battery::State::at_rest,
@@ -728,9 +744,9 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("num_cells", &espp::BatteryLipo::Config::num_cells, "/< Cells in series")
             .def_readwrite("capacity_mah", &espp::BatteryLipo::Config::capacity_mah,
                            "/< The pack's capacity")
-            .def_readwrite("internal_resistance_ohm",
-                           &espp::BatteryLipo::Config::internal_resistance_ohm,
-                           "/< The pack's (cells, protection, wiring), until a")
+            .def_readwrite(
+                "internal_resistance_ohm", &espp::BatteryLipo::Config::internal_resistance_ohm,
+                "/< The pack's (cells, protection, wiring), until a current step measures it")
             .def_readwrite("log_level", &espp::BatteryLipo::Config::log_level, "/< Log verbosity");
   } // end of inner classes & enums of BatteryLipo
 
@@ -777,9 +793,9 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("num_cells", &espp::BatteryLion::Config::num_cells, "/< Cells in series")
             .def_readwrite("capacity_mah", &espp::BatteryLion::Config::capacity_mah,
                            "/< The pack's capacity")
-            .def_readwrite("internal_resistance_ohm",
-                           &espp::BatteryLion::Config::internal_resistance_ohm,
-                           "/< The pack's (cells, protection, wiring), until a")
+            .def_readwrite(
+                "internal_resistance_ohm", &espp::BatteryLion::Config::internal_resistance_ohm,
+                "/< The pack's (cells, protection, wiring), until a current step measures it")
             .def_readwrite("log_level", &espp::BatteryLion::Config::log_level, "/< Log verbosity");
   } // end of inner classes & enums of BatteryLion
 
@@ -943,7 +959,8 @@ void py_init_module_espp(py::module &m) {
                  py::arg("beta") = float{0.5f})
             .def_readwrite(
                 "gamma", &espp::Gaussian::Config::gamma,
-                "/< Slope of the gaussian, range [0, 1]. 0 is more of a thin spike from 0 up to")
+                "/< Slope of the gaussian, range [0, 1]. 0 is more of a thin spike from 0 up to "
+                "max output (alpha), 1 is more of a small wave around the max output (alpha).")
             .def_readwrite("alpha", &espp::Gaussian::Config::alpha,
                            "/< Max amplitude of the gaussian output, defautls to 1.0.")
             .def_readwrite(
@@ -1038,17 +1055,16 @@ void py_init_module_espp(py::module &m) {
                            "*< Maximum value for the input range.")
             .def_readwrite("range_deadband", &espp::RangeMapper<int>::Config::range_deadband,
                            "*< Deadband amount around the minimum and maximum for which output "
-                           "will\n                             be min/max output.")
+                           "will be min/max output.")
             .def_readwrite("output_center", &espp::RangeMapper<int>::Config::output_center,
                            "*< The center for the output. Default 0.")
+            .def_readwrite("output_range", &espp::RangeMapper<int>::Config::output_range,
+                           "*< The range (+/-) from the center for the output. Default 1. @note "
+                           "Will be passed through std::abs() to ensure it is positive.")
             .def_readwrite(
-                "output_range", &espp::RangeMapper<int>::Config::output_range,
-                "*< The range (+/-) from the center for the output. Default 1. @note Will\n        "
-                "                     be passed through std::abs() to ensure it is positive.")
-            .def_readwrite("invert_output", &espp::RangeMapper<int>::Config::invert_output,
-                           "*< Whether to invert the output (default False). @note If True will "
-                           "flip the sign\n                  of the output after converting from "
-                           "the input distribution.");
+                "invert_output", &espp::RangeMapper<int>::Config::invert_output,
+                "*< Whether to invert the output (default False). @note If True will flip the sign "
+                "of the output after converting from the input distribution.");
   } // end of inner classes & enums of RangeMapper_int
 
   pyClassRangeMapper_int.def(py::init<>())
@@ -1161,17 +1177,16 @@ void py_init_module_espp(py::module &m) {
                            "*< Maximum value for the input range.")
             .def_readwrite("range_deadband", &espp::RangeMapper<float>::Config::range_deadband,
                            "*< Deadband amount around the minimum and maximum for which output "
-                           "will\n                             be min/max output.")
+                           "will be min/max output.")
             .def_readwrite("output_center", &espp::RangeMapper<float>::Config::output_center,
                            "*< The center for the output. Default 0.")
+            .def_readwrite("output_range", &espp::RangeMapper<float>::Config::output_range,
+                           "*< The range (+/-) from the center for the output. Default 1. @note "
+                           "Will be passed through std::abs() to ensure it is positive.")
             .def_readwrite(
-                "output_range", &espp::RangeMapper<float>::Config::output_range,
-                "*< The range (+/-) from the center for the output. Default 1. @note Will\n        "
-                "                     be passed through std::abs() to ensure it is positive.")
-            .def_readwrite("invert_output", &espp::RangeMapper<float>::Config::invert_output,
-                           "*< Whether to invert the output (default False). @note If True will "
-                           "flip the sign\n                  of the output after converting from "
-                           "the input distribution.");
+                "invert_output", &espp::RangeMapper<float>::Config::invert_output,
+                "*< Whether to invert the output (default False). @note If True will flip the sign "
+                "of the output after converting from the input distribution.");
   } // end of inner classes & enums of RangeMapper_float
 
   pyClassRangeMapper_float.def(py::init<>())
@@ -1576,7 +1591,8 @@ void py_init_module_espp(py::module &m) {
             .value("unknown", espp::Ndef::TNF::UNKNOWN,
                    "/< Payload type is unknown, type length must be 0.")
             .value("unchanged", espp::Ndef::TNF::UNCHANGED,
-                   "/< Indicates the payload is an intermediate or final chunk of a chunked NDEF")
+                   "/< Indicates the payload is an intermediate or final chunk of a chunked NDEF "
+                   "record, type length must be 0.")
             .value("reserved", espp::Ndef::TNF::RESERVED,
                    "/< Reserved by the NFC forum for future use");
     auto pyEnumUic =
@@ -1660,9 +1676,10 @@ void py_init_module_espp(py::module &m) {
             pyClassNdef, "BtEir", py::arithmetic(),
             "*\n   * @brief Extended Inquiry Response (EIR) codes for data types in BT and BLE\n   "
             "*        out of band (OOB) pairing NDEF records.\n")
-            .value(
-                "flags", espp::Ndef::BtEir::FLAGS,
-                "/< BT flags: b0: LE limited discoverable mode, b1: LE general discoverable mode,")
+            .value("flags", espp::Ndef::BtEir::FLAGS,
+                   "/< BT flags: b0: LE limited discoverable mode, b1: LE general discoverable "
+                   "mode, b2: BR/EDR not supported, b3: Simultaneous LE & BR/EDR controller, b4: "
+                   "simultaneous LE & BR/EDR Host")
             .value("uuids_16_bit_partial", espp::Ndef::BtEir::UUIDS_16_BIT_PARTIAL,
                    "/< Incomplete list of 16 bit service class UUIDs")
             .value("uuids_16_bit_complete", espp::Ndef::BtEir::UUIDS_16_BIT_COMPLETE,
@@ -1689,7 +1706,8 @@ void py_init_module_espp(py::module &m) {
                    "/< Security Manager TK Value (LE Legacy Pairing)")
             .value("security_manager_flags", espp::Ndef::BtEir::SECURITY_MANAGER_FLAGS,
                    "/< Flags (1 B), b0: OOB flags field (1 = 00B data present, 0 not), b1: LE "
-                   "Supported")
+                   "Supported (host), b2: Simultaneous LE & BR/EDR to same device capable (host), "
+                   "b3: address type (0 = public, 1 = random)")
             .value("appearance", espp::Ndef::BtEir::APPEARANCE, "/< Appearance")
             .value("mac", espp::Ndef::BtEir::MAC, "/< Bluetooth Device Address")
             .value("le_role", espp::Ndef::BtEir::LE_ROLE, "/< LE Role")
@@ -1763,7 +1781,7 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("key", &espp::Ndef::WifiConfig::key,
                            "/< Security key / password for the network")
             .def_readwrite("authentication", &espp::Ndef::WifiConfig::authentication,
-                           "/< Authentication type the network")
+                           "/< Authentication type the network uses.")
             .def_readwrite("encryption", &espp::Ndef::WifiConfig::encryption,
                            "/< Encryption type the network uses.")
             .def_readwrite("mac_address", &espp::Ndef::WifiConfig::mac_address,
@@ -1911,17 +1929,15 @@ void py_init_module_espp(py::module &m) {
                 "*< Derivative gain. @note should not be pre-divided by the time-constant.")
             .def_readwrite(
                 "integrator_min", &espp::Pid::Config::integrator_min,
-                "*< Minimum value the integrator can wind down to. @note Operates at the\n         "
-                "                    same scale as \\p output_min and \\p output_max. Could be 0 "
-                "or negative.\n                             Can have different magnitude from "
-                "integrator_max for asymmetric\n                             response.")
-            .def_readwrite(
-                "integrator_max", &espp::Pid::Config::integrator_max,
-                "*< Maximum value the integrator can wind up to. @note Operates at the\n           "
-                "                  same scale as \\p output_min and \\p output_max.")
+                "*< Minimum value the integrator can wind down to. @note Operates at the same "
+                "scale as \\p output_min and \\p output_max. Could be 0 or negative. Can have "
+                "different magnitude from integrator_max for asymmetric response.")
+            .def_readwrite("integrator_max", &espp::Pid::Config::integrator_max,
+                           "*< Maximum value the integrator can wind up to. @note Operates at the "
+                           "same scale as \\p output_min and \\p output_max.")
             .def_readwrite("output_min", &espp::Pid::Config::output_min,
                            "*< Limit the minimum output value. Can be a different magnitude from "
-                           "output\n                         max for asymmetric output behavior.")
+                           "output max for asymmetric output behavior.")
             .def_readwrite("output_max", &espp::Pid::Config::output_max,
                            "*< Limit the maximum output value.")
             .def_readwrite("log_level", &espp::Pid::Config::log_level,
@@ -1947,51 +1963,87 @@ void py_init_module_espp(py::module &m) {
   ////////////////////    </generated_from:pid.hpp>    ////////////////////
 
   ////////////////////    <generated_from:qos_band.hpp>    ////////////////////
-  // Bound before the socket / thread_pool sections, whose bindings use
-  // QosBand values as default arguments (defaults are converted at def time).
-  py::enum_<espp::QosBand>(
-      m, "QosBand",
-      "*\n * @brief Priority band for queued work. Critical is the most urgent and Low the "
-      "least;\n * Normal is the default for band-less submissions.\n")
-      .value("Critical", espp::QosBand::Critical)
-      .value("High", espp::QosBand::High)
-      .value("Normal", espp::QosBand::Normal)
-      .value("Low", espp::QosBand::Low);
+  auto pyEnumQosBand =
+      py::enum_<espp::QosBand>(
+          m, "QosBand", py::arithmetic(),
+          "*\n * @brief Bucketed priority band (\"quality of service\" class) for schedulable\n *  "
+          "      work such as espp::ThreadPool jobs and espp::SocketReactor\n *        "
+          "registrations.\n *\n * Bands are deliberately coarse (four fixed buckets, "
+          "Linux-scheduler style\n * \"bands\" rather than fine-grained priorities): lower numeric "
+          "value = more\n * urgent. QosBand::Normal is the default everywhere and preserves the\n "
+          "* pre-band, single-FIFO-queue behavior when no other band is used.\n")
+          .value("critical", espp::QosBand::Critical,
+                 "/< Most urgent. Serviced before all other bands.")
+          .value("high", espp::QosBand::High, "/< Urgent, but yields to Critical.")
+          .value("normal", espp::QosBand::Normal,
+                 "/< Default band; matches the pre-band FIFO behavior.")
+          .value("low", espp::QosBand::Low,
+                 "/< Background / bulk work; serviced only when the more urgent bands are empty "
+                 "(subject to aging, see espp::ThreadPool).");
   ////////////////////    </generated_from:qos_band.hpp>    ////////////////////
 
   ////////////////////    <generated_from:dscp.hpp>    ////////////////////
-  // Bound before the socket section, whose bindings use std::optional<Dscp>
-  // parameters.
-  py::enum_<espp::Dscp>(
-      m, "Dscp",
-      "*\n * @brief Standard DiffServ code points (DSCP) for IP traffic marking - the 6-bit "
-      "field\n * in the IP TOS / Traffic Class byte (RFC 2474). E.g. Dscp.Ef = expedited "
-      "forwarding\n * for latency-critical flows; Dscp.Cs1 = low-priority data; Dscp.Af41 = "
-      "high-priority\n * assured forwarding with low drop probability.\n")
-      .value("Cs0", espp::Dscp::Cs0)
-      .value("Default", espp::Dscp::Default)
-      .value("Le", espp::Dscp::Le)
-      .value("Cs1", espp::Dscp::Cs1)
-      .value("Af11", espp::Dscp::Af11)
-      .value("Af12", espp::Dscp::Af12)
-      .value("Af13", espp::Dscp::Af13)
-      .value("Cs2", espp::Dscp::Cs2)
-      .value("Af21", espp::Dscp::Af21)
-      .value("Af22", espp::Dscp::Af22)
-      .value("Af23", espp::Dscp::Af23)
-      .value("Cs3", espp::Dscp::Cs3)
-      .value("Af31", espp::Dscp::Af31)
-      .value("Af32", espp::Dscp::Af32)
-      .value("Af33", espp::Dscp::Af33)
-      .value("Cs4", espp::Dscp::Cs4)
-      .value("Af41", espp::Dscp::Af41)
-      .value("Af42", espp::Dscp::Af42)
-      .value("Af43", espp::Dscp::Af43)
-      .value("Cs5", espp::Dscp::Cs5)
-      .value("VoiceAdmit", espp::Dscp::VoiceAdmit)
-      .value("Ef", espp::Dscp::Ef)
-      .value("Cs6", espp::Dscp::Cs6)
-      .value("Cs7", espp::Dscp::Cs7);
+  auto pyEnumDscp =
+      py::enum_<espp::Dscp>(
+          m, "Dscp", py::arithmetic(),
+          "/ @brief Standard DiffServ code points (DSCP) for IP traffic marking.\n/\n/ A DSCP is "
+          "the 6-bit field carried in the upper bits of the IP TOS /\n/ Traffic Class byte (RFC "
+          "2474); network devices use it to prioritize,\n/ queue, or drop traffic. The named "
+          "values below are the IANA-registered\n/ per-hop behaviors, so application code can "
+          "write `Dscp::Ef` instead of a\n/ magic number:\n/\n/ - **CS0..CS7** - class selectors "
+          "(RFC 2474): backwards-compatible with the\n/   legacy IP precedence bits. CS0 (0) is "
+          "default/best-effort forwarding;\n/   higher classes are conventionally more important "
+          "(CS6/CS7 are typically\n/   reserved for network control traffic).\n/ - **AF11..AF43** "
+          "- assured forwarding (RFC 2597): four classes (AF1x\n/   lowest priority .. AF4x "
+          "highest), each with three drop precedences\n/   (x1 = lowest drop probability .. x3 = "
+          "highest). E.g. AF41 = high\n/   priority, low drop probability.\n/ - **EF** - expedited "
+          "forwarding (RFC 3246): the standard marking for\n/   low-latency, low-jitter traffic "
+          "(e.g. voice / control loops).\n/ - **VoiceAdmit** - capacity-admitted EF traffic (RFC "
+          "5865).\n/ - **LE** - lower effort (RFC 8622): scavenger-class traffic that should\n/   "
+          "yield to everything else (e.g. bulk background transfers).\n/\n/ Enumerator names are "
+          "CamelCase (Ef, Cs5, Af41) rather than the all-caps\n/ RFC names (EF, CS5, AF41) because "
+          "platform headers define macros with the\n/ all-caps names (e.g. newlib's "
+          "<sys/termios.h> defines CS5/CS6/CS7), which\n/ would break the enum wherever both "
+          "headers are included.\n/\n/ A custom (non-standard) code point can still be expressed "
+          "with\n/ `static_cast<Dscp>(value)` for values 0-63; consumers reject out-of-range\n/ "
+          "values.")
+          .value("cs0", espp::Dscp::Cs0, "/< Class selector 0 - default / best-effort forwarding.")
+          .value("default", espp::Dscp::Default, "/< Alias for CS0.")
+          .value("le", espp::Dscp::Le, "/< Lower effort / scavenger (RFC 8622).")
+          .value("cs1", espp::Dscp::Cs1, "/< Class selector 1 (conventionally low-priority data).")
+          .value("af11", espp::Dscp::Af11, "/< Assured forwarding: class 1, low drop precedence.")
+          .value("af12", espp::Dscp::Af12,
+                 "/< Assured forwarding: class 1, medium drop precedence.")
+          .value("af13", espp::Dscp::Af13, "/< Assured forwarding: class 1, high drop precedence.")
+          .value("cs2", espp::Dscp::Cs2, "/< Class selector 2 (conventionally OAM / management).")
+          .value("af21", espp::Dscp::Af21, "/< Assured forwarding: class 2, low drop precedence.")
+          .value("af22", espp::Dscp::Af22,
+                 "/< Assured forwarding: class 2, medium drop precedence.")
+          .value("af23", espp::Dscp::Af23, "/< Assured forwarding: class 2, high drop precedence.")
+          .value("cs3", espp::Dscp::Cs3, "/< Class selector 3 (conventionally call signaling).")
+          .value("af31", espp::Dscp::Af31, "/< Assured forwarding: class 3, low drop precedence.")
+          .value("af32", espp::Dscp::Af32,
+                 "/< Assured forwarding: class 3, medium drop precedence.")
+          .value("af33", espp::Dscp::Af33, "/< Assured forwarding: class 3, high drop precedence.")
+          .value("cs4", espp::Dscp::Cs4,
+                 "/< Class selector 4 (conventionally real-time interactive).")
+          .value("af41", espp::Dscp::Af41, "/< Assured forwarding: class 4, low drop precedence.")
+          .value("af42", espp::Dscp::Af42,
+                 "/< Assured forwarding: class 4, medium drop precedence.")
+          .value("af43", espp::Dscp::Af43, "/< Assured forwarding: class 4, high drop precedence.")
+          .value("cs5", espp::Dscp::Cs5, "/< Class selector 5 (conventionally broadcast video).")
+          .value("voice_admit", espp::Dscp::VoiceAdmit,
+                 "/< Capacity-admitted EF traffic (RFC 5865).")
+          .value("ef", espp::Dscp::Ef,
+                 "/< Expedited forwarding (RFC 3246) - low-latency/low-jitter.")
+          .value("cs6", espp::Dscp::Cs6, "/< Class selector 6 (network control - use with care).")
+          .value("cs7", espp::Dscp::Cs7, "/< Class selector 7 (reserved network control).");
+
+  m.def(
+      "dscp_to_tos", espp::dscp_to_tos, py::arg("dscp"),
+      "/ @brief Convert a DSCP code point to the IP TOS / Traffic Class byte value\n/        that "
+      "carries it (DSCP occupies the upper 6 bits - RFC 2474).\n/ @param dscp The code point to "
+      "convert.\n/ @return The TOS byte value (dscp << 2), e.g. Dscp::Ef -> 184 (0xB8).");
   ////////////////////    </generated_from:dscp.hpp>    ////////////////////
 
   ////////////////////    <generated_from:socket.hpp>    ////////////////////
@@ -2066,20 +2118,47 @@ void py_init_module_espp(py::module &m) {
            "*\n   * @brief Set the receive timeout on the provided socket.\n   * @param timeout "
            "requested timeout, must be > 0.\n   * @return True if SO_RECVTIMEO was successfully "
            "set.\n")
+      .def("set_receive_buffer_size", &espp::Socket::set_receive_buffer_size, py::arg("bytes"),
+           "*\n   * @brief Set the size of the kernel receive buffer (SO_RCVBUF).\n   * @note The "
+           "kernel may clamp or double the requested value.\n   * @param bytes requested receive "
+           "buffer size in bytes.\n   * @return True if SO_RCVBUF was successfully set.\n")
+      .def("set_send_buffer_size", &espp::Socket::set_send_buffer_size, py::arg("bytes"),
+           "*\n   * @brief Set the size of the kernel send buffer (SO_SNDBUF).\n   * @note The "
+           "kernel may clamp or double the requested value.\n   * @param bytes requested send "
+           "buffer size in bytes.\n   * @return True if SO_SNDBUF was successfully set.\n")
+      .def("set_reuse_address", &espp::Socket::set_reuse_address, py::arg("enable"),
+           "*\n   * @brief Set (or clear) SO_REUSEADDR on the socket.\n   * @note Unlike "
+           "enable_reuse()/disable_reuse(), this only touches SO_REUSEADDR\n   *       (not "
+           "SO_REUSEPORT / SO_BROADCAST).\n   * @param enable True to allow address reuse, False "
+           "to disallow it.\n   * @return True if SO_REUSEADDR was successfully set.\n")
+      .def("get_receive_buffer_size", &espp::Socket::get_receive_buffer_size,
+           "*\n   * @brief Get the size of the kernel receive buffer (SO_RCVBUF).\n   * @return "
+           "the receive buffer size in bytes, or std::nullopt on failure.\n")
       .def("set_dscp", &espp::Socket::set_dscp, py::arg("dscp"),
-           "*\n   * @brief Mark this socket's TRANSMITTED packets with a DSCP code point\n   *   "
-           "     (applied as IP_TOS - RFC 2474). Best-effort: network / driver\n   *        "
-           "treatment of outgoing traffic (e.g. Dscp.Ef), NOT local scheduling.\n   * @param "
-           "dscp the espp.Dscp code point to apply.\n   * @return True if IP_TOS was "
-           "successfully set.\n")
+           "*\n   * @brief Mark this socket's TRANSMITTED packets with a DSCP code point\n   *     "
+           "   (applied as IP_TOS - the DSCP occupies the upper 6 bits of the\n   *        TOS / "
+           "Traffic Class byte, RFC 2474).\n   * @note Best-effort: affects network / driver "
+           "treatment of outgoing traffic\n   *       (e.g. Dscp::Ef \"expedited forwarding\" for "
+           "latency-critical flows),\n   *       NOT local scheduling. Some platforms may ignore "
+           "it.\n   * @param dscp the code point to apply. A custom (non-standard) value can be\n  "
+           " *        expressed with static_cast<Dscp>(0-63); values above 63 are\n   *        "
+           "rejected (returns False with a log) rather than silently masked to\n   *        a "
+           "different code point.\n   * @return True if IP_TOS was successfully set.\n")
       .def("get_dscp", &espp::Socket::get_dscp,
-           "*\n   * @brief Get the DSCP code point this socket marks its transmitted packets\n   "
-           "*        with (read back from IP_TOS; ECN bits discarded).\n   * @return The "
-           "espp.Dscp code point, or None on failure.\n")
+           "*\n   * @brief Get the DSCP code point this socket marks its transmitted packets\n   * "
+           "       with (read back from IP_TOS; the lower 2 ECN bits are discarded).\n   * @return "
+           "the code point, or std::nullopt on failure.\n")
       .def("enable_reuse", &espp::Socket::enable_reuse,
            "*\n   * @brief Allow others to use this address/port combination after we're done\n   "
            "*        with it.\n   * @return True if SO_REUSEADDR and SO_REUSEPORT were "
            "successfully set.\n")
+      .def("disable_reuse", &espp::Socket::disable_reuse,
+           "*\n   * @brief Disallow sharing this address/port combination.\n   * espp sockets "
+           "enable address/port reuse at creation (see Socket::init), so a\n   * second bind of an "
+           "in-use port silently succeeds. Call this before bind()\n   * when a conflict must fail "
+           "loudly instead - e.g. RTPS unicast ports, where\n   * each participant needs a unique "
+           "port and probes the next candidate on bind\n   * failure.\n   * @return True if "
+           "SO_REUSEADDR and SO_REUSEPORT were successfully cleared.\n")
       .def("make_multicast", &espp::Socket::make_multicast, py::arg("time_to_live") = 1,
            py::arg("loopback_enabled") = true, py::arg("interface_address") = "",
            "*\n   * @brief Configure the socket to be multicast (if time_to_live > 0).\n   *       "
@@ -2176,8 +2255,8 @@ void py_init_module_espp(py::module &m) {
                 "*< If waiting for a response, this is the maximum size response we will receive.")
             .def_readwrite("on_response_callback",
                            &espp::TcpSocket::TransmitConfig::on_response_callback,
-                           "*< If waiting for a\n                   response, this is an optional "
-                           "handler which is provided the response data.")
+                           "*< If waiting for a response, this is an optional handler which is "
+                           "provided the response data.")
             .def_readwrite("response_timeout", &espp::TcpSocket::TransmitConfig::response_timeout,
                            "*< If waiting for a response, this is the maximum timeout to wait.")
             .def_static("default", &espp::TcpSocket::TransmitConfig::Default);
@@ -2321,7 +2400,7 @@ void py_init_module_espp(py::module &m) {
                  py::arg("multicast_group") = std::string{""},
                  py::arg("multicast_interface") = std::string{""},
                  py::arg("on_receive_callback") = espp::Socket::receive_callback_fn{nullptr},
-                 py::arg("band") = espp::QosBand::Normal,
+                 py::arg("band") = espp::QosBand{espp::QosBand::Normal},
                  py::arg("dscp") = std::optional<espp::Dscp>{})
             .def_readwrite("port", &espp::UdpSocket::ReceiveConfig::port,
                            "*< Port number to bind to / receive from.")
@@ -2332,22 +2411,28 @@ void py_init_module_espp(py::module &m) {
                            "*< Whether this should be a multicast endpoint.")
             .def_readwrite("multicast_group", &espp::UdpSocket::ReceiveConfig::multicast_group,
                            "*< If this is a multicast endpoint, this is the group it belongs to.")
-            .def_readwrite(
-                "multicast_interface", &espp::UdpSocket::ReceiveConfig::multicast_interface,
-                "*< Optional local IPv4 interface address on which to join the multicast group "
-                "and\n                receive its traffic. Empty/\"0.0.0.0\" lets the OS pick the "
-                "default interface; set it\n                on multi-homed hosts to bind multicast "
-                "to a specific NIC (e.g. wired vs Wi-Fi).")
+            .def_readwrite("multicast_interface",
+                           &espp::UdpSocket::ReceiveConfig::multicast_interface,
+                           "*< Optional local IPv4 interface address on which to join the "
+                           "multicast group and receive its traffic. Empty/\"0.0.0.0\" lets the OS "
+                           "pick the default interface; set it on multi-homed hosts to bind "
+                           "multicast to a specific NIC (e.g. wired vs Wi-Fi).")
             .def_readwrite("on_receive_callback",
                            &espp::UdpSocket::ReceiveConfig::on_receive_callback,
                            "*< Function containing business logic to handle data received.")
-            .def_readwrite("band", &espp::UdpSocket::ReceiveConfig::band,
-                           "*< Priority band for dispatching this socket's receive handling when "
-                           "registered on an espp.SocketReactor (unused by start_receiving()).")
-            .def_readwrite("dscp", &espp::UdpSocket::ReceiveConfig::dscp,
-                           "*< Optional espp.Dscp code point (e.g. Dscp.Ef) to mark this "
-                           "socket's TRANSMITTED packets with (applied as IP_TOS by "
-                           "espp.SocketReactor at registration, best-effort).");
+            .def_readwrite(
+                "band", &espp::UdpSocket::ReceiveConfig::band,
+                "*< Priority band for dispatching this socket's receive handling when registered "
+                "on an espp::SocketReactor (unused by start_receiving(), which owns a dedicated "
+                "task). Normal (the default) preserves the pre-band FIFO dispatch behavior.")
+            .def_readwrite(
+                "dscp", &espp::UdpSocket::ReceiveConfig::dscp,
+                "*< Optional DSCP code point to mark this socket's TRANSMITTED packets with "
+                "(applied as IP_TOS by espp::SocketReactor at registration, best-effort). Affects "
+                "network / driver treatment of outgoing traffic (e.g. Dscp::Ef \"expedited "
+                "forwarding\" for latency-critical flows, Dscp::Af41), NOT local scheduling - use "
+                "`band` for that. A non-standard code point can be expressed with "
+                "static_cast<Dscp>(0-63); out-of-range values are rejected with a warning.");
     auto pyClassUdpSocket_ClassSendConfig =
         py::class_<espp::UdpSocket::SendConfig>(pyClassUdpSocket, "SendConfig", py::dynamic_attr(),
                                                 "")
@@ -2382,12 +2467,11 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("is_multicast_endpoint",
                            &espp::UdpSocket::SendConfig::is_multicast_endpoint,
                            "*< Whether this should be a multicast endpoint.")
-            .def_readwrite(
-                "multicast_interface", &espp::UdpSocket::SendConfig::multicast_interface,
-                "*< Optional local IPv4 interface address to use for outgoing multicast\n          "
-                "      (IP_MULTICAST_IF). Empty/\"0.0.0.0\" lets the OS pick the default "
-                "interface; set it on\n                multi-homed hosts to send multicast out a "
-                "specific NIC (e.g. wired vs Wi-Fi).")
+            .def_readwrite("multicast_interface", &espp::UdpSocket::SendConfig::multicast_interface,
+                           "*< Optional local IPv4 interface address to use for outgoing multicast "
+                           "(IP_MULTICAST_IF). Empty/\"0.0.0.0\" lets the OS pick the default "
+                           "interface; set it on multi-homed hosts to send multicast out a "
+                           "specific NIC (e.g. wired vs Wi-Fi).")
             .def_readwrite("wait_for_response", &espp::UdpSocket::SendConfig::wait_for_response,
                            "*< Whether to wait for a response from the remote or not.")
             .def_readwrite(
@@ -2396,7 +2480,7 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("on_response_callback",
                            &espp::UdpSocket::SendConfig::on_response_callback,
                            "*< If waiting for a response, this is an optional handler which is "
-                           "provided the\n                     response data.")
+                           "provided the response data.")
             .def_readwrite("response_timeout", &espp::UdpSocket::SendConfig::response_timeout,
                            "*< If waiting for a response, this is the maximum timeout to wait.");
     auto pyClassUdpSocket_ClassConfig =
@@ -2519,28 +2603,54 @@ void py_init_module_espp(py::module &m) {
             "Task as a member.\n")
             .def(py::init<>([](std::string name = std::string(), size_t stack_size_bytes = {4096},
                                size_t priority = {0}, int core_id = {-1},
-                               bool host_realtime = {false}) {
+                               uint32_t stack_alloc_caps = {0}, bool host_realtime = {false}) {
                    auto r_ctor_ = std::make_unique<espp::Task::BaseConfig>();
                    r_ctor_->name = name;
                    r_ctor_->stack_size_bytes = stack_size_bytes;
                    r_ctor_->priority = priority;
                    r_ctor_->core_id = core_id;
+                   r_ctor_->stack_alloc_caps = stack_alloc_caps;
                    r_ctor_->host_realtime = host_realtime;
                    return r_ctor_;
                  }),
                  py::arg("name") = std::string(), py::arg("stack_size_bytes") = size_t{4096},
                  py::arg("priority") = size_t{0}, py::arg("core_id") = int{-1},
-                 py::arg("host_realtime") = false)
+                 py::arg("stack_alloc_caps") = uint32_t{0}, py::arg("host_realtime") = bool{false})
             .def_readwrite("name", &espp::Task::BaseConfig::name, "*< Name of the task")
             .def_readwrite("stack_size_bytes", &espp::Task::BaseConfig::stack_size_bytes,
                            "*< Stack Size (B) allocated to the task.")
-            .def_readwrite("priority", &espp::Task::BaseConfig::priority,
-                           "*< Priority of the task, 0 is lowest priority on ESP / FreeRTOS.")
+            .def_readwrite(
+                "priority", &espp::Task::BaseConfig::priority,
+                "*< Priority of the task; 0 is the lowest, and espp uses the FreeRTOS convention "
+                "that ~25 is the highest useful \"real-time\" priority. Platform semantics: on ESP "
+                "this is the FreeRTOS task priority (clamped to configMAX_PRIORITIES - 1) and is "
+                "always applied. On host platforms (Linux / macOS / Windows) the priority is "
+                "stored but only applied to the OS thread when host_realtime is set - see below.")
             .def_readwrite("core_id", &espp::Task::BaseConfig::core_id,
                            "*< Core ID of the task, -1 means it is not pinned to any core.")
-            .def_readwrite("host_realtime", &espp::Task::BaseConfig::host_realtime,
-                           "*< Opt-in to applying the priority to the OS thread on host "
-                           "platforms (SCHED_FIFO on Linux/macOS; ignored on ESP).");
+            .def_readwrite(
+                "stack_alloc_caps", &espp::Task::BaseConfig::stack_alloc_caps,
+                "*< ESP only (ignored on host platforms, like core_id): heap capabilities "
+                "(MALLOC_CAP_*) the task's stack is allocated with; 0 (the default) keeps the "
+                "pthread default allocation caps (esp_pthread_get_default_config()). Set "
+                "`MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT` to put the stack in PSRAM on targets where "
+                "internal RAM is the scarce resource (ESP32-S3 / -P4); that needs "
+                "CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY (and the task must not run code that "
+                "requires an internal-RAM stack, such as flash writes with the cache disabled).")
+            .def_readwrite(
+                "host_realtime", &espp::Task::BaseConfig::host_realtime,
+                "*< Opt-in to applying the priority to the OS thread on HOST platforms (ignored on "
+                "ESP, where the FreeRTOS priority is always applied). When False (the default) the "
+                "thread uses the OS default scheduling, matching espp's historical host behavior. "
+                "When True: on Linux and macOS, priority 0 resets the thread to the default "
+                "scheduler (SCHED_OTHER) while priority >= 1 is mapped linearly onto the "
+                "SCHED_FIFO real-time priority range - giving True preemptive priority scheduling "
+                "when permitted; on Windows the priority is mapped best-effort onto "
+                "SetThreadPriority() classes (NORMAL / ABOVE_NORMAL / HIGHEST / TIME_CRITICAL). "
+                "@warning A SCHED_FIFO thread that spins can starve the rest of the system. On "
+                "Linux this requires CAP_SYS_NICE or an RLIMIT_RTPRIO allowance (and delivers hard "
+                "preemption on PREEMPT_RT kernels); without permission the task falls back "
+                "gracefully to default scheduling with a one-time warning.");
     auto pyClassTask_ClassConfig =
         py::class_<espp::Task::Config>(
             pyClassTask, "Config", py::dynamic_attr(),
@@ -2589,20 +2699,24 @@ void py_init_module_espp(py::module &m) {
       .def("set_priority", &espp::Task::set_priority, py::arg("priority"),
            "*\n   * @brief Set the priority of the task.\n   * @details The new priority is always "
            "stored in the task's configuration, so\n   *          it will be used the next time "
-           "the task is started. If the task is\n   *          currently running (ESP only), the "
-           "change is also applied to the\n   *          live task immediately via "
-           "vTaskPrioritySet().\n   * @param priority New FreeRTOS priority (0 is lowest priority "
-           "on ESP /\n   *          FreeRTOS). It is clamped to [0, configMAX_PRIORITIES - 1] on "
-           "ESP.\n   * @return True if the change was applied to the currently-running task; "
-           "False\n   *          if the task is not running (the new value still takes effect "
-           "the\n   *          next time the task is started) or the platform does not support\n   "
-           "*          changing a live task's priority.\n")
+           "the task is started. If the task is\n   *          currently running, the change is "
+           "also applied to the live task\n   *          immediately: via vTaskPrioritySet() on "
+           "ESP, via\n   *          pthread_setschedparam() (SCHED_FIFO for priority >= 1, "
+           "default\n   *          scheduling for priority 0) on Linux/macOS, and via\n   *        "
+           "  SetThreadPriority() on Windows. See BaseConfig::priority for the\n   *          "
+           "per-platform semantics (including the unprivileged-Linux graceful\n   *          "
+           "fallback).\n   * @param priority New priority (0 is lowest; see BaseConfig::priority). "
+           "It is\n   *          clamped to [0, configMAX_PRIORITIES - 1] on ESP.\n   * @return "
+           "True if the change was applied to the currently-running task; False\n   *          if "
+           "the task is not running (the new value still takes effect the\n   *          next time "
+           "the task is started) or the platform / privileges did\n   *          not allow "
+           "changing the live task's scheduling.\n")
       .def("get_configured_priority", &espp::Task::get_configured_priority,
            "*\n   * @brief Get the priority stored in the task's configuration.\n   * @details "
            "This is the value set at construction or via set_priority(); it\n   *          is the "
            "priority the task will be started with (and, if the task\n   *          is running, "
-           "the priority that was last requested for it).\n   * @return The configured priority "
-           "(0 is lowest; see BaseConfig.priority).\n")
+           "the priority that was last requested for it).\n   * @return The configured priority (0 "
+           "is lowest; see BaseConfig::priority).\n")
       .def(
           "set_core_id", &espp::Task::set_core_id, py::arg("core_id"),
           "*\n   * @brief Set the core affinity (core ID) of the task.\n   * @details The new core "
@@ -2853,10 +2967,14 @@ void py_init_module_espp(py::module &m) {
             pyClassTrajectoryPlanner, "MotionProfile", py::dynamic_attr(),
             "*\n   * @brief Acceleration and jerk limits for one phase of motion.\n   *\n   * Set "
             "max_linear_jerk / max_angular_jerk to 0 for a trapezoidal (ramp)\n   * profile, or to "
-            "a positive value for an S-curve profile.\n   *\n   * @note Using a trapezoidal "
-            "stopping profile (jerk = 0) is recommended to\n   *       avoid S-curve overshoot "
-            "past zero when the planner decelerates from\n   *       a jerk-limited driving "
-            "phase.\n")
+            "a positive value for an S-curve profile. The choice is per\n   * axis: a profile may "
+            "be jerk-limited on one axis and trapezoidal on the\n   * other.\n   *\n   * @note "
+            "Using a trapezoidal stopping profile (jerk = 0) is recommended to\n   *       avoid "
+            "S-curve overshoot past zero when the planner decelerates from\n   *       a "
+            "jerk-limited driving phase. The hand-off between the profiles is\n   *       "
+            "continuous: the next step always resumes from the acceleration\n   *       actually "
+            "applied on the previous one, and an acceleration beyond the\n   *       new profile's "
+            "limit is wound back at that profile's jerk limit.\n")
             .def(py::init<>([](float max_linear_acceleration = 0.0f,
                                float max_angular_acceleration = 0.0f, float max_linear_jerk = 0.0f,
                                float max_angular_jerk = 0.0f) {
@@ -2951,31 +3069,25 @@ void py_init_module_espp(py::module &m) {
                            "*< Maximum angular velocity magnitude (rad/s).")
             .def_readwrite("driving_profile", &espp::TrajectoryPlanner::Config::driving_profile,
                            "*< Accel/jerk limits used when target != (0, 0).")
-            .def_readwrite(
-                "stopping_profile", &espp::TrajectoryPlanner::Config::stopping_profile,
-                "*< Accel/jerk limits used when target\n                                         "
-                "== (0, 0). Set jerk to 0 here for a clean trapezoidal stop\n                      "
-                "                   with no overshoot. Higher acceleration than the\n              "
-                "                           driving profile gives faster, firmer braking.")
-            .def_readwrite(
-                "enforce_motion_envelope",
-                &espp::TrajectoryPlanner::Config::enforce_motion_envelope,
-                "*< When True, enforces (v/vmax)^2+(w/wmax)^2<=1 on\n                              "
-                "                     output to prevent infeasible combined commands.")
+            .def_readwrite("stopping_profile", &espp::TrajectoryPlanner::Config::stopping_profile,
+                           "*< Accel/jerk limits used when target == (0, 0). Set jerk to 0 here "
+                           "for a clean trapezoidal stop with no overshoot. Higher acceleration "
+                           "than the driving profile gives faster, firmer braking.")
+            .def_readwrite("enforce_motion_envelope",
+                           &espp::TrajectoryPlanner::Config::enforce_motion_envelope,
+                           "*< When True, enforces (v/vmax)^2+(w/wmax)^2<=1 on output to prevent "
+                           "infeasible combined commands.")
             .def_readwrite(
                 "max_centripetal_acceleration",
                 &espp::TrajectoryPlanner::Config::max_centripetal_acceleration,
-                "*< Maximum centripetal acceleration |v*w| (m/s^2).\n                              "
-                "                     0 disables the limit. Both v and w are scaled\n              "
-                "                                     proportionally when the limit is exceeded.")
-            .def_readwrite(
-                "output_callback", &espp::TrajectoryPlanner::Config::output_callback,
-                "/**< Optional callback invoked after each update()\nwith the latest MotionCommand "
-                "output.\nLeave as None to disable. */\n --- Periodic task configuration ---")
+                "*< Maximum centripetal acceleration |v*w| (m/s^2). 0 disables the limit. Both v "
+                "and w are scaled proportionally when the limit is exceeded.")
+            .def_readwrite("output_callback", &espp::TrajectoryPlanner::Config::output_callback,
+                           "*< Optional callback invoked after each update() with the latest "
+                           "MotionCommand output. Leave as None to disable.")
             .def_readwrite("planning_period", &espp::TrajectoryPlanner::Config::planning_period,
-                           "*< Planner\n                                                     "
-                           "update rate (default 50 Hz). Recommended: 5-200\n                      "
-                           "                               ms on microcontrollers.")
+                           "*< Planner update rate (default 50 Hz). Recommended: 5-200 ms on "
+                           "microcontrollers.")
             .def_readwrite("planning_task_config",
                            &espp::TrajectoryPlanner::Config::planning_task_config,
                            "*< Underlying task config for the timer.")
@@ -2999,19 +3111,20 @@ void py_init_module_espp(py::module &m) {
            py::arg("angular"),
            "*\n   * @brief Set the desired chassis velocity target using normalized joystick "
            "inputs.\n   *\n   * Both inputs are in the range [-1, +1] and are scaled internally:\n "
-           "  * @code\n   *   v_target  = linear  * max_linear_velocity          (linear >= 0)\n"
-           "   *   v_target  = linear  * max_reverse_linear_velocity  (linear < 0; = "
-           "max_linear_velocity when 0)\n   *   w_target  = angular * max_angular_velocity\n"
-           "   * @endcode\n   * Values outside [-1, +1] are "
-           "clamped before scaling.\n   *\n   * @param linear  Normalized linear velocity command  "
-           "[-1, +1].\n   *                +1 = full forward, -1 = full reverse.\n   * @param "
-           "angular Normalized angular velocity command [-1, +1].\n   *                +1 = full "
-           "left turn, -1 = full right turn.\n")
+           "  * @code\n   *   v_target  = linear  * max_linear_velocity          (linear >= 0)\n   "
+           "*   v_target  = linear  * max_reverse_linear_velocity  (linear < 0; = "
+           "max_linear_velocity when 0)\n   *   w_target  = angular * max_angular_velocity\n   * "
+           "@endcode\n   * Values outside [-1, +1] are clamped before scaling.\n   *\n   * @param "
+           "linear  Normalized linear velocity command  [-1, +1].\n   *                +1 = full "
+           "forward, -1 = full reverse.\n   * @param angular Normalized angular velocity command "
+           "[-1, +1].\n   *                +1 = full left turn, -1 = full right turn.\n")
       .def("get_target", &espp::TrajectoryPlanner::get_target,
            "*\n   * @brief Get the current normalized velocity target.\n   * @note  If "
            "enforce_motion_envelope is enabled the stored target may differ\n   *        from the "
-           "value passed to set_target() (it is projected onto the unit circle).\n   * @return "
-           "Pair of {linear, angular} in [-1, +1].\n")
+           "value passed to set_target() (it is projected onto the unit circle).\n   *        A "
+           "negative linear target is normalized by the reverse limit, so -1 is\n   *        full "
+           "reverse stick whatever the two limits are.\n   * @return Pair of {linear, angular} in "
+           "[-1, +1].\n")
       .def("output", &espp::TrajectoryPlanner::output,
            "*\n   * @brief Get the current smoothed motion command.\n   * @return MotionCommand "
            "containing the trajectory-limited (v_ref, w_ref).\n")
@@ -3028,16 +3141,16 @@ void py_init_module_espp(py::module &m) {
            "@return True if the task is running.\n")
       .def("start_task", &espp::TrajectoryPlanner::start_task,
            "*\n   * @brief Start the periodic planning and callback timers.\n   *\n   * The "
-           "planning "
-           "timer calls update() at Config::planning_period.\n   * The callback task fires "
-           "output_callback whenever update() produces new output.\n   * Has no effect if the "
-           "timers "
-           "are already running.\n   *\n   * @return True if both timers were started "
+           "planning timer calls update() at Config::planning_period.\n   * The callback task "
+           "fires output_callback whenever update() produces new output.\n   * Has no effect if "
+           "the timers are already running.\n   *\n   * @return True if both timers were started "
            "successfully.\n",
            py::call_guard<py::gil_scoped_release>())
       .def("stop_task", &espp::TrajectoryPlanner::stop_task,
            "*\n   * @brief Stop the periodic planning and callback timers (joins their tasks).\n   "
-           "*\n   * @return True if the task was stopped, False if it was not running.\n",
+           "*\n   * The planner can be started again with start_task(); the destructor stops\n   * "
+           "them itself.\n   *\n   * @return True if the task was stopped, False if it was not "
+           "running.\n",
            py::call_guard<py::gil_scoped_release>());
   ////////////////////    </generated_from:trajectory_planner.hpp>    ////////////////////
 
@@ -3045,23 +3158,61 @@ void py_init_module_espp(py::module &m) {
   auto pyClassThreadPool = py::class_<espp::ThreadPool,
                                       espp::py_detail::StopOnExitHolder<espp::ThreadPool>>(
       m, "ThreadPool", py::dynamic_attr(),
-      "*\n * @brief A thread pool that dispatches submitted jobs to a fixed set of worker "
-      "threads.\n *\n * Workers are implemented as espp::Task instances. Jobs are queued and\n * "
-      "consumed in FIFO order. The queue can be optionally bounded; when full,\n * new submissions "
-      "are either rejected immediately or blocked until space\n * becomes available, depending on "
-      "the configuration.\n *\n * \\section thread_pool_ex1 Lifecycle: start / stop / is_running / "
-      "worker_count\n * \\snippet thread_pool_example.cpp lifecycle example\n * \\section "
-      "thread_pool_ex2 Submit Jobs\n * \\snippet thread_pool_example.cpp submit example\n * "
-      "\\section thread_pool_ex3 try_submit - Non-Blocking Rejection When Full\n * \\snippet "
-      "thread_pool_example.cpp try_submit example\n * \\section thread_pool_ex4 Blocking Submit "
-      "When Full\n * \\snippet thread_pool_example.cpp blocking submit example\n * \\section "
-      "thread_pool_ex5 Submit Rejected After stop()\n * \\snippet thread_pool_example.cpp submit "
-      "after stop example\n * \\section thread_pool_ex6 Concurrent start / stop\n * \\snippet "
-      "thread_pool_example.cpp concurrent lifecycle example\n * \\section thread_pool_ex7 "
-      "Concurrent submit and try_submit\n * \\snippet thread_pool_example.cpp concurrent submit "
-      "example\n * \\section thread_pool_ex8 Chained Pools\n * \\snippet thread_pool_example.cpp "
-      "chained pools example\n * \\section thread_pool_ex9 Self-Submit\n * \\snippet "
-      "thread_pool_example.cpp self-submit example\n");
+      "*\n * @brief A thread pool that dispatches submitted jobs to a fixed set of worker\n *      "
+      "  threads, with bucketed priority bands (espp::QosBand).\n *\n * Workers are implemented as "
+      "espp::Task instances. Jobs are queued into one of\n * four priority bands "
+      "(QosBand::Critical/High/Normal/Low) and consumed in FIFO\n * order within a band, with more "
+      "urgent (lower-index) bands always drained\n * first. Submitting without a band uses "
+      "QosBand::Normal, which preserves the\n * original single-FIFO-queue behavior exactly. The "
+      "queue can be optionally\n * bounded (Config::max_queue_size bounds the TOTAL across all "
+      "bands); when\n * full, new submissions are either rejected immediately or blocked until "
+      "space\n * becomes available, depending on the configuration.\n *\n * **Aging (starvation "
+      "guard).** With strict band priority a continuous stream\n * of urgent jobs could starve "
+      "less urgent bands forever. To prevent this, when\n * a worker looks for work it first "
+      "promotes the front entry of any band whose\n * wait time exceeds Config::aging_threshold up "
+      "one band (to the back of the\n * next more-urgent band, with its aging clock restarted). "
+      "Aging is\n * deliberately approximate: only band fronts are examined (O(bands) per pop,\n * "
+      "no full-queue scans), and because bands are FIFO this is sufficient - the\n * front is "
+      "always the longest-waiting entry of its band. aging_threshold is\n * an ELIGIBILITY "
+      "interval, not an at-most wait bound: promotion is evaluated\n * only when a worker next "
+      "dequeues work, so a hop can happen arbitrarily\n * later than the threshold if every worker "
+      "is stuck in a long in-flight job,\n * and after promotion the entry still waits behind the "
+      "destination band's\n * backlog at that moment. What IS guaranteed: since promoted entries "
+      "enter\n * ahead of all later arrivals, every queued entry makes progress toward\n * "
+      "Critical under any sustained load, so nothing starves. Set aging_threshold\n * to 0 for "
+      "strict (starvation-permitting) band priority.\n *\n * **Worker bands (True OS preemption, "
+      "opt-in).** By default all\n * Config::worker_count workers are identical and service every "
+      "band. Setting\n * any element of Config::band_worker_counts non-zero switches to per-band\n "
+      "* workers instead: band_worker_counts[k] workers are created for band k, each\n * running "
+      "at the espp::Task priority Config::band_task_priorities[k] (a\n * FreeRTOS priority on ESP; "
+      "mapped to a SCHED_FIFO real-time priority on\n * Linux/macOS - see "
+      "espp::Task::BaseConfig::priority). A band-k worker\n * services bands 0..k, i.e. its own "
+      "band and every MORE urgent band. This\n * means a Critical job can be picked up by any "
+      "worker, while a band-k worker\n * never runs work less urgent than band k - with one "
+      "exception: the deepest\n * (least urgent) configured band's workers service EVERY band, so "
+      "that no\n * band is unreachable when the configuration has no Low-band worker (see\n * "
+      "Config::band_worker_counts). The latency guarantee this buys:\n * because every worker "
+      "drains band 0 first and the band-0 workers run at the\n * highest OS priority, a newly "
+      "arrived Critical job - WHEN the Critical queue\n * is otherwise empty - waits at most the "
+      "remaining duration of one\n * already-running job before a high-OS-priority worker picks it "
+      "up (and on a\n * preemptive OS - e.g. FreeRTOS or Linux PREEMPT_RT with granted RT\n * "
+      "scheduling - that worker preempts lower-priority ones the moment it becomes\n * runnable). "
+      "With a Critical backlog the new job additionally waits behind\n * the earlier Critical "
+      "jobs, which drain FIFO across all workers first.\n *\n * \\section thread_pool_ex1 "
+      "Lifecycle: start / stop / is_running / worker_count\n * \\snippet thread_pool_example.cpp "
+      "lifecycle example\n * \\section thread_pool_ex2 Submit Jobs\n * \\snippet "
+      "thread_pool_example.cpp submit example\n * \\section thread_pool_ex3 try_submit - "
+      "Non-Blocking Rejection When Full\n * \\snippet thread_pool_example.cpp try_submit example\n "
+      "* \\section thread_pool_ex4 Blocking Submit When Full\n * \\snippet thread_pool_example.cpp "
+      "blocking submit example\n * \\section thread_pool_ex5 Submit Rejected After stop()\n * "
+      "\\snippet thread_pool_example.cpp submit after stop example\n * \\section thread_pool_ex6 "
+      "Concurrent start / stop\n * \\snippet thread_pool_example.cpp concurrent lifecycle "
+      "example\n * \\section thread_pool_ex7 Concurrent submit and try_submit\n * \\snippet "
+      "thread_pool_example.cpp concurrent submit example\n * \\section thread_pool_ex8 Chained "
+      "Pools\n * \\snippet thread_pool_example.cpp chained pools example\n * \\section "
+      "thread_pool_ex9 Self-Submit\n * \\snippet thread_pool_example.cpp self-submit example\n * "
+      "\\section thread_pool_ex10 Priority Bands\n * \\snippet thread_pool_example.cpp priority "
+      "bands example\n");
 
   { // inner classes & enums of ThreadPool
     auto pyClassThreadPool_ClassStats =
@@ -3079,19 +3230,23 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("submitted", &espp::ThreadPool::Stats::submitted,
                            "/< Total jobs accepted into the queue.")
             .def_readwrite("executed", &espp::ThreadPool::Stats::executed,
-                           "/< Total jobs successfully executed.")
+                           "/< Total jobs executed (counted when a worker begins executing the "
+                           "job, so a job's own side effects always observe it).")
             .def_readwrite("rejected", &espp::ThreadPool::Stats::rejected,
-                           "/< Total jobs rejected (invalid job, stopped/stopping, or queue")
+                           "/< Total jobs rejected (invalid job, stopped/stopping, or queue full) "
+                           "or dropped (due to stop, the enqueued jobs were dropped).")
             .def_readwrite("band_submitted", &espp::ThreadPool::Stats::band_submitted,
                            "/< Jobs accepted per band (by the band they were submitted to).")
             .def_readwrite("band_executed", &espp::ThreadPool::Stats::band_executed,
                            "/< Jobs executed per band (by the band they were popped from, i.e. "
                            "after any aging promotions).")
-            .def_readwrite("band_aged", &espp::ThreadPool::Stats::band_aged,
-                           "/< Aging promotions OUT of each band (an entry moved from band i to "
-                           "band i-1).")
-            .def_readwrite("band_rejected", &espp::ThreadPool::Stats::band_rejected,
-                           "/< Jobs rejected per band (by the band they were submitted to).");
+            .def_readwrite(
+                "band_aged", &espp::ThreadPool::Stats::band_aged,
+                "/< Aging promotions OUT of each band (an entry moved from band i to band i-1).")
+            .def_readwrite(
+                "band_rejected", &espp::ThreadPool::Stats::band_rejected,
+                "/< Jobs rejected per band (by the band they were submitted to; on stop(), dropped "
+                "queued jobs count against the band they were queued in).");
     auto pyClassThreadPool_ClassConfig =
         py::class_<espp::ThreadPool::Config>(
             pyClassThreadPool, "Config", py::dynamic_attr(),
@@ -3099,77 +3254,101 @@ void py_init_module_espp(py::module &m) {
             .def(py::init<>(
                      [](std::size_t worker_count = 1, std::size_t max_queue_size = 0,
                         bool auto_start = true, bool block_on_submit_when_full = false,
+                        std::chrono::milliseconds aging_threshold = std::chrono::milliseconds{100},
+                        std::array<std::size_t, espp::kNumQosBands> band_worker_counts = {},
+                        std::array<std::size_t, espp::kNumQosBands> band_task_priorities = {10, 7,
+                                                                                            5, 1},
+                        bool band_workers_realtime = false,
                         espp::Task::BaseConfig worker_task_config =
                             {
-                                ///< Base configuration applied to every worker task.
+                                ///< Base configuration applied to every worker task. (For per-band
+                                ///< workers the priority field is overridden by
+                                ///< band_task_priorities.)
                                 .name = "thread_pool_worker",
                                 .stack_size_bytes = 4096,
                                 .priority = 5,
                                 .core_id = -1,
                             },
-                        espp::Logger::Verbosity log_level = espp::Logger::Verbosity::WARN,
-                        std::chrono::milliseconds aging_threshold = std::chrono::milliseconds{100},
-                        std::array<std::size_t, espp::kNumQosBands> band_worker_counts = {},
-                        std::array<std::size_t, espp::kNumQosBands> band_task_priorities = {10, 7,
-                                                                                            5, 1},
-                        bool band_workers_realtime = false) {
+                        espp::Logger::Verbosity log_level = espp::Logger::Verbosity::WARN) {
                        auto r_ctor_ = std::make_unique<espp::ThreadPool::Config>();
                        r_ctor_->worker_count = worker_count;
                        r_ctor_->max_queue_size = max_queue_size;
                        r_ctor_->auto_start = auto_start;
                        r_ctor_->block_on_submit_when_full = block_on_submit_when_full;
-                       r_ctor_->worker_task_config = worker_task_config;
-                       r_ctor_->log_level = log_level;
                        r_ctor_->aging_threshold = aging_threshold;
                        r_ctor_->band_worker_counts = band_worker_counts;
                        r_ctor_->band_task_priorities = band_task_priorities;
                        r_ctor_->band_workers_realtime = band_workers_realtime;
+                       r_ctor_->worker_task_config = worker_task_config;
+                       r_ctor_->log_level = log_level;
                        return r_ctor_;
                      }),
                  py::arg("worker_count") = 1, py::arg("max_queue_size") = 0,
                  py::arg("auto_start") = true, py::arg("block_on_submit_when_full") = false,
+                 py::arg("aging_threshold") = std::chrono::milliseconds{100},
+                 py::arg("band_worker_counts") = std::array<std::size_t, espp::kNumQosBands>{},
+                 py::arg("band_task_priorities") =
+                     std::array<std::size_t, espp::kNumQosBands>{10, 7, 5, 1},
+                 py::arg("band_workers_realtime") = false,
                  py::arg("worker_task_config") =
                      espp::Task::BaseConfig{
-                         ///< Base configuration applied to every worker task.
+                         ///< Base configuration applied to every worker task. (For per-band workers
+                         ///< the priority field is overridden by band_task_priorities.)
                          .name = "thread_pool_worker",
                          .stack_size_bytes = 4096,
                          .priority = 5,
                          .core_id = -1,
                      },
-                 py::arg("log_level") = espp::Logger::Verbosity::WARN,
-                 py::arg("aging_threshold") = std::chrono::milliseconds{100},
-                 py::arg("band_worker_counts") = std::array<std::size_t, espp::kNumQosBands>{},
-                 py::arg("band_task_priorities") =
-                     std::array<std::size_t, espp::kNumQosBands>{10, 7, 5, 1},
-                 py::arg("band_workers_realtime") = false)
+                 py::arg("log_level") = espp::Logger::Verbosity::WARN)
             .def_readwrite("worker_count", &espp::ThreadPool::Config::worker_count,
-                           "/< Number of worker threads to spawn.")
+                           "/< Number of worker threads to spawn (ignored when band_worker_counts "
+                           "is set - see below).")
             .def_readwrite("max_queue_size", &espp::ThreadPool::Config::max_queue_size,
-                           "/< Maximum pending jobs (0 = unbounded).")
+                           "/< Maximum pending jobs TOTAL across all bands (0 = unbounded).")
             .def_readwrite("auto_start", &espp::ThreadPool::Config::auto_start,
                            "/< Start workers immediately on construction.")
             .def_readwrite(
                 "block_on_submit_when_full", &espp::ThreadPool::Config::block_on_submit_when_full,
                 "/< If True, submit() blocks when the queue is full instead of rejecting.")
-            .def_readwrite("worker_task_config", &espp::ThreadPool::Config::worker_task_config, "")
-            .def_readwrite("log_level", &espp::ThreadPool::Config::log_level,
-                           "/< Logger verbosity level.")
             .def_readwrite("aging_threshold", &espp::ThreadPool::Config::aging_threshold,
                            "/< Starvation guard: a queued job whose wait exceeds this is promoted "
-                           "up one band. 0 disables aging (strict band priority).")
-            .def_readwrite("band_worker_counts", &espp::ThreadPool::Config::band_worker_counts,
-                           "/< Opt-in per-band worker counts (index = QosBand); all zero = "
-                           "disabled (identical workers service all bands).")
-            .def_readwrite("band_task_priorities", &espp::ThreadPool::Config::band_task_priorities,
-                           "/< Task priorities for per-band workers (only used when "
-                           "band_worker_counts is set).")
-            .def_readwrite("band_workers_realtime",
-                           &espp::ThreadPool::Config::band_workers_realtime,
-                           "/< Opt-in for OS real-time scheduling of per-band workers on host "
-                           "platforms (SCHED_FIFO; see Task.BaseConfig.host_realtime).");
+                           "up one band (approximate, front-of-band only - see the class docs). 0 "
+                           "disables aging (strict band priority).")
+            .def_readwrite(
+                "band_worker_counts", &espp::ThreadPool::Config::band_worker_counts,
+                "/< Opt-in per-band worker counts (index = QosBand). All zero (the default) = "
+                "disabled: worker_count identical workers service all bands. When any element is "
+                "non-zero, band k gets band_worker_counts[k] workers at band_task_priorities[k], "
+                "each servicing bands 0..k. The deepest configured band's workers service ALL "
+                "bands (with a warning if that band is not Low), so every band is always reachable "
+                "even with aging_threshold == 0.")
+            .def_readwrite(
+                "band_task_priorities", &espp::ThreadPool::Config::band_task_priorities,
+                "/< espp::Task priorities for per-band workers (only used when band_worker_counts "
+                "is set). Defaults descend from Critical to Low. On ESP these are FreeRTOS "
+                "priorities and are always applied; on host platforms (Linux/macOS) they map to "
+                "SCHED_FIFO real-time priorities (see espp::Task::BaseConfig::priority) and are "
+                "only applied when band_workers_realtime is set.")
+            .def_readwrite(
+                "band_workers_realtime", &espp::ThreadPool::Config::band_workers_realtime,
+                "/< Opt-in for OS real-time scheduling of per-band workers on HOST platforms (sets "
+                "espp::Task::BaseConfig::host_realtime on each worker). When False (the default), "
+                "host per-band workers run at default (non-realtime) scheduling: band ordering is "
+                "still honored at the queue level (workers pop the most urgent band first), but "
+                "the OS scheduler does not preempt in favor of the more urgent bands' workers. "
+                "When True, band_task_priorities are applied as SCHED_FIFO real-time priorities. "
+                "@warning SCHED_FIFO workers can starve the rest of the system if a job spins; on "
+                "Linux this additionally requires CAP_SYS_NICE or an RLIMIT_RTPRIO allowance (e.g. "
+                "under PREEMPT_RT), otherwise the Task falls back to default scheduling with a "
+                "one-time warning. Ignored on ESP, where FreeRTOS priorities are always applied.")
+            .def_readwrite("worker_task_config", &espp::ThreadPool::Config::worker_task_config, "")
+            .def_readwrite("log_level", &espp::ThreadPool::Config::log_level,
+                           "/< Logger verbosity level.");
   } // end of inner classes & enums of ThreadPool
 
   pyClassThreadPool.def(py::init<const espp::ThreadPool::Config &>())
+      .def_readonly_static("k_num_bands", &espp::ThreadPool::kNumBands,
+                           "/ @brief Number of priority bands (see espp::QosBand).")
       .def("start", &espp::ThreadPool::start,
            "/ @brief Start all worker threads.\n/ @return True if all workers were successfully "
            "started, False otherwise.\n/ @note No-op if the pool is already running and return "
@@ -3183,50 +3362,48 @@ void py_init_module_espp(py::module &m) {
       .def("is_running", &espp::ThreadPool::is_running,
            "/ @brief Query whether the pool is currently running.\n/ @return True if workers are "
            "active, False otherwise.")
-      .def("submit",
-           static_cast<bool (espp::ThreadPool::*)(espp::ThreadPool::Job &&)>(
-               &espp::ThreadPool::submit),
+      .def("submit", py::overload_cast<espp::ThreadPool::Job &&>(&espp::ThreadPool::submit),
            py::arg("job"),
-           "/ @brief Submit a job at QosBand.Normal, optionally blocking when the queue is "
+           "/ @brief Submit a job at QosBand::Normal, optionally blocking when the queue is "
            "full.\n/\n/ Blocks if Config::block_on_submit_when_full is True and the queue has\n/ "
            "reached its capacity limit. Otherwise behaves identically to try_submit().\n/ @param "
            "job Callable to enqueue; moved into the queue on acceptance.\n/ @return True if the "
            "job was accepted, False if it was rejected.",
            py::call_guard<py::gil_scoped_release>())
       .def("submit",
-           static_cast<bool (espp::ThreadPool::*)(espp::ThreadPool::Job &&, espp::QosBand)>(
-               &espp::ThreadPool::submit),
+           py::overload_cast<espp::ThreadPool::Job &&, espp::QosBand>(&espp::ThreadPool::submit),
            py::arg("job"), py::arg("band"),
            "/ @brief Submit a job at the given priority band, optionally blocking when the queue "
-           "is full.\n/ @param job Callable to enqueue; moved into the queue on acceptance.\n/ "
-           "@param band Priority band to enqueue the job at.\n/ @return True if the job was "
-           "accepted, False if it was rejected.",
+           "is full.\n/\n/ Blocks if Config::block_on_submit_when_full is True and the queue "
+           "has\n/ reached its capacity limit. Otherwise behaves identically to try_submit().\n/ "
+           "@param job Callable to enqueue; moved into the queue on acceptance.\n/ @param band "
+           "Priority band to enqueue the job at (see espp::QosBand).\n/ @return True if the job "
+           "was accepted, False if it was rejected.",
            py::call_guard<py::gil_scoped_release>())
-      .def("try_submit",
-           static_cast<bool (espp::ThreadPool::*)(espp::ThreadPool::Job &&)>(
-               &espp::ThreadPool::try_submit),
+      .def("try_submit", py::overload_cast<espp::ThreadPool::Job &&>(&espp::ThreadPool::try_submit),
            py::arg("job"),
-           "/ @brief Attempt to submit a job at QosBand.Normal without blocking.\n/\n/ Returns "
+           "/ @brief Attempt to submit a job at QosBand::Normal without blocking.\n/\n/ Returns "
            "immediately with False when the queue is full.\n/ @param job Callable to enqueue; "
            "moved into the queue on acceptance.\n/ @return True if the job was accepted, False if "
            "it was rejected.")
-      .def("try_submit",
-           static_cast<bool (espp::ThreadPool::*)(espp::ThreadPool::Job &&, espp::QosBand)>(
-               &espp::ThreadPool::try_submit),
-           py::arg("job"), py::arg("band"),
-           "/ @brief Attempt to submit a job at the given priority band without blocking.\n/ "
-           "@param job Callable to enqueue; moved into the queue on acceptance.\n/ @param band "
-           "Priority band to enqueue the job at.\n/ @return True if the job was accepted, False "
-           "if it was rejected.")
+      .def(
+          "try_submit",
+          py::overload_cast<espp::ThreadPool::Job &&, espp::QosBand>(&espp::ThreadPool::try_submit),
+          py::arg("job"), py::arg("band"),
+          "/ @brief Attempt to submit a job at the given priority band without blocking.\n/\n/ "
+          "Returns immediately with False when the queue is full.\n/ @param job Callable to "
+          "enqueue; moved into the queue on acceptance.\n/ @param band Priority band to enqueue "
+          "the job at (see espp::QosBand).\n/ @return True if the job was accepted, False if it "
+          "was rejected.")
       .def("queue_size", &espp::ThreadPool::queue_size,
-           "/ @brief Return the number of jobs currently waiting in the queue.\n/ @return Pending "
-           "job count.")
+           "/ @brief Return the number of jobs currently waiting in the queue (all bands).\n/ "
+           "@return Pending job count.")
       .def("worker_count", &espp::ThreadPool::worker_count,
            "/ @brief Return the number of worker threads in the pool.\n/ @return Worker thread "
            "count.")
       .def("stats", &espp::ThreadPool::stats,
            "/ @brief Return a snapshot of the pool's activity counters.\n/ @return Stats struct "
-           "with submitted, executed, and rejected counts.");
+           "with total and per-band submitted / executed / rejected / aged counts.");
   ////////////////////    </generated_from:thread_pool.hpp>    ////////////////////
 
   ////////////////////    <generated_from:joystick.hpp>    ////////////////////
@@ -3282,26 +3459,21 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("y_calibration", &espp::Joystick::Config::y_calibration,
                            "*< Configuration for the y axis.")
             .def_readwrite("type", &espp::Joystick::Config::type,
-                           "*< The type of the joystick. See\n                                     "
-                           "            Type enum for more information.")
+                           "*< The type of the joystick. See Type enum for more information.")
+            .def_readwrite("center_deadzone_radius",
+                           &espp::Joystick::Config::center_deadzone_radius,
+                           "*< The radius of the unit circle's deadzone [0, 1.0] around the "
+                           "center, only used when the joystick is configured as Type::CIRCULAR.")
+            .def_readwrite("range_deadzone", &espp::Joystick::Config::range_deadzone,
+                           "*< The deadzone around the edge of the unit circle, only used when the "
+                           "joystick is configured as Type::CIRCULAR. This scales the output so "
+                           "that the output appears to have magnitude 1 (meaning it appears to be "
+                           "on the edge of the unit circle) when the joystick value magnitude is "
+                           "within the range [1-range_deadzone, 1].")
             .def_readwrite(
-                "center_deadzone_radius", &espp::Joystick::Config::center_deadzone_radius,
-                "*< The radius of the unit circle's deadzone [0, 1.0] around the center, only "
-                "used\n        when the joystick is configured as Type::CIRCULAR.")
-            .def_readwrite(
-                "range_deadzone", &espp::Joystick::Config::range_deadzone,
-                "*< The deadzone around the edge of the unit circle, only used when\n              "
-                "            the joystick is configured as Type::CIRCULAR. This scales the output "
-                "so\n                          that the output appears to have magnitude 1 "
-                "(meaning it appears to be on\n                          the edge of the unit "
-                "circle) when the joystick value magnitude is within\n                          "
-                "the range [1-range_deadzone, 1].")
-            .def_readwrite("get_values", &espp::Joystick::Config::get_values,
-                           "*< Function to retrieve the latest\n                                   "
-                           "       unmapped joystick values. Required if\n                         "
-                           "                 you want to use update(), unused if\n                 "
-                           "                         you call update(float raw_x, float\n          "
-                           "                                raw_y).")
+                "get_values", &espp::Joystick::Config::get_values,
+                "*< Function to retrieve the latest unmapped joystick values. Required if you want "
+                "to use update(), unused if you call update(float raw_x, float raw_y).")
             .def_readwrite("log_level", &espp::Joystick::Config::log_level,
                            "*< Verbosity for the Joystick logger_.");
   } // end of inner classes & enums of Joystick
@@ -4113,7 +4285,9 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("rtsp_port", &espp::RtspClient::Config::rtsp_port,
                            "/< The port of the RTSP server")
             .def_readwrite("path", &espp::RtspClient::Config::path,
-                           "/< The path to the RTSP stream on the server. Will be appended")
+                           "/< The path to the RTSP stream on the server. Will be appended to the "
+                           "server address and port to form the full path of the form "
+                           "\"rtsp://<server_address>:<rtsp_port><path>\"")
             .def_readwrite("on_frame", &espp::RtspClient::Config::on_frame,
                            "/ Generic frame callback for any codec (track_id, raw frame data)")
             .def_readwrite("on_jpeg_frame", &espp::RtspClient::Config::on_jpeg_frame,
@@ -4201,14 +4375,14 @@ void py_init_module_espp(py::module &m) {
   ////////////////////    </generated_from:rtsp_client.hpp>    ////////////////////
 
   ////////////////////    <generated_from:rtsp_server.hpp>    ////////////////////
-  auto pyClassRtspServer = py::class_<espp::RtspServer,
-                                      espp::py_detail::StopOnExitHolder<espp::RtspServer>>(
-      m, "RtspServer", py::dynamic_attr(),
-      "/ Class for streaming MJPEG data from a camera using RTSP + RTP\n/ Starts a TCP socket to "
-      "listen for RTSP connections, and then spawns off a\n/ new RTSP session for each "
-      "connection.\n/ @see RtspSession\n/ @note This class does not currently send RTCP "
-      "packets\n/\n/ \\section rtsp_server_ex1 RtspServer example\n/ \\snippet rtsp_example.cpp "
-      "rtsp_server_example");
+  auto pyClassRtspServer =
+      py::class_<espp::RtspServer, espp::py_detail::StopOnExitHolder<espp::RtspServer>>(
+          m, "RtspServer", py::dynamic_attr(),
+          "/ Class for streaming MJPEG data from a camera using RTSP + RTP\n/ Starts a TCP socket "
+          "to listen for RTSP connections, and then spawns off a\n/ new RTSP session for each "
+          "connection.\n/ @see RtspSession\n/ @note This class does not currently send RTCP "
+          "packets\n/\n/ \\section rtsp_server_ex1 RtspServer example\n/ \\snippet "
+          "rtsp_example.cpp rtsp_server_example");
 
   { // inner classes & enums of RtspServer
     auto pyClassRtspServer_ClassConfig =
@@ -4251,7 +4425,9 @@ void py_init_module_espp(py::module &m) {
                            "/< The path to the RTSP stream")
             .def_readwrite("max_data_size", &espp::RtspServer::Config::max_data_size,
                            "/< The maximum size of RTP packet data for the MJPEG stream. Frames "
-                           "will be broken")
+                           "will be broken up into multiple packets if they are larger than this. "
+                           "It seems that 1500 works well for sending, but is too large for the "
+                           "esp32 (camera-display) to receive properly.")
             .def_readwrite("log_level", &espp::RtspServer::Config::log_level,
                            "/< The log level for the RTSP server")
             .def_readwrite("accept_task_stack_size_bytes",
@@ -4262,7 +4438,7 @@ void py_init_module_espp(py::module &m) {
                            "/< RTSP session-dispatch task stack size, in bytes")
             .def_readwrite("control_task_stack_size_bytes",
                            &espp::RtspServer::Config::control_task_stack_size_bytes,
-                           "/< Per-session RTSP");
+                           "/< Per-session RTSP control-task stack size, in bytes");
     auto pyClassRtspServer_ClassTrackConfig =
         py::class_<espp::RtspServer::TrackConfig>(
             pyClassRtspServer, "TrackConfig", py::dynamic_attr(),
@@ -4482,11 +4658,10 @@ void py_init_module_espp(py::module &m) {
                        return r_ctor_;
                      }),
                  py::arg("normalized_cutoff_frequency") = float(), py::arg("q_factor") = float())
-            .def_readwrite(
-                "normalized_cutoff_frequency",
-                &espp::LowpassFilter::Config::normalized_cutoff_frequency,
-                "*< Filter cutoff frequency in the range [0.0, 0.5] (normalizd\n                   "
-                "                     to sample frequency, = 2 * f_cutoff / f_sample).")
+            .def_readwrite("normalized_cutoff_frequency",
+                           &espp::LowpassFilter::Config::normalized_cutoff_frequency,
+                           "*< Filter cutoff frequency in the range [0.0, 0.5] (normalizd to "
+                           "sample frequency, = 2 * f_cutoff / f_sample).")
             .def_readwrite(
                 "q_factor", &espp::LowpassFilter::Config::q_factor,
                 "*< Quality (Q) factor of the filter. The higher the Q the better the filter.");
