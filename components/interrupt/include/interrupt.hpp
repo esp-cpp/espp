@@ -52,6 +52,19 @@ namespace espp {
 ///          handler will automatically disable the interrupt associated with
 ///          that GPIO within the ISR handler.
 ///
+///          A level-triggered pin (Type::LOW_LEVEL / Type::HIGH_LEVEL) always
+///          has its interrupt disabled in the ISR, whatever
+///          CONFIG_GPIO_CTRL_FUNC_IN_IRAM says: the level would otherwise
+///          re-trigger the ISR until the callback cleared it. With
+///          auto_reenable, the task re-enables it after the callback has run,
+///          so a callback that clears the condition (reads the device that
+///          asserted the line) gets one event per assertion, and a condition
+///          still active after the callback raises the next event at once.
+///          This suits devices that hold their interrupt line until the host
+///          reads them: an edge-triggered pin would miss such a device for
+///          good if one read were lost or failed (the line stays asserted, so
+///          no new edge comes).
+///
 ///          If CONFIG_GPIO_CTRL_FUNC_IN_IRAM is enabled and the PinConfig has
 ///          auto_reenable set to false, then the interrupt will not be
 ///          reenabled automatically. This is because the ISR handler will
@@ -128,7 +141,8 @@ public:
                                           ///   callback or some other codepath. If true,
                                           ///   the interrupt will be reenabled
                                           ///   automatically before the callback is
-                                          ///   called.
+                                          ///   called (after it, for a level-triggered
+                                          ///   pin).
     ActiveLevel active_level;             ///< Active level of the GPIO
     Type interrupt_type = Type::ANY_EDGE; ///< Interrupt type to use for the GPIO
     bool pullup_enabled = false;          ///< Whether to enable the pullup resistor
@@ -460,7 +474,12 @@ protected:
   struct HandlerArgs {
     int gpio_num;
     QueueHandle_t event_queue;
+    bool level_triggered; ///< Type::LOW_LEVEL / Type::HIGH_LEVEL: disabled in the ISR
   };
+
+  static constexpr bool is_level_type(Type type) {
+    return type == Type::LOW_LEVEL || type == Type::HIGH_LEVEL;
+  }
 
   struct EventData {
     int gpio_num;
@@ -472,6 +491,13 @@ protected:
 #if CONFIG_GPIO_CTRL_FUNC_IN_IRAM
     // disable the interrupt for the pin
     gpio_intr_disable(static_cast<gpio_num_t>(args->gpio_num));
+#else
+    // a level would re-trigger this ISR until the callback clears it: off
+    // until the task has run the callback (the ISR service is not IRAM-only,
+    // see install_isr_service(), so the GPIO driver is callable here)
+    if (args->level_triggered) {
+      gpio_intr_disable(static_cast<gpio_num_t>(args->gpio_num));
+    }
 #endif
     EventData event_data = {args->gpio_num};
     xQueueSendFromISR(args->event_queue, &event_data, &xHigherPriorityTaskWoken);
@@ -508,14 +534,18 @@ protected:
         logger_.error("No interrupt found for GPIO {}", event_data.gpio_num);
         return false;
       }
+      const bool level = is_level_type(interrupt->interrupt_type);
 #if CONFIG_GPIO_CTRL_FUNC_IN_IRAM
-      if (interrupt->auto_reenable) {
+      if (interrupt->auto_reenable && !level) {
         logger_.debug("Auto-reenabling interrupt for GPIO {}", event_data.gpio_num);
         gpio_intr_enable(static_cast<gpio_num_t>(event_data.gpio_num));
       }
 #endif
       if (!interrupt->callback) {
         logger_.error("No callback registered for GPIO {}", event_data.gpio_num);
+        if (level && interrupt->auto_reenable) {
+          gpio_intr_enable(static_cast<gpio_num_t>(event_data.gpio_num));
+        }
         return false;
       }
       logger_.debug("Calling interrupt callback for GPIO {}", event_data.gpio_num);
@@ -523,6 +553,12 @@ protected:
       logger_.debug("GPIO {} is {}", event_data.gpio_num, active ? "active" : "inactive");
       Event event = {static_cast<uint8_t>(event_data.gpio_num), active};
       interrupt->callback(event);
+      // a level-triggered pin: on again once the callback had its chance to
+      // clear the condition (if it is still active, the ISR fires at once)
+      if (level && interrupt->auto_reenable) {
+        logger_.debug("Re-enabling level interrupt for GPIO {}", event_data.gpio_num);
+        gpio_intr_enable(static_cast<gpio_num_t>(event_data.gpio_num));
+      }
     }
     // we don't want to stop the task, so return false
     return false;
@@ -593,7 +629,8 @@ protected:
     {
       std::lock_guard<std::recursive_mutex> lock(interrupt_mutex_);
       // add the isr handler
-      HandlerArgs *handler_arg = new HandlerArgs{interrupt.gpio_num, queue_};
+      HandlerArgs *handler_arg =
+          new HandlerArgs{interrupt.gpio_num, queue_, is_level_type(interrupt.interrupt_type)};
       handler_args_.push_back(handler_arg);
       gpio_num_t gpio_num = static_cast<gpio_num_t>(interrupt.gpio_num);
       gpio_isr_handler_add(gpio_num, isr_handler, static_cast<void *>(handler_arg));

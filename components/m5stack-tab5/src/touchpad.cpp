@@ -74,10 +74,19 @@ bool M5StackTab5::initialize_touch(const touch_callback_t &callback) {
 
     // Now that the touch engine is actually scanning (it needed the correct DPI
     // pixel clock to run), the ST7123 drives its TP_INT line low on each new
-    // touch report — just like the GT911 — so read it from the touch interrupt
-    // rather than polling. Reading only when a frame is ready avoids hammering
-    // the shared internal I2C bus and the mid-scan I2C stalls that aggressive
-    // polling provoked (which eventually wedged the touch engine).
+    // touch report, so read it from the touch interrupt rather than polling.
+    // Reading only when a frame is ready avoids hammering the shared internal
+    // I2C bus and the mid-scan I2C stalls that aggressive polling provoked
+    // (which eventually wedged the touch engine).
+    //
+    // TP_INT is a level: the ST7123 holds it low until the host has read the
+    // report (through the last supported coordinate; ST7123 TDDI Interface
+    // Protocol 6.6), and only then reports the next one. A falling edge is
+    // seen once per report, so a single read that failed left the line low
+    // with no edge to come: touch was dead until a reset. Level-triggered,
+    // espp::Interrupt disables the pin in its ISR and re-enables it after the
+    // read, so a report still pending (a failed read) raises the next read.
+    touch_interrupt_pin_.interrupt_type = espp::Interrupt::Type::LOW_LEVEL;
     interrupts_.add_interrupt(touch_interrupt_pin_);
   } else {
     // ILI9881 (and UNKNOWN fallback) use a standalone GT911 touch controller
@@ -123,9 +132,14 @@ bool M5StackTab5::update_touch() {
   bool new_data = touch_driver_->update(ec);
   if (ec) {
     logger_.error("could not update touch driver: {}", ec.message());
-    std::lock_guard<std::recursive_mutex> lock(touchpad_data_mutex_);
-    touchpad_data_ = {};
-    touch_state_ = {};
+    {
+      std::lock_guard<std::recursive_mutex> lock(touchpad_data_mutex_);
+      touchpad_data_ = {};
+      touch_state_ = {};
+    }
+    // a level-triggered TP_INT is still low after a failed read and raises
+    // the next read at once: give the bus a moment instead of spinning on it
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
     return false;
   }
   logger_.debug("Touch driver update returned new_data={}", new_data);

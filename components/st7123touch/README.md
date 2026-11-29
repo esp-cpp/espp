@@ -18,9 +18,19 @@ the following register map:
 
 | Register | Width | Description |
 |----------|-------|-------------|
-| `0x0009` | 1 B   | Max simultaneous touch count (firmware configured) |
+| `0x0009` | 1 B   | Max simultaneous touch count (firmware configured, fixed) |
 | `0x0010` | 1 B   | Advanced info — bit 3 = `with_coord` flag |
-| `0x0014` | 7 B × N | Touch coordinate reports (N = max touches) |
+| `0x0012` | 1 B   | Gesture info |
+| `0x0013` | 1 B   | Keys |
+| `0x0014` | 7 B × N | Touch coordinate reports (N = max touches), one per touch ID |
+
+The driver reads the max touch count once. On each interrupt it reads from
+`0x0010` through the last report in one transaction. The chip holds its INT
+line low until the host has read the last report, and it gives no count of
+the valid reports, which are indexed by touch ID. So every report is read,
+whether its valid bit is set or not (Sitronix ST7123 TDDI Interface Protocol A,
+6.6). Because INT stays low until that read, wire it as a level-triggered
+interrupt: an edge-triggered one never fires again after a read that fails.
 
 Each 7-byte touch report packs:
 
