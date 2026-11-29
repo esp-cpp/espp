@@ -57,11 +57,11 @@ namespace espp {
 ///          exposes its own `kProtocol` / `kProtocolVersion` constants and
 ///          fills these from them.
 struct DispatcherModuleInfo {
-  std::string name;        ///< Human-readable module name, e.g. "MCP266 Console".
-  std::string app;         ///< Hosted web-app filename, e.g. "mcp266_console.html" (optional).
-  std::string description; ///< One-line description (optional).
+  std::string name{};        ///< Human-readable module name, e.g. "MCP266 Console".
+  std::string app{};         ///< Hosted web-app filename, e.g. "mcp266_console.html" (optional).
+  std::string description{}; ///< One-line description (optional).
   std::string
-      protocol; ///< Stable protocol identifier, e.g. "espp.ota" (optional; machine-matched).
+      protocol{}; ///< Stable protocol identifier, e.g. "espp.ota" (optional; machine-matched).
   uint16_t protocol_version{0}; ///< Version of that protocol the module speaks (0 = unspecified).
 };
 

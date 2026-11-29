@@ -289,19 +289,22 @@ def test_discovery_and_module_resolution():
         and v3.modules[0].name == "Core Dump" and v3.modules[1].name == "OTA"
         and v3.modules[1].id == 9 and v3.modules[1].protocol == "espp.ota"
         and v3.modules[1].protocol_version == 1)
-    # the probe's timeout bounds the whole thing, the request write included
+    # the probe's timeout bounds the whole thing, the request write included:
+    # with a 1 s timeout and a 0.8 s write, one deadline ends near 1 s and a
+    # second timeout after the write would end near 1.8 s. The 1.4 s bound
+    # leaves room for a slow CI runner oversleeping.
     slow = MockDevice(answer_discovery=False)
     real_write = slow.write
 
     def slow_write(data, timeout_ms=0):
-        time.sleep(0.08)  # the transport takes most of the budget to write
+        time.sleep(0.8)  # the transport takes most of the budget to write
         real_write(data, timeout_ms)
     slow.write = slow_write
     t0 = time.monotonic()
-    silent = OtaClient(slow).discover(timeout_ms=100)
+    silent = OtaClient(slow).discover(timeout_ms=1000)
     elapsed = time.monotonic() - t0
-    _ok("discover: one timeout bounds write + reply wait",
-        silent is None and elapsed < 0.18)
+    _ok(f"discover: one timeout bounds write + reply wait ({elapsed:.2f} s)",
+        silent is None and elapsed < 1.4)
     # the resolution rule (shared with the coredump tool and the consoles)
     ident = dict(protocol="espp.ota", protocol_version=1, app="ota_console.html", name="OTA",
                  fallback=0)
