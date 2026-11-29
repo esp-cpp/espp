@@ -1,0 +1,5 @@
+# Host test of the can_bridge example's simulated CANopen node (see
+# test/EsppTest.cmake). The node lives in the example's main/ directory.
+espp_add_component_test(simulated_node_host_test
+  SOURCES simulated_node_host_test.cpp
+  INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../main)
