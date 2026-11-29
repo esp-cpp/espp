@@ -923,9 +923,10 @@ class Battery:
     /   (Reading::charge_complete), or once the current has tapered below
     /   Config::full_current_ma at the full voltage. It holds 100 % until a rest
     /   reading falls below Config::full_hold_percent, so a full pack does not drop
-    /   to its relaxed ~95 % the moment charging stops, or until the pack
-    /   discharges: a device that runs on it never rests, so counting takes over
-    /   from 100 %.
+    /   to its relaxed ~95 % the moment charging stops, or until the pack has
+    /   given up 1 % of its capacity: a device that runs on it never rests, so
+    /   counting takes over from there. Neither ends a charge while the pack
+    /   discharges.
     / - **Voltage only** (Reading::current_measured False): the rest curve, or
     /   Config::charge_curve while the charger is on.
     /
@@ -950,8 +951,8 @@ class Battery:
         full_current_ma: float = float(0.0)                                        #/< The charge is complete once the current tapers below
         #/< this at the full voltage (0: capacity / 20)
         full_hold_percent: float = float(95.0)                                     #/< After a completed charge, 100 % until a rest
-        #/< reading falls below this (or the pack
-        #/< discharges)
+        #/< reading falls below this (or the pack has
+        #/< discharged 1 % of its capacity)
         internal_resistance_ohm: float = float(0.1)                                #/< The pack's (cells, protection, wiring), for the
         #/< I x R correction, until a current step measures it
         resistance_learn_rate: float = float(0.25)                                 #/< How far each measured step moves the resistance
@@ -996,7 +997,8 @@ class Battery:
         #/< negative while discharging (if the board sees it)
         charger_on: bool = bool(False)                                             #/< Whether the charger is charging (or may be: enabled,
         #/< not paused, and its status, if known, says charging)
-        charge_complete: bool = bool(False)                                        #/< The charger reports the charge done (its status pin)
+        charge_complete: bool = bool(False)                                        #/< The charger reports the charge done (its status pin;
+        #/< not while the pack discharges)
         current_measured: bool = bool(True)                                        #/< False: charge_current_ma is not known (voltage only)
         def __init__(
             self,

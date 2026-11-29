@@ -515,14 +515,15 @@ void py_init_module_espp(py::module &m) {
       "(Reading::charge_complete), or once the current has tapered below\n/   "
       "Config::full_current_ma at the full voltage. It holds 100 % until a rest\n/   reading falls "
       "below Config::full_hold_percent, so a full pack does not drop\n/   to its relaxed ~95 % the "
-      "moment charging stops, or until the pack\n/   discharges: a device that runs on it never "
-      "rests, so counting takes over\n/   from 100 %.\n/ - **Voltage only** "
-      "(Reading::current_measured False): the rest curve, or\n/   Config::charge_curve while the "
-      "charger is on.\n/\n/ Call update() with each reading of the battery, every second or few. "
-      "The\n/ class holds no hardware. Each chemistry preset (BatteryLipo, BatteryLion)\n/ "
-      "supplies its cell curve, and any Config may be customized with other curves\n/ "
-      "(espp::piecewise_linear points: cell volts -> SoC in [0, 1]).\n/\n/ \\section battery_ex1 "
-      "Battery Example\n/ \\snippet battery_example.cpp battery example");
+      "moment charging stops, or until the pack has\n/   given up 1 % of its capacity: a device "
+      "that runs on it never rests, so\n/   counting takes over from there. Neither ends a charge "
+      "while the pack\n/   discharges.\n/ - **Voltage only** (Reading::current_measured False): "
+      "the rest curve, or\n/   Config::charge_curve while the charger is on.\n/\n/ Call update() "
+      "with each reading of the battery, every second or few. The\n/ class holds no hardware. Each "
+      "chemistry preset (BatteryLipo, BatteryLion)\n/ supplies its cell curve, and any Config may "
+      "be customized with other curves\n/ (espp::piecewise_linear points: cell volts -> SoC in [0, "
+      "1]).\n/\n/ \\section battery_ex1 Battery Example\n/ \\snippet battery_example.cpp battery "
+      "example");
 
   { // inner classes & enums of Battery
     auto pyClassBattery_ClassConfig =
@@ -530,7 +531,7 @@ void py_init_module_espp(py::module &m) {
                                           "/ Configuration of the pack and of the estimate")
             .def(
                 py::init<>(
-                    [](std::string_view name = {"Battery"}, size_t num_cells = {1},
+                    [](std::string name = {"Battery"}, size_t num_cells = {1},
                        float capacity_mah = {1000.0f}, espp::Battery::Curve rest_curve = {},
                        espp::Battery::Curve charge_curve = {}, float full_cell_voltage = {4.2f},
                        float full_current_ma = {0.0f}, float full_hold_percent = {95.0f},
@@ -560,7 +561,7 @@ void py_init_module_espp(py::module &m) {
                       r_ctor_->log_level = log_level;
                       return r_ctor_;
                     }),
-                py::arg("name") = std::string_view{"Battery"}, py::arg("num_cells") = size_t{1},
+                py::arg("name") = std::string{"Battery"}, py::arg("num_cells") = size_t{1},
                 py::arg("capacity_mah") = float{1000.0f},
                 py::arg("rest_curve") = espp::Battery::Curve{},
                 py::arg("charge_curve") = espp::Battery::Curve{},
@@ -628,7 +629,7 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("charger_on", &espp::Battery::Reading::charger_on,
                            "/< Whether the charger is charging (or may be: enabled,")
             .def_readwrite("charge_complete", &espp::Battery::Reading::charge_complete,
-                           "/< The charger reports the charge done (its status pin)")
+                           "/< The charger reports the charge done (its status pin;")
             .def_readwrite("current_measured", &espp::Battery::Reading::current_measured,
                            "/< False: charge_current_ma is not known (voltage only)");
     auto pyClassBattery_ClassState =

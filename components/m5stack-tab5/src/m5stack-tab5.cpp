@@ -84,6 +84,7 @@ bool M5StackTab5::set_charging_enabled(bool enable) {
     // playback holds the charger off; the request is applied when it resumes
     return true;
   }
+  charger_changed_at_ = std::chrono::steady_clock::now();
   return set_io_expander_output(0x44, IO44_BIT_CHG_EN, enable);
 }
 

@@ -11,6 +11,7 @@ tested in C++ (pc/tests/battery.cpp); this checks that python reaches it.
 Exit code 0 on full pass, 1 on any failure.
 """
 
+import gc
 import sys
 from datetime import timedelta
 
@@ -50,6 +51,12 @@ def main() -> int:
 
     battery = espp.Battery(config)
     check(battery.config().name == "python pack", "config().name")
+    # the name is the Config's own string, not a view of a python str that goes away
+    named = espp.Battery.Config(log_level=espp.Logger.Verbosity.error)
+    named.name = "".join(["pack", str(7)])  # a temporary str
+    gc.collect()
+    check(named.name == "pack7" and espp.Battery(named).config().name == "pack7",
+          "Config.name outlives the str it was set from")
     check(near(battery.config().full_current_ma, 100.0), "config() fills in the full current")
     check(near(battery.soc_from_rest_voltage(3.6), 50.0), "soc_from_rest_voltage")
 
@@ -80,9 +87,11 @@ def main() -> int:
     state = update(4.19, 50.0, charger_on=True, complete=True)
     check(state.full and state.soc_percent == 100.0, "the charger's report: full")
     state = update(3.95, -300.0)
-    check(not state.full, "discharging ends the 100 % hold")
+    check(state.full, "a moment of discharge keeps the 100 % hold")
     for _ in range(600):
         state = update(3.95, -300.0)
+    # 600 s at 300 mA = 50 mAh: past the 1 % (20 mAh) that ends the hold
+    check(not state.full, "discharging 1 % of the capacity ends it")
     check(near(state.soc_percent, 100.0 - 2.5, 0.05), "and counts down from 100 %")
 
     # the presets: their own Config, Battery's methods

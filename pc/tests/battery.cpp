@@ -121,7 +121,7 @@ void test_config() {
     check_near(given.config().full_current_ma, 75.0f, 0.0f, "a given full current is kept");
   }
   {
-    // the battery keeps its own copy of the name: the caller's string may change or go
+    // the configuration owns its name: the caller's string may change or go
     std::string name = "pack under test";
     auto config = linear_config();
     config.name = name;
@@ -348,24 +348,50 @@ void test_end_of_charge() {
 void test_discharge_after_full() {
   section("discharging after a full charge");
   // Unplugged when full, a device that keeps running never rests (its current
-  // flows), so the discharge itself must end the 100 % hold.
-  Sim sim(linear_config());
-  auto s = sim.step(reading(4.19f, 90.0f, true));
-  check(s.full, "full");
-  // under a 300 mA load the pack reads 3.95 V: it rests at 3.98 V (81.7 %),
-  // below the count, so the voltage bounds nothing
-  s = sim.step(reading(3.95f, -300.0f));
-  check(!s.full, "discharging: no longer full");
-  check(s.soc_percent > 99.9f, "and the estimate starts from 100 %");
-  // 1 h at 300 mA = 300 mAh = 15 % of 2000 mAh
-  s = sim.repeat(reading(3.95f, -300.0f), 3600);
-  check(!s.full && !s.at_rest, "an hour of discharging: not full, not at rest");
-  check_near(s.counted_mah, -300.0f, 0.1f, "300 mAh counted");
-  check_near(s.soc_percent, 85.0f, 0.1f, "100 % - 15 %");
-  // the charger reporting complete still holds 100 % while it says so
-  auto r = reading(4.18f, -20.0f, true);
-  r.charge_complete = true;
-  check(sim.step(r).full, "the charger's report sets full even with a load on the pack");
+  // flows), so the discharge itself must end the 100 % hold: once the pack has
+  // given up 1 % of its capacity (20 mAh of 2000), not on a reading or two.
+  // Under a 300 mA load the pack reads 3.95 V: it rests at 3.98 V (81.7 %),
+  // below the count, so the voltage bounds nothing.
+  {
+    Sim sim(linear_config());
+    auto s = sim.step(reading(4.19f, 90.0f, true));
+    check(s.full, "full");
+    s = sim.repeat(reading(4.19f, -6.0f), 3600);
+    check(s.full && s.soc_percent == 100.0f,
+          "an hour at 6 mA (noise, the pack's own drain: 6 mAh) keeps the hold");
+    s = sim.repeat(reading(3.95f, -300.0f), 160);
+    check(s.full && s.soc_percent == 100.0f, "6 + 13.3 mAh discharged: still held");
+    s = sim.repeat(reading(3.95f, -300.0f), 10);
+    check(!s.full, "20 mAh (1 %) discharged: no longer full");
+    check_near(s.soc_percent, 100.0f - 100.0f * (-s.counted_mah) / 2000.0f, 0.01f,
+               "and the estimate continues from what the hold hid");
+    // the rest of an hour at 300 mA: 6 + 300 mAh = 15.3 % of 2000 mAh
+    s = sim.repeat(reading(3.95f, -300.0f), 3600 - 170);
+    check(!s.full && !s.at_rest, "an hour of discharging: not full, not at rest");
+    check_near(s.counted_mah, -306.0f, 0.2f, "306 mAh counted");
+    check_near(s.soc_percent, 84.7f, 0.1f, "100 % - 15.3 %");
+  }
+  {
+    // a charger whose done report outlasts the charge (its status pin stays
+    // up while the device runs on the pack) does not hold 100 % through it
+    Sim sim(linear_config());
+    auto r = reading(4.19f, 0.0f, true);
+    r.charge_complete = true;
+    check(sim.step(r).full, "the charger's report: full");
+    r = reading(3.95f, -300.0f, true);
+    r.charge_complete = true;
+    auto s = sim.repeat(r, 3600);
+    check(!s.full, "the report while the pack discharges: no longer full after 1 %");
+    check_near(s.soc_percent, 85.0f, 0.1f, "and counted down: 100 % - 15 %");
+  }
+  {
+    // the charger on at the full voltage, but the load takes more than it
+    // supplies: a discharge, not a tapered charge
+    Sim sim(linear_config());
+    sim.step(reading(4.0f, -200.0f, true));
+    auto s = sim.step(reading(4.19f, -200.0f, true));
+    check(!s.full, "the full voltage with the pack discharging: not a taper");
+  }
 }
 
 void test_resistance_learning() {

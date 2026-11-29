@@ -6,7 +6,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,9 +39,10 @@ namespace espp {
 ///   (Reading::charge_complete), or once the current has tapered below
 ///   Config::full_current_ma at the full voltage. It holds 100 % until a rest
 ///   reading falls below Config::full_hold_percent, so a full pack does not drop
-///   to its relaxed ~95 % the moment charging stops, or until the pack
-///   discharges: a device that runs on it never rests, so counting takes over
-///   from 100 %.
+///   to its relaxed ~95 % the moment charging stops, or until the pack has
+///   given up 1 % of its capacity: a device that runs on it never rests, so
+///   counting takes over from there. Neither ends a charge while the pack
+///   discharges.
 /// - **Voltage only** (Reading::current_measured false): the rest curve, or
 ///   Config::charge_curve while the charger is on.
 ///
@@ -61,7 +61,7 @@ public:
 
   /// Configuration of the pack and of the estimate
   struct Config {
-    std::string_view name{"Battery"};    ///< Name, for the logger's tag
+    std::string name{"Battery"};         ///< Name, for the logger's tag
     size_t num_cells{1};                 ///< Cells in series
     float capacity_mah{1000.0f};         ///< The pack's capacity
     espp::Battery::Curve rest_curve{};   ///< Per cell: rest (open-circuit) voltage -> SoC
@@ -71,8 +71,8 @@ public:
     float full_current_ma{0.0f};         ///< The charge is complete once the current tapers below
                                          ///< this at the full voltage (0: capacity / 20)
     float full_hold_percent{95.0f};      ///< After a completed charge, 100 % until a rest
-                                         ///< reading falls below this (or the pack
-                                         ///< discharges)
+                                         ///< reading falls below this (or the pack has
+                                         ///< discharged 1 % of its capacity)
     float internal_resistance_ohm{0.1f}; ///< The pack's (cells, protection, wiring), for the
                                          ///< I x R correction, until a current step measures it
     float resistance_learn_rate{0.25f};  ///< How far each measured step moves the resistance
@@ -98,7 +98,8 @@ public:
                                    ///< negative while discharging (if the board sees it)
     bool charger_on{false};        ///< Whether the charger is charging (or may be: enabled,
                                    ///< not paused, and its status, if known, says charging)
-    bool charge_complete{false};   ///< The charger reports the charge done (its status pin)
+    bool charge_complete{false};   ///< The charger reports the charge done (its status pin;
+                                   ///< not while the pack discharges)
     bool current_measured{true};   ///< False: charge_current_ma is not known (voltage only)
   };
 
@@ -119,10 +120,7 @@ public:
   explicit Battery(const Config &config)
       : BaseComponent(config.name, config.log_level)
       , config_(sanitized(config))
-      , name_(config.name)
       , resistance_ohm_(std::max(0.0f, config.internal_resistance_ohm)) {
-    // config() hands out the name: keep its characters here, not the caller's
-    config_.name = name_;
     if (config_.rest_curve.empty()) {
       logger_.warn("no rest curve: the SoC will read 0 %");
     }
@@ -163,10 +161,10 @@ public:
 
     // the charge since the last reading (trapezoid), charging at the pack's efficiency
     float counted_percent = 0.0f;
+    float mah = 0.0f;
     if (dt_s > 0.0f) {
       const float mean_ma = 0.5f * (last_current_ma_ + current);
-      const float mah =
-          mean_ma * dt_s / 3600.0f * (mean_ma > 0.0f ? config_.charge_efficiency : 1.0f);
+      mah = mean_ma * dt_s / 3600.0f * (mean_ma > 0.0f ? config_.charge_efficiency : 1.0f);
       counted_mah_ += mah;
       counted_percent = 100.0f * mah / config_.capacity_mah;
     }
@@ -189,10 +187,18 @@ public:
     }
     const bool at_rest = idle && now - *rest_since_ >= config_.rest_time;
 
-    // discharging ends a full charge's hold: a device running on the pack
-    // never rests, so counting takes over from the 100 % it held
-    if (full_ && current < -config_.rest_current_ma) {
-      full_ = false;
+    // A full charge's hold ends once the pack has given up 1 % of its capacity:
+    // a device running on it never rests, so counting takes over from there,
+    // while a reading or two of a few mA (noise, the pack's own drain) does not
+    // end it
+    const bool discharging = current < -config_.rest_current_ma;
+    if (full_ && discharging && mah < 0.0f) {
+      held_discharge_mah_ -= mah;
+      if (held_discharge_mah_ >= hold_discharge_fraction * config_.capacity_mah) {
+        full_ = false;
+        // from 100 % less what the hold hid (this reading's is counted below)
+        soc_ = 100.0f - 100.0f * (held_discharge_mah_ + mah) / config_.capacity_mah;
+      }
     }
 
     if (!have_soc_ || at_rest || !reading.current_measured) {
@@ -231,16 +237,19 @@ public:
 
     // the end of a charge: the charger says so, or the current has tapered at the full voltage
     const float cell_v = reading.voltage_v / static_cast<float>(config_.num_cells);
-    const bool tapered = reading.charger_on && reading.current_measured &&
+    // (not while the pack discharges: a load above what the charger supplies,
+    // or a report that outlasts the charge)
+    const bool tapered = reading.charger_on && reading.current_measured && !discharging &&
                          cell_v >= config_.full_cell_voltage - 0.02f &&
                          current < config_.full_current_ma;
-    if (reading.charge_complete || tapered) {
+    if ((reading.charge_complete || tapered) && !discharging) {
       if (!full_) {
         logger_.info("charge complete ({:.2f} V, {:.0f} mA{})", reading.voltage_v, current,
                      reading.charge_complete ? ", the charger says" : "");
       }
       full_ = true;
       counted_mah_ = 0.0f;
+      held_discharge_mah_ = 0.0f;
     }
     if (full_) {
       soc_ = 100.0f;
@@ -278,6 +287,7 @@ public:
     std::lock_guard<std::mutex> lock(mutex_);
     have_soc_ = false;
     full_ = false;
+    held_discharge_mah_ = 0.0f;
     soc_ = 0.0f;
     counted_mah_ = 0.0f;
     resistance_ohm_ = std::max(0.0f, config_.internal_resistance_ohm);
@@ -301,6 +311,9 @@ public:
   const Config &config() const { return config_; }
 
 protected:
+  // the part of the capacity a full pack gives up before the hold ends
+  static constexpr float hold_discharge_fraction = 0.01f;
+
   // the configuration with its limits applied: at least one cell and 1 mAh,
   // and the full current from the capacity when it is not given
   static Config sanitized(Config config) {
@@ -318,11 +331,11 @@ protected:
   }
 
   Config config_;
-  std::string name_; ///< what config_.name views
   mutable std::mutex mutex_;
   State state_{};
   bool have_soc_{false};
   bool full_{false};
+  float held_discharge_mah_{0.0f}; ///< discharged while full_ (ends the hold)
   float soc_{0.0f};
   float counted_mah_{0.0f};
   float resistance_ohm_{0.0f};
