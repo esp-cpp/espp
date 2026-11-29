@@ -24,7 +24,9 @@ emptier as soon as it starts charging. `espp::Battery` instead combines:
   estimate: from above while charging, from below while discharging;
 - the end of a charge: 100 % once the charger reports it done
   (`Reading::charge_complete`, e.g. from its status pin), or once the current
-  has tapered at the full voltage. It holds 100 % while the pack relaxes;
+  has tapered at the full voltage. It holds 100 % while the pack relaxes,
+  until it discharges (a device running on it never rests, so counting takes
+  over from 100 %);
 - voltage only: without current sensing, the rest curve, or an optional
   charging curve while the charger is on.
 

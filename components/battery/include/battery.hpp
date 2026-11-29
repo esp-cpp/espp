@@ -39,7 +39,9 @@ namespace espp {
 ///   (Reading::charge_complete), or once the current has tapered below
 ///   Config::full_current_ma at the full voltage. It holds 100 % until a rest
 ///   reading falls below Config::full_hold_percent, so a full pack does not drop
-///   to its relaxed ~95 % the moment charging stops.
+///   to its relaxed ~95 % the moment charging stops, or until the pack
+///   discharges: a device that runs on it never rests, so counting takes over
+///   from 100 %.
 /// - **Voltage only** (Reading::current_measured false): the rest curve, or
 ///   Config::charge_curve while the charger is on.
 ///
@@ -68,7 +70,8 @@ public:
     float full_current_ma{0.0f};   ///< The charge is complete once the current tapers below
                                    ///< this at the full voltage (0: capacity / 20)
     float full_hold_percent{95.0f};      ///< After a completed charge, 100 % until a rest
-                                         ///< reading falls below this
+                                         ///< reading falls below this (or the pack
+                                         ///< discharges)
     float internal_resistance_ohm{0.1f}; ///< The pack's (cells, protection, wiring), for the
                                          ///< I x R correction, until a current step measures it
     float resistance_learn_rate{0.25f};  ///< How far each measured step moves the resistance
@@ -105,7 +108,7 @@ public:
     float counted_mah{0.0f};         ///< Charge counted since the last rest reading (in: +)
     bool charging{false};            ///< Charge current is flowing (or, not measured, the charger
                                      ///< is on)
-    bool full{false};                ///< A charge completed (and holds, see full_hold_percent)
+    bool full{false};                ///< A charge completed (and holds: full_hold_percent)
     bool at_rest{false};             ///< The last reading was a rest reading
   };
 
@@ -185,6 +188,12 @@ public:
       rest_since_.reset();
     }
     const bool at_rest = idle && now - *rest_since_ >= config_.rest_time;
+
+    // discharging ends a full charge's hold: a device running on the pack
+    // never rests, so counting takes over from the 100 % it held
+    if (full_ && current < -config_.rest_current_ma) {
+      full_ = false;
+    }
 
     if (!have_soc_ || at_rest || !reading.current_measured) {
       // the first reading, a rest reading, or nothing to count: the voltage says
