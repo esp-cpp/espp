@@ -225,7 +225,7 @@ public:
   ///        Should be between 1 and BUTTON_COUNT, inclusive.
   /// \param value The true/false value you want to se the button to.
   constexpr void set_button(int button_index, bool value) {
-    if (button_index < 1 || button_index > BUTTON_COUNT) {
+    if (button_index < 1 || button_index > static_cast<int>(BUTTON_COUNT)) {
       return;
     }
     buttons.set(hid::page::button(button_index), value);
@@ -276,7 +276,7 @@ public:
   /// \param button_index The button for which you want to get the value.
   /// \return The true/false value of the button.
   constexpr bool get_button(int button_index) const {
-    if (button_index < 1 || button_index > BUTTON_COUNT) {
+    if (button_index < 1 || button_index > static_cast<int>(BUTTON_COUNT)) {
       return false;
     }
     return buttons.test(hid::page::button(button_index));
@@ -463,7 +463,7 @@ public:
   ///        Should be between 1 and LED_COUNT, inclusive.
   /// \param value The true/false value you want to se the LED to.
   constexpr void set_led(int led_index, bool value) {
-    if (led_index < 1 || led_index > LED_COUNT) {
+    if (led_index < 1 || led_index > static_cast<int>(LED_COUNT)) {
       return;
     }
     leds.set(led_usage(led_index), value);
@@ -487,7 +487,7 @@ public:
   ///        Should be between 1 and LED_COUNT, inclusive.
   /// \return The true/false value of the LED.
   constexpr bool get_led(int led_index) {
-    if (led_index < 1 || led_index > LED_COUNT) {
+    if (led_index < 1 || led_index > static_cast<int>(LED_COUNT)) {
       return false;
     }
     return leds.test(led_usage(led_index));

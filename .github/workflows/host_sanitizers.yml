@@ -23,19 +23,40 @@ on:
       - "components/timer/**"
       - "components/cdr/**"
       - "components/event_manager/**"
+      - "components/trajectory_planner/**"
       - "lib/espp.cmake"
       - "pc/tests/rtps_*"
       - "pc/tests/socket_reactor.cpp"
       - "pc/tests/thread_pool.cpp"
       - "pc/tests/event_manager.cpp"
+      - "pc/tests/trajectory_planner.cpp"
+      - ".github/workflows/host_sanitizers.yml"
+  push:
+    branches: [main]
+    paths:
+      - "components/rtps/**"
+      - "components/socket/**"
+      - "components/thread_pool/**"
+      - "components/task/**"
+      - "components/timer/**"
+      - "components/cdr/**"
+      - "components/event_manager/**"
+      - "components/trajectory_planner/**"
+      - "lib/espp.cmake"
+      - "pc/tests/rtps_*"
+      - "pc/tests/socket_reactor.cpp"
+      - "pc/tests/thread_pool.cpp"
+      - "pc/tests/event_manager.cpp"
+      - "pc/tests/trajectory_planner.cpp"
       - ".github/workflows/host_sanitizers.yml"
   workflow_dispatch:
 
-# Supersede in-progress runs (same rationale as rtps_interop.yml): keyed by
-# workflow + PR number; never runs on push to main, so cancel is always safe.
+# Supersede in-progress runs of the same PR (same rationale as
+# rtps_interop.yml): keyed by workflow + PR number. Runs on push to main are
+# never cancelled, so every merged commit gets a full result.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   sanitize:
@@ -100,7 +121,8 @@ jobs:
           # docker matrix covers them); everything else runs standalone. The
           # generous per-test timeout absorbs the sanitizer's slowdown; a hang
           # (e.g. a deadlock TSan cannot see) still fails the job.
-          for t in pc/build/rtps_* pc/build/socket_reactor pc/build/thread_pool pc/build/event_manager; do
+          for t in pc/build/rtps_* pc/build/socket_reactor pc/build/thread_pool pc/build/event_manager \
+            pc/build/trajectory_planner; do
             [ -x "$t" ] || continue
             name=$(basename "$t")
             case "$name" in *interop*) continue;; esac

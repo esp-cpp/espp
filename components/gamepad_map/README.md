@@ -315,9 +315,9 @@ per profile, and loading a version 1 file. `test/gamepad_map_protocol_host_test.
 checks the wire protocol against golden encodings.
 `test/gamepad_map_service_host_test.cpp` drives `GamepadMapService` with request
 frames: replies, what each kind of SET_MAP saves, and which change callbacks
-fire. Each file's build command is at its top, and CI runs them in
-`.github/workflows/gamepad_map_tests.yml` together with the hid-rp report-map
-test.
+fire. Each file's build command is at its top, and CI runs them, with every
+other component host test, through `run_host_tests.sh`
+(`.github/workflows/host_tests.yml`).
 
 ## Examples
 

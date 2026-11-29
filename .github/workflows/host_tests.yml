@@ -1,0 +1,68 @@
+name: Component host tests
+
+# Builds and runs every component host test (components/**/test/*.cpp) and
+# every web-tool node test (components/*/web/test/*_test.js) with
+# run_host_tests.sh, on Linux (g++) and macOS (Apple clang). Also runs the
+# desktop web app's headless-Chrome smoke test. Run the same thing locally
+# with ./run_host_tests.sh.
+
+# Minimal token scope: build + run tests, never writes.
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "components/**"
+      - "run_host_tests.sh"
+      - ".github/workflows/host_tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "components/**"
+      - "run_host_tests.sh"
+      - ".github/workflows/host_tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: Host tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out the submodules the tests use
+        run: |
+          git submodule update --init --depth 1 \
+            components/format/detail/fmt \
+            components/serialization/detail/alpaca \
+            components/hid-rp/detail/hid-rp \
+            components/state_machine/detail/magic_enum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build and run the host tests
+        env:
+          CXX: ${{ matrix.os == 'ubuntu-latest' && 'g++' || 'c++' }}
+        run: ./run_host_tests.sh
+
+  desktop-smoke:
+    name: Headless-Chrome smoke test (desktop.html)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run smoke.sh with the runner's Google Chrome
+        env:
+          CHROME: google-chrome
+        run: |
+          google-chrome --version
+          bash components/desktop/web/test/smoke.sh
