@@ -91,6 +91,37 @@ Some habits that make tests read well and fail usefully:
   (`CHECK(a == b)`, not `CHECK(a == b && c == d)`).
 - `REQUIRE` before indexing into a result whose size you just checked.
 
+## Testing a driver with a fake I2C bus
+
+Drivers built on `espp::BasePeripheral` take their bus as callbacks, so a test
+can hand them `espp::test::FakeI2cBus` ([include/fake_i2c_bus.hpp](include/fake_i2c_bus.hpp))
+instead of a real I2C peripheral. Each fake device is a register map: set what
+the driver should read, then check what it wrote and how it talked to the bus.
+
+```cpp
+#include <doctest/doctest.h>
+
+#include "fake_i2c_bus.hpp"
+#include "ina226.hpp"
+
+TEST_CASE("bus voltage is 1.25 mV per LSB") {
+  espp::test::FakeI2cBus bus;
+  auto &dev = bus.add_device(0x40);
+  dev.set_u16(0xFE, 0x5449); // manufacturer id
+  dev.set_u16(0xFF, 0x2260); // die id
+  dev.set_u16(0x02, 9600);   // bus voltage register
+  espp::Ina226 ina({.write = bus.write_fn(), .read_register = bus.read_register_fn()});
+  std::error_code ec;
+  CHECK(ina.bus_voltage_volts(ec) == doctest::Approx(12.0f));
+  CHECK(dev.u16(0x05) == 51); // the calibration it programmed
+}
+```
+
+`on_read` / `on_write` hooks model device behaviour (a flag that clears when
+read, a reset bit), `fail_next()` makes transfers fail like a NACK, and
+`transactions()` lists every call the driver made.
+[components/ina226/test](../components/ina226/test) is a complete example.
+
 ## Older tests
 
 Tests written before doctest are standalone programs with their own `main()`

@@ -23,7 +23,7 @@ public:
   static constexpr uint16_t MANUFACTURER_ID_TI = 0x5449; ///< Texas Instruments Manufacturer ID
   static constexpr uint16_t DIE_ID_INA226 = 0x2260;      ///< INA226 Die ID
 
-  /// Averaging (AVG) field values (bits 14..12 of CONFIG)
+  /// Averaging (AVG) field values (bits 11..9 of CONFIG)
   enum class Avg : uint16_t {
     AVG_1 = 0, // NOTE: default on chip reset
     AVG_4 = 1,
@@ -35,7 +35,7 @@ public:
     AVG_1024 = 7,
   };
 
-  /// Bus/Shunt conversion time (VBUSCT/VSHCT) field values (bits 11..9, 8..6)
+  /// Bus/Shunt conversion time (VBUSCT/VSHCT) field values (bits 8..6, 5..3)
   enum class ConvTime : uint16_t {
     US_140 = 0,
     US_204 = 1,
@@ -230,7 +230,7 @@ public:
   /// @param ec Error code to capture any write errors
   /// @return true if configuration succeeded, false if it failed
   bool configure(Avg avg, ConvTime vbus, ConvTime vshunt, Mode mode, std::error_code &ec) {
-    // Build config: AVG[14:12], VBUSCT[11:9], VSHCT[8:6], MODE[2:0]
+    // Build config: AVG[11:9], VBUSCT[8:6], VSHCT[5:3], MODE[2:0]
     uint16_t word = 0;
     // NOTE: bit 15 is used to reset, so we don't set it here
     // NOTE: bits 12-14 are not used, and should always be 0b100 << 12

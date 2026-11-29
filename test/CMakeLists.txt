@@ -41,7 +41,9 @@ find_package(Threads REQUIRED)
 # headers: their warnings are not ours to fix).
 add_library(espp_host_test_includes INTERFACE)
 file(GLOB component_includes LIST_DIRECTORIES true "${ESPP_ROOT}/components/*/include")
-target_include_directories(espp_host_test_includes INTERFACE ${component_includes})
+target_include_directories(espp_host_test_includes INTERFACE ${component_includes}
+  # test helpers, e.g. fake_i2c_bus.hpp
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(espp_host_test_includes SYSTEM INTERFACE
   "${ESPP_ROOT}/components/format/detail/fmt/include"
   "${ESPP_ROOT}/components/serialization/detail/alpaca/include"
