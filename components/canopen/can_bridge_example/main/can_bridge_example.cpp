@@ -138,11 +138,9 @@ extern "C" void app_main(void) {
   };
   auto reply_error = [&](const send_fn &send, const std::error_code &ec,
                          const std::string &context) {
-    std::vector<uint8_t> p;
-    sf::put_u32(p, static_cast<uint32_t>(ec.value()));
     const std::string msg = context + ": " + ec.message();
-    p.insert(p.end(), msg.begin(), msg.end());
-    send_frame(send, can_bridge::kError, p);
+    send_frame(send, can_bridge::kError,
+               can_bridge::encode_error(static_cast<uint32_t>(ec.value()), msg));
   };
 
   // --- CAN bus state (recreated on START so baudrate/mode can change) ---------
@@ -171,18 +169,17 @@ extern "C" void app_main(void) {
   auto on_can_err = [&](twai_error_flags_t) { err_count.fetch_add(1); };
 
   auto send_status = [&](const send_fn &send) {
-    std::vector<uint8_t> p;
+    can_bridge::Status status;
     {
       std::lock_guard<std::mutex> lock(bus_mutex);
-      const bool running = static_cast<bool>(bus);
-      sf::put_u32(p, baudrate);
-      p.push_back(mode);
-      p.push_back(running ? 1 : 0);
+      status.baudrate = baudrate;
+      status.mode = mode;
+      status.running = static_cast<bool>(bus);
     }
-    sf::put_u32(p, rx_count.load());
-    sf::put_u32(p, tx_count.load());
-    sf::put_u32(p, err_count.load());
-    send_frame(send, can_bridge::kStatus, p);
+    status.rx_count = rx_count.load();
+    status.tx_count = tx_count.load();
+    status.err_count = err_count.load();
+    send_frame(send, can_bridge::kStatus, can_bridge::encode_status(status));
   };
 
   auto start_bus = [&](std::error_code &ec) -> bool {
@@ -262,12 +259,13 @@ extern "C" void app_main(void) {
       break;
     }
     case can_bridge::kSetConfig: {
-      if (payload.size() < 6) {
+      const auto config = can_bridge::decode_config(payload);
+      if (!config) {
         reply_error(send, std::make_error_code(std::errc::invalid_argument),
                     "SET_CONFIG needs u32 baudrate + u8 mode + u8 reserved");
         break;
       }
-      if (payload[4] > can_bridge::kModeListenOnly) {
+      if (config->mode > can_bridge::kModeListenOnly) {
         reply_error(send, std::make_error_code(std::errc::invalid_argument),
                     "SET_CONFIG mode must be 0 (normal) or 1 (listen-only)");
         break;
@@ -279,8 +277,8 @@ extern "C" void app_main(void) {
                       "stop the bus before reconfiguring");
           break;
         }
-        baudrate = sf::get_u32(payload);
-        mode = payload[4];
+        baudrate = config->baudrate;
+        mode = config->mode;
       }
       send_frame(send, can_bridge::kOk);
       send_status(send);

@@ -19,7 +19,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "stream_frame.hpp"
@@ -117,7 +119,63 @@ inline bool decode_frame(std::span<const uint8_t> payload, CanFrame &out) {
   return true;
 }
 
-// Status reply payload layout (kStatus):
-//   [baudrate u32][mode u8][running u8][rx_count u32][tx_count u32][err_count u32]
+/// SET_CONFIG payload: [baudrate u32][mode u8][reserved u8 = 0].
+struct Config {
+  uint32_t baudrate{0};
+  uint8_t mode{kModeNormal};
+};
+inline std::vector<uint8_t> encode_config(const Config &c) {
+  std::vector<uint8_t> p;
+  espp::stream_frame::put_u32(p, c.baudrate);
+  p.push_back(c.mode);
+  p.push_back(0);
+  return p;
+}
+/// The baudrate and mode of a SET_CONFIG payload (nullopt when shorter than 6
+/// bytes; the mode is returned as sent, the caller validates it).
+inline std::optional<Config> decode_config(std::span<const uint8_t> payload) {
+  if (payload.size() < 6)
+    return std::nullopt;
+  return Config{espp::stream_frame::get_u32(payload), payload[4]};
+}
+
+/// STATUS payload:
+///   [baudrate u32][mode u8][running u8][rx_count u32][tx_count u32][err_count u32]
+struct Status {
+  uint32_t baudrate{0};
+  uint8_t mode{kModeNormal};
+  bool running{false};
+  uint32_t rx_count{0};
+  uint32_t tx_count{0};
+  uint32_t err_count{0};
+};
+inline std::vector<uint8_t> encode_status(const Status &s) {
+  std::vector<uint8_t> p;
+  espp::stream_frame::put_u32(p, s.baudrate);
+  p.push_back(s.mode);
+  p.push_back(s.running ? 1 : 0);
+  espp::stream_frame::put_u32(p, s.rx_count);
+  espp::stream_frame::put_u32(p, s.tx_count);
+  espp::stream_frame::put_u32(p, s.err_count);
+  return p;
+}
+inline std::optional<Status> decode_status(std::span<const uint8_t> payload) {
+  if (payload.size() < 18)
+    return std::nullopt;
+  return Status{espp::stream_frame::get_u32(payload),
+                payload[4],
+                payload[5] != 0,
+                espp::stream_frame::get_u32(payload.subspan(6)),
+                espp::stream_frame::get_u32(payload.subspan(10)),
+                espp::stream_frame::get_u32(payload.subspan(14))};
+}
+
+/// ERROR payload: [code u32][utf8 message].
+inline std::vector<uint8_t> encode_error(uint32_t code, std::string_view message) {
+  std::vector<uint8_t> p;
+  espp::stream_frame::put_u32(p, code);
+  p.insert(p.end(), message.begin(), message.end());
+  return p;
+}
 
 } // namespace can_bridge

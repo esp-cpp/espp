@@ -29,6 +29,8 @@ const BLOCKS = [
   // the stream_frame wire format: constants, crc32, encodeFrame, StreamParser:
   // every page that speaks an espp protocol over stream_frame
   { name: "stream frame", file: "stream_frame.js" },
+  // the CAN bridge module's messages: the CAN bridge console and the DS402 panel
+  { name: "can bridge", file: "can_bridge.js" },
   // parseDiscovery / resolveModuleId / moduleOverrideFromQuery / describeModuleChoice:
   // every dispatcher-module console (the hub has its own, stricter parser)
   { name: "module discovery", file: "module_discovery.js" },

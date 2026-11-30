@@ -85,7 +85,8 @@ builder `connectQuery` sits in its own block next to it; both are tested by
 `web/test/resolve_module_id_test.js`.
 
 The blocks every app shares (the stream_frame codec, module discovery, the
-connection helpers, the app navigation links, the hand-back) live once, in
+connection helpers, the app navigation links, the hand-back, and the CAN
+bridge codec of the CAN bridge console and DS402 panel) live once, in
 `web/shared/*.js`. Each
 app stays a single self-contained page, so `web/shared/splice_shared.js` copies the
 shared files into every page between the block's `// --- begin <block>` /
