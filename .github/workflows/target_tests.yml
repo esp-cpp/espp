@@ -1,0 +1,57 @@
+name: Component target tests (QEMU)
+
+# Builds test/target (an ESP-IDF app) with every components/<name>/target_test/
+# and runs it on an ESP32 in Espressif's QEMU. These are the tests that need
+# ESP-IDF itself (NVS on a flash partition, FreeRTOS, ...); the host tests
+# (host_tests.yml) cover everything that does not. See test/target/README.md.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "components/**"
+      - "test/target/**"
+      - "external/doctest"
+      - ".github/workflows/target_tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "components/**"
+      - "test/target/**"
+      - "external/doctest"
+      - ".github/workflows/target_tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  qemu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: "recursive"
+
+      - name: Install QEMU (the build ESP-IDF pins) and its runtime libraries
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            libpixman-1-0 libgcrypt20 libsdl2-2.0-0 libslirp0 zlib1g > /dev/null
+          python3 "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
+
+      - name: Build and run the target tests
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          components=$(ls -d components/*/target_test | cut -d/ -f2 | tr '\n' ' ')
+          echo "components with target tests: $components"
+          test/target/run_in_qemu.sh $components
+
+      - name: Serial log
+        if: failure()
+        shell: bash
+        run: cat test/target/build/qemu-serial.log || true
