@@ -122,9 +122,18 @@ read, a reset bit), `fail_next()` makes transfers fail like a NACK, and
 `transactions()` lists every call the driver made.
 [components/ina226/test](../components/ina226/test) is a complete example.
 
-## Older tests
+## A test with its own main()
 
-Tests written before doctest are standalone programs with their own `main()`
-and `CHECK` macro (exit 0 = pass). A test directory without a
-`CMakeLists.txt` is treated that way: each `*.cpp` in it becomes one test,
-labelled `legacy`. They are being moved to doctest one component at a time.
+A test that needs command-line options of its own declares
+`DOCTEST_CUSTOM_MAIN` instead of `DOCTEST`, defines `DOCTEST_CONFIG_IMPLEMENT`
+before including doctest, and runs a `doctest::Context` from its `main()`.
+[components/desktop/test](../components/desktop/test) does that: its
+`--gen [path]` option rewrites the golden-vector fixture it shares with the
+web app, and a path argument picks the fixture to check.
+
+## Standalone tests
+
+A test directory without a `CMakeLists.txt` is still picked up: each `*.cpp`
+in it is registered as a standalone program with its own `main()` (exit 0 =
+pass), labelled `legacy`. Every existing test uses doctest; write new ones
+that way.
