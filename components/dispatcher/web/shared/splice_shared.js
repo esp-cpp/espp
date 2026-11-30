@@ -65,11 +65,15 @@ function readShared(block) {
   return text.endsWith("\n") ? text.slice(0, -1) : text;
 }
 
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\\-]/g, "\\$&");
+}
+
 // The page with every block it carries replaced by the shared copy.
 function splice(src, rel, shared = new Map(BLOCKS.map((b) => [b.name, readShared(b)]))) {
   const used = [];
   for (const block of BLOCKS) {
-    const beginRe = new RegExp(`^([ \\t]*)// --- begin ${block.name.replace(/[-]/g, "\\-")}\\b.*$`, "m");
+    const beginRe = new RegExp(`^([ \\t]*)// --- begin ${escapeRegExp(block.name)}\\b.*$`, "m");
     const m = beginRe.exec(src);
     if (!m) continue;
     const indent = m[1];
