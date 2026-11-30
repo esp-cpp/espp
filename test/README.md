@@ -3,12 +3,16 @@
 Every `components/<name>/test/` directory holds host tests for that component:
 programs that build for your computer (no ESP-IDF, no hardware) and check the
 component's logic. They run with ctest from the CMake project in this
-directory, and CI runs them on Linux and macOS for every change under
+directory, and CI runs them on Linux, macOS and Windows for every change under
 `components/`.
 
-New tests are written with [doctest](https://github.com/doctest/doctest)
+Tests are written with [doctest](https://github.com/doctest/doctest)
 (`external/doctest`). Each `TEST_CASE` names one behaviour of the component,
 so a component's tests also show how to use it and what to expect from it.
+
+Tests that need ESP-IDF itself (NVS on a flash partition, FreeRTOS, a driver)
+are target tests instead: `components/<name>/target_test/`, run on an ESP32 in
+QEMU. See [target/README.md](target/README.md).
 
 ## Running them
 
