@@ -25,6 +25,30 @@ find_package(espp REQUIRED)
 # build of the same file gets no define and falls back to header detection).
 add_compile_definitions(ODRIVE_GOLDEN_HAS_ESPP_LIB=1)
 
+# Every test is registered with ctest and labelled:
+#   unit     runs on its own, no peer needed (`ctest -L unit`); `network` also
+#            marks the ones that use UDP / multicast on the loopback
+#   interop  needs a ROS 2 / FastDDS / CycloneDDS peer (rtps/interop runs them)
+#   demo     an example that prints rather than checks (always exits 0), or
+#            interactive (cli)
+#   timing   checks wall-clock timings, so it is not reliable on a shared runner
+#            (trajectory_planner: see test/README.md)
+enable_testing()
+function(espp_pc_test_labels out_var name)
+  if(name MATCHES "interop")
+    set(labels interop network)
+  elseif(name MATCHES "^(cli|task|timer|udp_client|udp_server|file_system)$")
+    set(labels demo)
+  elseif(name STREQUAL "trajectory_planner")
+    set(labels timing)
+  elseif(name MATCHES "^(rtps_|socket_reactor$)")
+    set(labels unit network)
+  else()
+    set(labels unit)
+  endif()
+  set(${out_var} "${labels}" PARENT_SCOPE)
+endfunction()
+
 MACRO(GEN_TESTS curdir)
   # get test files
   FILE(GLOB tests RELATIVE ${curdir} ${curdir}/tests/*.cpp)
@@ -51,6 +75,11 @@ MACRO(GEN_TESTS curdir)
     # usage requirements (includes, C++23, system libs) too.
     target_link_libraries(${TEST_NAME}
       PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,espp::espp>")
+
+    espp_pc_test_labels(test_labels ${TEST_NAME})
+    add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
+    # a generous timeout: the sanitizer builds run these several times slower
+    set_tests_properties(${TEST_NAME} PROPERTIES LABELS "${test_labels}" TIMEOUT 300)
   ENDFOREACH()
 ENDMACRO()
 

@@ -28,6 +28,7 @@ on:
       - "pc/tests/socket_reactor.cpp"
       - "pc/tests/thread_pool.cpp"
       - "pc/tests/event_manager.cpp"
+      - "pc/CMakeLists.txt"
       - ".github/workflows/host_sanitizers.yml"
   push:
     branches: [main]
@@ -44,6 +45,7 @@ on:
       - "pc/tests/socket_reactor.cpp"
       - "pc/tests/thread_pool.cpp"
       - "pc/tests/event_manager.cpp"
+      - "pc/CMakeLists.txt"
       - ".github/workflows/host_sanitizers.yml"
   workflow_dispatch:
 
@@ -96,7 +98,13 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.ldflags }}"
           cmake --build pc/build --parallel 4
 
-      - name: Run standalone tests under ${{ matrix.sanitizer }} sanitizer
+      - name: Run the unit tests under ${{ matrix.sanitizer }} sanitizer
+        # Every pc/ test labelled `unit` (pc/CMakeLists.txt): the rtps loopback
+        # tests, socket_reactor, thread_pool, event_manager, battery, odrive
+        # golden. The interop ones need a FastDDS / ROS 2 peer (the docker
+        # matrix covers them). One at a time (the rtps tests share ports); each
+        # has a 300 s ctest timeout, generous for the sanitizer's slowdown, so a
+        # hang (e.g. a deadlock TSan cannot see) still fails the job.
         run: |
           # halt_on_error=0: report every finding, fail via the exit code.
           # detect_leaks=0: the engine deliberately holds pooled/static
@@ -112,28 +120,4 @@ jobs:
           # facade/SEDP lock chain).
           export TSAN_OPTIONS="second_deadlock_stack=1"
           export ASAN_OPTIONS="detect_leaks=0"
-          fails=0
-          # The interop client/server binaries need a FastDDS/ROS 2 peer (the
-          # docker matrix covers them); everything else runs standalone. The
-          # generous per-test timeout absorbs the sanitizer's slowdown; a hang
-          # (e.g. a deadlock TSan cannot see) still fails the job.
-          for t in pc/build/rtps_* pc/build/socket_reactor pc/build/thread_pool pc/build/event_manager; do
-            [ -x "$t" ] || continue
-            name=$(basename "$t")
-            case "$name" in *interop*) continue;; esac
-            echo "::group::$name"
-            if timeout 300 "$t"; then
-              echo "PASS: $name"
-            else
-              rc=$?
-              echo "FAIL: $name (exit $rc)"
-              fails=$((fails+1))
-            fi
-            echo "::endgroup::"
-          done
-          echo "==================== ${{ matrix.sanitizer }} summary ===================="
-          if [ "$fails" -ne 0 ]; then
-            echo "FAILED: $fails test(s) under ${{ matrix.sanitizer }} sanitizer"
-            exit 1
-          fi
-          echo "ALL PASS under ${{ matrix.sanitizer }} sanitizer"
+          ctest --test-dir pc/build -L unit -j1 --output-on-failure
