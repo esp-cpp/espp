@@ -1,4 +1,4 @@
-name: Host sanitizers (TSan / ASan)
+name: Host sanitizers (TSan / ASan + UBSan)
 
 # Build the host library + pc test suite under ThreadSanitizer and
 # AddressSanitizer and run the standalone (non-interop) tests. The RTPS stack
@@ -6,8 +6,10 @@ name: Host sanitizers (TSan / ASan)
 # scheduler, deferred dispatchers), and most defects found in review have been
 # data races, deadlocks, and use-after-frees - exactly the classes these
 # sanitizers detect mechanically. Runs whenever RTPS or its concurrency
-# building blocks change. The EventManager test (pc/tests/event_manager.cpp)
-# runs here too, for the same reasons.
+# building blocks change. Every other pc/ unit test runs here too: the
+# EventManager test (pc/tests/event_manager.cpp) for the same reasons, and
+# espp::Battery's (pc/tests/battery.cpp; deterministic, every reading carries
+# a simulated time) and the ODrive golden vectors under ASan + UBSan.
 
 # Minimal token scope: build + run tests, never writes.
 permissions:
@@ -23,11 +25,20 @@ on:
       - "components/timer/**"
       - "components/cdr/**"
       - "components/event_manager/**"
+      - "components/battery/**"
+      - "components/math/**"
+      - "components/base_component/**"
+      - "components/logger/**"
+      - "components/odrive_native/**"
+      - "lib/CMakeLists.txt"
       - "lib/espp.cmake"
+      - "lib/include/espp.hpp"
       - "pc/tests/rtps_*"
       - "pc/tests/socket_reactor.cpp"
       - "pc/tests/thread_pool.cpp"
       - "pc/tests/event_manager.cpp"
+      - "pc/tests/battery.cpp"
+      - "pc/tests/odrive_native_golden.cpp"
       - "pc/CMakeLists.txt"
       - ".github/workflows/host_sanitizers.yml"
   push:
@@ -40,11 +51,20 @@ on:
       - "components/timer/**"
       - "components/cdr/**"
       - "components/event_manager/**"
+      - "components/battery/**"
+      - "components/math/**"
+      - "components/base_component/**"
+      - "components/logger/**"
+      - "components/odrive_native/**"
+      - "lib/CMakeLists.txt"
       - "lib/espp.cmake"
+      - "lib/include/espp.hpp"
       - "pc/tests/rtps_*"
       - "pc/tests/socket_reactor.cpp"
       - "pc/tests/thread_pool.cpp"
       - "pc/tests/event_manager.cpp"
+      - "pc/tests/battery.cpp"
+      - "pc/tests/odrive_native_golden.cpp"
       - "pc/CMakeLists.txt"
       - ".github/workflows/host_sanitizers.yml"
   workflow_dispatch:
@@ -67,9 +87,11 @@ jobs:
           - sanitizer: thread
             cflags: "-fsanitize=thread -fno-omit-frame-pointer"
             ldflags: "-fsanitize=thread"
-          - sanitizer: address
-            cflags: "-fsanitize=address -fno-omit-frame-pointer"
-            ldflags: "-fsanitize=address"
+          # UBSan rides along with ASan (they combine; TSan does not).
+          # -fno-sanitize-recover makes the first UB report abort the test.
+          - sanitizer: address+undefined
+            cflags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+            ldflags: "-fsanitize=address,undefined"
     name: ${{ matrix.sanitizer }}
     steps:
       - uses: actions/checkout@v7
@@ -120,4 +142,5 @@ jobs:
           # facade/SEDP lock chain).
           export TSAN_OPTIONS="second_deadlock_stack=1"
           export ASAN_OPTIONS="detect_leaks=0"
+          export UBSAN_OPTIONS="print_stacktrace=1"
           ctest --test-dir pc/build -L unit -j1 --output-on-failure
