@@ -54,6 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Check out the submodules the tests use
+        shell: bash
         run: |
           git submodule update --init --depth 1 \
             components/format/detail/fmt \
