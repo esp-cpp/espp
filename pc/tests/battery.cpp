@@ -7,8 +7,9 @@
 // after a full charge, learning the resistance, voltage-only readings, gaps,
 // reset(), and a simulated CC / CV charge and discharge of a LiPo pack. Every
 // reading carries its own (simulated) time, so the test is deterministic.
-// Runs in battery_tests.yml whenever the battery component or what it depends
-// on (math, base_component, logger) changes.
+// Runs under ASan + UBSan (and TSan) in host_sanitizers.yml whenever the
+// battery component or what it depends on (math, base_component, logger)
+// changes, and in build_libraries.yml on Linux, macOS and Windows.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
