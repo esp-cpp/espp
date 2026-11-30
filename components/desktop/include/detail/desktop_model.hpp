@@ -81,7 +81,7 @@ public:
       return Result::Rejected;
     }
     Buf &b = it->second;
-    b.received += chunk.text.size();
+    b.received += static_cast<uint32_t>(chunk.text.size());
     // bounded streaming: keep only the tail, so an oversized edit is bounded
     // (and echoed back by the model) rather than silently discarded
     if (chunk.text.size() >= max_bytes_) {

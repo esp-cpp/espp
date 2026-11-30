@@ -437,7 +437,7 @@ public:
     if (button_index < 1 || button_index > static_cast<int>(BUTTON_COUNT)) {
       return;
     }
-    buttons.set(hid::page::button(button_index), value);
+    buttons.set(hid::page::button(static_cast<std::uint16_t>(button_index)), value);
   }
 
   /// Get the button value
@@ -448,7 +448,7 @@ public:
     if (button_index < 1 || button_index > static_cast<int>(BUTTON_COUNT)) {
       return false;
     }
-    return buttons.test(hid::page::button(button_index));
+    return buttons.test(hid::page::button(static_cast<std::uint16_t>(button_index)));
   }
 
   /// Get the input report as a vector of bytes

@@ -70,7 +70,8 @@ union PlaystationDualsenseGamepadButtons {
     std::uint8_t home : 1;            ///< Playstation button
     std::uint8_t capture : 1;         ///< Touchpad button
     std::uint8_t microphone_mute : 1; ///< Microphone mute button
-    std::uint16_t vendor_buttons : 5; ///< padding
+    std::uint8_t vendor_buttons : 5;  ///< padding (uint8_t like the fields before it:
+                                      ///< MSVC starts a new unit for a different type)
   };                                  // struct
 };                                    // union PlaystationDualsenseGamepadButtons
 

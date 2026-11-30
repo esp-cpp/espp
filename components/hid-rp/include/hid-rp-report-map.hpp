@@ -122,7 +122,7 @@ public:
       // them a byte at a time instead of a bit at a time. HID reports are
       // little-endian, which is the order the bit loop below builds as well.
       const size_t first = f.bit_offset >> 3;
-      for (unsigned i = 0; i < f.bit_size >> 3; i++) {
+      for (unsigned i = 0; i < static_cast<unsigned>(f.bit_size >> 3); i++) {
         raw |= static_cast<uint32_t>(report[first + i]) << (8 * i);
       }
     } else {
