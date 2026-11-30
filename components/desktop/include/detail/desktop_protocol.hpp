@@ -1168,7 +1168,7 @@ private:
   }
   void end_frame() {
     end_entry();
-    frame_[2] = entries_;
+    frame_[2] = static_cast<uint8_t>(entries_);
     frames_.push_back(frame_);
     entries_ = 0;
   }

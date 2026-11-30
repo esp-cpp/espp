@@ -25,7 +25,9 @@ get_filename_component(ESPP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 include(${CMAKE_CURRENT_SOURCE_DIR}/EsppTest.cmake)
 
 if(MSVC)
-  add_compile_options(/W4 /WX /utf-8 /D_USE_MATH_DEFINES /D_CRT_SECURE_NO_WARNINGS)
+  # C4201: anonymous structs in unions (e.g. hid-rp's gamepad_imu.hpp), a
+  # deliberate, universally supported extension
+  add_compile_options(/W4 /WX /wd4201 /utf-8 /D_USE_MATH_DEFINES /D_CRT_SECURE_NO_WARNINGS)
 else()
   add_compile_options(-Wall -Wextra -Werror -Wno-comment)
 endif()

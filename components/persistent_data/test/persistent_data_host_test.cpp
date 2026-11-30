@@ -341,7 +341,7 @@ TEST_CASE("files") {
 
   // a leftover temporary from an interrupted save does not affect the load...
   {
-    FILE *f = std::fopen(tmp.c_str(), "wb");
+    FILE *f = std::fopen(tmp.string().c_str(), "wb");
     CHECK(f != nullptr);
     if (f) {
       std::fputs("partial", f);
@@ -370,7 +370,7 @@ TEST_CASE("files") {
 
   // remove (also clears a temporary)
   {
-    FILE *f = std::fopen(tmp.c_str(), "wb");
+    FILE *f = std::fopen(tmp.string().c_str(), "wb");
     CHECK(f != nullptr);
     if (f)
       std::fclose(f);

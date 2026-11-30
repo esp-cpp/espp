@@ -394,7 +394,7 @@ static std::vector<Vector> catalogue() {
                  rt(l, decode_launch_app)});
   }
   {
-    CloseWindow c{.window = 7};
+    dp::CloseWindow c{.window = 7}; // dp::: windows.h declares a CloseWindow()
     v.push_back({"close_window", false, Type::CloseWindow, encode_close_window(c), "{\"window\":7}",
                  rt(c, decode_close_window)});
   }

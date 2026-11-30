@@ -156,10 +156,14 @@ public:
   static constexpr std::size_t data_offset = REPORT_ID != 0 ? 1 : 0;
   /// The report payload: enable nibble + reserved nibble, four magnitudes,
   /// duration, start delay, loop count (8 bytes, as the descriptor declares).
-  /// Derived from the object size minus the id byte, so it can never include
-  /// the id (sizeof(XboxRumbleOutputReport) did, and get_report() read one
-  /// byte past the object).
-  static constexpr std::size_t num_data_bytes = sizeof(XboxRumbleOutputReport) - data_offset;
+  /// The payload members' sizes, so it can never include the id
+  /// (sizeof(XboxRumbleOutputReport) did, and get_report() read one byte past
+  /// the object); the static_asserts after the class check that the object is
+  /// exactly the id byte (if any) plus this payload. (Not sizeof() of the
+  /// class itself: it is incomplete here, which MSVC rejects.)
+  static constexpr std::size_t num_data_bytes = sizeof(enabled_byte) + sizeof(magnitude) +
+                                                sizeof(duration) + sizeof(start_delay) +
+                                                sizeof(loop_count);
 
   /// Construct a new Xbox Rumble Output Report object
   constexpr XboxRumbleOutputReport() { reset(); }
@@ -298,7 +302,11 @@ public:
                         );
     // clang-format on
   } // get_descriptor
-};  // class XboxRumbleOutputReport
+};
+// The rumble report holds the id byte (if any) and the payload, and nothing else.
+static_assert(sizeof(XboxRumbleOutputReport<3>) == 1 + XboxRumbleOutputReport<3>::num_data_bytes);
+static_assert(sizeof(XboxRumbleOutputReport<0>) == XboxRumbleOutputReport<0>::num_data_bytes);
+// class XboxRumbleOutputReport
 
 /// HID Xbox Battery Input Report
 /// This class implements a copy of the Xbox Battery input report. It is a

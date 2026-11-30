@@ -3,7 +3,7 @@ name: Component host tests
 # Builds and runs every component host test (components/**/test/*.cpp,
 # through the CMake + ctest project in test/), every web-tool node test
 # (components/*/web/test/*_test.js) and the python package host tests with
-# run_host_tests.sh, on Linux (g++) and macOS (Apple clang). Also runs the
+# run_host_tests.sh, on Linux (g++), macOS (Apple clang) and Windows (MSVC). Also runs the
 # desktop web app's headless-Chrome smoke test. Run the same thing locally
 # with ./run_host_tests.sh.
 
@@ -41,10 +41,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            cxx: g++
+            python: python3
+          - os: macos-latest
+            cxx: c++
+            python: python3
+          - os: windows-latest
+            cxx: "" # let CMake pick MSVC
+            python: python
     steps:
       - uses: actions/checkout@v7
       - name: Check out the submodules the tests use
+        shell: bash
         run: |
           git submodule update --init --depth 1 \
             components/format/detail/fmt \
@@ -56,9 +66,13 @@ jobs:
         with:
           node-version: "20"
       - name: Build and run the host tests
+        shell: bash
         env:
-          CXX: ${{ matrix.os == 'ubuntu-latest' && 'g++' || 'c++' }}
-        run: ./run_host_tests.sh
+          CXX: ${{ matrix.cxx }}
+          PYTHON: ${{ matrix.python }}
+        run: |
+          [ -n "$CXX" ] || unset CXX
+          ./run_host_tests.sh
 
   desktop-smoke:
     name: Headless-Chrome smoke test (desktop.html)

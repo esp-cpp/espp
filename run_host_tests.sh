@@ -26,6 +26,8 @@ set -uo pipefail
 
 cd "$(dirname "$0")"
 BUILD="${BUILD_DIR:-build/host_tests}"
+# the build configuration (multi-config generators such as Visual Studio need it)
+CONFIG="${CONFIG:-Debug}"
 RUN_WEB=1
 RUN_PYTHON=1
 PYTHON="${PYTHON:-python3}"
@@ -39,7 +41,7 @@ for arg in "$@"; do
 done
 mkdir -p "$BUILD"
 
-JOBS="$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 4)"
+JOBS="$(getconf _NPROCESSORS_ONLN 2> /dev/null || nproc 2> /dev/null || echo 4)"
 passed=()
 failed=()
 
@@ -51,19 +53,19 @@ if ! cmake -S test -B "$BUILD" > "$BUILD/configure.log" 2>&1; then
   failed+=("C++ tests (configure)")
 else
   cxx="$(sed -nE 's/^CMAKE_CXX_COMPILER:[A-Z]+=(.*)/\1/p' "$BUILD/CMakeCache.txt" | head -1)"
-  echo "compiler: $("$cxx" --version 2> /dev/null | head -1)"
-  if ! cmake --build "$BUILD" -j "$JOBS" > "$BUILD/build.log" 2>&1; then
+  echo "compiler: $("$cxx" --version 2> /dev/null | head -1 || true) ($cxx)"
+  if ! cmake --build "$BUILD" --config "$CONFIG" -j "$JOBS" > "$BUILD/build.log" 2>&1; then
     echo "FAIL (build) C++ tests"
-    grep -E "error|Error" "$BUILD/build.log" | sed 's/^/    /' | head -40
+    grep -E "error|Error|warning C[0-9]" "$BUILD/build.log" | sed 's/^/    /' | head -80
     failed+=("C++ tests (build)")
   fi
   ctest_filter=()
   [[ -n "$FILTER" ]] && ctest_filter=(-R "$FILTER")
   # shellcheck disable=SC2068
-  ctest_count="$(ctest --test-dir "$BUILD" -N ${ctest_filter[@]+"${ctest_filter[@]}"} |
+  ctest_count="$(ctest --test-dir "$BUILD" -C "$CONFIG" -N ${ctest_filter[@]+"${ctest_filter[@]}"} |
     sed -nE 's/^Total Tests: ([0-9]+)/\1/p')"
   if [[ "${ctest_count:-0}" -gt 0 ]]; then
-    ctest --test-dir "$BUILD" -j "$JOBS" --output-on-failure \
+    ctest --test-dir "$BUILD" -C "$CONFIG" -j "$JOBS" --output-on-failure \
       ${ctest_filter[@]+"${ctest_filter[@]}"} > "$BUILD/ctest.log" 2>&1
     while IFS= read -r line; do
       name="$(sed -nE 's/^ *[0-9]+\/[0-9]+ Test +#[0-9]+: ([^ ]+) .*/\1/p' <<< "$line")"

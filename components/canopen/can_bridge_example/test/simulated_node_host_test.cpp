@@ -48,8 +48,8 @@ static co::SdoResponse sdo(SimulatedDs402Node &node, const CanFrame &request) {
 
 // How many of `frames` carry CAN id `id`.
 static long count_id(const Frames &frames, uint32_t id) {
-  return std::count_if(frames.begin(), frames.end(),
-                       [id](const CanFrame &f) { return f.id == id; });
+  return static_cast<long>(
+      std::count_if(frames.begin(), frames.end(), [id](const CanFrame &f) { return f.id == id; }));
 }
 
 static std::optional<uint32_t> read_u(SimulatedDs402Node &node, uint16_t index, uint8_t sub,

@@ -435,7 +435,16 @@ const conn = new Function(connectBlock + hubLinkBlock + "\n return { parseConnec
 })().catch((e) => { console.error(e); process.exit(1); });
 
 // ---- the reconnect supervisor -------------------------------------------------
-function tick(ms) { return new Promise((r) => setTimeout(r, ms)); }
+// Windows fires timers at the system tick (~15.6 ms), so a short wait meant to
+// let a few 1 ms timers fire gets more time there; longer waits, which measure
+// the supervisor's own intervals, are left as they are.
+const SHORT_TICK_SCALE = process.platform === "win32" ? 4 : 1;
+function tick(ms) { return new Promise((r) => setTimeout(r, ms < 50 ? ms * SHORT_TICK_SCALE : ms)); }
+// Wait until the supervisor has stopped retrying (or the deadline passes).
+async function untilIdle(s, ms = 3000) {
+  const deadline = Date.now() + ms;
+  while (s.isActive() && Date.now() < deadline) await tick(5);
+}
 async function supervisorTests() {
   const id = { transport: "usb", vid: 1, pid: 2, serial: null };
   // reconnects after an unexpected loss: retries on the back-off until an attempt succeeds
@@ -444,7 +453,7 @@ async function supervisorTests() {
     const s = conn.createReconnectSupervisor({ delaysMs: [1, 1, 1, 1], enabled: () => true, log: (c, t) => log.push(c + ":" + t), reconnect: async () => (++n >= 3) });
     s.onLinkLost(id);
     assert.ok(s.isActive());
-    await tick(40);
+    await untilIdle(s);
     assert.strictEqual(n, 3); assert.ok(!s.isActive());
     assert.ok(log[0].startsWith("sys:Link lost — trying to reconnect to USB device 0x0001:0x0002"), log[0]);
     assert.strictEqual(log.length, 1); // success logs nothing more
@@ -454,7 +463,7 @@ async function supervisorTests() {
     const log = []; let n = 0;
     const s = conn.createReconnectSupervisor({ delaysMs: [1, 1, 1], enabled: () => true, log: (c, t) => log.push(c + ":" + t), reconnect: async () => { n++; throw new Error("busy"); } });
     s.onLinkLost(id);
-    await tick(40);
+    await untilIdle(s);
     assert.strictEqual(n, 3); assert.ok(!s.isActive());
     assert.strictEqual(log.filter((l) => l.startsWith("warn:reconnect attempt")).length, 3);
     assert.ok(log[log.length - 1].includes("gave up reconnecting after 3 attempts"), log);
@@ -473,10 +482,10 @@ async function supervisorTests() {
     const log = [];
     const s = conn.createReconnectSupervisor({ delaysMs: [1], rebootDelaysMs: [1, 1, 1, 1, 1], enabled: () => true, log: (c, t) => log.push(t), reconnect: async () => false });
     s.expectReboot(); s.onLinkLost(id);
-    await tick(40);
+    await untilIdle(s);
     assert.ok(log[0].startsWith("Device is rebooting — reconnecting to"), log[0]);
     assert.ok(log[log.length - 1].includes("after 5 attempts"), log);
-    s.expectReboot(); s.connected(); s.onLinkLost(id); await tick(20);
+    s.expectReboot(); s.connected(); s.onLinkLost(id); await untilIdle(s);
     assert.ok(log.some((t) => t.startsWith("Link lost")) && log[log.length - 1].includes("after 1 attempts"), log);
   }
   // suppress(): a bootloader reboot -> no attempt at all, explained once, then cleared
