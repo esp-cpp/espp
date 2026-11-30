@@ -11,6 +11,8 @@
 # espp_add_component_test(<name>
 #     SOURCES <file>...         test sources (relative to the calling dir)
 #     [DOCTEST]                 the test uses doctest: link its main()
+#     [DOCTEST_CUSTOM_MAIN]     the test uses doctest with its own main()
+#                               (DOCTEST_CONFIG_IMPLEMENT + doctest::Context)
 #     [INCLUDES <dir>...]       extra include directories
 #     [LIBS <target>...]        extra libraries
 #     [LABELS <label>...]       extra ctest labels (the component's name is
@@ -31,7 +33,7 @@ function(_espp_test_component out_var dir)
 endfunction()
 
 function(espp_add_component_test name)
-  cmake_parse_arguments(T "DOCTEST" "TIMEOUT;DIRECTORY" "SOURCES;INCLUDES;LIBS;LABELS;ARGS" ${ARGN})
+  cmake_parse_arguments(T "DOCTEST;DOCTEST_CUSTOM_MAIN" "TIMEOUT;DIRECTORY" "SOURCES;INCLUDES;LIBS;LABELS;ARGS" ${ARGN})
   if(NOT T_SOURCES)
     message(FATAL_ERROR "espp_add_component_test(${name}): SOURCES is required")
   endif()
@@ -48,6 +50,9 @@ function(espp_add_component_test name)
   target_link_libraries(${name} PRIVATE espp_host_test_includes espp_host_test_support ${T_LIBS})
   if(T_DOCTEST)
     target_link_libraries(${name} PRIVATE espp_doctest_main)
+    set(kind doctest)
+  elseif(T_DOCTEST_CUSTOM_MAIN)
+    target_link_libraries(${name} PRIVATE espp_doctest)
     set(kind doctest)
   else()
     set(kind legacy)

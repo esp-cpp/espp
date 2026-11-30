@@ -1,16 +1,17 @@
 // Host-buildable unit tests for the espp desktop wire codec
 // (include/detail/desktop_protocol.hpp) and the ESP-free desktop model
-// (include/detail/desktop_model.hpp). Build & run from this directory with:
-//   c++ -std=c++23 -I../include -I../../stream_frame/include desktop_host_test.cpp -o test &&
-//   ./test
+// (include/detail/desktop_model.hpp). From the repository root:
+//   ./run_host_tests.sh desktop_host_test
 //
 // The golden vectors live in desktop_vectors.txt (shared with the web app's
 // node test, components/desktop/web/test/desktop_codec_test.js): this program
 // checks that its encoders reproduce every vector's hex column and that its
 // decoders turn the hex back into the same value, and that the file's JSON
 // column matches what this program derives from the decoded value.
-//   ./test --gen [path]   rewrites the fixture from the catalogue below
-//   ./test [path]         verifies against the fixture (default ./desktop_vectors.txt)
+//   desktop_host_test --gen [path]   rewrites the fixture from the catalogue below
+//   desktop_host_test [path]         verifies against the fixture (default
+//                                    ./desktop_vectors.txt); options starting
+//                                    with '-' go to doctest
 
 #include <cstdint>
 #include <cstdio>
@@ -24,6 +25,9 @@
 #include <string>
 #include <vector>
 
+#define DOCTEST_CONFIG_IMPLEMENT // main() below: --gen and the fixture path
+#include <doctest/doctest.h>
+
 #include "detail/console_ring.hpp"
 #include "detail/desktop_model.hpp"
 #include "detail/desktop_protocol.hpp"
@@ -32,14 +36,15 @@ namespace dp = espp::detail::desktop_protocol;
 namespace dm = espp::detail::desktop_model;
 namespace sf = espp::stream_frame;
 
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
+// The fixture the golden-vector test checks (main() takes it as an argument).
+static std::string g_vectors_path = "desktop_vectors.txt";
+
+// Report a failed check with a printf-style message (inside a test case).
+template <typename... Args> static void fail(const char *fmt, Args... args) {
+  char buf[256];
+  std::snprintf(buf, sizeof(buf), fmt, args...);
+  FAIL_CHECK(buf);
+}
 
 // ---- helpers ------------------------------------------------------------------------------
 
@@ -244,7 +249,7 @@ static std::vector<Vector> catalogue() {
     // a cap three bytes short of the full payload drops exactly one window
     bool was_trimmed = false;
     const auto payload = encode_desktop(three, full - 3, &was_trimmed);
-    CHECK(was_trimmed && payload.size() == full - 3);
+    CHECK((was_trimmed && payload.size() == full - 3));
     DesktopInfo expect = three;
     expect.flags = kDesktopHasSnapshot; // bit1 clear
     expect.windows = {{.id = 1, .app = 1}, {.id = 2, .app = 3}};
@@ -282,7 +287,7 @@ static std::vector<Vector> catalogue() {
                    Prop::u16(PropTag::MaxLines, 200), Prop{.tag = 201, .value = {'x', 'y'}}}}};
     o.total = 4;
     const auto msgs = encode_window_open(o, 4081);
-    CHECK(msgs.size() == 1 && msgs[0].type == Type::WindowOpen);
+    CHECK((msgs.size() == 1 && msgs[0].type == Type::WindowOpen));
     std::string json = "{\"window\":1,\"app\":1,\"flags\":1023,\"x\":-1,\"y\":-1,\"w\":0,\"h\":0,"
                        "\"title\":\"Counter\",\"total\":4,\"widgets\":" +
                        Json::widgets(o.widgets) + "}";
@@ -327,7 +332,7 @@ static std::vector<Vector> catalogue() {
          .props = {Prop::text(PropTag::Text, "Reset"), Prop::u16(PropTag::Flags, kButtonDanger),
                    Prop::u16(PropTag::InsertBefore, 4)}}};
     const auto msgs = encode_widget_add(a, 4081);
-    CHECK(msgs.size() == 1 && msgs[0].type == Type::WidgetAdd);
+    CHECK((msgs.size() == 1 && msgs[0].type == Type::WidgetAdd));
     v.push_back({"widget_add", true, Type::WidgetAdd, msgs[0].payload,
                  "{\"window\":1,\"widgets\":" + Json::widgets(a.widgets) + "}",
                  rt(a, decode_widget_add)});
@@ -528,8 +533,7 @@ static std::vector<Line> read_fixture(const std::string &path) {
     }
     cols.push_back(cur);
     if (cols.size() != 5) {
-      std::printf("  FAIL: malformed fixture line: %s\n", line.c_str());
-      ++g_failures;
+      fail("malformed fixture line: %s", line.c_str());
       continue;
     }
     lines.push_back({cols[0], cols[1], cols[2], cols[3], cols[4]});
@@ -537,8 +541,7 @@ static std::vector<Line> read_fixture(const std::string &path) {
   return lines;
 }
 
-static void test_vectors(const std::string &path) {
-  std::printf("test_vectors (%s)\n", path.c_str());
+static void check_vectors(const std::string &path) {
   const auto lines = read_fixture(path);
   CHECK(!lines.empty());
   std::map<std::string, Line> by_name;
@@ -549,40 +552,32 @@ static void test_vectors(const std::string &path) {
   for (const auto &v : cat) {
     const auto it = by_name.find(v.name);
     if (it == by_name.end()) {
-      std::printf("  FAIL: vector '%s' missing from the fixture (regenerate with --gen)\n",
-                  v.name.c_str());
-      ++g_failures;
+      fail("vector '%s' missing from the fixture (regenerate with --gen)", v.name.c_str());
       continue;
     }
     const Line &l = it->second;
     char type[8];
     std::snprintf(type, sizeof(type), "%02x", static_cast<uint8_t>(v.type));
     if (l.dir != (v.d2h ? "d2h" : "h2d") || l.type != type) {
-      std::printf("  FAIL: vector '%s' direction / type differ\n", v.name.c_str());
-      ++g_failures;
+      fail("vector '%s' direction / type differ", v.name.c_str());
     }
     // encoder reproduces the hex column
     if (hex(v.payload) != l.payload) {
-      std::printf("  FAIL: vector '%s' encoder output differs from the fixture\n", v.name.c_str());
-      ++g_failures;
+      fail("vector '%s' encoder output differs from the fixture", v.name.c_str());
     }
     // decoder reproduces the value from the hex column
     const auto bytes = unhex(l.payload);
     if (!v.roundtrip(bytes)) {
-      std::printf("  FAIL: vector '%s' did not decode to the catalogue value\n", v.name.c_str());
-      ++g_failures;
+      fail("vector '%s' did not decode to the catalogue value", v.name.c_str());
     }
     if (v.json != l.json) {
-      std::printf("  FAIL: vector '%s' JSON differs from the fixture\n", v.name.c_str());
-      ++g_failures;
+      fail("vector '%s' JSON differs from the fixture", v.name.c_str());
     }
     // every strict prefix is rejected or decodes to something else (no
     // decoder silently accepts a truncated payload as the full value)
     for (size_t n = 0; n < bytes.size(); ++n) {
       if (v.roundtrip(std::span<const uint8_t>(bytes.data(), n))) {
-        std::printf("  FAIL: vector '%s' prefix of %zu bytes decodes as the full value\n",
-                    v.name.c_str(), n);
-        ++g_failures;
+        fail("vector '%s' prefix of %zu bytes decodes as the full value", v.name.c_str(), n);
         break;
       }
     }
@@ -590,15 +585,14 @@ static void test_vectors(const std::string &path) {
     const auto frame = dp::build_frame(
         v.type, bytes, dp::kModule, v.d2h ? std::optional<uint16_t>{} : std::optional<uint16_t>{7});
     const auto frames = sf::StreamParser{}.feed(frame);
-    CHECK(frames.size() == 1 && frames[0].payload == bytes && frames[0].is_reply() == v.d2h &&
-          frames[0].type == static_cast<uint8_t>(v.type));
+    CHECK((frames.size() == 1 && frames[0].payload == bytes && frames[0].is_reply() == v.d2h &&
+           frames[0].type == static_cast<uint8_t>(v.type)));
   }
 }
 
 // ---- codec behaviour beyond the goldens --------------------------------------------------------
 
-static void test_truncation_and_unknown() {
-  std::printf("test_truncation_and_unknown\n");
+TEST_CASE("truncation and unknown") {
   using namespace dp;
   // an unknown prop tag is kept raw and does not disturb the next one
   WidgetSet s{.window = 1,
@@ -608,13 +602,13 @@ static void test_truncation_and_unknown() {
   const auto enc = encode_widget_set(s, 4081);
   CHECK(enc.size() == 1);
   const auto dec = decode_widget_set(enc[0]);
-  CHECK(dec && dec->entries.size() == 1 && dec->entries[0].props.size() == 2);
-  CHECK(dec && dec->entries[0].props[0].kind() == PropKind::Unknown &&
-        dec->entries[0].props[1].as_i32() == -5);
+  CHECK((dec && dec->entries.size() == 1 && dec->entries[0].props.size() == 2));
+  CHECK((dec && dec->entries[0].props[0].kind() == PropKind::Unknown &&
+         dec->entries[0].props[1].as_i32() == -5));
   // a known tag with the wrong length is kept raw and flagged invalid
   Prop bad{.tag = static_cast<uint8_t>(PropTag::Value), .value = {1, 2}};
-  CHECK(!bad.valid() && !bad.as_i32());
-  CHECK(Prop::i32(PropTag::Value, 1).valid() && Prop::geometry({}).valid());
+  CHECK((!bad.valid() && !bad.as_i32()));
+  CHECK((Prop::i32(PropTag::Value, 1).valid() && Prop::geometry({}).valid()));
   CHECK(Prop::items(0, std::vector<std::string>{"a"}).valid());
   // a rec whose len runs past the payload is malformed
   std::vector<uint8_t> p = {1, 0, 1, 2, 0, 1, 0x05, 0, 'a'};
@@ -631,10 +625,10 @@ static void test_truncation_and_unknown() {
   p = {1, 0, 2, 0, 99}; // unknown kind
   CHECK(!decode_widget_event(p));
   p = {1, 0, 2, 0, 3}; // Submit with empty text is fine
-  CHECK(decode_widget_event(p) && decode_widget_event(p)->text.empty());
+  CHECK((decode_widget_event(p) && decode_widget_event(p)->text.empty()));
   // WINDOW_EVENT is exactly 11 bytes, and only the known kinds 1..7 decode
   p = encode_window_event({.window = 1, .kind = WindowEventKind::Focus});
-  CHECK(p.size() == 11 && decode_window_event(p));
+  CHECK((p.size() == 11 && decode_window_event(p)));
   p.push_back(0);
   CHECK(!decode_window_event(p));
   p.pop_back();
@@ -643,29 +637,28 @@ static void test_truncation_and_unknown() {
   p[2] = 8;
   CHECK(!decode_window_event(p));
   p[2] = 7;
-  CHECK(decode_window_event(p) && decode_window_event(p)->kind == WindowEventKind::Resized);
+  CHECK((decode_window_event(p) && decode_window_event(p)->kind == WindowEventKind::Resized));
   // DIALOG_RESULT needs at least 3 bytes
   p = {1, 0};
   CHECK(!decode_dialog_result(p));
   // str8 truncates at 255, str16 at 65535
   std::vector<uint8_t> o;
   put_str8(o, std::string(300, 'x'));
-  CHECK(o.size() == 256 && o[0] == 255);
+  CHECK((o.size() == 256 && o[0] == 255));
   o.clear();
   put_str16(o, std::string(70000, 'x'));
-  CHECK(o.size() == 65537 && o[0] == 0xFF && o[1] == 0xFF);
+  CHECK((o.size() == 65537 && o[0] == 0xFF && o[1] == 0xFF));
   // Reader
   const uint8_t two[] = {0x34, 0x12};
   Reader r(two);
-  CHECK(r.u16() == 0x1234 && r.ok() && r.at_end());
-  CHECK(r.u8() == 0 && !r.ok());
+  CHECK((r.u16() == 0x1234 && r.ok() && r.at_end()));
+  CHECK((r.u8() == 0 && !r.ok()));
   // max_payload_for
-  CHECK(max_payload_for(4096) == 4081 && max_payload_for(10) == 0 &&
-        max_payload_for(100000) == sf::kMaxPayloadSize);
+  CHECK((max_payload_for(4096) == 4081 && max_payload_for(10) == 0 &&
+         max_payload_for(100000) == sf::kMaxPayloadSize));
 }
 
-static void test_widget_set_splitting() {
-  std::printf("test_widget_set_splitting\n");
+TEST_CASE("widget set splitting") {
   using namespace dp;
   const size_t cap = 64;
   // a Text longer than the cap splits into Text + TextAppend pieces, in order
@@ -675,13 +668,13 @@ static void test_widget_set_splitting() {
   WidgetSet s{.window = 3, .entries = {{.widget = 4, .props = {Prop::text(PropTag::Text, text)}}}};
   size_t dropped = 0;
   const auto frames = encode_widget_set(s, cap, &dropped);
-  CHECK(dropped == 0 && frames.size() >= 4);
+  CHECK((dropped == 0 && frames.size() >= 4));
   std::string joined;
   for (size_t i = 0; i < frames.size(); ++i) {
     CHECK(frames[i].size() <= cap);
     const auto d = decode_widget_set(frames[i]);
-    CHECK(d && d->window == 3 && d->entries.size() == 1 && d->entries[0].widget == 4 &&
-          d->entries[0].props.size() == 1);
+    CHECK((d && d->window == 3 && d->entries.size() == 1 && d->entries[0].widget == 4 &&
+           d->entries[0].props.size() == 1));
     if (!d)
       continue;
     const auto &p = d->entries[0].props[0];
@@ -711,7 +704,7 @@ static void test_widget_set_splitting() {
     items.push_back("item" + std::to_string(i));
   s.entries[0].props = {Prop::u16(PropTag::ItemCount, 40), Prop::items(0, items)};
   const auto iframes = encode_widget_set(s, cap, &dropped);
-  CHECK(dropped == 0 && iframes.size() > 1);
+  CHECK((dropped == 0 && iframes.size() > 1));
   std::vector<std::string> got;
   size_t next_start = 0;
   bool count_first = false;
@@ -727,7 +720,7 @@ static void test_widget_set_splitting() {
           count_first = got.empty();
         } else {
           const auto iv = p.as_items();
-          CHECK(iv && iv->start == next_start);
+          CHECK((iv && iv->start == next_start));
           if (iv) {
             got.insert(got.end(), iv->items.begin(), iv->items.end());
             next_start += iv->items.size();
@@ -735,13 +728,13 @@ static void test_widget_set_splitting() {
         }
       }
   }
-  CHECK(count_first && got == items);
+  CHECK((count_first && got == items));
   // several widgets, more entries than fit: entries continue in later frames
   WidgetSet many{.window = 1};
   for (uint16_t w = 1; w <= 30; ++w)
     many.entries.push_back({.widget = w, .props = {Prop::i32(PropTag::Value, w)}});
   const auto mframes = encode_widget_set(many, cap, &dropped);
-  CHECK(dropped == 0 && mframes.size() > 1);
+  CHECK((dropped == 0 && mframes.size() > 1));
   size_t seen = 0;
   for (const auto &f : mframes) {
     CHECK(f.size() <= cap);
@@ -750,7 +743,7 @@ static void test_widget_set_splitting() {
     if (d)
       for (const auto &e : d->entries) {
         ++seen;
-        CHECK(e.widget == seen && e.props.size() == 1 && e.props[0].as_i32() == (int32_t)seen);
+        CHECK((e.widget == seen && e.props.size() == 1 && e.props[0].as_i32() == (int32_t)seen));
       }
   }
   CHECK(seen == 30);
@@ -763,10 +756,10 @@ static void test_widget_set_splitting() {
       .entries = {{.widget = 2, .props = {Prop::columns(cols), Prop::i32(PropTag::Value, 1)}}}};
   dropped = 0;
   const auto bframes = encode_widget_set(big, cap, &dropped);
-  CHECK(dropped == 1 && bframes.size() == 1);
+  CHECK((dropped == 1 && bframes.size() == 1));
   const auto bd = decode_widget_set(bframes[0]);
-  CHECK(bd && bd->entries.size() == 1 && bd->entries[0].props.size() == 1 &&
-        bd->entries[0].props[0].is(PropTag::Value));
+  CHECK((bd && bd->entries.size() == 1 && bd->entries[0].props.size() == 1 &&
+         bd->entries[0].props[0].is(PropTag::Value)));
   // nothing added -> no frames
   CHECK(encode_widget_set({.window = 1}, cap).empty());
   // an entry's props never exceed 255: the 256th goes into a new entry
@@ -785,8 +778,7 @@ static void test_widget_set_splitting() {
   CHECK(props_seen == 300);
 }
 
-static void test_window_open_splitting() {
-  std::printf("test_window_open_splitting\n");
+TEST_CASE("window open splitting") {
   using namespace dp;
   const size_t cap = 96;
   WindowOpen o;
@@ -809,8 +801,8 @@ static void test_window_open_splitting() {
   }
   size_t dropped = 0;
   const auto msgs = encode_window_open(o, cap, &dropped);
-  CHECK(dropped == 0 && msgs.size() > 2);
-  CHECK(!msgs.empty() && msgs[0].type == Type::WindowOpen);
+  CHECK((dropped == 0 && msgs.size() > 2));
+  CHECK((!msgs.empty() && msgs[0].type == Type::WindowOpen));
   size_t received = 0;
   bool adds_before_sets = true, seen_set = false;
   std::string text6;
@@ -820,8 +812,8 @@ static void test_window_open_splitting() {
     CHECK(m.payload.size() <= cap);
     if (m.type == Type::WindowOpen) {
       const auto d = decode_window_open(m.payload);
-      CHECK(d && d->id == 5 && d->app == 2 && d->title == "Split" && d->total == 12 &&
-            d->geometry == o.geometry && d->flags == kWinDefaultFlags);
+      CHECK((d && d->id == 5 && d->app == 2 && d->title == "Split" && d->total == 12 &&
+             d->geometry == o.geometry && d->flags == kWinDefaultFlags));
       if (d)
         for (const auto &w : d->widgets) {
           ++received;
@@ -834,7 +826,7 @@ static void test_window_open_splitting() {
       if (seen_set)
         adds_before_sets = false;
       const auto d = decode_widget_add(m.payload);
-      CHECK(d && d->window == 5);
+      CHECK((d && d->window == 5));
       if (d)
         for (const auto &w : d->widgets) {
           ++received;
@@ -847,7 +839,7 @@ static void test_window_open_splitting() {
       CHECK(m.type == Type::WidgetSet);
       seen_set = true;
       const auto d = decode_widget_set(m.payload);
-      CHECK(d && d->window == 5);
+      CHECK((d && d->window == 5));
       if (d)
         for (const auto &e : d->entries) {
           CHECK(e.widget == 6);
@@ -860,13 +852,13 @@ static void test_window_open_splitting() {
         }
     }
   }
-  CHECK(received == 12 && adds_before_sets && text6 == text && flags6 == kLabelWrap);
+  CHECK((received == 12 && adds_before_sets && text6 == text && flags6 == kLabelWrap));
   // an empty window still produces exactly one WINDOW_OPEN
   WindowOpen empty{.id = 9, .app = 1, .title = "Empty"};
   const auto em = encode_window_open(empty, cap);
-  CHECK(em.size() == 1 && em[0].type == Type::WindowOpen);
+  CHECK((em.size() == 1 && em[0].type == Type::WindowOpen));
   const auto ed = decode_window_open(em[0].payload);
-  CHECK(ed && ed->total == 0 && ed->widgets.empty());
+  CHECK((ed && ed->total == 0 && ed->widgets.empty()));
   // WIDGET_ADD of many widgets splits into several add frames
   WidgetAdd add{.window = 9};
   for (uint16_t i = 1; i <= 20; ++i)
@@ -875,7 +867,7 @@ static void test_window_open_splitting() {
   CHECK(am.size() > 1);
   size_t n = 0;
   for (const auto &m : am) {
-    CHECK(m.type == Type::WidgetAdd && m.payload.size() <= cap);
+    CHECK((m.type == Type::WidgetAdd && m.payload.size() <= cap));
     const auto d = decode_widget_add(m.payload);
     CHECK(d);
     if (d)
@@ -890,11 +882,10 @@ static void test_window_open_splitting() {
   const auto rf = encode_widget_remove(rm, 24);
   CHECK(rf.size() == 10);
   for (const auto &f : rf)
-    CHECK(f.size() <= 24 && decode_widget_remove(f));
+    CHECK((f.size() <= 24 && decode_widget_remove(f)));
 }
 
-static void test_dialog_notify_limits() {
-  std::printf("test_dialog_notify_limits\n");
+TEST_CASE("dialog notify limits") {
   using namespace dp;
   // dialogs and notifications are single frames: the encoders never cut
   // anything, the model refuses one that would not fit its max_payload
@@ -912,7 +903,7 @@ static void test_dialog_notify_limits() {
   CHECK(m.open_dialog({.title = "fits", .text = "short"}) != 0);
   CHECK(m.open_dialog(d) == 0); // 166 bytes > 120: refused, nothing queued
   CHECK(m.dirty.dialogs_opened.size() == 1);
-  CHECK(m.notify({.title = "n", .text = "ok"}) && !m.notify(n));
+  CHECK((m.notify({.title = "n", .text = "ok"}) && !m.notify(n)));
   CHECK(m.dirty.notifications.size() == 1);
   // DESKTOP trims (windows, then descriptions, then apps) rather than overflow
   DesktopInfo big;
@@ -921,25 +912,25 @@ static void test_dialog_notify_limits() {
   for (uint16_t w = 1; w <= 20; ++w)
     big.windows.push_back({.id = w, .app = 1});
   bool trimmed = false;
-  CHECK(encode_desktop(big, 4081, &trimmed).size() == 3 + 1 + 3 * (2 + 4 + 2 + 41) + 1 + 60 &&
-        !trimmed);
+  CHECK((encode_desktop(big, 4081, &trimmed).size() == 3 + 1 + 3 * (2 + 4 + 2 + 41) + 1 + 60 &&
+         !trimmed));
   // the window list goes first (bit1 cleared, descriptions intact) ...
   auto t = decode_desktop(encode_desktop(big, 160, &trimmed));
-  CHECK(trimmed && t && t->apps.size() == 3 && t->windows.size() == 2 &&
-        t->apps[0].description.size() == 40 && !(t->flags & kDesktopWindowListComplete));
+  CHECK((trimmed && t && t->apps.size() == 3 && t->windows.size() == 2 &&
+         t->apps[0].description.size() == 40 && !(t->flags & kDesktopWindowListComplete)));
   // ... then the descriptions; apps are never trimmed
   t = decode_desktop(encode_desktop(big, 60, &trimmed));
-  CHECK(trimmed && t && t->apps.size() == 3 && t->windows.empty() &&
-        t->apps[0].description.empty() && !(t->flags & kDesktopWindowListComplete));
+  CHECK((trimmed && t && t->apps.size() == 3 && t->windows.empty() &&
+         t->apps[0].description.empty() && !(t->flags & kDesktopWindowListComplete)));
   // below the floor (records + apps) the encoder keeps the apps and returns
   // the over-cap payload rather than drop one (register_app keeps this from
   // ever happening)
   const auto over = encode_desktop(big, 20, &trimmed);
   t = decode_desktop(over);
-  CHECK(trimmed && t && t->apps.size() == 3 && over.size() == 3 + 1 + 3 * 9 + 1);
+  CHECK((trimmed && t && t->apps.size() == 3 && over.size() == 3 + 1 + 3 * 9 + 1));
   // a full window list always carries bit1, whatever the caller put in flags
   t = decode_desktop(encode_desktop(big, 4081));
-  CHECK(t && (t->flags & kDesktopWindowListComplete) && t->windows.size() == 20);
+  CHECK((t && (t->flags & kDesktopWindowListComplete) && t->windows.size() == 20));
   // the registry limits keep a maximal registry within the default cap
   DesktopInfo maxed;
   maxed.records = {
@@ -958,13 +949,13 @@ static void test_dialog_notify_limits() {
                           .description = std::string(kMaxAppDescriptionBytes, 'd')});
   for (uint16_t w = 1; w <= 255; ++w)
     maxed.windows.push_back({.id = w, .app = 1});
-  CHECK(encode_desktop(maxed, 4081, &trimmed).size() <= 4081 && !trimmed);
+  CHECK((encode_desktop(maxed, 4081, &trimmed).size() <= 4081 && !trimmed));
   // every unsplittable payload the API accepts encodes at the smallest cap
   // without a drop: a 255-byte title fills the WINDOW_OPEN head exactly
   // (zero widgets, the tree continues in WIDGET_ADD), a 255-byte placeholder
   // + tooltip each travel in their own frame, Columns at the room limit fit
   {
-    CHECK(kMinPayloadBytes == 273 && kWindowOpenHeadMaxBytes == 273);
+    CHECK((kMinPayloadBytes == 273 && kWindowOpenHeadMaxBytes == 273));
     WindowOpen o{.id = 7, .app = 1, .title = std::string(kMaxStr8Bytes, 't')};
     o.widgets = {{.id = 1, .type = WidgetType::Column},
                  {.id = 2,
@@ -974,10 +965,10 @@ static void test_dialog_notify_limits() {
                             Prop::text(PropTag::Tooltip, std::string(255, 'q'))}}};
     size_t dropped = 0;
     const auto msgs = encode_window_open(o, kMinPayloadBytes, &dropped);
-    CHECK(dropped == 0 && msgs.size() >= 3 && msgs[0].type == Type::WindowOpen);
+    CHECK((dropped == 0 && msgs.size() >= 3 && msgs[0].type == Type::WindowOpen));
     const auto head = decode_window_open(msgs[0].payload);
-    CHECK(head && msgs[0].payload.size() == kMinPayloadBytes && head->widgets.empty() &&
-          head->total == 2 && head->title.size() == 255);
+    CHECK((head && msgs[0].payload.size() == kMinPayloadBytes && head->widgets.empty() &&
+           head->total == 2 && head->title.size() == 255));
     size_t widgets = 0, placeholder = 0, tooltip = 0;
     for (const auto &msg : msgs) {
       CHECK(msg.payload.size() <= kMinPayloadBytes);
@@ -1003,14 +994,14 @@ static void test_dialog_notify_limits() {
             }
       }
     }
-    CHECK(widgets == 2 && placeholder == 255 && tooltip == 255);
+    CHECK((widgets == 2 && placeholder == 255 && tooltip == 255));
     // the same two props through WIDGET_SET: one per frame, nothing dropped
     dropped = 0;
     const auto sets =
         encode_widget_set({.window = 7, .entries = {{.widget = 2, .props = o.widgets[1].props}}},
                           kMinPayloadBytes, &dropped);
-    CHECK(dropped == 0 && sets.size() == 2 && sets[0].size() <= kMinPayloadBytes &&
-          sets[0].size() == kWidgetSetMaxUnsplittableBytes);
+    CHECK((dropped == 0 && sets.size() == 2 && sets[0].size() <= kMinPayloadBytes &&
+           sets[0].size() == kWidgetSetMaxUnsplittableBytes));
     // a Columns record at the model's room limit (cap - 24) rides along a
     // widget base in an empty WIDGET_ADD frame
     std::vector<std::string> cols(2, std::string(122, 'c')); // 1 + 2 * 123 = 247 <= 249
@@ -1018,16 +1009,16 @@ static void test_dialog_notify_limits() {
         {.window = 7,
          .widgets = {{.id = 3, .type = WidgetType::Table, .props = {Prop::columns(cols)}}}},
         kMinPayloadBytes, &dropped);
-    CHECK(dropped == 0 && adds.size() == 1 && adds[0].type == Type::WidgetAdd &&
-          adds[0].payload.size() <= kMinPayloadBytes);
+    CHECK((dropped == 0 && adds.size() == 1 && adds[0].type == Type::WidgetAdd &&
+           adds[0].payload.size() <= kMinPayloadBytes));
   }
   // the maximal mandatory record set alone always fits the smallest cap
   DesktopInfo records_only;
   records_only.records = maxed.records;
   CHECK(records_only.records[2].value.size() == kMaxThemeBytes);
   const auto minimal = encode_desktop(records_only, kMinPayloadBytes, &trimmed);
-  CHECK(!trimmed && minimal.size() == kDesktopRecordsMaxBytes &&
-        minimal.size() <= kMinPayloadBytes);
+  CHECK((!trimmed && minimal.size() == kDesktopRecordsMaxBytes &&
+         minimal.size() <= kMinPayloadBytes));
   // representability is checked before anything is cut into a str8 / str16
   dm::Model lim;
   CHECK(lim.open_dialog({.title = std::string(256, 't')}) == 0);
@@ -1040,8 +1031,8 @@ static void test_dialog_notify_limits() {
   CHECK(lim.notify({.title = std::string(255, 'n')}));
   // unsplittable widget values are refused at the model, never cut
   const uint16_t lw = lim.create_window({.title = "w"});
-  CHECK(lim.create_window({.title = std::string(256, 'w')}) == 0 &&
-        lim.create_window({.title = std::string(255, 'w')}) != 0);
+  CHECK((lim.create_window({.title = std::string(256, 'w')}) == 0 &&
+         lim.create_window({.title = std::string(255, 'w')}) != 0));
   const uint16_t lbl = lim.add_widget(lw, {.type = WidgetType::Label, .text = "x"});
   CHECK(lbl != 0);
   CHECK(!lim.set_prop(lw, 0, Prop::text(PropTag::Title, std::string(256, 't'))));
@@ -1074,16 +1065,16 @@ static void test_dialog_notify_limits() {
   // BEFORE touching ItemCount (a refusal leaves the model unchanged)
   lim.max_payload = 4081;
   lim.flush();
-  CHECK(lim.replace_items(lw, lbl, std::vector<std::string>{"a", "b"}) &&
-        lim.widget(lw, lbl)->items.size() == 2);
+  CHECK((lim.replace_items(lw, lbl, std::vector<std::string>{"a", "b"}) &&
+         lim.widget(lw, lbl)->items.size() == 2));
   CHECK(!lim.set_items(lw, lbl, 65535, std::vector<std::string>{"x"}));
   CHECK(!lim.set_items(lw, lbl, 65534, std::vector<std::string>{"x", "y"}));
   CHECK(lim.set_items(lw, lbl, 65533, std::vector<std::string>{"x", "y"}));
   lim.flush();
   CHECK(!lim.replace_items(lw, lbl, std::vector<std::string>(65536, "z")));
-  CHECK(lim.widget(lw, lbl)->items.size() == 65535 && !lim.dirty.any());
-  CHECK(!lim.set_items(lw, 999, 0, std::vector<std::string>{"x"}) &&
-        !lim.replace_items(lw, 999, std::vector<std::string>{"x"}) && !lim.dirty.any());
+  CHECK((lim.widget(lw, lbl)->items.size() == 65535 && !lim.dirty.any()));
+  CHECK((!lim.set_items(lw, 999, 0, std::vector<std::string>{"x"}) &&
+         !lim.replace_items(lw, 999, std::vector<std::string>{"x"}) && !lim.dirty.any()));
   CHECK(lim.add_widget(
             lw, {.type = WidgetType::List, .items = std::vector<std::string>(65536, "i")}) == 0);
   // the invariant by construction: at the minimum cap, apps register until
@@ -1104,7 +1095,7 @@ static void test_dialog_notify_limits() {
       break;
     ++registered;
   }
-  CHECK(registered > 0 && registered < kMaxApps); // 273 - 164 = 109 bytes of apps: 10 of 10 B
+  CHECK((registered > 0 && registered < kMaxApps)); // 273 - 164 = 109 bytes of apps: 10 of 10 B
   CHECK(registered == (kMinPayloadBytes - kDesktopRecordsMaxBytes) / (kAppRecMinBytes + 3 + 1));
   CHECK(!reg.register_app({.id = 200, .name = "", .icon = ""})); // even an empty one
   for (int w = 0; w < 255; ++w)
@@ -1112,52 +1103,50 @@ static void test_dialog_notify_limits() {
   bool reg_trimmed = false;
   const auto reg_payload = encode_desktop(reg.desktop_info(true), kMinPayloadBytes, &reg_trimmed);
   const auto reg_info = decode_desktop(reg_payload);
-  CHECK(reg_trimmed && reg_payload.size() <= kMinPayloadBytes && reg_info &&
-        reg_info->apps.size() == registered && reg_info->windows.size() < 255 &&
-        !(reg_info->flags & kDesktopWindowListComplete) && reg_info->apps[0].description.empty());
+  CHECK((reg_trimmed && reg_payload.size() <= kMinPayloadBytes && reg_info &&
+         reg_info->apps.size() == registered && reg_info->windows.size() < 255 &&
+         !(reg_info->flags & kDesktopWindowListComplete) && reg_info->apps[0].description.empty()));
   // the flush path uses the same cap
   reg.dirty.clear();
   reg.mark_desktop_changed();
   const auto reg_out = reg.flush();
-  CHECK(reg_out.size() == 1 && reg_out[0].type == Type::Desktop &&
-        reg_out[0].payload.size() <= kMinPayloadBytes);
+  CHECK((reg_out.size() == 1 && reg_out[0].type == Type::Desktop &&
+         reg_out[0].payload.size() <= kMinPayloadBytes));
   // app ids are monotonic and never reused while a window still references one
   CHECK(lim.allocate_app_id() == 1);
   lim.register_app({.id = 1, .name = "a"});
   const uint16_t aw = lim.create_window({.title = "of app 1", .app = 1});
-  CHECK(aw != 0 && lim.unregister_app(1));
+  CHECK((aw != 0 && lim.unregister_app(1)));
   CHECK(lim.allocate_app_id() == 2); // 1 is still referenced by the window
   lim.close_window(aw, WindowCloseReason::App);
   CHECK(lim.allocate_app_id() == 3); // monotonic: 1 comes back only after a wrap
 }
 
-static void test_frames_and_correlation() {
-  std::printf("test_frames_and_correlation\n");
+TEST_CASE("frames and correlation") {
   using namespace dp;
   // replies carry the reply flag, requests do not; module is stamped
   const auto req = build_frame(Type::LaunchApp, encode_launch_app({.app = 1}), 9);
-  CHECK(req[2] == 0x10 && req[3] == 9 && req[4] == 0x02);
+  CHECK((req[2] == 0x10 && req[3] == 9 && req[4] == 0x02));
   const auto rep = build_frame(Type::Desktop, {}, 11);
-  CHECK(rep[2] == 0x11 && rep[3] == 11 && rep[4] == 0x81);
+  CHECK((rep[2] == 0x11 && rep[3] == 11 && rep[4] == 0x81));
   // correlation: replies (DESKTOP, OK, ERROR) echo it, events carry none
   const auto creq = build_frame(Type::GetDesktop, {}, 9, 0x1234);
   const auto cf = sf::StreamParser{}.feed(creq);
-  CHECK(cf.size() == 1 && cf[0].correlation == std::optional<uint16_t>(0x1234));
+  CHECK((cf.size() == 1 && cf[0].correlation == std::optional<uint16_t>(0x1234)));
   for (const auto t : {Type::Desktop, Type::Ok, Type::Error}) {
     const auto crep = build_frame(t, encode_ok(1), 9, cf[0].correlation);
     const auto cr = sf::StreamParser{}.feed(crep);
-    CHECK(cr.size() == 1 && cr[0].is_reply() &&
-          cr[0].correlation == std::optional<uint16_t>(0x1234));
+    CHECK((cr.size() == 1 && cr[0].is_reply() &&
+           cr[0].correlation == std::optional<uint16_t>(0x1234)));
   }
   const auto ev = sf::StreamParser{}.feed(build_frame(Type::Notify, encode_notify({}), 9));
-  CHECK(ev.size() == 1 && !ev[0].has_correlation());
-  CHECK(is_reply(Type::Ok) && !is_reply(Type::WidgetEvent));
+  CHECK((ev.size() == 1 && !ev[0].has_correlation()));
+  CHECK((is_reply(Type::Ok) && !is_reply(Type::WidgetEvent)));
 }
 
 // ---- model: text reassembly + dirty tracking --------------------------------------------------
 
-static void test_text_assembler() {
-  std::printf("test_text_assembler\n");
+TEST_CASE("text assembler") {
   dm::TextAssembler ta(32);
   std::string out;
   // two chunks in order complete the text
@@ -1167,13 +1156,13 @@ static void test_text_assembler() {
         dm::TextAssembler::Result::Complete);
   CHECK(out == "hello wrld");
   // a single full chunk completes at once
-  CHECK(ta.feed(0, 1, 4, {.text = "x", .text_offset = 0, .text_total = 1}, out) ==
-            dm::TextAssembler::Result::Complete &&
-        out == "x");
+  CHECK((ta.feed(0, 1, 4, {.text = "x", .text_offset = 0, .text_total = 1}, out) ==
+             dm::TextAssembler::Result::Complete &&
+         out == "x"));
   // an empty text completes at once
-  CHECK(ta.feed(0, 1, 4, {.text = "", .text_offset = 0, .text_total = 0}, out) ==
-            dm::TextAssembler::Result::Complete &&
-        out.empty());
+  CHECK((ta.feed(0, 1, 4, {.text = "", .text_offset = 0, .text_total = 0}, out) ==
+             dm::TextAssembler::Result::Complete &&
+         out.empty()));
   // an out-of-order chunk resets the buffer (rejected)
   CHECK(ta.feed(0, 1, 4, {.text = "ab", .text_offset = 0, .text_total = 4}, out) ==
         dm::TextAssembler::Result::Partial);
@@ -1181,9 +1170,9 @@ static void test_text_assembler() {
         dm::TextAssembler::Result::Rejected);
   CHECK(ta.feed(0, 1, 4, {.text = "ab", .text_offset = 0, .text_total = 4}, out) ==
         dm::TextAssembler::Result::Partial);
-  CHECK(ta.feed(0, 1, 4, {.text = "cd", .text_offset = 2, .text_total = 4}, out) ==
-            dm::TextAssembler::Result::Complete &&
-        out == "abcd");
+  CHECK((ta.feed(0, 1, 4, {.text = "cd", .text_offset = 2, .text_total = 4}, out) ==
+             dm::TextAssembler::Result::Complete &&
+         out == "abcd"));
   // over the byte bound (32): the tail is kept, not rejected, and flagged
   bool truncated = false;
   CHECK(ta.feed(0, 1, 4, {.text = "0123456789", .text_offset = 0, .text_total = 40}, out,
@@ -1191,23 +1180,23 @@ static void test_text_assembler() {
   CHECK(ta.feed(0, 1, 4,
                 {.text = "abcdefghijklmnopqrstuvwxyzABCD", .text_offset = 10, .text_total = 40},
                 out, &truncated) == dm::TextAssembler::Result::Complete);
-  CHECK(truncated && out.size() == 32 && out == "89abcdefghijklmnopqrstuvwxyzABCD");
+  CHECK((truncated && out.size() == 32 && out == "89abcdefghijklmnopqrstuvwxyzABCD"));
   // a single chunk larger than the bound keeps its last max bytes
   CHECK(
       ta.feed(
           0, 1, 4,
           {.text = std::string(64, 'x') + std::string(8, 'y'), .text_offset = 0, .text_total = 72},
           out, &truncated) == dm::TextAssembler::Result::Complete);
-  CHECK(truncated && out == std::string(24, 'x') + std::string(8, 'y'));
-  CHECK(ta.feed(0, 1, 4, {.text = "small", .text_offset = 0, .text_total = 5}, out, &truncated) ==
-            dm::TextAssembler::Result::Complete &&
-        !truncated && out == "small");
+  CHECK((truncated && out == std::string(24, 'x') + std::string(8, 'y')));
+  CHECK((ta.feed(0, 1, 4, {.text = "small", .text_offset = 0, .text_total = 5}, out, &truncated) ==
+             dm::TextAssembler::Result::Complete &&
+         !truncated && out == "small"));
   // chunks for different widgets do not mix; a closed window drops its buffers
   CHECK(ta.feed(0, 1, 4, {.text = "ab", .text_offset = 0, .text_total = 4}, out) ==
         dm::TextAssembler::Result::Partial);
-  CHECK(ta.feed(0, 1, 5, {.text = "zz", .text_offset = 0, .text_total = 2}, out) ==
-            dm::TextAssembler::Result::Complete &&
-        out == "zz");
+  CHECK((ta.feed(0, 1, 5, {.text = "zz", .text_offset = 0, .text_total = 2}, out) ==
+             dm::TextAssembler::Result::Complete &&
+         out == "zz"));
   ta.forget_window(1);
   CHECK(ta.feed(0, 1, 4, {.text = "cd", .text_offset = 2, .text_total = 4}, out) ==
         dm::TextAssembler::Result::Rejected);
@@ -1218,14 +1207,14 @@ static void test_text_assembler() {
   CHECK(ta.feed(2, 1, 4, {.text = "ab", .text_offset = 0, .text_total = 4}, out) ==
         dm::TextAssembler::Result::Partial);
   CHECK(ta.pending() == 2);
-  CHECK(ta.feed(2, 1, 4, {.text = "cd", .text_offset = 2, .text_total = 4}, out) ==
-            dm::TextAssembler::Result::Complete &&
-        out == "abcd");
+  CHECK((ta.feed(2, 1, 4, {.text = "cd", .text_offset = 2, .text_total = 4}, out) ==
+             dm::TextAssembler::Result::Complete &&
+         out == "abcd"));
   ta.forget_sink(2); // nothing of sink 1's is touched
   CHECK(ta.pending() == 1);
-  CHECK(ta.feed(1, 1, 4, {.text = "CD", .text_offset = 2, .text_total = 4}, out) ==
-            dm::TextAssembler::Result::Complete &&
-        out == "ABCD");
+  CHECK((ta.feed(1, 1, 4, {.text = "CD", .text_offset = 2, .text_total = 4}, out) ==
+             dm::TextAssembler::Result::Complete &&
+         out == "ABCD"));
   CHECK(ta.feed(1, 1, 4, {.text = "AB", .text_offset = 0, .text_total = 4}, out) ==
         dm::TextAssembler::Result::Partial);
   ta.forget_sink(1);
@@ -1234,8 +1223,7 @@ static void test_text_assembler() {
         dm::TextAssembler::Result::Rejected);
 }
 
-static void test_dirty_tracker() {
-  std::printf("test_dirty_tracker\n");
+TEST_CASE("dirty tracker") {
   using namespace dp;
   dm::DirtyTracker t;
   CHECK(!t.any());
@@ -1247,44 +1235,44 @@ static void test_dirty_tracker() {
   CHECK(t.any());
   {
     auto *w = t.window(1);
-    CHECK(w && w->sets.size() == 1 && w->sets[0].widget == 3 && w->sets[0].props.size() == 2);
-    CHECK(w && w->sets[0].props[0].as_i32() == 2 && w->sets[0].props[1].as_text() == "ab");
+    CHECK((w && w->sets.size() == 1 && w->sets[0].widget == 3 && w->sets[0].props.size() == 2));
+    CHECK((w && w->sets[0].props[0].as_i32() == 2 && w->sets[0].props[1].as_text() == "ab"));
   }
   t.set(1, 3, Prop::text(PropTag::Text, "fresh"));
   t.set(1, 3, Prop::text(PropTag::TextAppend, "!"));
   {
     auto *w = t.window(1);
-    CHECK(w && w->sets[0].props.size() == 3 && w->sets[0].props[1].is(PropTag::Text) &&
-          w->sets[0].props[1].as_text() == "fresh" && w->sets[0].props[2].as_text() == "!");
+    CHECK((w && w->sets[0].props.size() == 3 && w->sets[0].props[1].is(PropTag::Text) &&
+           w->sets[0].props[1].as_text() == "fresh" && w->sets[0].props[2].as_text() == "!"));
   }
   // Items ranges accumulate in order; ItemCount discards earlier ranges
   t.set(1, 5, Prop::items(2, std::vector<std::string>{"c"}));
   t.set(1, 5, Prop::items(0, std::vector<std::string>{"a"}));
   {
     auto *w = t.window(1);
-    CHECK(w && w->sets.size() == 2 && w->sets[1].props.size() == 2);
+    CHECK((w && w->sets.size() == 2 && w->sets[1].props.size() == 2));
   }
   t.set(1, 5, Prop::u16(PropTag::ItemCount, 1));
   t.set(1, 5, Prop::items(0, std::vector<std::string>{"z"}));
   {
     auto *w = t.window(1);
-    CHECK(w && w->sets[1].props.size() == 2 && w->sets[1].props[0].is(PropTag::ItemCount) &&
-          w->sets[1].props[1].as_items()->items == std::vector<std::string>{"z"});
+    CHECK((w && w->sets[1].props.size() == 2 && w->sets[1].props[0].is(PropTag::ItemCount) &&
+           w->sets[1].props[1].as_items()->items == std::vector<std::string>{"z"}));
   }
   // a remove cancels pending sets and is recorded; a set after it is ignored
   t.remove(1, 3, true);
   t.set(1, 3, Prop::i32(PropTag::Value, 9));
   {
     auto *w = t.window(1);
-    CHECK(w && w->sets.size() == 1 && w->sets[0].widget == 5 &&
-          w->removed == std::vector<uint16_t>{3});
+    CHECK((w && w->sets.size() == 1 && w->sets[0].widget == 5 &&
+           w->removed == std::vector<uint16_t>{3}));
   }
   // a descendant removed "under" its parent is cancelled but not listed
   t.set(1, 7, Prop::u8(PropTag::Visible, 0));
   t.remove(1, 7, false);
   {
     auto *w = t.window(1);
-    CHECK(w && w->sets.size() == 1 && w->removed.size() == 1);
+    CHECK((w && w->sets.size() == 1 && w->removed.size() == 1));
   }
   // an added widget absorbs its sets (its full state is encoded at flush) and
   // a remove of a pending add cancels both
@@ -1292,12 +1280,12 @@ static void test_dirty_tracker() {
   t.set(1, 8, Prop::i32(PropTag::Value, 1));
   {
     auto *w = t.window(1);
-    CHECK(w && w->added == std::vector<uint16_t>{8} && w->sets.size() == 1);
+    CHECK((w && w->added == std::vector<uint16_t>{8} && w->sets.size() == 1));
   }
   t.remove(1, 8, true);
   {
     auto *w = t.window(1);
-    CHECK(w && w->added.empty() && w->removed == std::vector<uint16_t>{3});
+    CHECK((w && w->added.empty() && w->removed == std::vector<uint16_t>{3}));
   }
   // a pending open discards everything else for that window; a close of a
   // never-flushed open drops the window silently
@@ -1307,7 +1295,7 @@ static void test_dirty_tracker() {
   t.set(2, 0, Prop::text(PropTag::Title, "x"));
   {
     auto *w = t.window(2);
-    CHECK(w && w->open && w->added.empty() && w->sets.empty());
+    CHECK((w && w->open && w->added.empty() && w->sets.empty()));
   }
   t.close(2, WindowCloseReason::App);
   CHECK(!t.window(2));
@@ -1316,16 +1304,16 @@ static void test_dirty_tracker() {
   t.close(1, WindowCloseReason::Host);
   {
     auto *w = t.window(1);
-    CHECK(w && w->close && w->close_reason == WindowCloseReason::Host && w->sets.empty() &&
-          w->removed.empty());
+    CHECK((w && w->close && w->close_reason == WindowCloseReason::Host && w->sets.empty() &&
+           w->removed.empty()));
   }
   // dialogs: a close before the flush cancels the open; notifications queue
   t.dialog_open(1);
   t.dialog_open(2);
   t.dialog_close(1);
-  CHECK(t.dialogs_opened == std::vector<uint16_t>{2} && t.dialogs_closed.empty());
+  CHECK((t.dialogs_opened == std::vector<uint16_t>{2} && t.dialogs_closed.empty()));
   t.dialog_close(2);
-  CHECK(t.dialogs_opened.empty() && t.dialogs_closed.empty());
+  CHECK((t.dialogs_opened.empty() && t.dialogs_closed.empty()));
   t.dialog_close(3); // an already-flushed dialog
   CHECK(t.dialogs_closed == std::vector<uint16_t>{3});
   t.notify({.level = NotifyLevel::Ok, .title = "a"});
@@ -1333,11 +1321,10 @@ static void test_dirty_tracker() {
   CHECK(t.notifications.size() == 2);
   t.desktop_changed = true;
   t.clear();
-  CHECK(!t.any() && !t.window(1) && t.notifications.empty() && !t.desktop_changed);
+  CHECK((!t.any() && !t.window(1) && t.notifications.empty() && !t.desktop_changed));
 }
 
-static void test_model_flush() {
-  std::printf("test_model_flush\n");
+TEST_CASE("model flush") {
   using namespace dp;
   dm::Model m;
   m.max_payload = 4081;
@@ -1348,30 +1335,30 @@ static void test_model_flush() {
   const uint16_t lbl = m.add_widget(win, {.type = WidgetType::Label, .parent = col, .text = "hi"});
   const uint16_t sl = m.add_widget(
       win, {.type = WidgetType::Slider, .parent = col, .value = 5, .min = 0, .max = 10, .step = 1});
-  CHECK(col == 1 && lbl == 2 && sl == 3);
+  CHECK((col == 1 && lbl == 2 && sl == 3));
   m.set_prop(win, lbl, Prop::text(PropTag::Text, "ignored: pending open"));
   auto out = m.flush();
-  CHECK(out.size() == 1 && out[0].type == Type::WindowOpen);
+  CHECK((out.size() == 1 && out[0].type == Type::WindowOpen));
   auto o = decode_window_open(out[0].payload);
-  CHECK(o && o->id == 1 && o->app == 1 && o->title == "W" && o->total == 3 &&
-        o->widgets.size() == 3);
-  CHECK(o && o->widgets[1].props.size() == 1 &&
-        o->widgets[1].props[0].as_text() == "ignored: pending open");
+  CHECK((o && o->id == 1 && o->app == 1 && o->title == "W" && o->total == 3 &&
+         o->widgets.size() == 3));
+  CHECK((o && o->widgets[1].props.size() == 1 &&
+         o->widgets[1].props[0].as_text() == "ignored: pending open"));
   // the slider carries Value/Min/Max/Step; the label just its text
-  CHECK(o && o->widgets[2].props.size() == 4 && o->widgets[2].props[0].as_i32() == 5 &&
-        o->widgets[2].props[2].as_i32() == 10);
+  CHECK((o && o->widgets[2].props.size() == 4 && o->widgets[2].props[0].as_i32() == 5 &&
+         o->widgets[2].props[2].as_i32() == 10));
   CHECK(m.flush().empty());
   // now sets coalesce into one WIDGET_SET; appends to a TextArea update the model
   m.set_prop(win, lbl, Prop::text(PropTag::Text, "a"));
   m.set_prop(win, lbl, Prop::text(PropTag::Text, "b"));
   m.set_prop(win, 0, Prop::text(PropTag::Title, "W2"));
   out = m.flush();
-  CHECK(out.size() == 1 && out[0].type == Type::WidgetSet);
+  CHECK((out.size() == 1 && out[0].type == Type::WidgetSet));
   auto s = decode_widget_set(out[0].payload);
-  CHECK(s && s->entries.size() == 2 && s->entries[0].widget == lbl &&
-        s->entries[0].props.size() == 1 && s->entries[0].props[0].as_text() == "b");
-  CHECK(s && s->entries[1].widget == 0 && s->entries[1].props[0].as_text() == "W2");
-  CHECK(m.widget(win, lbl)->text == "b" && m.window(win)->title == "W2");
+  CHECK((s && s->entries.size() == 2 && s->entries[0].widget == lbl &&
+         s->entries[0].props.size() == 1 && s->entries[0].props[0].as_text() == "b"));
+  CHECK((s && s->entries[1].widget == 0 && s->entries[1].props[0].as_text() == "W2"));
+  CHECK((m.widget(win, lbl)->text == "b" && m.window(win)->title == "W2"));
   // add + remove ordering: close -> open -> add -> set -> remove
   const uint16_t btn = m.add_widget(win, {.type = WidgetType::Button, .parent = col, .text = "B"});
   m.set_prop(win, sl, Prop::i32(PropTag::Value, 7));
@@ -1379,17 +1366,17 @@ static void test_model_flush() {
   const uint16_t win2 = m.create_window({.title = "Second", .app = 2});
   out = m.flush();
   CHECK(out.size() == 4);
-  CHECK(out.size() == 4 && out[0].type == Type::WidgetAdd && out[1].type == Type::WidgetSet &&
-        out[2].type == Type::WidgetRemove && out[3].type == Type::WindowOpen);
+  CHECK((out.size() == 4 && out[0].type == Type::WidgetAdd && out[1].type == Type::WidgetSet &&
+         out[2].type == Type::WidgetRemove && out[3].type == Type::WindowOpen));
   {
     const auto a = decode_widget_add(out[0].payload);
-    CHECK(a && a->widgets.size() == 1 && a->widgets[0].id == btn && a->widgets[0].parent == col);
+    CHECK((a && a->widgets.size() == 1 && a->widgets[0].id == btn && a->widgets[0].parent == col));
     const auto r = decode_widget_remove(out[2].payload);
-    CHECK(r && r->widgets == std::vector<uint16_t>{lbl});
+    CHECK((r && r->widgets == std::vector<uint16_t>{lbl}));
     const auto w2 = decode_window_open(out[3].payload);
-    CHECK(w2 && w2->id == win2 && w2->total == 0);
+    CHECK((w2 && w2->id == win2 && w2->total == 0));
   }
-  CHECK(!m.widget(win, lbl) && m.widget(win, sl)->value == 7);
+  CHECK((!m.widget(win, lbl) && m.widget(win, sl)->value == 7));
   // removing a container removes its children from the model, one id on the wire
   const uint16_t row = m.add_widget(win, {.type = WidgetType::Row, .parent = col});
   const uint16_t c1 = m.add_widget(win, {.type = WidgetType::Label, .parent = row, .text = "c1"});
@@ -1397,23 +1384,24 @@ static void test_model_flush() {
   m.set_prop(win, c1, Prop::text(PropTag::Text, "x"));
   m.remove_widget(win, row);
   out = m.flush();
-  CHECK(out.size() == 1 && out[0].type == Type::WidgetRemove);
-  CHECK(!m.widget(win, row) && !m.widget(win, c1) && m.widget(win, btn));
+  CHECK((out.size() == 1 && out[0].type == Type::WidgetRemove));
+  CHECK((!m.widget(win, row) && !m.widget(win, c1) && m.widget(win, btn)));
   // closing a window: WINDOW_CLOSE, and the window is gone from the model
   m.set_prop(win2, 0, Prop::text(PropTag::Title, "dropped"));
   m.close_window(win2, WindowCloseReason::Host);
   out = m.flush();
-  CHECK(out.size() == 1 && out[0].type == Type::WindowClose);
-  CHECK(decode_window_close(out[0].payload)->reason == WindowCloseReason::Host && !m.window(win2));
+  CHECK((out.size() == 1 && out[0].type == Type::WindowClose));
+  CHECK(
+      (decode_window_close(out[0].payload)->reason == WindowCloseReason::Host && !m.window(win2)));
   // a window created and closed between flushes sends nothing
   const uint16_t win3 = m.create_window({.title = "blink", .app = 1});
   m.close_window(win3, WindowCloseReason::App);
-  CHECK(m.flush().empty() && !m.window(win3));
+  CHECK((m.flush().empty() && !m.window(win3)));
   // snapshot: the full tree of every open window with the Snapshot flag
   auto snap = m.snapshot();
-  CHECK(snap.size() == 1 && snap[0].type == Type::WindowOpen);
+  CHECK((snap.size() == 1 && snap[0].type == Type::WindowOpen));
   const auto so = decode_window_open(snap[0].payload);
-  CHECK(so && (so->flags & kWinSnapshot) && so->total == 3 && so->widgets[0].id == col);
+  CHECK((so && (so->flags & kWinSnapshot) && so->total == 3 && so->widgets[0].id == col));
   // host events update the model: geometry, value, text
   m.apply_window_event(
       {.window = win, .kind = WindowEventKind::Moved, .x = 5, .y = 6, .w = 7, .h = 8});
@@ -1429,15 +1417,15 @@ static void test_model_flush() {
     m.flush();
     m.apply_widget_event(
         {.window = win, .widget = ed, .kind = WidgetEventKind::Text, .text = "l1\nl2\nl3"});
-    CHECK(m.widget(win, ed)->text == "l1\nl2\nl3" && m.flush().empty()); // within the bound
+    CHECK((m.widget(win, ed)->text == "l1\nl2\nl3" && m.flush().empty())); // within the bound
     m.apply_widget_event(
         {.window = win, .widget = ed, .kind = WidgetEventKind::Text, .text = "l1\nl2\nl3\nl4\nl5"});
     CHECK(m.widget(win, ed)->text == "l3\nl4\nl5"); // the last max_lines lines
     auto echo = m.flush();
     auto es = echo.size() == 1 ? decode_widget_set(echo[0].payload) : std::nullopt;
-    CHECK(es && es->entries.size() == 1 && es->entries[0].widget == ed &&
-          es->entries[0].props.size() == 1 && es->entries[0].props[0].is(PropTag::Text) &&
-          es->entries[0].props[0].as_text() == "l3\nl4\nl5");
+    CHECK((es && es->entries.size() == 1 && es->entries[0].widget == ed &&
+           es->entries[0].props.size() == 1 && es->entries[0].props[0].is(PropTag::Text) &&
+           es->entries[0].props[0].as_text() == "l3\nl4\nl5"));
     // an edit the assembler already cut to its tail is echoed back even when
     // the tail is exactly the bound (nothing left to trim); a leading
     // continuation byte of a cut UTF-8 sequence is dropped
@@ -1451,14 +1439,14 @@ static void test_model_flush() {
     CHECK(m.widget(win, ed)->text == "bcdefgh");
     echo = m.flush();
     es = echo.size() == 1 ? decode_widget_set(echo[0].payload) : std::nullopt;
-    CHECK(es && es->entries[0].props[0].as_text() == "bcdefgh");
+    CHECK((es && es->entries[0].props[0].as_text() == "bcdefgh"));
     // the byte bound too
     m.apply_widget_event(
         {.window = win, .widget = ed, .kind = WidgetEventKind::Text, .text = "abcdefghijkl"});
     CHECK(m.widget(win, ed)->text.size() <= 8);
     echo = m.flush();
     es = echo.size() == 1 ? decode_widget_set(echo[0].payload) : std::nullopt;
-    CHECK(es && es->entries[0].props[0].as_text() == m.widget(win, ed)->text);
+    CHECK((es && es->entries[0].props[0].as_text() == m.widget(win, ed)->text));
     m.max_text_bytes = 64;
     m.remove_widget(win, ed);
     m.flush();
@@ -1476,9 +1464,9 @@ static void test_model_flush() {
   out = m.flush();
   CHECK(out.size() == 1);
   s = decode_widget_set(out[0].payload);
-  CHECK(s && s->entries.size() == 1 && s->entries[0].props.size() == 1 &&
-        s->entries[0].props[0].is(PropTag::TextAppend) &&
-        s->entries[0].props[0].as_text() == "line0\nline1\nline2\nline3\nline4\n");
+  CHECK((s && s->entries.size() == 1 && s->entries[0].props.size() == 1 &&
+         s->entries[0].props[0].is(PropTag::TextAppend) &&
+         s->entries[0].props[0].as_text() == "line0\nline1\nline2\nline3\nline4\n"));
   // an append that pushes the stored text past the BYTE bound stays an append
   // on the wire (the host applies the same bound to its copy); the retained
   // text is cut at the start of the line that straddles the bound
@@ -1490,22 +1478,22 @@ static void test_model_flush() {
     CHECK(m.widget(win, ta)->text == "abcdefghij\nKLMNO\n");
     out = m.flush();
     s = out.size() == 1 ? decode_widget_set(out[0].payload) : std::nullopt;
-    CHECK(s && s->entries.size() == 1 && s->entries[0].props.size() == 1 &&
-          s->entries[0].props[0].is(PropTag::TextAppend) &&
-          s->entries[0].props[0].as_text() == "KLMNO\n");
+    CHECK((s && s->entries.size() == 1 && s->entries[0].props.size() == 1 &&
+           s->entries[0].props[0].is(PropTag::TextAppend) &&
+           s->entries[0].props[0].as_text() == "KLMNO\n"));
     // a cut with no newline after it lands mid-line, past a UTF-8 continuation byte
     m.set_prop(win, ta,
                Prop::text(PropTag::Text, "a\xc3\xa9"
                                          "bcdefghijklmnopqrs")); // 21 B
     m.flush();
     m.append_text(win, ta, "uvwxy"); // 26 B: cut = 2 is the continuation byte of U+00E9
-    CHECK(m.widget(win, ta)->text == "bcdefghijklmnopqrsuvwxy" &&
-          m.widget(win, ta)->text.size() == 23);
+    CHECK((m.widget(win, ta)->text == "bcdefghijklmnopqrsuvwxy" &&
+           m.widget(win, ta)->text.size() == 23));
     out = m.flush();
     s = out.size() == 1 ? decode_widget_set(out[0].payload) : std::nullopt;
-    CHECK(s && s->entries.size() == 1 && s->entries[0].props.size() == 1 &&
-          s->entries[0].props[0].is(PropTag::TextAppend) &&
-          s->entries[0].props[0].as_text() == "uvwxy");
+    CHECK((s && s->entries.size() == 1 && s->entries[0].props.size() == 1 &&
+           s->entries[0].props[0].is(PropTag::TextAppend) &&
+           s->entries[0].props[0].as_text() == "uvwxy"));
     m.max_text_bytes = 64;
     m.set_prop(win, ta, Prop::text(PropTag::Text, ""));
     m.flush();
@@ -1516,18 +1504,18 @@ static void test_model_flush() {
   // bounded text (never more than max_text_bytes on the wire), cancelling the append
   out = m.flush();
   s = out.size() == 1 ? decode_widget_set(out[0].payload) : std::nullopt;
-  CHECK(s && s->entries.size() == 1 && s->entries[0].props.size() == 1 &&
-        s->entries[0].props[0].is(PropTag::Text) &&
-        s->entries[0].props[0].as_text() == m.widget(win, ta)->text);
+  CHECK((s && s->entries.size() == 1 && s->entries[0].props.size() == 1 &&
+         s->entries[0].props[0].is(PropTag::Text) &&
+         s->entries[0].props[0].as_text() == m.widget(win, ta)->text));
   // desktop info + apps
   m.register_app({.id = 1, .name = "A", .icon = "a"});
   m.register_app({.id = 2, .flags = kAppHidden, .name = "B", .icon = "b"});
   CHECK(m.dirty.desktop_changed);
   out = m.flush();
-  CHECK(out.size() == 1 && out[0].type == Type::Desktop);
+  CHECK((out.size() == 1 && out[0].type == Type::Desktop));
   const auto d = decode_desktop(out[0].payload);
-  CHECK(d && d->apps.size() == 2 && d->apps[1].flags == kAppHidden && d->windows.size() == 1 &&
-        d->windows[0].id == win);
+  CHECK((d && d->apps.size() == 2 && d->apps[1].flags == kAppHidden && d->windows.size() == 1 &&
+         d->windows[0].id == win));
   CHECK(m.unregister_app(2));
   CHECK(!m.unregister_app(2)); // already gone
   // dialogs + notify
@@ -1535,24 +1523,23 @@ static void test_model_flush() {
       m.open_dialog({.owner = win, .kind = DialogKind::Input, .title = "T", .buttons = {"OK"}});
   m.notify({.level = NotifyLevel::Info, .title = "n"});
   out = m.flush();
-  CHECK(out.size() == 3 && out[0].type == Type::Dialog && out[1].type == Type::Notify &&
-        out[2].type == Type::Desktop);
-  CHECK(m.dialog(dlg) && m.dialog(dlg)->owner() == win);
+  CHECK((out.size() == 3 && out[0].type == Type::Dialog && out[1].type == Type::Notify &&
+         out[2].type == Type::Desktop));
+  CHECK((m.dialog(dlg) && m.dialog(dlg)->owner() == win));
   m.close_dialog(dlg);
   out = m.flush();
-  CHECK(out.size() == 1 && out[0].type == Type::DialogClose && !m.dialog(dlg));
+  CHECK((out.size() == 1 && out[0].type == Type::DialogClose && !m.dialog(dlg)));
   // closing a window closes its dialogs too (DIALOG_CLOSE precedes? no: the
   // window close discards them, the host dismisses owned dialogs itself)
   const uint16_t dlg2 = m.open_dialog({.owner = win, .title = "T2"});
   m.flush();
   m.close_window(win, WindowCloseReason::App);
   out = m.flush();
-  CHECK(!m.dialog(dlg2) && out.size() == 2 && out[0].type == Type::WindowClose &&
-        out[1].type == Type::DialogClose);
+  CHECK((!m.dialog(dlg2) && out.size() == 2 && out[0].type == Type::WindowClose &&
+         out[1].type == Type::DialogClose));
 }
 
-static void test_console_ring() {
-  std::printf("test_console_ring\n");
+TEST_CASE("console ring") {
   espp::detail::ConsoleRing ring(8);
   auto put = [&](std::string_view t, bool strip = false) {
     ring.write(reinterpret_cast<const uint8_t *>(t.data()), t.size(), strip);
@@ -1560,47 +1547,48 @@ static void test_console_ring() {
   std::string out;
   size_t dropped = 99;
   uint64_t cur = 0;
-  CHECK(ring.capacity() == 8 && ring.total() == 0 && ring.available() == 0);
-  CHECK(ring.read_since(&cur, out, 100, &dropped) == 0 && dropped == 0 && cur == 0);
+  CHECK((ring.capacity() == 8 && ring.total() == 0 && ring.available() == 0));
+  CHECK((ring.read_since(&cur, out, 100, &dropped) == 0 && dropped == 0 && cur == 0));
   put("abc");
-  CHECK(ring.read_since(&cur, out, 100, &dropped) == 3 && out == "abc" && dropped == 0 && cur == 3);
+  CHECK(
+      (ring.read_since(&cur, out, 100, &dropped) == 3 && out == "abc" && dropped == 0 && cur == 3));
   // capacity eviction IS a loss for a reader that fell behind
   put("0123456789"); // total 13, keeps the last 8: "23456789"
   out.clear();
-  CHECK(ring.read_since(&cur, out, 100, &dropped) == 8 && out == "23456789" && dropped == 2 &&
-        cur == 13);
+  CHECK((ring.read_since(&cur, out, 100, &dropped) == 8 && out == "23456789" && dropped == 2 &&
+         cur == 13));
   // a bounded read advances the cursor by what it returned
   put("xy");
   out.clear();
-  CHECK(ring.read_since(&cur, out, 1, &dropped) == 1 && out == "x" && dropped == 0 && cur == 14);
+  CHECK((ring.read_since(&cur, out, 1, &dropped) == 1 && out == "x" && dropped == 0 && cur == 14));
   out.clear();
-  CHECK(ring.read_since(&cur, out, 100, &dropped) == 1 && out == "y" && cur == 15);
+  CHECK((ring.read_since(&cur, out, 100, &dropped) == 1 && out == "y" && cur == 15));
   // clear() hides older bytes from every reader WITHOUT counting them as lost
   // (a cursor at 10 is behind the clear but nothing it missed was evicted:
   // total 15, capacity 8 -> evicted 7)
   uint64_t behind = 10;
   ring.clear();
-  CHECK(ring.available() == 0 && ring.total() == 15);
+  CHECK((ring.available() == 0 && ring.total() == 15));
   out.clear();
-  CHECK(ring.read_since(&behind, out, 100, &dropped) == 0 && dropped == 0 && behind == 15);
+  CHECK((ring.read_since(&behind, out, 100, &dropped) == 0 && dropped == 0 && behind == 15));
   put("new");
   out.clear();
-  CHECK(ring.read_since(&behind, out, 100, &dropped) == 3 && out == "new" && dropped == 0);
+  CHECK((ring.read_since(&behind, out, 100, &dropped) == 3 && out == "new" && dropped == 0));
   out.clear();
-  CHECK(ring.read_since(&cur, out, 100, &dropped) == 3 && out == "new" && dropped == 0 &&
-        cur == 18);
+  CHECK((ring.read_since(&cur, out, 100, &dropped) == 3 && out == "new" && dropped == 0 &&
+         cur == 18));
   // ... but what the ring evicted by capacity before the clear still counts
   // for a reader that was behind it: evicted = total - capacity
   uint64_t stale = 0;
   put("ABCDEFGHIJ"); // total 28, evicted 20, cleared_at 15 -> oldest is the eviction edge
   out.clear();
   stale = 12;
-  CHECK(ring.read_since(&stale, out, 100, &dropped) == 8 && out == "CDEFGHIJ" && dropped == 8 &&
-        stale == 28);
+  CHECK((ring.read_since(&stale, out, 100, &dropped) == 8 && out == "CDEFGHIJ" && dropped == 8 &&
+         stale == 28));
   // a cursor of 0 starts at the oldest readable byte, nothing reported dropped
   uint64_t fresh = 0;
   out.clear();
-  CHECK(ring.read_since(&fresh, out, 100, &dropped) == 8 && dropped == 0 && fresh == 28);
+  CHECK((ring.read_since(&fresh, out, 100, &dropped) == 8 && dropped == 0 && fresh == 28));
   // ANSI stripping: CSI sequences go, a lone ESC stays
   espp::detail::ConsoleRing plain(64);
   auto putp = [&](std::string_view t) {
@@ -1613,7 +1601,7 @@ static void test_console_ring() {
   out.clear();
   uint64_t pc = 0;
   plain.read_since(&pc, out, 100, &dropped);
-  CHECK(out == "I okB\x1bZ" && dropped == 0);
+  CHECK((out == "I okB\x1bZ" && dropped == 0));
   // clear() forgets a pending ESC / CSI prefix: the bytes after it are kept
   putp("\x1b");
   plain.clear();
@@ -1629,34 +1617,29 @@ static void test_console_ring() {
   CHECK(out == "0mY");
 }
 
+// Run by `--gen` only (see main()).
+TEST_CASE("generate the fixture" * doctest::skip()) { generate(g_vectors_path); }
+
+TEST_CASE("golden vectors (the fixture shared with the web app)") { check_vectors(g_vectors_path); }
+
 int main(int argc, char **argv) {
-  std::string path = "desktop_vectors.txt";
   bool gen = false;
+  std::vector<const char *> doctest_args{argv[0]};
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--gen")
       gen = true;
+    else if (!a.empty() && a[0] == '-')
+      doctest_args.push_back(argv[i]); // a doctest option
     else
-      path = a;
+      g_vectors_path = a;
   }
+  doctest::Context context;
+  context.applyCommandLine(static_cast<int>(doctest_args.size()), doctest_args.data());
   if (gen) {
-    generate(path);
-    return g_failures ? 1 : 0;
+    // building the catalogue uses CHECK, so generate inside a (skipped by default) test case
+    context.setOption("test-case", "generate the fixture");
+    context.setOption("no-skip", true);
   }
-  test_vectors(path);
-  test_truncation_and_unknown();
-  test_widget_set_splitting();
-  test_window_open_splitting();
-  test_dialog_notify_limits();
-  test_frames_and_correlation();
-  test_text_assembler();
-  test_dirty_tracker();
-  test_model_flush();
-  test_console_ring();
-  if (g_failures) {
-    std::printf("%d FAILURE(S)\n", g_failures);
-    return 1;
-  }
-  std::printf("ALL TESTS PASSED\n");
-  return 0;
+  return context.run();
 }

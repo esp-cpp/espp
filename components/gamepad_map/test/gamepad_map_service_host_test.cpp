@@ -2,22 +2,10 @@
 // handle_frame(), replies are captured from `send` and parsed back; the store is
 // a GamepadProfiles file in a temp directory. Covers the rumble options on the
 // wire (INFO / MAP / SET_MAP, with and without the rumble block), the change
-// callbacks, and a controller connecting while a change is being saved. Build &
-// run from the repository root (third-party headers are -isystem so their own
-// warnings do not fail the build):
+// callbacks, and a controller connecting while a change is being saved. From
+// the repository root:
 //
-//   g++ -std=c++23 -Wall -Wextra -Werror -Wno-comment \
-//       -I components/gamepad_map/include -I components/persistent_data/include \
-//       -I components/serialization/include -I components/base_component/include \
-//       -I components/logger/include -I components/format/include \
-//       -I components/task/include -I components/dispatcher/include \
-//       -I components/stream_frame/include \
-//       -isystem components/serialization/detail/alpaca/include \
-//       -isystem components/format/detail/fmt/include \
-//       components/gamepad_map/test/gamepad_map_service_host_test.cpp \
-//       components/logger/src/logger.cpp components/task/src/task.cpp -lpthread \
-//       -o gamepad_map_service_host_test
-//   ./gamepad_map_service_host_test
+//   ./run_host_tests.sh gamepad_map_service_host_test
 //
 // No ESP-IDF headers required.
 
@@ -27,6 +15,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+#include <doctest/doctest.h>
 
 #include "gamepad_map_service.hpp"
 
@@ -38,15 +28,6 @@ using espp::RumbleOptions;
 using B = espp::GamepadState::Button;
 using Type = proto::Type;
 using Bytes = std::vector<uint8_t>;
-
-static int failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                                  \
-      failures++;                                                                                  \
-    }                                                                                              \
-  } while (0)
 
 // change() is protected: reach it to run a save that a controller connects during
 class TestService : public GamepadMapService {
@@ -120,7 +101,7 @@ static std::optional<proto::MapReply> get_map(Harness &h, GamepadMapService &s,
   return proto::decode_map_reply(f->payload);
 }
 
-int main() {
+TEST_CASE("GamepadMapService over request frames") {
   namespace fs = std::filesystem;
   const fs::path dir = fs::temp_directory_path() / "gamepad_map_service_host_test";
   fs::remove_all(dir);
@@ -143,44 +124,44 @@ int main() {
   // 1. INFO advertises rumble options (flags bit1)
   {
     const auto f = h.request(service, Type::GetInfo);
-    CHECK(f && f->type == static_cast<uint8_t>(Type::Info));
+    CHECK((f && f->type == static_cast<uint8_t>(Type::Info)));
     if (f) {
       const auto info = proto::decode_info(f->payload);
-      CHECK(info && info->rumble_options);
+      CHECK((info && info->rumble_options));
     }
   }
 
   // 2. MAP always carries the rumble block
   {
     auto m = get_map(h, service, def);
-    CHECK(m && m->exists && m->rumble == RumbleOptions{}); // default target: neutral
+    CHECK((m && m->exists && m->rumble == RumbleOptions{})); // default target: neutral
     CHECK(profiles.set_default_rumble(p150, ec));
     m = get_map(h, service, x);
-    CHECK(m && !m->exists && m->rumble == p150); // missing profile: the default options
+    CHECK((m && !m->exists && m->rumble == p150)); // missing profile: the default options
     CHECK(
         profiles.set_profile({.vid = x.vid, .pid = x.pid, .name = x.name, .rumble = swap150}, ec));
     m = get_map(h, service, x);
-    CHECK(m && m->exists && m->rumble == swap150); // the profile's own
+    CHECK((m && m->exists && m->rumble == swap150)); // the profile's own
   }
 
   // 3. SET_MAP with a block saves map + rumble together
   {
     CHECK(is_ok(h.request(service, Type::SetMap, proto::encode_set_map(x, swapped, off100))));
     const auto m = get_map(h, service, x);
-    CHECK(m && m->map == swapped && m->rumble == off100);
+    CHECK((m && m->map == swapped && m->rumble == off100));
   }
 
   // 4. SET_MAP without a block (an older host) keeps the stored options
   {
     CHECK(is_ok(h.request(service, Type::SetMap, proto::encode_set_map(x, GamepadMap{}))));
-    CHECK(profiles.map_for(x.vid, x.pid).is_identity() &&
-          profiles.rumble_for(x.vid, x.pid) == off100);
+    CHECK((profiles.map_for(x.vid, x.pid).is_identity() &&
+           profiles.rumble_for(x.vid, x.pid) == off100));
     // a new profile starts from the default options (150 %)
     CHECK(is_ok(h.request(service, Type::SetMap, proto::encode_set_map(y, swapped))));
     CHECK(profiles.rumble_for(y.vid, y.pid) == p150);
     // the default target keeps the default options
     CHECK(is_ok(h.request(service, Type::SetMap, proto::encode_set_map(def, swapped))));
-    CHECK(profiles.default_map() == swapped && profiles.default_rumble() == p150);
+    CHECK((profiles.default_map() == swapped && profiles.default_rumble() == p150));
   }
 
   // 5. invalid options are refused, nothing saved; a short block is malformed
@@ -203,30 +184,30 @@ int main() {
     h.reset_calls();
     // nothing connected: nothing fires
     CHECK(is_ok(h.request(service, Type::SetMap, proto::encode_set_map(x, swapped, swap150))));
-    CHECK(h.map_calls == 0 && h.rumble_calls == 0);
+    CHECK((h.map_calls == 0 && h.rumble_calls == 0));
 
     service.set_controller(x.vid, x.pid, x.name);
     CHECK(service.active_rumble() == swap150);
     h.reset_calls();
     // X's rumble only
     CHECK(is_ok(h.request(service, Type::SetMap, proto::encode_set_map(x, swapped, off100))));
-    CHECK(h.rumble_calls == 1 && h.last_rumble == off100 && h.map_calls == 0);
+    CHECK((h.rumble_calls == 1 && h.last_rumble == off100 && h.map_calls == 0));
     h.reset_calls();
     // X's map only (the v1 form keeps the rumble)
     CHECK(is_ok(h.request(service, Type::SetMap, proto::encode_set_map(x, GamepadMap{}))));
-    CHECK(h.map_calls == 1 && h.last_map.is_identity() && h.rumble_calls == 0);
+    CHECK((h.map_calls == 1 && h.last_map.is_identity() && h.rumble_calls == 0));
     h.reset_calls();
     // another profile: nothing
     CHECK(is_ok(h.request(service, Type::SetMap, proto::encode_set_map(y, swapped, swap150))));
-    CHECK(h.map_calls == 0 && h.rumble_calls == 0);
+    CHECK((h.map_calls == 0 && h.rumble_calls == 0));
     // erasing X's profile: X falls back to the default options (150 %)
     CHECK(is_ok(
         h.request(service, Type::EraseProfile, proto::encode_erase_profile(x.vid, x.pid, x.name))));
-    CHECK(h.rumble_calls == 1 && h.last_rumble == p150);
+    CHECK((h.rumble_calls == 1 && h.last_rumble == p150));
     h.reset_calls();
     // reset: neutral
     CHECK(is_ok(h.request(service, Type::ResetAll)));
-    CHECK(h.rumble_calls == 1 && h.last_rumble == RumbleOptions{});
+    CHECK((h.rumble_calls == 1 && h.last_rumble == RumbleOptions{}));
     service.clear_controller();
   }
 
@@ -240,8 +221,8 @@ int main() {
       return profiles.set_profile(
           {.vid = x.vid, .pid = x.pid, .name = x.name, .map = m2, .rumble = swap150}, ec);
     }));
-    CHECK(h.map_calls == 1 && h.last_map == m2);
-    CHECK(h.rumble_calls == 1 && h.last_rumble == swap150);
+    CHECK((h.map_calls == 1 && h.last_map == m2));
+    CHECK((h.rumble_calls == 1 && h.last_rumble == swap150));
     service.clear_controller();
   }
 
@@ -266,8 +247,8 @@ int main() {
           {.vid = y.vid, .pid = y.pid, .name = y.name, .map = mx, .rumble = swap150}, ec);
     }));
     CHECK(handed.is_identity());
-    CHECK(h.map_calls == 1 && h.last_map == mx);
-    CHECK(h.rumble_calls == 1 && h.last_rumble == swap150);
+    CHECK((h.map_calls == 1 && h.last_map == mx));
+    CHECK((h.rumble_calls == 1 && h.last_rumble == swap150));
     service.clear_controller();
   }
 
@@ -302,8 +283,8 @@ int main() {
           {.vid = x.vid, .pid = x.pid, .name = x.name, .map = mx2, .rumble = p150}, ec);
     }));
     // round 1 delivered X's new values; round 2 Y's own, last
-    CHECK(h2.map_calls == 2 && h2.last_map == my);
-    CHECK(h2.rumble_calls == 2 && h2.last_rumble == off100);
+    CHECK((h2.map_calls == 2 && h2.last_map == my));
+    CHECK((h2.rumble_calls == 2 && h2.last_rumble == off100));
   }
 
   // 10. TEST_RUMBLE: refused without Config::on_test_rumble (INFO bit2 clear);
@@ -312,7 +293,7 @@ int main() {
   {
     const auto info_frame = h.request(service, Type::GetInfo);
     const auto info = info_frame ? proto::decode_info(info_frame->payload) : std::nullopt;
-    CHECK(info && info->rumble_options && !info->test_rumble);
+    CHECK((info && info->rumble_options && !info->test_rumble));
     CHECK(is_error(h.request(service, Type::TestRumble, proto::encode_test_rumble(swap150)),
                    static_cast<uint32_t>(std::make_error_code(std::errc::not_supported).value()),
                    "this device does not offer a rumble test"));
@@ -332,12 +313,12 @@ int main() {
     TestService tester(config);
     const auto f = h3.request(tester, Type::GetInfo);
     const auto i = f ? proto::decode_info(f->payload) : std::nullopt;
-    CHECK(i && i->test_rumble);
+    CHECK((i && i->test_rumble));
     const auto stored = profiles.data();
     CHECK(is_ok(h3.request(tester, Type::TestRumble, proto::encode_test_rumble(swap150))));
     CHECK(played == swap150);
     const auto after = profiles.data(); // nothing saved
-    CHECK(after.default_rumble == stored.default_rumble && after.profiles == stored.profiles);
+    CHECK((after.default_rumble == stored.default_rumble && after.profiles == stored.profiles));
     played.reset();
     CHECK(is_error(h3.request(tester, Type::TestRumble, proto::encode_test_rumble({0, 201})), 22,
                    "invalid rumble options"));
@@ -350,10 +331,4 @@ int main() {
   }
 
   fs::remove_all(dir);
-  if (failures == 0) {
-    std::printf("gamepad_map_service_host_test: all checks passed\n");
-    return 0;
-  }
-  std::printf("gamepad_map_service_host_test: %d failure(s)\n", failures);
-  return 1;
 }

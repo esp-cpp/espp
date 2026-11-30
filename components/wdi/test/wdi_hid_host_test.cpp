@@ -1,10 +1,7 @@
 // Host-side unit test for the hid-rp-built WDI HID report descriptor. hid-rp is
 // header-only and stdlib-only, so this builds on a host:
 //
-//   c++ -std=c++23 -Wall -Wextra -Werror \
-//       -I components/wdi/include -isystem components/hid-rp/include \
-//       -isystem components/hid-rp/detail/hid-rp/hid-rp \
-//       components/wdi/test/wdi_hid_host_test.cpp -o wdi_hid_test && ./wdi_hid_test
+//   ./run_host_tests.sh wdi_hid_host_test
 
 #include <algorithm>
 #include <cstdio>
@@ -12,18 +9,11 @@
 #include <span>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "wdi_hid.hpp"
 
 namespace wdi = espp::wdi;
-
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
 
 // Count occurrences of a 2-byte item (tag,value) in the descriptor. The window
 // slides by one byte, so overlapping matches are counted too -- fine here, as the
@@ -39,7 +29,7 @@ template <typename D> static bool contains(const D &d, std::initializer_list<uin
   return std::search(d.begin(), d.end(), seq.begin(), seq.end()) != d.end();
 }
 
-int main() {
+TEST_CASE("WDI HID descriptor") {
   const auto &d = wdi::kReportDescriptor;
   std::printf("wdi hid descriptor: %zu bytes\n", d.size());
 
@@ -82,7 +72,7 @@ int main() {
   // the gate checks the vendor usage + report ids, not descriptor well-formedness.)
   CHECK(!wdi::looks_like_wdi_descriptor(std::span<const uint8_t>{}));
   CHECK(!wdi::looks_like_wdi_descriptor(std::span<const uint8_t>(d.data(), d.size() / 2)));
-  CHECK(d[d.size() - 3] == 0x91 && d[d.size() - 2] == 0x02); // last item: Output, then C0
+  CHECK((d[d.size() - 3] == 0x91 && d[d.size() - 2] == 0x02)); // last item: Output, then C0
   CHECK(!wdi::looks_like_wdi_descriptor(std::span<const uint8_t>(d.data(), d.size() - 2)));
   CHECK(wdi::looks_like_wdi_descriptor(std::span<const uint8_t>(d.data(), d.size() - 1)));
 
@@ -152,11 +142,4 @@ int main() {
     x.push_back(0x06); // 2-byte Usage Page item with no data
     CHECK(!wdi::looks_like_wdi_descriptor(x));
   }
-
-  if (g_failures == 0) {
-    std::printf("ALL WDI HID DESCRIPTOR TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("%d FAILURE(S)\n", g_failures);
-  return 1;
 }
