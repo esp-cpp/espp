@@ -73,7 +73,11 @@ over HTTPS, or HTTP on localhost; a `file://` copy loses the grant on reload.
 Framed with `stream_frame` and routed by `espp::Dispatcher`; requests carry the
 reply flag clear, replies set it (type high bit). All multi-byte fields are
 little-endian. See `include/detail/system_protocol.hpp` (host-buildable, with
-`test/system_host_test.cpp`).
+`test/system_host_test.cpp`). `test/system_vectors.txt` holds every message as
+bytes and as the system console's JS value; the host test checks it still
+matches the codec and `web/test/system_codec_test.js` checks the console
+against it (regenerate it from `test/` with
+`system_host_test --no-skip -tc="generate the vectors file"`).
 
 | Type | Dir | Meaning |
 |------|-----|---------|

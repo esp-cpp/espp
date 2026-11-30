@@ -37,7 +37,8 @@ and `SET_STREAM` (periodic HEAP / TASKS events). Replies echo the request
 frame's correlation id, so a host can pair them and drop stale ones; streamed
 events carry none. The wire codec lives in
 `include/detail/monitor_protocol.hpp` (host-buildable, tested by
-`test/monitor_host_test.cpp`). The hosted
+`test/monitor_host_test.cpp`, which also checks `test/monitor_vectors.txt`, the
+golden vectors the system console's codec test reads). The hosted
 [system console](https://esp-cpp.github.io/espp/apps/system_console.html) web
 app renders heap gauges and a live task table from it; the
 [system](../system) component's example exposes it over USB together with

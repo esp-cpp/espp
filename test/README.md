@@ -126,6 +126,43 @@ read, a reset bit), `fail_next()` makes transfers fail like a NACK, and
 `transactions()` lists every call the driver made.
 [components/ina226/test](../components/ina226/test) is a complete example.
 
+## Golden vectors shared with a web app
+
+A protocol that a web app speaks too keeps one file of golden vectors next to
+its C++ test, `<protocol>_vectors.txt`, one message per line:
+
+```text
+name <TAB> h2d|d2h <TAB> type (hex) <TAB> payload (hex) <TAB> value (JSON)
+```
+
+The JSON is the value as the web app's JS codec represents it. The C++ test
+builds the catalogue from the protocol's encoders and checks the committed file
+still matches it; a skipped test case rewrites it after a deliberate protocol
+change. The web app's node test decodes each d2h payload to its JSON and
+encodes each h2d JSON to its payload, so the two codecs cannot drift apart
+unnoticed. `test/include/golden_vectors.hpp` has the pieces:
+
+```cpp
+#include "golden_vectors.hpp"
+
+std::vector<espp::test::GoldenVector> my_vectors() {
+  return {{"get_info", false, 0x01, {}, "{}"},
+          {"ok", true, 0x83, encode_ok(0x01), "{\"requestType\":1}"}};
+}
+TEST_CASE("the committed vectors file matches this codec") {
+  espp::test::check_vectors_file("my_vectors.txt", my_vectors());
+}
+TEST_CASE("generate the vectors file" * doctest::skip()) {
+  espp::test::write_vectors_file("my_vectors.txt", "my protocol's golden vectors", my_vectors());
+}
+```
+
+Regenerate a file from the test's directory (ctest runs it there):
+`<build>/<test binary> --no-skip -tc="generate the vectors file"`.
+[components/system/test](../components/system/test) and
+[components/monitor/test](../components/monitor/test), read by
+`components/system/web/test/system_codec_test.js`, are complete examples.
+
 ## A test with its own main()
 
 A test that needs command-line options of its own declares
