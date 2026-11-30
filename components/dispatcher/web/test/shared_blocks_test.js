@@ -46,13 +46,13 @@ let scripts = 0;
 for (const file of pages) {
   const rel = path.relative(S.ROOT, file);
   const src = fs.readFileSync(file, "utf8");
-  const re = /<script(\s[^>]*)?>([\s\S]*?)<\/script>/g;
+  const re = /<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi;
   let m;
   while ((m = re.exec(src))) {
     const attrs = m[1] || "";
-    if (/\bsrc=/.test(attrs) || !m[2].trim()) continue;
+    if (/\bsrc\s*=/i.test(attrs) || !m[2].trim()) continue;
     // a module script's imports cannot be parsed as a classic script; check the rest
-    const code = /type="module"/.test(attrs) ? m[2].replace(/^\s*import\b[^;]*;/gm, "") : m[2];
+    const code = /\btype\s*=\s*["']?module\b/i.test(attrs) ? m[2].replace(/^\s*import\b[^;]*;/gm, "") : m[2];
     assert.doesNotThrow(() => new vm.Script(code, { filename: rel }), rel + ": an inline script does not parse");
     scripts++;
   }
