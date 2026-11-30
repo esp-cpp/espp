@@ -1,0 +1,28 @@
+# espp.gamepad_map v1 golden vectors, written by gamepad_map_protocol_host_test
+# ("generate the vectors file"); edit the catalogue there, not this file. The C++
+# test checks this file matches the codec; the web console's node test decodes each
+# d2h payload to its JSON and encodes each h2d JSON to its payload.
+# name	direction	type	payload	value (JSON)
+get_info	h2d	01		{}
+list_profiles	h2d	05		{}
+reset_all	h2d	07		{}
+get_map default	h2d	02	00	{"profile":false}
+get_map profile	h2d	02	015e04130b1158626f7820225365726965732220706164	{"profile":true,"vid":1118,"pid":2835,"name":"Xbox \"Series\" pad"}
+set_map v1	h2d	03	015e04130b1158626f78202253657269657322207061640a050400000100000001010e0100c00202020001800300030170fe	{"target":{"profile":true,"vid":1118,"pid":2835,"name":"Xbox \"Series\" pad"},"map":{"leftDeadzone":10,"rightDeadzone":5,"rules":[{"kind":0,"source":0,"target":1,"flags":0,"param":0},{"kind":1,"source":1,"target":14,"flags":1,"param":-16384},{"kind":2,"source":2,"target":2,"flags":0,"param":-32767},{"kind":3,"source":0,"target":3,"flags":1,"param":-400}]}}
+set_map with rumble	h2d	03	01000000000638426974446f0000000296	{"target":{"profile":true,"vid":0,"pid":0,"name":"8BitDo"},"map":{"leftDeadzone":0,"rightDeadzone":0,"rules":[]},"rumble":{"flags":2,"strength":150}}
+erase_profile	h2d	04	5e04130b1158626f7820225365726965732220706164	{"vid":1118,"pid":2835,"name":"Xbox \"Series\" pad"}
+set_stream on	h2d	06	011400	{"enable":true,"periodMs":20}
+set_stream off	h2d	06	000000	{"enable":false,"periodMs":0}
+test_rumble	h2d	08	0296	{"flags":2,"strength":150}
+test_rumble reserved flags	h2d	08	f100	{"flags":241,"strength":0}
+info, nothing connected	d2h	81	110620080000	{"buttonCount":17,"axisCount":6,"maxRules":32,"maxProfiles":8,"profileCount":0,"controller":null}
+info, controller and rumble	d2h	81	1106200803075e04130b1158626f782022536572696573222070616401	{"buttonCount":17,"axisCount":6,"maxRules":32,"maxProfiles":8,"profileCount":3,"controller":{"vid":1118,"pid":2835,"name":"Xbox \"Series\" pad","hasProfile":true},"rumbleOptions":true,"testRumble":true}
+map, stored profile	d2h	82	015e04130b1158626f7820225365726965732220706164010a050400000100000001010e0100c00202020001800300030170fe	{"target":{"profile":true,"vid":1118,"pid":2835,"name":"Xbox \"Series\" pad"},"exists":true,"map":{"leftDeadzone":10,"rightDeadzone":5,"rules":[{"kind":0,"source":0,"target":1,"flags":0,"param":0},{"kind":1,"source":1,"target":14,"flags":1,"param":-16384},{"kind":2,"source":2,"target":2,"flags":0,"param":-32767},{"kind":3,"source":0,"target":3,"flags":1,"param":-400}]}}
+map, missing profile with rumble	d2h	82	01000000000638426974446f020000000064	{"target":{"profile":true,"vid":0,"pid":0,"name":"8BitDo"},"exists":false,"map":{"leftDeadzone":0,"rightDeadzone":0,"rules":[]},"rumble":{"flags":0,"strength":100}}
+map, default map	d2h	82	00030a050400000100000001010e0100c00202020001800300030170fe0296	{"target":{"profile":false},"exists":true,"map":{"leftDeadzone":10,"rightDeadzone":5,"rules":[{"kind":0,"source":0,"target":1,"flags":0,"param":0},{"kind":1,"source":1,"target":14,"flags":1,"param":-16384},{"kind":2,"source":2,"target":2,"flags":0,"param":-32767},{"kind":3,"source":0,"target":3,"flags":1,"param":-400}]},"rumble":{"flags":2,"strength":150}}
+ok	d2h	83	03	{"requestType":3}
+error	d2h	84	0307000000746f6f206d616e792072756c6573	{"requestType":3,"code":7,"message":"too many rules"}
+profiles, none	d2h	85	00	[]
+profiles	d2h	85	025e04130b1158626f782022536572696573222070616404000000000638426974446f00	[{"vid":1118,"pid":2835,"name":"Xbox \"Series\" pad","ruleCount":4},{"vid":0,"pid":0,"name":"8BitDo","ruleCount":0}]
+input	d2h	86	03050001000180ff7f00000100ffff004002000000000000000180ff7f00000000	{"connected":true,"changed":true,"raw":{"buttons":65541,"axes":[-32767,32767,0,1,-1,16384]},"mapped":{"buttons":2,"axes":[0,0,-32767,32767,0,0]}}
+input, disconnected	d2h	86	000000000000000000000000000000000000000000000000000000000000000000	{"connected":false,"changed":false,"raw":{"buttons":0,"axes":[0,0,0,0,0,0]},"mapped":{"buttons":0,"axes":[0,0,0,0,0,0]}}

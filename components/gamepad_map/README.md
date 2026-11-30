@@ -312,12 +312,17 @@ with newer ones. A console learns that a device has them from capability bits:
 hid-rp conversion (with a real BLE gamepad's descriptor), the rumble options'
 math, and the profile store: its file round trip, the rumble options it keeps
 per profile, and loading a version 1 file. `test/gamepad_map_protocol_host_test.cpp`
-checks the wire protocol against golden encodings.
+checks the wire protocol against golden encodings, and that
+`test/gamepad_map_vectors.txt` (every message in both directions, as bytes and
+as the console's JSON value) still matches the codec; the console's node test
+(`web/test/gamepad_map_codec_test.js`) checks its JS codec against the same
+file. After a deliberate protocol change, regenerate the file from `test/`
+with `gamepad_map_protocol_host_test --no-skip -tc="generate the vectors file"`.
 `test/gamepad_map_service_host_test.cpp` drives `GamepadMapService` with request
 frames: replies, what each kind of SET_MAP saves, and which change callbacks
-fire. Each file's build command is at its top, and CI runs them, with every
-other component host test, through `run_host_tests.sh`
-(`.github/workflows/host_tests.yml`).
+fire. CI runs them, with every other component host test, through
+`run_host_tests.sh` (`.github/workflows/host_tests.yml`); see
+[test/README.md](../../test/README.md).
 
 ## Examples
 

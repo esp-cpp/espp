@@ -7,8 +7,14 @@
 //
 // No ESP-IDF headers required.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -263,4 +269,290 @@ TEST_CASE("erase error frame") {
     CHECK(frames[0].correlation == std::optional<uint16_t>(7));
   }
   CHECK((!proto::is_reply(proto::Type::SetMap) && proto::is_reply(proto::Type::Input)));
+}
+
+// ---- golden vectors shared with the web console ---------------------------------
+// gamepad_map_vectors.txt (next to this file) holds every message of the
+// protocol in both directions: the payload bytes this codec produces, and the
+// value as the console's JS codec represents it (JSON). This test checks the
+// committed file matches the codec; components/gamepad_map/web/test/
+// gamepad_map_codec_test.js checks the JS codec decodes each device -> host
+// payload to that JSON and encodes each host -> device JSON to that payload.
+// After a deliberate protocol change, regenerate it from
+// components/gamepad_map/test (where ctest runs this test):
+//   gamepad_map_protocol_host_test --no-skip -tc="generate the vectors file"
+namespace {
+constexpr const char *kVectorsFile = "gamepad_map_vectors.txt";
+
+std::string jnum(long long v) { return std::to_string(v); }
+std::string jbool(bool v) { return v ? "true" : "false"; }
+std::string jstr(std::string_view s) {
+  std::string out = "\"";
+  for (const char c : s) {
+    if (c == '"' || c == '\\')
+      out += '\\';
+    out += c;
+  }
+  return out + "\"";
+}
+std::string jtarget(const proto::Target &t) {
+  if (!t.profile)
+    return "{\"profile\":false}";
+  return "{\"profile\":true,\"vid\":" + jnum(t.vid) + ",\"pid\":" + jnum(t.pid) +
+         ",\"name\":" + jstr(t.name) + "}";
+}
+std::string jmap(const GamepadMap &m) {
+  std::string rules;
+  for (const auto &r : m.rules)
+    rules += std::string(rules.empty() ? "" : ",") + "{\"kind\":" + jnum(static_cast<int>(r.kind)) +
+             ",\"source\":" + jnum(r.source) + ",\"target\":" + jnum(r.target) +
+             ",\"flags\":" + jnum(r.flags) + ",\"param\":" + jnum(r.param) + "}";
+  return "{\"leftDeadzone\":" + jnum(m.left_deadzone_percent) +
+         ",\"rightDeadzone\":" + jnum(m.right_deadzone_percent) + ",\"rules\":[" + rules + "]}";
+}
+std::string jrumble(const RumbleOptions &o) {
+  return "{\"flags\":" + jnum(o.flags) + ",\"strength\":" + jnum(o.strength_percent) + "}";
+}
+std::string jstate(const GamepadState &s) {
+  std::string axes;
+  for (const int16_t a : s.axes)
+    axes += std::string(axes.empty() ? "" : ",") + jnum(a);
+  return "{\"buttons\":" + jnum(s.buttons) + ",\"axes\":[" + axes + "]}";
+}
+
+struct Vector {
+  std::string name;
+  bool d2h;
+  proto::Type type;
+  Bytes payload;
+  std::string json;
+  bool round_trips; // the C++ decoder gives back the value that was encoded
+};
+
+std::string hex(const Bytes &b) {
+  std::string out;
+  char buf[3];
+  for (const uint8_t v : b) {
+    std::snprintf(buf, sizeof(buf), "%02x", v);
+    out += buf;
+  }
+  return out;
+}
+
+std::vector<Vector> vectors() {
+  using T = proto::Type;
+  std::vector<Vector> v;
+  const proto::Target def{};
+  const proto::Target xbox{
+      .profile = true, .vid = 0x045E, .pid = 0x0B13, .name = "Xbox \"Series\" pad"};
+  const proto::Target by_name{.profile = true, .vid = 0, .pid = 0, .name = "8BitDo"};
+  GamepadMap map;
+  map.left_deadzone_percent = 10;
+  map.right_deadzone_percent = 5;
+  map.add(GamepadMapRule::button(B::South, B::East))
+      .add(GamepadMapRule::axis_to_button(A::LeftY, -16384, B::Up, true))
+      .add(GamepadMapRule::button_to_axis(B::West, A::RightX, -32767))
+      .add(GamepadMapRule::axis(A::LeftX, A::RightY, -400, true));
+  const GamepadMap empty_map{};
+  const RumbleOptions rumble{.flags = RumbleOptions::SWAP_MOTORS, .strength_percent = 150};
+  const RumbleOptions reserved_bits{.flags = 0xF1, .strength_percent = 0};
+
+  // host -> device
+  for (const auto &[name, type] :
+       {std::pair{"get_info", T::GetInfo}, std::pair{"list_profiles", T::ListProfiles},
+        std::pair{"reset_all", T::ResetAll}})
+    v.push_back({name, false, type, {}, "{}", true});
+  v.push_back({"get_map default", false, T::GetMap, proto::encode_get_map(def), jtarget(def),
+               proto::decode_get_map(proto::encode_get_map(def)) == def});
+  v.push_back({"get_map profile", false, T::GetMap, proto::encode_get_map(xbox), jtarget(xbox),
+               proto::decode_get_map(proto::encode_get_map(xbox)) == xbox});
+  {
+    const auto p = proto::encode_set_map(xbox, map);
+    const auto d = proto::decode_set_map(p);
+    v.push_back({"set_map v1", false, T::SetMap, p,
+                 "{\"target\":" + jtarget(xbox) + ",\"map\":" + jmap(map) + "}",
+                 d && d->target == xbox && d->map == map && !d->rumble});
+  }
+  {
+    const auto p = proto::encode_set_map(by_name, empty_map, rumble);
+    const auto d = proto::decode_set_map(p);
+    v.push_back({"set_map with rumble", false, T::SetMap, p,
+                 "{\"target\":" + jtarget(by_name) + ",\"map\":" + jmap(empty_map) +
+                     ",\"rumble\":" + jrumble(rumble) + "}",
+                 d && d->target == by_name && d->map == empty_map && d->rumble == rumble});
+  }
+  {
+    const auto p = proto::encode_erase_profile(xbox.vid, xbox.pid, xbox.name);
+    v.push_back({"erase_profile", false, T::EraseProfile, p,
+                 "{\"vid\":" + jnum(xbox.vid) + ",\"pid\":" + jnum(xbox.pid) +
+                     ",\"name\":" + jstr(xbox.name) + "}",
+                 proto::decode_erase_profile(p) == xbox});
+  }
+  for (const auto &[name, enable, period] : {std::tuple{"set_stream on", true, uint16_t{20}},
+                                             std::tuple{"set_stream off", false, uint16_t{0}}}) {
+    const auto p = proto::encode_set_stream(enable, period);
+    const auto d = proto::decode_set_stream(p);
+    v.push_back({name, false, T::SetStream, p,
+                 "{\"enable\":" + jbool(enable) + ",\"periodMs\":" + jnum(period) + "}",
+                 d && d->enable == enable && d->period_ms == period});
+  }
+  for (const auto &[name, o] :
+       {std::pair{"test_rumble", rumble}, std::pair{"test_rumble reserved flags", reserved_bits}}) {
+    const auto p = proto::encode_test_rumble(o);
+    v.push_back({name, false, T::TestRumble, p, jrumble(o), proto::decode_test_rumble(p) == o});
+  }
+
+  // device -> host
+  {
+    const proto::Info info{.button_count = 17,
+                           .axis_count = 6,
+                           .max_rules = 32,
+                           .max_profiles = 8,
+                           .profile_count = 0};
+    const auto p = proto::encode_info(info);
+    v.push_back({"info, nothing connected", true, T::Info, p,
+                 "{\"buttonCount\":17,\"axisCount\":6,\"maxRules\":32,\"maxProfiles\":8,"
+                 "\"profileCount\":0,\"controller\":null}",
+                 proto::decode_info(p) == info});
+  }
+  {
+    const proto::Info info{
+        .button_count = 17,
+        .axis_count = 6,
+        .max_rules = 32,
+        .max_profiles = 8,
+        .profile_count = 3,
+        .rumble_options = true,
+        .test_rumble = true,
+        .controller = proto::Controller{
+            .vid = xbox.vid, .pid = xbox.pid, .name = xbox.name, .has_profile = true}};
+    const auto p = proto::encode_info(info);
+    v.push_back({"info, controller and rumble", true, T::Info, p,
+                 "{\"buttonCount\":17,\"axisCount\":6,\"maxRules\":32,\"maxProfiles\":8,"
+                 "\"profileCount\":3,\"controller\":{\"vid\":" +
+                     jnum(xbox.vid) + ",\"pid\":" + jnum(xbox.pid) +
+                     ",\"name\":" + jstr(xbox.name) +
+                     ",\"hasProfile\":true},\"rumbleOptions\":true,\"testRumble\":true}",
+                 proto::decode_info(p) == info});
+  }
+  {
+    const auto p = proto::encode_map_reply(xbox, true, map);
+    const auto d = proto::decode_map_reply(p);
+    v.push_back({"map, stored profile", true, T::Map, p,
+                 "{\"target\":" + jtarget(xbox) + ",\"exists\":true,\"map\":" + jmap(map) + "}",
+                 d && d->target == xbox && d->exists && d->map == map && !d->rumble});
+  }
+  {
+    const auto p = proto::encode_map_reply(by_name, false, empty_map, RumbleOptions{});
+    const auto d = proto::decode_map_reply(p);
+    v.push_back({"map, missing profile with rumble", true, T::Map, p,
+                 "{\"target\":" + jtarget(by_name) + ",\"exists\":false,\"map\":" +
+                     jmap(empty_map) + ",\"rumble\":" + jrumble(RumbleOptions{}) + "}",
+                 d && d->target == by_name && !d->exists && d->map == empty_map &&
+                     d->rumble == RumbleOptions{}});
+  }
+  {
+    const auto p = proto::encode_map_reply(def, true, map, rumble);
+    const auto d = proto::decode_map_reply(p);
+    v.push_back({"map, default map", true, T::Map, p,
+                 "{\"target\":" + jtarget(def) + ",\"exists\":true,\"map\":" + jmap(map) +
+                     ",\"rumble\":" + jrumble(rumble) + "}",
+                 d && d->target == def && d->exists && d->map == map && d->rumble == rumble});
+  }
+  v.push_back({"ok", true, T::Ok, proto::encode_ok(static_cast<uint8_t>(T::SetMap)),
+               "{\"requestType\":3}", true});
+  v.push_back({"error", true, T::Error,
+               proto::encode_error(static_cast<uint8_t>(T::SetMap), 7, "too many rules"),
+               "{\"requestType\":3,\"code\":7,\"message\":\"too many rules\"}", true});
+  v.push_back(
+      {"profiles, none", true, T::Profiles, proto::encode_profiles({}), "[]",
+       proto::decode_profiles(proto::encode_profiles({})) == std::vector<proto::ProfileSummary>{}});
+  {
+    const std::vector<proto::ProfileSummary> list{{xbox.vid, xbox.pid, xbox.name, 4},
+                                                  {0, 0, by_name.name, 0}};
+    const auto p = proto::encode_profiles(list);
+    v.push_back({"profiles", true, T::Profiles, p,
+                 "[{\"vid\":" + jnum(xbox.vid) + ",\"pid\":" + jnum(xbox.pid) +
+                     ",\"name\":" + jstr(xbox.name) +
+                     ",\"ruleCount\":4},{\"vid\":0,\"pid\":0,\"name\":" + jstr(by_name.name) +
+                     ",\"ruleCount\":0}]",
+                 proto::decode_profiles(p) == list});
+  }
+  {
+    proto::Input in{.connected = true, .changed = true};
+    in.raw.buttons = 0x0001'0005;
+    in.raw.axes = {-32767, 32767, 0, 1, -1, 16384};
+    in.mapped.buttons = 0x0000'0002;
+    in.mapped.axes = {0, 0, -32767, 32767, 0, 0};
+    const auto p = proto::encode_input(in);
+    const auto d = proto::decode_input(p);
+    v.push_back({"input", true, T::Input, p,
+                 "{\"connected\":true,\"changed\":true,\"raw\":" + jstate(in.raw) +
+                     ",\"mapped\":" + jstate(in.mapped) + "}",
+                 d && d->connected && d->changed && d->raw == in.raw && d->mapped == in.mapped});
+  }
+  {
+    const proto::Input in{};
+    const auto p = proto::encode_input(in);
+    v.push_back({"input, disconnected", true, T::Input, p,
+                 "{\"connected\":false,\"changed\":false,\"raw\":" + jstate(in.raw) +
+                     ",\"mapped\":" + jstate(in.mapped) + "}",
+                 proto::decode_input(p).has_value()});
+  }
+  return v;
+}
+
+// name \t h2d|d2h \t type (hex) \t payload (hex) \t value (JSON)
+std::string vector_line(const Vector &v) {
+  char type[3];
+  std::snprintf(type, sizeof(type), "%02x", static_cast<unsigned>(v.type));
+  return v.name + "\t" + (v.d2h ? "d2h" : "h2d") + "\t" + type + "\t" + hex(v.payload) + "\t" +
+         v.json;
+}
+} // namespace
+
+TEST_CASE("every vector decodes back to the value it encodes") {
+  for (const auto &v : vectors()) {
+    CAPTURE(v.name);
+    CHECK(v.round_trips);
+  }
+}
+
+TEST_CASE("the vectors cover every message type") {
+  const auto all = vectors();
+  for (const auto t :
+       {proto::Type::GetInfo, proto::Type::GetMap, proto::Type::SetMap, proto::Type::EraseProfile,
+        proto::Type::ListProfiles, proto::Type::SetStream, proto::Type::ResetAll,
+        proto::Type::TestRumble, proto::Type::Info, proto::Type::Map, proto::Type::Ok,
+        proto::Type::Error, proto::Type::Profiles, proto::Type::Input}) {
+    CAPTURE(static_cast<int>(t));
+    CHECK(std::ranges::any_of(all, [t](const Vector &v) { return v.type == t; }));
+  }
+}
+
+TEST_CASE("the committed vectors file matches this codec") {
+  std::ifstream in(kVectorsFile);
+  REQUIRE_MESSAGE(in.good(), "run from components/gamepad_map/test (ctest does)");
+  std::vector<std::string> lines;
+  for (std::string line; std::getline(in, line);)
+    if (!line.empty() && line[0] != '#')
+      lines.push_back(line);
+  const auto all = vectors();
+  REQUIRE(lines.size() == all.size());
+  for (size_t i = 0; i < all.size(); i++) {
+    CAPTURE(all[i].name);
+    CHECK(lines[i] == vector_line(all[i]));
+  }
+}
+
+TEST_CASE("generate the vectors file" * doctest::skip()) {
+  std::ofstream out(kVectorsFile);
+  REQUIRE(out.good());
+  out << "# espp.gamepad_map v1 golden vectors, written by gamepad_map_protocol_host_test\n"
+         "# (\"generate the vectors file\"); edit the catalogue there, not this file. The C++\n"
+         "# test checks this file matches the codec; the web console's node test decodes each\n"
+         "# d2h payload to its JSON and encodes each h2d JSON to its payload.\n"
+         "# name\tdirection\ttype\tpayload\tvalue (JSON)\n";
+  for (const auto &v : vectors())
+    out << vector_line(v) << "\n";
 }
