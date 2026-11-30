@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Check out doctest (the component's host tests use it)
+        run: git submodule update --init --depth 1 external/doctest
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
