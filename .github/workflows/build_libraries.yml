@@ -54,6 +54,11 @@ jobs:
       working-directory: lib/
       run: ./build.ps1
 
+    - name: Build and run the library's unit tests (pc/, no network)
+      run: |
+        ./pc/build.ps1
+        ctest --test-dir pc/build -C Release -L unit -LE network --output-on-failure
+
     - name: Upload output folder
       uses: actions/upload-artifact@v7
       with:
@@ -83,6 +88,11 @@ jobs:
       working-directory: lib/
       run: |
         ./build.sh
+
+    - name: Build and run the library's unit tests (pc/, no network)
+      run: |
+        ./pc/build.sh
+        ctest --test-dir pc/build -C Release -L unit -LE network --output-on-failure
 
     - name: Upload output folder
       uses: actions/upload-artifact@v7
@@ -118,6 +128,11 @@ jobs:
       working-directory: lib/
       run: |
         ./build.sh
+
+    - name: Build and run the library's unit tests (pc/, no network)
+      run: |
+        ./pc/build.sh
+        ctest --test-dir pc/build -C Release -L unit -LE network --output-on-failure
 
     - name: Upload output folder
       uses: actions/upload-artifact@v7
