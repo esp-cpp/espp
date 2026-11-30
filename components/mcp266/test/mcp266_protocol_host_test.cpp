@@ -3,10 +3,14 @@
 //   ./run_host_tests.sh mcp266_protocol_host_test
 
 #include <cstdio>
+#include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "golden_vectors.hpp"
 #include "mcp266_protocol.hpp"
 
 namespace proto = espp::mcp266_protocol;
@@ -103,4 +107,141 @@ TEST_CASE("DEVICE_INFO / OK / ERROR") {
   CHECK((pe && pe->request_type == 0x63 && pe->code == 22 &&
          pe->message == "configure failed: Invalid argument"));
   CHECK(!proto::parse_error_payload(std::vector<uint8_t>{0x63, 1, 2}));
+}
+
+// ---- golden vectors shared with the MCP266 console ---------------------------
+// mcp266_vectors.txt (next to this file) holds every message, as payload bytes
+// and as the console's JS codec represents it (JSON);
+// components/mcp266/web/test/mcp266_codec_test.js checks the console against
+// it. Regenerate after a deliberate protocol change, from components/mcp266/test:
+//   mcp266_protocol_host_test --no-skip -tc="generate the vectors file"
+namespace {
+using espp::test::GoldenVector;
+using espp::test::json_num;
+using espp::test::json_str;
+using Req = proto::Request;
+using Rep = proto::Reply;
+using proto::Axis;
+
+constexpr const char *kVectorsFile = "mcp266_vectors.txt";
+
+GoldenVector req(const std::string &name, Req type, std::vector<uint8_t> payload,
+                 std::string json) {
+  return {name, false, static_cast<uint8_t>(type), std::move(payload), std::move(json)};
+}
+GoldenVector rep(const std::string &name, Rep type, std::vector<uint8_t> payload,
+                 std::string json) {
+  return {name, true, static_cast<uint8_t>(type), std::move(payload), std::move(json)};
+}
+std::string axis_json(const proto::AxisStatus &a) {
+  return "{\"position\":" + json_num(a.position) + ",\"velocity\":" + json_num(a.velocity) +
+         ",\"statusword\":" + json_num(a.statusword) + "}";
+}
+
+std::vector<GoldenVector> mcp266_vectors() {
+  std::vector<GoldenVector> v;
+  for (const auto &[name, type] :
+       {std::pair{"start", Req::Start}, std::pair{"reset_faults", Req::ResetFaults},
+        std::pair{"reset_estop", Req::ResetEstop}, std::pair{"get_status", Req::GetStatus},
+        std::pair{"get_device_info", Req::GetDeviceInfo}})
+    v.push_back(req(name, type, {}, "{}"));
+  {
+    const proto::ConfigurePositionLoop r{Axis::M2, -100'000, 2'000'000'000, 1500};
+    v.push_back(req("configure_position_loop", Req::ConfigurePositionLoop, r.serialize(),
+                    "{\"axis\":1,\"min\":-100000,\"max\":2000000000,\"fallbackP\":1500}"));
+  }
+  {
+    const proto::SetPositionLimits r{Axis::M1, -2'147'483'647 - 1, 2'147'483'647};
+    v.push_back(req("set_position_limits", Req::SetPositionLimits, r.serialize(),
+                    "{\"axis\":0,\"min\":-2147483648,\"max\":2147483647}"));
+  }
+  {
+    const proto::MoveToPosition r{Axis::M2, -12'345, 4'000'000'000u, 50'000, 1};
+    v.push_back(
+        req("move_to_position", Req::MoveToPosition, r.serialize(),
+            "{\"axis\":1,\"target\":-12345,\"velocity\":4000000000,\"accel\":50000,\"decel\":1}"));
+  }
+  {
+    const proto::DriveSpeed r{Axis::M1, -3000};
+    v.push_back(req("drive_speed", Req::DriveSpeed, r.serialize(), "{\"axis\":0,\"qpps\":-3000}"));
+  }
+  {
+    const proto::DriveDuty r{Axis::M2, -32767};
+    v.push_back(req("drive_duty", Req::DriveDuty, r.serialize(), "{\"axis\":1,\"duty\":-32767}"));
+  }
+  for (const auto &[name, enabled, period] :
+       {std::tuple{"set_status_stream on", true, uint16_t{250}},
+        std::tuple{"set_status_stream off", false, uint16_t{250}}}) {
+    const proto::SetStatusStream r{enabled, period};
+    v.push_back(req(name, Req::SetStatusStream, r.serialize(),
+                    "{\"enable\":" + espp::test::json_bool(enabled) +
+                        ",\"periodMs\":" + json_num(period) + "}"));
+  }
+
+  {
+    proto::Status s;
+    s.m1 = {123'456, -789, 0x0637};
+    s.m2 = {-2'147'483'647 - 1, 2'147'483'647, 0xFFFF};
+    s.battery_decivolts = 243;
+    s.temp_decidegrees = 315;
+    s.online = true;
+    v.push_back(rep("status", Rep::Status, s.serialize(),
+                    "{\"m1\":" + axis_json(s.m1) + ",\"m2\":" + axis_json(s.m2) +
+                        ",\"batteryDecivolts\":243,\"tempDecidegrees\":315,\"online\":true}"));
+  }
+  {
+    const proto::Status s{};
+    v.push_back(rep("status, offline", Rep::Status, s.serialize(),
+                    "{\"m1\":" + axis_json(s.m1) + ",\"m2\":" + axis_json(s.m2) +
+                        ",\"batteryDecivolts\":0,\"tempDecidegrees\":0,\"online\":false}"));
+  }
+  v.push_back(rep("ok", Rep::Ok, proto::make_ok_payload(uint8_t(Req::MoveToPosition)),
+                  "{\"requestType\":101}"));
+  v.push_back(
+      rep("error", Rep::Error,
+          proto::make_error_payload(uint8_t(Req::ResetEstop), 0x0800'0000, "e-stop \"latched\""),
+          "{\"requestType\":98,\"code\":134217728,\"message\":\"e-stop \\\"latched\\\"\"}"));
+  {
+    const proto::DeviceInfo d{0x0002'0192, "MCP266 Dual 60A"};
+    v.push_back(
+        rep("device_info", Rep::DeviceInfo, d.serialize(),
+            "{\"deviceType\":" + json_num(d.device_type) + ",\"name\":" + json_str(d.name) + "}"));
+  }
+  return v;
+}
+} // namespace
+
+TEST_CASE("the vectors decode with the C++ codec") {
+  for (const auto &v : mcp266_vectors()) {
+    CAPTURE(v.name);
+    switch (v.type) {
+    case uint8_t(Rep::Status):
+      CHECK(proto::Status::parse(v.payload).has_value());
+      break;
+    case uint8_t(Rep::Error):
+      CHECK(proto::parse_error_payload(v.payload).has_value());
+      break;
+    case uint8_t(Rep::DeviceInfo):
+      CHECK(proto::DeviceInfo::parse(v.payload).has_value());
+      break;
+    case uint8_t(Req::MoveToPosition):
+      CHECK(proto::MoveToPosition::parse(v.payload).has_value());
+      break;
+    default:
+      break;
+    }
+  }
+}
+
+TEST_CASE("the committed vectors file matches this codec") {
+  espp::test::check_vectors_file(kVectorsFile, mcp266_vectors());
+}
+
+TEST_CASE("generate the vectors file" * doctest::skip()) {
+  espp::test::write_vectors_file(
+      kVectorsFile,
+      "espp MCP266 protocol golden vectors, written by mcp266_protocol_host_test (\"generate\n"
+      "the vectors file\"); edit the catalogue there, not this file. Checked by that test and\n"
+      "by components/mcp266/web/test/mcp266_codec_test.js.",
+      mcp266_vectors());
 }

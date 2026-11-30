@@ -104,7 +104,11 @@ grant on reload).
   types, the payload structs
   (`ConfigurePositionLoop`, `MoveToPosition`, `Status`, `DeviceInfo`, ...) with
   `serialize()` / `parse()`. Standard-library only, so it is usable from any
-  client (host tests in `test/mcp266_protocol_host_test.cpp`).
+  client (host tests in `test/mcp266_protocol_host_test.cpp`, which also checks
+  `test/mcp266_vectors.txt`, every message as bytes and as the console's JS
+  value; `web/test/mcp266_codec_test.js` checks the console against the same
+  file. Regenerate it from `test/` with
+  `mcp266_protocol_host_test --no-skip -tc="generate the vectors file"`).
 - `mcp266_service.hpp` — `espp::Mcp266Service`: the device side as a
   [dispatcher](../dispatcher) service around an `espp::Mcp266`. It executes each
   request under a shared MCP mutex (one SDO channel), replies after releasing

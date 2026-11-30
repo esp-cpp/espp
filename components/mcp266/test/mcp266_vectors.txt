@@ -1,0 +1,21 @@
+# espp MCP266 protocol golden vectors, written by mcp266_protocol_host_test ("generate
+# the vectors file"); edit the catalogue there, not this file. Checked by that test and
+# by components/mcp266/web/test/mcp266_codec_test.js.
+# name	direction	type	payload	value (JSON)
+start	h2d	60		{}
+reset_faults	h2d	61		{}
+reset_estop	h2d	62		{}
+get_status	h2d	68		{}
+get_device_info	h2d	6a		{}
+configure_position_loop	h2d	63	016079feff00943577dc050000	{"axis":1,"min":-100000,"max":2000000000,"fallbackP":1500}
+set_position_limits	h2d	64	0000000080ffffff7f	{"axis":0,"min":-2147483648,"max":2147483647}
+move_to_position	h2d	65	01c7cfffff00286bee50c3000001000000	{"axis":1,"target":-12345,"velocity":4000000000,"accel":50000,"decel":1}
+drive_speed	h2d	66	0048f4ffff	{"axis":0,"qpps":-3000}
+drive_duty	h2d	67	010180	{"axis":1,"duty":-32767}
+set_status_stream on	h2d	69	01fa00	{"enable":true,"periodMs":250}
+set_status_stream off	h2d	69	00fa00	{"enable":false,"periodMs":250}
+status	d2h	e0	40e20100ebfcffff370600000080ffffff7ffffff3003b0101	{"m1":{"position":123456,"velocity":-789,"statusword":1591},"m2":{"position":-2147483648,"velocity":2147483647,"statusword":65535},"batteryDecivolts":243,"tempDecidegrees":315,"online":true}
+status, offline	d2h	e0	00000000000000000000000000000000000000000000000000	{"m1":{"position":0,"velocity":0,"statusword":0},"m2":{"position":0,"velocity":0,"statusword":0},"batteryDecivolts":0,"tempDecidegrees":0,"online":false}
+ok	d2h	e1	65	{"requestType":101}
+error	d2h	e2	6200000008652d73746f7020226c61746368656422	{"requestType":98,"code":134217728,"message":"e-stop \"latched\""}
+device_info	d2h	e3	920102004d4350323636204475616c20363041	{"deviceType":131474,"name":"MCP266 Dual 60A"}
