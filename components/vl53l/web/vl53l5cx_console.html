@@ -431,6 +431,10 @@
     // how the VL53L5CX module's id is found before driving it.
     const MODULE_DISCOVERY = 0xFF, T_LIST_MODULES = 0x00;
     const DISCOVERY_TIMEOUT_MS = 800;        // module-presence probe (0xFF ListModules) timeout
+    // --- begin vl53l5cx codec (pure: no DOM; see components/vl53l/web/test/vl53l5cx_codec_test.js) ---
+    // The VL53L5CX module's messages (vl53l5cx_protocol.hpp): types, request
+    // encoders and reply decoders, checked against the C++ codec's golden
+    // vectors (components/vl53l/test/vl53l5cx_vectors.txt).
     // requests (0x1X)
     const T_GET_STATUS = 0x10, T_SET_RESOLUTION = 0x11, T_SET_FREQUENCY = 0x12, T_SET_INTEGRATION = 0x13,
           T_SET_SHARPENER = 0x14, T_SET_TARGET_ORDER = 0x15, T_SET_RANGING_MODE = 0x16, T_SET_POWER_MODE = 0x17,
@@ -442,6 +446,57 @@
       0x14:"set sharpener",0x15:"set target order",0x16:"set ranging mode",0x17:"set power mode",
       0x18:"enable motion indicator",0x19:"start ranging",0x1A:"stop ranging",0x1B:"initialize",
       0x1C:"set frame stream",0x1D:"get frame",0x1E:"set I2C address" };
+    // ---- request encoders ----
+    function encU8(v) { return new Uint8Array([v & 0xFF]); }
+    function encU32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); return b; }
+    function encMotion(min, max) { const b = new Uint8Array(4); const dv = new DataView(b.buffer); dv.setUint16(0, min & 0xFFFF, true); dv.setUint16(2, max & 0xFFFF, true); return b; }
+    function encStream(enable, divider) { return new Uint8Array([enable ? 1 : 0, divider & 0xFF]); }
+    // ---- reply decoders ----
+    // STATUS (24 B): see vl53l5cx_protocol::Status.
+    function parseStatus(p) {
+      if (p.length < 24) return null;
+      const dv = new DataView(p.buffer, p.byteOffset, p.length);
+      const flags = p[0];
+      return { initialized: !!(flags & 1), ranging: !!(flags & 2), motionEnabled: !!(flags & 4), streamEnabled: !!(flags & 8),
+        variant: p[1], address: p[2], zones: p[3], frequencyHz: p[4], integrationMs: dv.getUint32(5, true),
+        sharpener: p[9], targetOrder: p[10], rangingMode: p[11], powerMode: p[12],
+        motionMin: dv.getUint16(13, true), motionMax: dv.getUint16(15, true),
+        frameCount: dv.getUint32(17, true), frameRateHz: dv.getUint16(21, true) / 100, streamDivider: p[23] };
+    }
+    // FRAME: [seq u32][time_ms u32][zones u8][flags u8] + 19 B per zone (+ 140 B motion).
+    const ZONE_SIZE = 19, MOTION_SIZE = 140;
+    function parseFrame(p) {
+      if (p.length < 10) return null;
+      const dv = new DataView(p.buffer, p.byteOffset, p.length);
+      const n = p[8];
+      if (n !== 16 && n !== 64) return null;
+      const hasMotion = !!(p[9] & 1);
+      if (p.length < 10 + n * ZONE_SIZE + (hasMotion ? MOTION_SIZE : 0)) return null;
+      const f = { seq: dv.getUint32(0, true), timeMs: dv.getUint32(4, true), zones: n, width: n === 64 ? 8 : 4,
+        distance: new Int16Array(n), status: new Uint8Array(n), targets: new Uint8Array(n), reflectance: new Uint8Array(n),
+        sigma: new Uint16Array(n), signal: new Uint32Array(n), ambient: new Uint32Array(n), spads: new Uint32Array(n), motion: null };
+      let off = 10;
+      for (let i = 0; i < n; i++, off += ZONE_SIZE) {
+        f.distance[i] = dv.getInt16(off, true); f.status[i] = p[off + 2]; f.targets[i] = p[off + 3]; f.reflectance[i] = p[off + 4];
+        f.sigma[i] = dv.getUint16(off + 5, true); f.signal[i] = dv.getUint32(off + 7, true); f.ambient[i] = dv.getUint32(off + 11, true); f.spads[i] = dv.getUint32(off + 15, true);
+      }
+      if (hasMotion) {
+        const m = { global1: dv.getUint32(off, true), global2: dv.getUint32(off + 4, true), status: p[off + 8], detected: p[off + 9], aggregates: p[off + 10], motion: new Uint32Array(32) };
+        off += 12;
+        for (let i = 0; i < 32; i++, off += 4) m.motion[i] = dv.getUint32(off, true);
+        f.motion = m;
+      }
+      return f;
+    }
+    // OK: [request_type u8]; ERROR: [request_type u8][code u32][utf8 message]
+    // (lenient like the UI was: a short payload reads as zeros / empty)
+    function decodeOk(p) { return { requestType: p.length ? p[0] : 0 }; }
+    function decodeError(p) {
+      const dv = new DataView(p.buffer, p.byteOffset, p.length);
+      let message = ""; try { message = new TextDecoder().decode(p.subarray(5)); } catch (_) {}
+      return { requestType: p.length ? p[0] : 0, code: p.length >= 5 ? dv.getUint32(1, true) : 0, message };
+    }
+    // --- end vl53l5cx codec ---
     const STATUS_POLL_MS = 1000;
     const STATUS_NAME = { 0:"not updated", 1:"signal rate too low (SPAD array)", 2:"target phase", 3:"sigma too high",
       4:"target consistency failed", 5:"range valid", 6:"wrap-around not performed", 7:"rate consistency failed",
@@ -577,11 +632,6 @@
       tx(buildFrame(type, payload));
     }
 
-    // ---- request encoders ----
-    function encU8(v) { return new Uint8Array([v & 0xFF]); }
-    function encU32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, true); return b; }
-    function encMotion(min, max) { const b = new Uint8Array(4); const dv = new DataView(b.buffer); dv.setUint16(0, min & 0xFFFF, true); dv.setUint16(2, max & 0xFFFF, true); return b; }
-    function encStream(enable, divider) { return new Uint8Array([enable ? 1 : 0, divider & 0xFF]); }
 
     // ===================== Module discovery + module id resolution =====================
     // Decode the ListModules TLV (see espp::Dispatcher::describe).
@@ -1035,43 +1085,6 @@
       adoptModule(info);
     }
 
-    // ===================== Payload decoders =====================
-    // STATUS (24 B): see vl53l5cx_protocol::Status.
-    function parseStatus(p) {
-      if (p.length < 24) return null;
-      const dv = new DataView(p.buffer, p.byteOffset, p.length);
-      const flags = p[0];
-      return { initialized: !!(flags & 1), ranging: !!(flags & 2), motionEnabled: !!(flags & 4), streamEnabled: !!(flags & 8),
-        variant: p[1], address: p[2], zones: p[3], frequencyHz: p[4], integrationMs: dv.getUint32(5, true),
-        sharpener: p[9], targetOrder: p[10], rangingMode: p[11], powerMode: p[12],
-        motionMin: dv.getUint16(13, true), motionMax: dv.getUint16(15, true),
-        frameCount: dv.getUint32(17, true), frameRateHz: dv.getUint16(21, true) / 100, streamDivider: p[23] };
-    }
-    // FRAME: [seq u32][time_ms u32][zones u8][flags u8] + 19 B per zone (+ 140 B motion).
-    const ZONE_SIZE = 19, MOTION_SIZE = 140;
-    function parseFrame(p) {
-      if (p.length < 10) return null;
-      const dv = new DataView(p.buffer, p.byteOffset, p.length);
-      const n = p[8];
-      if (n !== 16 && n !== 64) return null;
-      const hasMotion = !!(p[9] & 1);
-      if (p.length < 10 + n * ZONE_SIZE + (hasMotion ? MOTION_SIZE : 0)) return null;
-      const f = { seq: dv.getUint32(0, true), timeMs: dv.getUint32(4, true), zones: n, width: n === 64 ? 8 : 4,
-        distance: new Int16Array(n), status: new Uint8Array(n), targets: new Uint8Array(n), reflectance: new Uint8Array(n),
-        sigma: new Uint16Array(n), signal: new Uint32Array(n), ambient: new Uint32Array(n), spads: new Uint32Array(n), motion: null };
-      let off = 10;
-      for (let i = 0; i < n; i++, off += ZONE_SIZE) {
-        f.distance[i] = dv.getInt16(off, true); f.status[i] = p[off + 2]; f.targets[i] = p[off + 3]; f.reflectance[i] = p[off + 4];
-        f.sigma[i] = dv.getUint16(off + 5, true); f.signal[i] = dv.getUint32(off + 7, true); f.ambient[i] = dv.getUint32(off + 11, true); f.spads[i] = dv.getUint32(off + 15, true);
-      }
-      if (hasMotion) {
-        const m = { global1: dv.getUint32(off, true), global2: dv.getUint32(off + 4, true), status: p[off + 8], detected: p[off + 9], aggregates: p[off + 10], motion: new Uint32Array(32) };
-        off += 12;
-        for (let i = 0; i < 32; i++, off += 4) m.motion[i] = dv.getUint32(off, true);
-        f.motion = m;
-      }
-      return f;
-    }
 
     // ===================== Sensor state (STATUS) =====================
     let lastStatus = null;
@@ -1481,7 +1494,6 @@
           continue;
         }
         if (f.module !== moduleTof) continue;
-        const dv = new DataView(f.payload.buffer, f.payload.byteOffset, f.payload.length);
         if (f.type === T_FRAME) {
           const fr = parseFrame(f.payload);
           if (fr) onFrame(fr); else logLine("warn", "malformed frame (" + f.payload.length + " bytes)");
@@ -1489,14 +1501,12 @@
           const s = parseStatus(f.payload);
           if (s) applyStatus(s); else logLine("warn", "short status payload (" + f.payload.length + " bytes)");
         } else if (f.type === T_OK) {
-          const rt = f.payload.length ? f.payload[0] : 0;
+          const rt = decodeOk(f.payload).requestType;
           logLine("rx", "ok: " + (REQ_NAME[rt] || ("0x" + rt.toString(16))));
           if (rt !== T_GET_STATUS && rt !== T_GET_FRAME) send(T_GET_STATUS); // reflect the change
         } else if (f.type === T_ERROR) {
-          const rt = f.payload.length ? f.payload[0] : 0;
-          const code = f.payload.length >= 5 ? dv.getUint32(1, true) : 0;
-          let msg = ""; try { msg = new TextDecoder().decode(f.payload.subarray(5)); } catch(_){}
-          logLine("err", (REQ_NAME[rt] || ("0x" + rt.toString(16))) + " failed [" + code + "]: " + msg);
+          const { requestType: rt, code, message } = decodeError(f.payload);
+          logLine("err", (REQ_NAME[rt] || ("0x" + rt.toString(16))) + " failed [" + code + "]: " + message);
           if (rt === T_SET_STREAM) streamRequestPending = false;
           if (rt !== T_GET_STATUS) send(T_GET_STATUS);
         }
