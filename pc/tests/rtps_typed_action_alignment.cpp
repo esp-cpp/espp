@@ -29,6 +29,7 @@
 #include <thread>
 #include <vector>
 
+#include "rtps/rpc/action_naming.hpp"
 #include "rtps/rpc/action_types.hpp"
 #include "rtps_action.hpp"
 
@@ -134,6 +135,19 @@ bool end_to_end() {
       client, {.action = "/align", .type_name = "espp_test::action::dds_::Align"});
   CHECK(act.is_valid() && cli.is_valid(), "typed action endpoints");
   CHECK(cli.wait_for_server(10s), "wait_for_server");
+  // wait_for_server() covers the three services only. The feedback writer is
+  // volatile, so feedback published before it has matched the client's
+  // feedback reader is not guaranteed to reach it: the first goal finishes in
+  // milliseconds, and its feedback went missing whenever that match landed
+  // late (seen on the Humble interop runner, even with 5 s to arrive). Wait
+  // for the match first.
+  const auto feedback_topic = rtps::rpc::action_feedback_topic("/align");
+  const auto match_deadline = std::chrono::steady_clock::now() + 10s;
+  while (server.matched_readers(feedback_topic) == 0 &&
+         std::chrono::steady_clock::now() < match_deadline) {
+    std::this_thread::sleep_for(10ms);
+  }
+  CHECK(server.matched_readers(feedback_topic) >= 1, "the feedback reader matched");
 
   const auto run = [&](int64_t x, espp::GoalStatus want, const AlignResult &want_result,
                        const char *what) -> bool {
@@ -166,11 +180,9 @@ bool end_to_end() {
     }
     std::unique_lock<std::mutex> lock(out->m);
     CHECK(out->cv.wait_for(lock, 15s, [&] { return out->done; }), "result arrived");
-    // The feedback is published the moment the goal starts, on a reliable
-    // topic the client's feedback reader may not have matched yet at the
-    // first goal (wait_for_server covers the three services only): the writer
-    // replays it once the match lands, which can be after the result. Give
-    // it a moment rather than racing discovery.
+    // The feedback (published the moment the goal starts) and the result
+    // travel on different endpoints, so the result can arrive first: give the
+    // feedback a moment.
     const auto fb_deadline = std::chrono::steady_clock::now() + 5s;
     while (!out->feedback && std::chrono::steady_clock::now() < fb_deadline) {
       lock.unlock();
