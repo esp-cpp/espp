@@ -1,0 +1,24 @@
+# espp OTA stream protocol golden vectors, written by ota_protocol_host_test ("generate
+# the vectors file"); edit the catalogue there, not this file. Checked by that test and
+# by components/ota/web/test/ota_codec_test.js.
+# name	direction	type	payload	value (JSON)
+begin	h2d	01	87d61200	{"imageSize":1234567}
+begin, size unknown	h2d	01	00000000	{"imageSize":0}
+begin, largest	h2d	01	ffffffff	{"imageSize":4294967295}
+data	h2d	02	e9030220544f00ff	{"data":"e9030220544f00ff"}
+finish	h2d	03		{}
+abort	h2d	04		{}
+get_status	h2d	08		{}
+mark_valid	h2d	09		{}
+mark_invalid	h2d	0a		{}
+ok	d2h	05	00100000	4096
+ok, nothing received	d2h	05	00000000	0
+error	d2h	06	1c000000696d61676520746f6f206c61726765202261707022	{"code":28,"message":"image too large \"app\""}
+error, no message	d2h	06	05000000	{"code":5,"message":""}
+progress	d2h	07	0000010087d61200	{"written":65536,"total":1234567}
+progress, total unknown	d2h	07	ffffffff00000000	{"written":4294967295,"total":0}
+status	d2h	0b	0305312e342e300b6f74615f6578616d706c65	{"flags":3,"version":"1.4.0","project":"ota_example"}
+status, no strings	d2h	0b	000000	{"flags":0,"version":"","project":""}
+status, flags only	d2h	0b	02	{"flags":2,"version":"","project":""}
+status, truncated version	d2h	0b	02057632	{"flags":2,"version":"v2","project":""}
+status, project length with no bytes	d2h	0b	00017804	{"flags":0,"version":"x","project":""}

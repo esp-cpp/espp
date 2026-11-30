@@ -16,6 +16,7 @@
 #include <doctest/doctest.h>
 
 #include "detail/ota_stream_protocol.hpp"
+#include "golden_vectors.hpp"
 
 namespace ota = espp::detail::ota_stream;
 using ota::MessageType;
@@ -210,4 +211,94 @@ TEST_CASE("builders take a module id") {
   ota::Frame d{};
   CHECK(parse_one(ota::make_ok(1u), d));
   CHECK((d.module == ota::kModule && ota::kModule == 0));
+}
+
+// ---- golden vectors shared with the OTA console ---------------------------------
+// ota_vectors.txt (next to this file) holds every OTA message, as payload bytes
+// and as the console's JS codec represents it (JSON);
+// components/ota/web/test/ota_codec_test.js checks the console against it.
+// Regenerate after a deliberate protocol change, from components/ota/test:
+//   ota_protocol_host_test --no-skip -tc="generate the vectors file"
+namespace {
+using espp::test::GoldenVector;
+using espp::test::json_num;
+using espp::test::json_str;
+
+constexpr const char *kVectorsFile = "ota_vectors.txt";
+
+// The payload of the one frame a make_*() builder produced.
+std::vector<uint8_t> payload_of(const std::vector<uint8_t> &encoded) {
+  ota::Frame f;
+  REQUIRE(parse_one(encoded, f));
+  return f.payload;
+}
+GoldenVector vec(const std::string &name, MessageType type, std::vector<uint8_t> payload,
+                 std::string json) {
+  return {name, ota::is_reply(type), static_cast<uint8_t>(type), std::move(payload),
+          std::move(json)};
+}
+// STATUS as the console reads it (flags and the two strings), from parse_status()
+GoldenVector status_vec(const std::string &name, std::vector<uint8_t> payload) {
+  ota::Frame f;
+  f.payload = payload;
+  const auto st = ota::parse_status(f);
+  REQUIRE(st.has_value());
+  return vec(name, MessageType::Status, std::move(payload),
+             "{\"flags\":" + json_num(st->flags) + ",\"version\":" + json_str(st->version) +
+                 ",\"project\":" + json_str(st->project_name) + "}");
+}
+
+std::vector<GoldenVector> ota_vectors() {
+  using M = MessageType;
+  std::vector<GoldenVector> v;
+  for (const auto &[name, size] :
+       {std::pair{"begin", uint32_t{1'234'567}}, std::pair{"begin, size unknown", uint32_t{0}},
+        std::pair{"begin, largest", uint32_t{0xFFFF'FFFF}}})
+    v.push_back(vec(name, M::Begin, payload_of(ota::make_begin(size)),
+                    "{\"imageSize\":" + json_num(size) + "}"));
+  {
+    const std::vector<uint8_t> chunk{0xE9, 0x03, 0x02, 0x20, 'T', 'O', 0x00, 0xFF};
+    v.push_back(vec("data", M::Data, payload_of(ota::make_data(chunk)),
+                    "{\"data\":\"" + espp::test::to_hex(chunk) + "\"}"));
+  }
+  v.push_back(vec("finish", M::Finish, payload_of(ota::make_finish()), "{}"));
+  v.push_back(vec("abort", M::Abort, payload_of(ota::make_abort()), "{}"));
+  v.push_back(vec("get_status", M::GetStatus, payload_of(ota::make_get_status()), "{}"));
+  v.push_back(vec("mark_valid", M::MarkValid, payload_of(ota::make_mark_valid()), "{}"));
+  v.push_back(vec("mark_invalid", M::MarkInvalid, payload_of(ota::make_mark_invalid()), "{}"));
+
+  v.push_back(vec("ok", M::Ok, payload_of(ota::make_ok(4096)), "4096"));
+  v.push_back(vec("ok, nothing received", M::Ok, payload_of(ota::make_ok(0)), "0"));
+  v.push_back(vec("error", M::Error, payload_of(ota::make_error(28, "image too large \"app\"")),
+                  "{\"code\":28,\"message\":\"image too large \\\"app\\\"\"}"));
+  v.push_back(vec("error, no message", M::Error, payload_of(ota::make_error(5, "")),
+                  "{\"code\":5,\"message\":\"\"}"));
+  v.push_back(vec("progress", M::Progress, payload_of(ota::make_progress(65536, 1'234'567)),
+                  "{\"written\":65536,\"total\":1234567}"));
+  v.push_back(vec("progress, total unknown", M::Progress,
+                  payload_of(ota::make_progress(0xFFFF'FFFF, 0)),
+                  "{\"written\":4294967295,\"total\":0}"));
+  v.push_back(status_vec("status", payload_of(ota::make_status(ota::kStatusPendingVerify |
+                                                                   ota::kStatusRollbackSupported,
+                                                               "1.4.0", "ota_example"))));
+  v.push_back(status_vec("status, no strings", payload_of(ota::make_status(0))));
+  // parse_status() is lenient: a missing string is empty, a truncated one clamped
+  v.push_back(status_vec("status, flags only", {ota::kStatusRollbackSupported}));
+  v.push_back(status_vec("status, truncated version", {0x02, 0x05, 'v', '2'}));
+  v.push_back(status_vec("status, project length with no bytes", {0x00, 0x01, 'x', 0x04}));
+  return v;
+}
+} // namespace
+
+TEST_CASE("the committed vectors file matches this codec") {
+  espp::test::check_vectors_file(kVectorsFile, ota_vectors());
+}
+
+TEST_CASE("generate the vectors file" * doctest::skip()) {
+  espp::test::write_vectors_file(
+      kVectorsFile,
+      "espp OTA stream protocol golden vectors, written by ota_protocol_host_test (\"generate\n"
+      "the vectors file\"); edit the catalogue there, not this file. Checked by that test and\n"
+      "by components/ota/web/test/ota_codec_test.js.",
+      ota_vectors());
 }

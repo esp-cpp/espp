@@ -217,13 +217,16 @@ HTTPS, or HTTP on localhost; a `file://` copy loses the grant on reload.
 
 ## Testing
 
-The wire framing is host-tested (no ESP-IDF needed):
+The wire framing is host-tested (no ESP-IDF needed), from the repository root:
 
 ```bash
-c++ -std=c++23 -Werror -I components/ota/include -I components/stream_frame/include \
-    components/ota/test/ota_protocol_host_test.cpp -o ota_test && ./ota_test
+./run_host_tests.sh ota_protocol_host_test
 ```
 
 It covers every request builder + reply parser, including the status / rollback
 messages (`GET_STATUS` / `MARK_VALID` / `MARK_INVALID`, `make_status` /
-`parse_status`) and malformed / truncated `STATUS` payloads.
+`parse_status`) and malformed / truncated `STATUS` payloads. It also checks
+`test/ota_vectors.txt`, every message as bytes and as the OTA console's JS
+value, still matches the codec; `web/test/ota_codec_test.js` checks the console
+against the same file (regenerate it from `test/` with
+`ota_protocol_host_test --no-skip -tc="generate the vectors file"`).
