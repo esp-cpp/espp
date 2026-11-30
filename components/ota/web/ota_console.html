@@ -431,12 +431,57 @@
     // how the OTA module's id is found before offering to flash.
     const MODULE_DISCOVERY = 0xFF, T_LIST_MODULES = 0x00;
     const DISCOVERY_TIMEOUT_MS = 800;        // module-presence probe (0xFF ListModules) timeout
+    // --- begin ota codec (pure: no DOM; see components/ota/web/test/ota_codec_test.js) ---
+    // The OTA stream protocol's message types and payloads (detail/ota_stream_protocol.hpp),
+    // checked against the C++ codec's golden vectors (components/ota/test/ota_vectors.txt).
     const TYPE = { BEGIN: 0x01, DATA: 0x02, FINISH: 0x03, ABORT: 0x04, OK: 0x05, ERROR: 0x06, PROGRESS: 0x07,
                    GET_STATUS: 0x08, MARK_VALID: 0x09, MARK_INVALID: 0x0A, STATUS: 0x0B };
     const TYPE_NAME = { 0x01: "BEGIN", 0x02: "DATA", 0x03: "FINISH", 0x04: "ABORT", 0x05: "OK", 0x06: "ERROR", 0x07: "PROGRESS",
                         0x08: "GET_STATUS", 0x09: "MARK_VALID", 0x0A: "MARK_INVALID", 0x0B: "STATUS" };
     // STATUS reply flag bits.
     const STATUS_PENDING_VERIFY = 0x01, STATUS_ROLLBACK_SUPPORTED = 0x02;
+    // BEGIN: [image_size u32] (0 = unknown)
+    function u32Payload(value) {
+      const payload = new Uint8Array(4);
+      new DataView(payload.buffer).setUint32(0, value >>> 0, true);
+      return payload;
+    }
+    // OK: [bytes_received u32]
+    function parseU32(payload) {
+      if (payload.length !== 4) return null;
+      return new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, true);
+    }
+    function parseError(payload) {
+      if (payload.length < 4) return null;
+      const code = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, true);
+      let message = "";
+      try { message = new TextDecoder().decode(payload.subarray(4)); } catch (_) {}
+      return { code, message };
+    }
+    function parseProgress(payload) {
+      if (payload.length !== 8) return null;
+      const view = new DataView(payload.buffer, payload.byteOffset, 8);
+      return { written: view.getUint32(0, true), total: view.getUint32(4, true) };
+    }
+    // STATUS payload: [flags u8][version u8-len+bytes][project u8-len+bytes].
+    function parseStatus(payload) {
+      if (!payload || payload.length < 1) return null;
+      const dec = new TextDecoder();
+      let i = 1;
+      const readStr = () => {
+        if (i >= payload.length) return "";
+        const n = payload[i++]; const s = dec.decode(payload.subarray(i, i + n)); i += n; return s;
+      };
+      const version = readStr(), project = readStr();
+      return {
+        flags: payload[0],
+        pendingVerify: !!(payload[0] & STATUS_PENDING_VERIFY),
+        rollbackSupported: !!(payload[0] & STATUS_ROLLBACK_SUPPORTED),
+        version, project,
+        firmware: (project && version) ? (project + " " + version) : (project || version || "(unknown)"),
+      };
+    }
+    // --- end ota codec ---
     // esp_ota_begin erases flash (seconds for a large / unknown-size image) and
     // esp_ota_end re-reads + hashes the whole image, so give BEGIN / FINISH a
     // much longer deadline than the per-4KiB DATA writes.
@@ -492,50 +537,8 @@
     function buildFrame(type, payload, module = moduleOta) {
       return encodeFrame(module, type, payload);
     }
-    function u32Payload(value) {
-      const payload = new Uint8Array(4);
-      new DataView(payload.buffer).setUint32(0, value >>> 0, true);
-      return payload;
-    }
 
-    // Incremental parser: feed arbitrary chunks, yields verified frames,
-    // resyncs on bad magic / oversized len / bad CRC (bounded buffering).
 
-    function parseU32(payload) {
-      if (payload.length !== 4) return null;
-      return new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, true);
-    }
-    function parseError(payload) {
-      if (payload.length < 4) return null;
-      const code = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, true);
-      let message = "";
-      try { message = new TextDecoder().decode(payload.subarray(4)); } catch (_) {}
-      return { code, message };
-    }
-    function parseProgress(payload) {
-      if (payload.length !== 8) return null;
-      const view = new DataView(payload.buffer, payload.byteOffset, 8);
-      return { written: view.getUint32(0, true), total: view.getUint32(4, true) };
-    }
-
-    // STATUS payload: [flags u8][version u8-len+bytes][project u8-len+bytes].
-    function parseStatus(payload) {
-      if (!payload || payload.length < 1) return null;
-      const dec = new TextDecoder();
-      let i = 1;
-      const readStr = () => {
-        if (i >= payload.length) return "";
-        const n = payload[i++]; const s = dec.decode(payload.subarray(i, i + n)); i += n; return s;
-      };
-      const version = readStr(), project = readStr();
-      return {
-        flags: payload[0],
-        pendingVerify: !!(payload[0] & STATUS_PENDING_VERIFY),
-        rollbackSupported: !!(payload[0] & STATUS_ROLLBACK_SUPPORTED),
-        version, project,
-        firmware: (project && version) ? (project + " " + version) : (project || version || "(unknown)"),
-      };
-    }
 
     // ===================================================================
     // WebUSB connect / disconnect (vendor 0xFF interface discovery)
