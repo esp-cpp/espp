@@ -1111,6 +1111,7 @@
     }
 
     // ---- dispatcher discovery: decode the ListModules TLV (see espp::Dispatcher::describe) ----
+    // --- begin module discovery (copy of components/dispatcher/web/shared/module_discovery.js: edit that, then run splice_shared.js) ---
     function parseDiscovery(payload) {
       let i = 0;
       const need = (n) => { if (i + n > payload.length) throw new Error("truncated discovery payload"); };
@@ -1208,8 +1209,9 @@
                   info ? "default" : "default; the device did not answer discovery";
       return label + " module: #" + r.id + " (" + how + ")";
     }
+    // --- end module discovery ---
 
-    // --- begin connection helpers (shared; byte-identical in every console + the hub, see web/test/resolve_module_id_test.js) ---
+    // --- begin connection helpers (copy of components/dispatcher/web/shared/connection_helpers.js: edit that, then run splice_shared.js) ---
     // Links may carry, besides ?module=, parameters that make a page connect on
     // load WITHOUT the browser chooser to a device this origin was already
     // granted (the Device Hub links its apps this way after releasing the
@@ -1454,7 +1456,7 @@
       try { channel.postMessage({ type: "released", identity: identity, page: (typeof location !== "undefined" ? location.pathname : "").split("/").pop() }); } catch (_) {}
     }
     // --- end connection helpers ---
-    // --- begin app navigation (shared; byte-identical in every web app, see web/test/resolve_module_id_test.js) ---
+    // --- begin app navigation (copy of components/dispatcher/web/shared/app_navigation.js: edit that, then run splice_shared.js) ---
     // Links back to the Device Hub (primary) and the apps page. The static hrefs
     // in the HTML are the hosted copies (always valid, also when this script
     // never runs — a file:// page whose ES-module import is blocked). In the
@@ -1481,7 +1483,7 @@
       return hub;
     }
     // --- end app navigation ---
-    // --- begin app hand-back (shared; byte-identical in every dispatcher-module console, see web/test/resolve_module_id_test.js) ---
+    // --- begin app hand-back (copy of components/dispatcher/web/shared/app_hand_back.js: edit that, then run splice_shared.js) ---
     // The auto-connect query (no module) a hand-back carries so the hub opens the
     // device the app just released, without a chooser.
     function hubConnectQuery(identity) {

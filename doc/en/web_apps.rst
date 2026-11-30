@@ -239,9 +239,9 @@ http.server`` in ``docs/apps``) — because WebUSB and Web Serial exist nowhere
 else; a ``file://`` page is an opaque origin whose grants do not persist, so
 it falls back to the chooser.
 The shared helpers (``parseConnectParams``, the permitted device matchers
-and the reconnect supervisor) are byte-identical in every console and the
-hub; the hub's link builder (``connectQuery``) sits in its own block next to
-them. Both are exercised by
+and the reconnect supervisor) are one block in every console and the hub; the
+hub's link builder (``connectQuery``) sits in its own block next to them. Both
+are exercised by
 ``node components/dispatcher/web/test/resolve_module_id_test.js``.
 
 Getting around, and handing a device back
@@ -270,6 +270,28 @@ console (or an app that speaks no espp protocol) navigates plainly. The hub
 still never reconnects on its own after handing a device off to an app. The
 static links in every page point at the hosted copies, so they are valid
 even where a page's script cannot run (a ``file://`` page whose ES-module
-import the browser blocks). The navigation helpers are one more
-byte-identical block in every app, and the hand-back helpers one in every
-console, both covered by the same test.
+import the browser blocks). The navigation helpers are one more shared
+block in every app, and the hand-back helpers one in every console, both
+covered by the same test.
+
+Shared blocks
+-------------
+
+The code every app carries (module discovery, the connection helpers, the
+app navigation, the hand-back) is written once, in
+``components/dispatcher/web/shared/*.js``. Each app is still one
+self-contained HTML page, so the shared files are copied into it, between
+markers:
+
+.. code-block:: javascript
+
+   // --- begin connection helpers (copy of components/dispatcher/web/shared/connection_helpers.js: ...) ---
+   ...
+   // --- end connection helpers ---
+
+Edit the shared file, never the copy in a page, then run
+``node components/dispatcher/web/shared/splice_shared.js``, which rewrites every page
+that carries the block. ``--check`` only lists stale pages; the host tests run
+it (``components/dispatcher/web/test/shared_blocks_test.js``). A new app picks
+up a block by carrying its begin and end markers; copy them from any page that
+has it and run the script.

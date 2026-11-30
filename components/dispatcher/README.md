@@ -80,9 +80,17 @@ apps**); a connected console's Device Hub link hands the device back — close,
 `released` notice, then navigate the same tab to the hub with the device's
 auto-connect query, which the hub honours on load. The helpers
 (`parseConnectParams`, the permitted-device matchers, the reconnect
-supervisor) are a byte-identical block in each console and the hub, and the
-hub's link builder `connectQuery` sits in its own block next to it; both are
-checked by `web/test/resolve_module_id_test.js`. All of this needs a page
+supervisor) are one block in each console and the hub, and the hub's link
+builder `connectQuery` sits in its own block next to it; both are tested by
+`web/test/resolve_module_id_test.js`.
+
+The blocks every app shares (module discovery, the connection helpers, the
+app navigation links, the hand-back) live once, in `web/shared/*.js`. Each
+app stays a single self-contained page, so `web/shared/splice_shared.js` copies the
+shared files into every page between the block's `// --- begin <block>` /
+`// --- end <block> ---` markers. Edit the shared file, never a page's copy,
+then run `node components/dispatcher/web/shared/splice_shared.js`; the host tests run
+it with `--check` (`web/test/shared_blocks_test.js`) and fail on a stale page. All of this needs a page
 served over HTTPS, or HTTP on localhost (WebUSB / Web Serial need a secure
 context): a `file://` page's device grants do not persist.
 
