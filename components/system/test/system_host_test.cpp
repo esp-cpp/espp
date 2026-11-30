@@ -10,11 +10,13 @@
 #include <cstdio>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <doctest/doctest.h>
 
 #include "detail/system_protocol.hpp"
+#include "golden_vectors.hpp"
 
 namespace sp = espp::detail::system_protocol;
 namespace sf = espp::stream_frame;
@@ -162,4 +164,134 @@ TEST_CASE("requests and replies") {
   const auto plain =
       sf::StreamParser{}.feed(sp::build_frame(sp::Type::Ok, sp::encode_ok(1), 7, std::nullopt));
   CHECK((plain.size() == 1 && !plain[0].has_correlation()));
+}
+
+// ---- golden vectors shared with the system console ---------------------------
+// system_vectors.txt (next to this file) holds every espp.system message, as
+// payload bytes and as the console's JS codec represents it (JSON);
+// components/system/web/test/system_codec_test.js checks the console against
+// it. Regenerate after a deliberate protocol change, from components/system/test:
+//   system_host_test --no-skip -tc="generate the vectors file"
+namespace {
+using espp::test::GoldenVector;
+using espp::test::json_num;
+using espp::test::json_str;
+using Tag = sp::InfoTag;
+
+constexpr const char *kVectorsFile = "system_vectors.txt";
+
+// INFO as the console represents it: {"rec": {tag: value}, "unknown": n}, where
+// `unknown` is what the C++ decoder counts (unknown tags, and known tags whose
+// length is wrong) and strings stay strings, ELF SHA-256 is plain hex and the
+// MAC colon-separated hex.
+GoldenVector info_vector(const std::string &name, std::vector<uint8_t> payload,
+                         const std::string &records) {
+  const auto decoded = sp::decode_info(payload);
+  REQUIRE(decoded.has_value());
+  return {name, true, static_cast<uint8_t>(sp::Type::Info), std::move(payload),
+          "{\"rec\":{" + records + "},\"unknown\":" + json_num(decoded->unknown_tags) + "}"};
+}
+
+std::vector<GoldenVector> system_vectors() {
+  using T = sp::Type;
+  std::vector<GoldenVector> v;
+  v.push_back({"get_info", false, static_cast<uint8_t>(T::GetInfo), {}, "{}"});
+  for (const auto &[name, type, delay] :
+       {std::tuple{"reboot now", T::Reboot, uint16_t{0}},
+        std::tuple{"reboot after 250 ms", T::Reboot, uint16_t{250}},
+        std::tuple{"reboot to bootloader", T::RebootToBootloader, uint16_t{0xFFFF}}})
+    v.push_back({name, false, static_cast<uint8_t>(type), sp::encode_delay(delay),
+                 "{\"delayMs\":" + json_num(delay) + "}"});
+
+  {
+    std::array<uint8_t, 32> sha{};
+    for (size_t i = 0; i < sha.size(); i++)
+      sha[i] = static_cast<uint8_t>(i * 9);
+    const std::array<uint8_t, 6> mac{0x24, 0x6f, 0x28, 0xaa, 0xbb, 0x0c};
+    sp::InfoBuilder b;
+    b.str(Tag::ChipModel, "ESP32-S3")
+        .u16(Tag::ChipRevision, 2)
+        .u8(Tag::Cores, 2)
+        .u32(Tag::ChipFeatures, 0x12)
+        .str(Tag::IdfVersion, "v6.1")
+        .str(Tag::ProjectName, "system_example")
+        .str(Tag::AppVersion, "1.4.0 \"rc\"")
+        .str(Tag::BuildDate, "Nov 30 2026")
+        .str(Tag::BuildTime, "12:34:56")
+        .bytes(Tag::ElfSha256, sha)
+        .str(Tag::RunningPartition, "ota_0")
+        .str(Tag::BootPartition, "ota_1")
+        .u8(Tag::OtaState, 0xFE)
+        .u8(Tag::ResetReason, 3)
+        .u64(Tag::UptimeMs, 123'456'789'012ULL)
+        .bytes(Tag::Mac, mac)
+        .u32(Tag::FlashSize, 16u << 20)
+        .u32(Tag::PsramSize, 8u << 20)
+        .u32(Tag::CpuMhz, 240)
+        .u32(Tag::FreeHeap, 4'000'000'000u)
+        .u32(Tag::MinFreeHeap, 123'456)
+        .u32(Tag::Capabilities, sp::kCapReboot | sp::kCapBootloader);
+    v.push_back(info_vector(
+        "info, every tag", b.take(),
+        "\"1\":\"ESP32-S3\",\"2\":2,\"3\":2,\"4\":18,\"5\":\"v6.1\",\"6\":\"system_example\","
+        "\"7\":\"1.4.0 \\\"rc\\\"\",\"8\":\"Nov 30 2026\",\"9\":\"12:34:56\",\"10\":\"" +
+            espp::test::to_hex(sha) +
+            "\",\"11\":\"ota_0\",\"12\":\"ota_1\",\"13\":254,\"14\":3,\"15\":123456789012,"
+            "\"16\":\"24:6f:28:aa:bb:0c\",\"17\":16777216,\"18\":8388608,\"19\":240,"
+            "\"20\":4000000000,\"21\":123456,\"22\":3"));
+  }
+  v.push_back(info_vector("info, empty", {}, ""));
+  {
+    sp::InfoBuilder b;
+    b.str(Tag::ChipModel, "ESP32");
+    auto p = b.take();
+    for (const uint8_t x : {uint8_t{99}, uint8_t{3}, uint8_t{'n'}, uint8_t{'e'}, uint8_t{'w'}})
+      p.push_back(x);                            // tag 99, a future string record
+    p.insert(p.end(), {uint8_t(Tag::Cores), 0}); // an empty record of a known tag
+    v.push_back(
+        info_vector("info, unknown tag and an empty record", std::move(p), "\"1\":\"ESP32\""));
+  }
+  {
+    // known tags whose length is wrong are counted as unknown, not decoded
+    std::vector<uint8_t> p{uint8_t(Tag::Cores),        2, 1,    2,          // u8 sent as 2 bytes
+                           uint8_t(Tag::ChipRevision), 1, 7,                // u16 sent as 1 byte
+                           uint8_t(Tag::FreeHeap),     2, 0,    1,          // u32 sent as 2 bytes
+                           uint8_t(Tag::UptimeMs),     4, 1,    0,    0, 0, // u64 sent as 4 bytes
+                           uint8_t(Tag::Mac),          5, 1,    2,    3, 4, 5, // 5-byte MAC
+                           uint8_t(Tag::ElfSha256),    2, 0xAB, 0xCD,          // short SHA
+                           uint8_t(Tag::CpuMhz),       4, 160,  0,    0, 0}; // and one good record
+    v.push_back(info_vector("info, known tags with the wrong length", std::move(p), "\"19\":160"));
+  }
+  v.push_back({"ok", true, static_cast<uint8_t>(T::Ok), sp::encode_ok(uint8_t(T::Reboot)),
+               "{\"requestType\":2}"});
+  v.push_back({"error", true, static_cast<uint8_t>(T::Error),
+               sp::encode_error(uint8_t(T::RebootToBootloader), 5, "not supported on this chip"),
+               "{\"requestType\":3,\"code\":5,\"message\":\"not supported on this chip\"}"});
+  return v;
+}
+} // namespace
+
+TEST_CASE("the vectors decode with the C++ codec") {
+  for (const auto &v : system_vectors()) {
+    CAPTURE(v.name);
+    if (v.type == uint8_t(sp::Type::Reboot) || v.type == uint8_t(sp::Type::RebootToBootloader))
+      CHECK(sp::decode_delay(v.payload).has_value());
+    if (v.type == uint8_t(sp::Type::Info))
+      CHECK(sp::decode_info(v.payload).has_value());
+    if (v.type == uint8_t(sp::Type::Error))
+      CHECK(sp::decode_error(v.payload).has_value());
+  }
+}
+
+TEST_CASE("the committed vectors file matches this codec") {
+  espp::test::check_vectors_file(kVectorsFile, system_vectors());
+}
+
+TEST_CASE("generate the vectors file" * doctest::skip()) {
+  espp::test::write_vectors_file(
+      kVectorsFile,
+      "espp.system v1 golden vectors, written by system_host_test (\"generate the vectors\n"
+      "file\"); edit the catalogue there, not this file. Checked by that test and by\n"
+      "components/system/web/test/system_codec_test.js.",
+      system_vectors());
 }

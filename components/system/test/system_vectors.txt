@@ -1,0 +1,14 @@
+# espp.system v1 golden vectors, written by system_host_test ("generate the vectors
+# file"); edit the catalogue there, not this file. Checked by that test and by
+# components/system/web/test/system_codec_test.js.
+# name	direction	type	payload	value (JSON)
+get_info	h2d	01		{}
+reboot now	h2d	02	0000	{"delayMs":0}
+reboot after 250 ms	h2d	02	fa00	{"delayMs":250}
+reboot to bootloader	h2d	03	ffff	{"delayMs":65535}
+info, every tag	d2h	81	010845535033322d533302020200030102040412000000050476362e31060e73797374656d5f6578616d706c65070a312e342e302022726322080b4e6f762033302032303236090831323a33343a35360a200009121b242d363f48515a636c757e879099a2abb4bdc6cfd8e1eaf3fc050e170b056f74615f300c056f74615f310d01fe0e01030f08141a99be1c0000001006246f28aabb0c1104000000011204000080001304f0000000140400286bee150440e20100160403000000	{"rec":{"1":"ESP32-S3","2":2,"3":2,"4":18,"5":"v6.1","6":"system_example","7":"1.4.0 \"rc\"","8":"Nov 30 2026","9":"12:34:56","10":"0009121b242d363f48515a636c757e879099a2abb4bdc6cfd8e1eaf3fc050e17","11":"ota_0","12":"ota_1","13":254,"14":3,"15":123456789012,"16":"24:6f:28:aa:bb:0c","17":16777216,"18":8388608,"19":240,"20":4000000000,"21":123456,"22":3},"unknown":0}
+info, empty	d2h	81		{"rec":{},"unknown":0}
+info, unknown tag and an empty record	d2h	81	0105455350333263036e65770300	{"rec":{"1":"ESP32"},"unknown":2}
+info, known tags with the wrong length	d2h	81	03020102020107140200010f0401000000100501020304050a02abcd1304a0000000	{"rec":{"19":160},"unknown":6}
+ok	d2h	83	02	{"requestType":2}
+error	d2h	84	03050000006e6f7420737570706f72746564206f6e20746869732063686970	{"requestType":3,"code":5,"message":"not supported on this chip"}

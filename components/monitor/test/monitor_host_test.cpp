@@ -9,11 +9,13 @@
 #include <cstdio>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <doctest/doctest.h>
 
 #include "detail/monitor_protocol.hpp"
+#include "golden_vectors.hpp"
 
 namespace mp = espp::detail::monitor_protocol;
 namespace sf = espp::stream_frame;
@@ -163,4 +165,108 @@ TEST_CASE("frames") {
   // the largest correlated frame the service may build under the default
   // 4096-byte cap: max header (11) + payload + crc (4) <= 4096
   CHECK(sf::kMaxHeaderSize + (4096 - sf::kMaxHeaderSize - sf::kCrcSize) + sf::kCrcSize == 4096);
+}
+
+// ---- golden vectors shared with the system console ---------------------------
+// monitor_vectors.txt (next to this file) holds every espp.monitor message, as
+// payload bytes and as the system console's JS codec represents it (JSON);
+// components/system/web/test/system_codec_test.js checks the console against
+// it. Regenerate after a deliberate protocol change, from components/monitor/test:
+//   monitor_host_test --no-skip -tc="generate the vectors file"
+namespace {
+using espp::test::GoldenVector;
+using espp::test::json_num;
+using espp::test::json_str;
+
+constexpr const char *kVectorsFile = "monitor_vectors.txt";
+
+std::string heap_json(const std::vector<mp::HeapRegion> &regions) {
+  std::string out = "[";
+  for (const auto &r : regions)
+    out += std::string(out.size() > 1 ? "," : "") + "{\"flags\":" + json_num(r.flags) +
+           ",\"free\":" + json_num(r.free_bytes) + ",\"minFree\":" + json_num(r.min_free_bytes) +
+           ",\"largest\":" + json_num(r.largest_free_block) +
+           ",\"allocated\":" + json_num(r.allocated_bytes) +
+           ",\"total\":" + json_num(r.total_size) + "}";
+  return out + "]";
+}
+std::string tasks_json(const std::vector<mp::TaskEntry> &tasks) {
+  std::string out = "[";
+  for (const auto &t : tasks)
+    out += std::string(out.size() > 1 ? "," : "") + "{\"name\":" + json_str(t.name) +
+           ",\"cpu\":" + json_num(t.cpu_percent) + ",\"hwm\":" + json_num(t.high_water_mark) +
+           ",\"prio\":" + json_num(t.priority) + ",\"core\":" + json_num(t.core_id) + "}";
+  return out + "]";
+}
+
+std::vector<GoldenVector> monitor_vectors() {
+  using T = mp::Type;
+  std::vector<GoldenVector> v;
+  v.push_back({"get_heap", false, uint8_t(T::GetHeap), {}, "{}"});
+  v.push_back({"get_tasks", false, uint8_t(T::GetTasks), {}, "{}"});
+  for (const auto &[name, enable, period, what] :
+       {std::tuple{"set_stream heap and tasks", true, uint16_t{500},
+                   uint8_t(mp::kStreamHeap | mp::kStreamTasks)},
+        std::tuple{"set_stream tasks", true, uint16_t{0xFFFF}, mp::kStreamTasks},
+        std::tuple{"set_stream off", false, uint16_t{0}, uint8_t{0}}})
+    v.push_back({name, false, uint8_t(T::SetStream), mp::encode_set_stream(enable, period, what),
+                 "{\"enable\":" + espp::test::json_bool(enable) +
+                     ",\"periodMs\":" + json_num(period) + ",\"what\":" + json_num(what) + "}"});
+  const std::vector<mp::HeapRegion> heap{{.flags = 1u << 11,
+                                          .free_bytes = 200'000,
+                                          .min_free_bytes = 150'000,
+                                          .largest_free_block = 110'592,
+                                          .allocated_bytes = 120'000,
+                                          .total_size = 320'000},
+                                         {.flags = (1u << 10) | (1u << 12),
+                                          .free_bytes = 4'000'000'000u,
+                                          .min_free_bytes = 0,
+                                          .largest_free_block = 0xFFFF'FFFFu,
+                                          .allocated_bytes = 1,
+                                          .total_size = 8u << 20}};
+  v.push_back({"heap", true, uint8_t(T::Heap), mp::encode_heap(heap), heap_json(heap)});
+  v.push_back({"heap, no regions", true, uint8_t(T::Heap), mp::encode_heap({}), "[]"});
+  const std::vector<mp::TaskEntry> tasks{
+      {.name = "main", .cpu_percent = 12, .high_water_mark = 2048, .priority = 1, .core_id = 0},
+      {.name = "IDLE1", .cpu_percent = 88, .high_water_mark = 512, .priority = 0, .core_id = 1},
+      {.name = "unpinned \"worker\"",
+       .cpu_percent = 0,
+       .high_water_mark = 0xFFFF'FFFFu,
+       .priority = 24,
+       .core_id = -1},
+      {.name = "", .cpu_percent = 100, .high_water_mark = 0, .priority = 255, .core_id = -2}};
+  v.push_back({"tasks", true, uint8_t(T::Tasks), mp::encode_tasks(tasks), tasks_json(tasks)});
+  v.push_back({"tasks, none", true, uint8_t(T::Tasks), mp::encode_tasks({}), "[]"});
+  v.push_back(
+      {"ok", true, uint8_t(T::Ok), mp::encode_ok(uint8_t(T::SetStream)), "{\"requestType\":3}"});
+  v.push_back({"error", true, uint8_t(T::Error),
+               mp::encode_error(uint8_t(T::GetTasks), 2, "no trace facility"),
+               "{\"requestType\":2,\"code\":2,\"message\":\"no trace facility\"}"});
+  return v;
+}
+} // namespace
+
+TEST_CASE("the vectors decode with the C++ codec") {
+  for (const auto &v : monitor_vectors()) {
+    CAPTURE(v.name);
+    if (v.type == uint8_t(mp::Type::SetStream))
+      CHECK(mp::decode_set_stream(v.payload).has_value());
+    if (v.type == uint8_t(mp::Type::Heap))
+      CHECK(mp::decode_heap(v.payload).has_value());
+    if (v.type == uint8_t(mp::Type::Tasks))
+      CHECK(mp::decode_tasks(v.payload).has_value());
+  }
+}
+
+TEST_CASE("the committed vectors file matches this codec") {
+  espp::test::check_vectors_file(kVectorsFile, monitor_vectors());
+}
+
+TEST_CASE("generate the vectors file" * doctest::skip()) {
+  espp::test::write_vectors_file(
+      kVectorsFile,
+      "espp.monitor v1 golden vectors, written by monitor_host_test (\"generate the vectors\n"
+      "file\"); edit the catalogue there, not this file. Checked by that test and by\n"
+      "components/system/web/test/system_codec_test.js.",
+      monitor_vectors());
 }

@@ -1,0 +1,15 @@
+# espp.monitor v1 golden vectors, written by monitor_host_test ("generate the vectors
+# file"); edit the catalogue there, not this file. Checked by that test and by
+# components/system/web/test/system_codec_test.js.
+# name	direction	type	payload	value (JSON)
+get_heap	h2d	01		{}
+get_tasks	h2d	02		{}
+set_stream heap and tasks	h2d	03	01f40103	{"enable":true,"periodMs":500,"what":3}
+set_stream tasks	h2d	03	01ffff02	{"enable":true,"periodMs":65535,"what":2}
+set_stream off	h2d	03	00000000	{"enable":false,"periodMs":0,"what":0}
+heap	d2h	81	0200080000400d0300f049020000b00100c0d4010000e204000014000000286bee00000000ffffffff0100000000008000	[{"flags":2048,"free":200000,"minFree":150000,"largest":110592,"allocated":120000,"total":320000},{"flags":5120,"free":4000000000,"minFree":0,"largest":4294967295,"allocated":1,"total":8388608}]
+heap, no regions	d2h	81	00	[]
+tasks	d2h	82	04046d61696e0c0008000001000549444c45315800020000000111756e70696e6e65642022776f726b65722200ffffffff18ff006400000000fffe	[{"name":"main","cpu":12,"hwm":2048,"prio":1,"core":0},{"name":"IDLE1","cpu":88,"hwm":512,"prio":0,"core":1},{"name":"unpinned \"worker\"","cpu":0,"hwm":4294967295,"prio":24,"core":-1},{"name":"","cpu":100,"hwm":0,"prio":255,"core":-2}]
+tasks, none	d2h	82	00	[]
+ok	d2h	83	03	{"requestType":3}
+error	d2h	84	02020000006e6f20747261636520666163696c697479	{"requestType":2,"code":2,"message":"no trace facility"}

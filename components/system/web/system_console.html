@@ -481,20 +481,122 @@
     // Reserved dispatcher discovery module (ListModules on 0xFF).
     const MODULE_DISCOVERY = 0xFF, T_LIST_MODULES = 0x00;
     const DISCOVERY_TIMEOUT_MS = 800;
+    // --- begin system codec (pure: no DOM; see components/system/web/test/system_codec_test.js) ---
+    // espp.system (system_protocol.hpp) and espp.monitor (monitor_protocol.hpp)
+    // message types, payload encoders and decoders. Checked against the C++
+    // codecs' golden vectors (components/system/test/system_vectors.txt,
+    // components/monitor/test/monitor_vectors.txt).
     const SYS = { GET_INFO: 0x01, REBOOT: 0x02, REBOOT_TO_BOOTLOADER: 0x03, INFO: 0x81, OK: 0x83, ERROR: 0x84 };
     const MON = { GET_HEAP: 0x01, GET_TASKS: 0x02, SET_STREAM: 0x03, HEAP: 0x81, TASKS: 0x82, OK: 0x83, ERROR: 0x84 };
     const SYS_NAME = { 0x01: "GET_INFO", 0x02: "REBOOT", 0x03: "REBOOT_TO_BOOTLOADER", 0x81: "INFO", 0x83: "OK", 0x84: "ERROR" };
     const MON_NAME = { 0x01: "GET_HEAP", 0x02: "GET_TASKS", 0x03: "SET_STREAM", 0x81: "HEAP", 0x82: "TASKS", 0x83: "OK", 0x84: "ERROR" };
     const CAP_REBOOT = 0x01, CAP_BOOTLOADER = 0x02;
     const STREAM_HEAP = 0x01, STREAM_TASKS = 0x02;
-    const CMD_TIMEOUT_MS = 5000;
-    const SERIAL_BAUD = 115200;
-
     // INFO record tags (system_protocol.hpp InfoTag)
     const TAG = { CHIP_MODEL: 1, CHIP_REVISION: 2, CORES: 3, CHIP_FEATURES: 4, IDF_VERSION: 5, PROJECT_NAME: 6,
                   APP_VERSION: 7, BUILD_DATE: 8, BUILD_TIME: 9, ELF_SHA256: 10, RUNNING_PARTITION: 11,
                   BOOT_PARTITION: 12, OTA_STATE: 13, RESET_REASON: 14, UPTIME_MS: 15, MAC: 16, FLASH_SIZE: 17,
                   PSRAM_SIZE: 18, CPU_MHZ: 19, FREE_HEAP: 20, MIN_FREE_HEAP: 21, CAPABILITIES: 22 };
+    function u16(value) {
+      const p = new Uint8Array(2);
+      new DataView(p.buffer).setUint16(0, value & 0xFFFF, true);
+      return p;
+    }
+    function readU16(p, o) { return new DataView(p.buffer, p.byteOffset + o, 2).getUint16(0, true); }
+    function readU32(p, o) { return new DataView(p.buffer, p.byteOffset + o, 4).getUint32(0, true); }
+    // REBOOT / REBOOT_TO_BOOTLOADER: [delay_ms u16]
+    function encodeDelay(delayMs) { return u16(delayMs); }
+    // monitor SET_STREAM: [enable u8][period_ms u16][what u8: STREAM_HEAP | STREAM_TASKS]
+    function encodeSetStream(enable, periodMs, what) {
+      const p = new Uint8Array(4);
+      p[0] = enable ? 1 : 0;
+      p.set(u16(periodMs), 1);
+      p[3] = what;
+      return p;
+    }
+    function parseErrorReply(payload) {
+      // [request_type u8][code u32][utf8 message]
+      if (payload.length < 5) return { code: 0, message: "(malformed error reply)" };
+      let message = "";
+      try { message = new TextDecoder().decode(payload.subarray(5)); } catch (_) {}
+      return { code: readU32(payload, 1), message };
+    }
+    function parseInfo(payload) {
+      // [tag u8][len u8][value] records. Like the C++ decode_info(), a record
+      // with an unknown tag, or a known tag whose value has the wrong length,
+      // is skipped and counted in `unknown`.
+      const rec = new Map();
+      let i = 0, unknown = 0;
+      const dec = new TextDecoder();
+      while (i < payload.length) {
+        if (i + 2 > payload.length) throw new Error("truncated INFO record header at byte " + i);
+        const tag = payload[i], len = payload[i + 1];
+        i += 2;
+        if (i + len > payload.length) throw new Error("truncated INFO record (tag " + tag + ")");
+        const v = payload.subarray(i, i + len);
+        i += len;
+        switch (tag) {
+          case TAG.CHIP_MODEL: case TAG.IDF_VERSION: case TAG.PROJECT_NAME: case TAG.APP_VERSION:
+          case TAG.BUILD_DATE: case TAG.BUILD_TIME: case TAG.RUNNING_PARTITION: case TAG.BOOT_PARTITION:
+            rec.set(tag, dec.decode(v)); break;
+          case TAG.CHIP_REVISION:
+            if (len === 2) rec.set(tag, readU16(v, 0)); else unknown++;
+            break;
+          case TAG.CORES: case TAG.OTA_STATE: case TAG.RESET_REASON:
+            if (len === 1) rec.set(tag, v[0]); else unknown++;
+            break;
+          case TAG.CHIP_FEATURES: case TAG.FLASH_SIZE: case TAG.PSRAM_SIZE: case TAG.CPU_MHZ:
+          case TAG.FREE_HEAP: case TAG.MIN_FREE_HEAP: case TAG.CAPABILITIES:
+            if (len === 4) rec.set(tag, readU32(v, 0)); else unknown++;
+            break;
+          case TAG.UPTIME_MS:
+            if (len === 8) rec.set(tag, readU32(v, 0) + readU32(v, 4) * 4294967296); else unknown++;
+            break;
+          case TAG.ELF_SHA256: case TAG.MAC:
+            if (len === (tag === TAG.MAC ? 6 : 32))
+              rec.set(tag, Array.from(v).map((b) => b.toString(16).padStart(2, "0")).join(tag === TAG.MAC ? ":" : ""));
+            else unknown++;
+            break;
+          default:
+            unknown++;
+        }
+      }
+      return { rec, unknown };
+    }
+    function parseHeap(payload) {
+      if (payload.length < 1) throw new Error("empty HEAP payload");
+      const n = payload[0];
+      if (payload.length < 1 + 24 * n) throw new Error("truncated HEAP payload");
+      const regions = [];
+      for (let i = 0, o = 1; i < n; i++, o += 24) {
+        regions.push({ flags: readU32(payload, o), free: readU32(payload, o + 4), minFree: readU32(payload, o + 8),
+                       largest: readU32(payload, o + 12), allocated: readU32(payload, o + 16), total: readU32(payload, o + 20) });
+      }
+      return regions;
+    }
+    function parseTasks(payload) {
+      if (payload.length < 1) throw new Error("empty TASKS payload");
+      const n = payload[0];
+      const dec = new TextDecoder();
+      const tasks = [];
+      let i = 1;
+      for (let k = 0; k < n; k++) {
+        if (i >= payload.length) throw new Error("truncated TASKS payload");
+        const len = payload[i++];
+        if (i + len + 7 > payload.length) throw new Error("truncated TASKS payload");
+        const name = dec.decode(payload.subarray(i, i + len)); i += len;
+        const cpu = payload[i++];
+        const hwm = readU32(payload, i); i += 4;
+        const prio = payload[i++];
+        const core = (payload[i++] << 24) >> 24; // i8
+        tasks.push({ name, cpu, hwm, prio, core });
+      }
+      return tasks;
+    }
+    // --- end system codec ---
+    const CMD_TIMEOUT_MS = 5000;
+    const SERIAL_BAUD = 115200;
+
     const RESET_REASON = ["unknown", "power-on", "external pin", "software", "panic", "interrupt watchdog",
                           "task watchdog", "other watchdog", "deep-sleep wake", "brownout", "SDIO", "USB", "JTAG",
                           "efuse error", "power glitch", "CPU lockup"];
@@ -579,20 +681,6 @@
     let correlationSeen = false;
 
 
-    function u16(value) {
-      const p = new Uint8Array(2);
-      new DataView(p.buffer).setUint16(0, value & 0xFFFF, true);
-      return p;
-    }
-    function readU16(p, o) { return new DataView(p.buffer, p.byteOffset + o, 2).getUint16(0, true); }
-    function readU32(p, o) { return new DataView(p.buffer, p.byteOffset + o, 4).getUint32(0, true); }
-    function parseErrorReply(payload) {
-      // [request_type u8][code u32][utf8 message]
-      if (payload.length < 5) return { code: 0, message: "(malformed error reply)" };
-      let message = "";
-      try { message = new TextDecoder().decode(payload.subarray(5)); } catch (_) {}
-      return { code: readU32(payload, 1), message };
-    }
 
     // ===================================================================
     // Transport abstraction: { name, send(bytes), close() } with a persistent
@@ -1560,39 +1648,6 @@
     // ===================================================================
     // System info
     // ===================================================================
-    function parseInfo(payload) {
-      // [tag u8][len u8][value] records; unknown tags are skipped
-      const rec = new Map();
-      let i = 0, unknown = 0;
-      const dec = new TextDecoder();
-      while (i < payload.length) {
-        if (i + 2 > payload.length) throw new Error("truncated INFO record header at byte " + i);
-        const tag = payload[i], len = payload[i + 1];
-        i += 2;
-        if (i + len > payload.length) throw new Error("truncated INFO record (tag " + tag + ")");
-        const v = payload.subarray(i, i + len);
-        i += len;
-        switch (tag) {
-          case TAG.CHIP_MODEL: case TAG.IDF_VERSION: case TAG.PROJECT_NAME: case TAG.APP_VERSION:
-          case TAG.BUILD_DATE: case TAG.BUILD_TIME: case TAG.RUNNING_PARTITION: case TAG.BOOT_PARTITION:
-            rec.set(tag, dec.decode(v)); break;
-          case TAG.CHIP_REVISION:
-            if (len === 2) rec.set(tag, readU16(v, 0)); break;
-          case TAG.CORES: case TAG.OTA_STATE: case TAG.RESET_REASON:
-            if (len === 1) rec.set(tag, v[0]); break;
-          case TAG.CHIP_FEATURES: case TAG.FLASH_SIZE: case TAG.PSRAM_SIZE: case TAG.CPU_MHZ:
-          case TAG.FREE_HEAP: case TAG.MIN_FREE_HEAP: case TAG.CAPABILITIES:
-            if (len === 4) rec.set(tag, readU32(v, 0)); break;
-          case TAG.UPTIME_MS:
-            if (len === 8) rec.set(tag, readU32(v, 0) + readU32(v, 4) * 4294967296); break;
-          case TAG.ELF_SHA256: case TAG.MAC:
-            rec.set(tag, Array.from(v).map((b) => b.toString(16).padStart(2, "0")).join(tag === TAG.MAC ? ":" : "")); break;
-          default:
-            unknown++;
-        }
-      }
-      return { rec, unknown };
-    }
     function renderInfo(payload) {
       const { rec, unknown } = parseInfo(payload);
       const has = (t) => rec.has(t);
@@ -1634,7 +1689,7 @@
         const dd = document.createElement("dd"); dd.textContent = v; if (cls) dd.className = cls;
         els.info.appendChild(dt); els.info.appendChild(dd);
       }
-      els.infoStatus.textContent = rows.length + " field(s)" + (unknown ? ", " + unknown + " unknown tag(s) skipped" : "");
+      els.infoStatus.textContent = rows.length + " field(s)" + (unknown ? ", " + unknown + " unknown or malformed record(s) skipped" : "");
       updateUI();
     }
     async function refreshInfo() {
@@ -1705,7 +1760,7 @@
       // device (other ids, no espp protocol): do not try.
       if (bootloader) reconnect.suppress(); else reconnect.expectReboot();
       try {
-        await transact("sys", type, u16(delay), [SYS.OK]);
+        await transact("sys", type, encodeDelay(delay), [SYS.OK]);
         if (bootloader && transport) {
           await disconnect(); // let go of it before it resets (see above)
           logLine("sys", "Released the device so it can restart into its ROM download mode.");
@@ -1735,17 +1790,6 @@
       const names = HEAP_CAPS.filter(([bit]) => (flags & bit) !== 0).map(([, n]) => n);
       if (!names.length) names.push("caps 0x" + (flags >>> 0).toString(16));
       return names.join(" + ");
-    }
-    function parseHeap(payload) {
-      if (payload.length < 1) throw new Error("empty HEAP payload");
-      const n = payload[0];
-      if (payload.length < 1 + 24 * n) throw new Error("truncated HEAP payload");
-      const regions = [];
-      for (let i = 0, o = 1; i < n; i++, o += 24) {
-        regions.push({ flags: readU32(payload, o), free: readU32(payload, o + 4), minFree: readU32(payload, o + 8),
-                       largest: readU32(payload, o + 12), allocated: readU32(payload, o + 16), total: readU32(payload, o + 20) });
-      }
-      return regions;
     }
     function renderHeap(payload) {
       let regions;
@@ -1790,25 +1834,6 @@
 
     let taskSort = { key: "cpu", dir: -1 };
     let lastTasks = [];
-    function parseTasks(payload) {
-      if (payload.length < 1) throw new Error("empty TASKS payload");
-      const n = payload[0];
-      const dec = new TextDecoder();
-      const tasks = [];
-      let i = 1;
-      for (let k = 0; k < n; k++) {
-        if (i >= payload.length) throw new Error("truncated TASKS payload");
-        const len = payload[i++];
-        if (i + len + 7 > payload.length) throw new Error("truncated TASKS payload");
-        const name = dec.decode(payload.subarray(i, i + len)); i += len;
-        const cpu = payload[i++];
-        const hwm = readU32(payload, i); i += 4;
-        const prio = payload[i++];
-        const core = (payload[i++] << 24) >> 24; // i8
-        tasks.push({ name, cpu, hwm, prio, core });
-      }
-      return tasks;
-    }
     function renderTasks(payload) {
       try { lastTasks = parseTasks(payload); } catch (e) { logLine("err", "TASKS: " + e.message); return; }
       renderTaskTable();
@@ -1876,10 +1901,7 @@
       const period = Number.parseInt(els.streamPeriod.value, 10) || 500;
       const what = (els.streamHeap.checked ? STREAM_HEAP : 0) | (els.streamTasks.checked ? STREAM_TASKS : 0);
       if (enable && !what) { logLine("warn", "Select heap and/or tasks to stream."); els.streamToggle.checked = false; return; }
-      const payload = new Uint8Array(4);
-      payload[0] = enable ? 1 : 0;
-      payload.set(u16(period), 1);
-      payload[3] = what;
+      const payload = encodeSetStream(enable, period, what);
       try {
         await transact("mon", MON.SET_STREAM, payload, [MON.OK]);
         streaming = enable;
