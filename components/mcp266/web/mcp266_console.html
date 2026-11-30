@@ -320,6 +320,10 @@
     // how the MCP266 module's id is found before driving it.
     const MODULE_DISCOVERY = 0xFF, T_LIST_MODULES = 0x00;
     const DISCOVERY_TIMEOUT_MS = 800;        // module-presence probe (0xFF ListModules) timeout
+    // --- begin mcp266 codec (pure: no DOM; see components/mcp266/web/test/mcp266_codec_test.js) ---
+    // The MCP266 module's messages (mcp266_protocol.hpp): types, request
+    // encoders and reply decoders, checked against the C++ codec's golden
+    // vectors (components/mcp266/test/mcp266_vectors.txt).
     // requests (0x6X)
     const T_START = 0x60, T_RESET_FAULTS = 0x61, T_RESET_ESTOP = 0x62, T_CONFIG_POS = 0x63,
           T_SET_LIMITS = 0x64, T_MOVE = 0x65, T_SPEED = 0x66, T_DUTY = 0x67, T_GET_STATUS = 0x68,
@@ -330,6 +334,38 @@
     const REQ_NAME = { 0x60:"start",0x61:"reset faults",0x62:"reset e-stop",0x63:"configure position loop",
       0x64:"set position limits",0x65:"move",0x66:"drive speed",0x67:"drive duty",0x68:"get status",
       0x69:"set stream",0x6A:"get info" };
+    // ---- request encoders ----
+    function u8(x){ return x & 0xFF; }
+    function encAxisI32s(axis, ...vals) { const b = new Uint8Array(1 + 4*vals.length); const dv = new DataView(b.buffer); b[0]=axis; vals.forEach((v,i)=>dv.setInt32(1+4*i, v|0, true)); return b; }
+    function encMove(axis, target, vel, accel, decel) { const b = new Uint8Array(17); const dv = new DataView(b.buffer); b[0]=axis; dv.setInt32(1,target|0,true); dv.setUint32(5,vel>>>0,true); dv.setUint32(9,accel>>>0,true); dv.setUint32(13,decel>>>0,true); return b; }
+    function encSpeed(axis, qpps) { const b = new Uint8Array(5); new DataView(b.buffer).setInt32(1, qpps|0, true); b[0]=axis; return b; }
+    function encDuty(axis, duty) { const b = new Uint8Array(3); new DataView(b.buffer).setInt16(1, duty|0, true); b[0]=axis; return b; }
+    // SET_STATUS_STREAM: [enable u8][period_ms u16]
+    function streamPayload(enable, period) { const b = new Uint8Array(3); b[0] = enable ? 1 : 0; new DataView(b.buffer).setUint16(1, period, true); return b; }
+    // ---- reply decoders (lenient where the UI was: a short payload reads as zeros / empty) ----
+    // STATUS: per axis [position i32][velocity i32][statusword u16], then
+    // [battery u16 dV][temperature u16 d°C][flags u8: bit0 online]; null if short
+    function decodeStatus(p) {
+      if (p.length < 25) return null;
+      const dv = new DataView(p.buffer, p.byteOffset, p.length);
+      const axis = (o) => ({ position: dv.getInt32(o, true), velocity: dv.getInt32(o + 4, true), statusword: dv.getUint16(o + 8, true) });
+      return { m1: axis(0), m2: axis(10), batteryDecivolts: dv.getUint16(20, true), tempDecidegrees: dv.getUint16(22, true),
+               online: (p[24] & 0x01) !== 0 };
+    }
+    function decodeOk(p) { return { requestType: p.length ? p[0] : 0 }; }
+    // ERROR: [request_type u8][code u32][utf8 message]
+    function decodeError(p) {
+      const dv = new DataView(p.buffer, p.byteOffset, p.length);
+      let message = ""; try { message = new TextDecoder().decode(p.subarray(5)); } catch (_) {}
+      return { requestType: p.length ? p[0] : 0, code: p.length >= 5 ? dv.getUint32(1, true) : 0, message };
+    }
+    // DEVICE_INFO: [device_type u32][utf8 name]
+    function decodeDeviceInfo(p) {
+      const dv = new DataView(p.buffer, p.byteOffset, p.length);
+      let name = ""; try { name = new TextDecoder().decode(p.subarray(4)); } catch (_) {}
+      return { deviceType: p.length >= 4 ? dv.getUint32(0, true) : 0, name };
+    }
+    // --- end mcp266 codec ---
     const STATUS_POLL_MS = 250;
 
     const els = {};
@@ -444,12 +480,6 @@
       tx(buildFrame(type, payload));
     }
 
-    // ---- request encoders ----
-    function u8(x){ return x & 0xFF; }
-    function encAxisI32s(axis, ...vals) { const b = new Uint8Array(1 + 4*vals.length); const dv = new DataView(b.buffer); b[0]=axis; vals.forEach((v,i)=>dv.setInt32(1+4*i, v|0, true)); return b; }
-    function encMove(axis, target, vel, accel, decel) { const b = new Uint8Array(17); const dv = new DataView(b.buffer); b[0]=axis; dv.setInt32(1,target|0,true); dv.setUint32(5,vel>>>0,true); dv.setUint32(9,accel>>>0,true); dv.setUint32(13,decel>>>0,true); return b; }
-    function encSpeed(axis, qpps) { const b = new Uint8Array(5); new DataView(b.buffer).setInt32(1, qpps|0, true); b[0]=axis; return b; }
-    function encDuty(axis, duty) { const b = new Uint8Array(3); new DataView(b.buffer).setInt16(1, duty|0, true); b[0]=axis; return b; }
 
     // ===================== DS402 statusword decode =====================
     function ds402State(sw) {
@@ -994,27 +1024,24 @@
           continue;
         }
         if (f.module !== moduleMcp) continue;
-        const dv = new DataView(f.payload.buffer, f.payload.byteOffset, f.payload.length);
         if (f.type === T_STATUS) {
-          if (f.payload.length < 25) continue;
-          updateAxis(AXIS_M1, dv.getInt32(0, true), dv.getInt32(4, true), dv.getUint16(8, true));
-          updateAxis(AXIS_M2, dv.getInt32(10, true), dv.getInt32(14, true), dv.getUint16(18, true));
-          els.devBatt.textContent = (dv.getUint16(20, true) / 10).toFixed(1) + " V";
-          els.devTemp.textContent = (dv.getUint16(22, true) / 10).toFixed(1) + " °C";
+          const st = decodeStatus(f.payload);
+          if (!st) continue;
+          updateAxis(AXIS_M1, st.m1.position, st.m1.velocity, st.m1.statusword);
+          updateAxis(AXIS_M2, st.m2.position, st.m2.velocity, st.m2.statusword);
+          els.devBatt.textContent = (st.batteryDecivolts / 10).toFixed(1) + " V";
+          els.devTemp.textContent = (st.tempDecidegrees / 10).toFixed(1) + " °C";
         } else if (f.type === T_OK) {
-          const rt = f.payload.length ? f.payload[0] : 0;
+          const rt = decodeOk(f.payload).requestType;
           logLine("rx", "ok: " + (REQ_NAME[rt] || ("0x" + rt.toString(16))));
         } else if (f.type === T_ERROR) {
-          const rt = f.payload.length ? f.payload[0] : 0;
-          const code = f.payload.length >= 5 ? dv.getUint32(1, true) : 0;
-          let msg = ""; try { msg = new TextDecoder().decode(f.payload.subarray(5)); } catch(_){}
-          logLine("err", (REQ_NAME[rt] || ("0x" + rt.toString(16))) + " failed [" + code + "]: " + msg);
+          const e = decodeError(f.payload);
+          logLine("err", (REQ_NAME[e.requestType] || ("0x" + e.requestType.toString(16))) + " failed [" + e.code + "]: " + e.message);
         } else if (f.type === T_DEVINFO) {
-          const dtype = f.payload.length >= 4 ? dv.getUint32(0, true) : 0;
-          let name = ""; try { name = new TextDecoder().decode(f.payload.subarray(4)); } catch(_){}
-          els.devType.textContent = "0x" + dtype.toString(16).padStart(8, "0");
-          els.devName.textContent = name || "-";
-          logLine("sys", "device: " + name + " (type 0x" + dtype.toString(16) + ")");
+          const d = decodeDeviceInfo(f.payload);
+          els.devType.textContent = "0x" + d.deviceType.toString(16).padStart(8, "0");
+          els.devName.textContent = d.name || "-";
+          logLine("sys", "device: " + d.name + " (type 0x" + d.deviceType.toString(16) + ")");
         }
       }
     }
@@ -1089,7 +1116,6 @@
     els.refreshBtn.addEventListener("click", () => send(T_GET_STATUS));
 
     // ---- device-side status streaming ----
-    function streamPayload(enable, period) { const b = new Uint8Array(3); b[0] = enable ? 1 : 0; new DataView(b.buffer).setUint16(1, period, true); return b; }
     function startStream() { send(T_SET_STREAM, streamPayload(true, STATUS_POLL_MS)); }
     function stopStream() { if (transport) send(T_SET_STREAM, streamPayload(false, STATUS_POLL_MS)); }
     els.livePoll.addEventListener("change", () => { if (!transport) return; els.livePoll.checked ? startStream() : stopStream(); });
