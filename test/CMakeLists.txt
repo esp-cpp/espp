@@ -76,12 +76,19 @@ target_link_libraries(espp_doctest_main PUBLIC espp_doctest)
 enable_testing()
 
 # Every test directory under components/ (at any depth, e.g. an example's
-# test/), skipping vendored code under detail/.
+# test/), skipping vendored code: anything under detail/, and components that
+# are git submodules themselves (esp-dsp, lvgl, littlefs, esp-nimble-cpp),
+# whose own test/ trees use their own frameworks and appear after a
+# `git submodule update --init --recursive`.
 file(GLOB_RECURSE test_sources CONFIGURE_DEPENDS RELATIVE "${ESPP_ROOT}"
   "${ESPP_ROOT}/components/*.cpp")
 set(test_dirs "")
 foreach(src ${test_sources})
   if(src MATCHES "/detail/" OR NOT src MATCHES "/test/[^/]+\\.cpp$")
+    continue()
+  endif()
+  string(REGEX MATCH "^components/[^/]+" component "${src}")
+  if(EXISTS "${ESPP_ROOT}/${component}/.git")
     continue()
   endif()
   get_filename_component(dir "${src}" DIRECTORY)
