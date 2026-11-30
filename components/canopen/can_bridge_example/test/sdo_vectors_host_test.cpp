@@ -230,7 +230,9 @@ std::vector<Line> conversations() {
   cfg.node_id = kNode;
   SimulatedDs402Node node(cfg);
   std::vector<Line> all;
-  auto add = [&](std::vector<Line> lines) { all.insert(all.end(), lines.begin(), lines.end()); };
+  auto add = [&](const std::vector<Line> &lines) {
+    all.insert(all.end(), lines.begin(), lines.end());
+  };
   add(upload(node, "upload u8 (error register)", 0x1001, 0));
   add(upload(node, "upload u16 (heartbeat time)", 0x1017, 0));
   add(upload(node, "upload u32 (device type)", 0x1000, 0));
