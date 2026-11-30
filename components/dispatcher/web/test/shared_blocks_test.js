@@ -27,6 +27,7 @@ console.log("PASS " + carriers + " pages carry up-to-date copies of the shared b
 
 // Each block's carriers, so a page that silently lost its markers shows up here.
 const expected = {
+  "stream frame": 12, // every page that speaks stream_frame: 11 consoles and the hub
   "module discovery": 11, // every dispatcher-module console
   "connection helpers": 12, // ... and the hub
   "app navigation": 19, // every web app
@@ -37,6 +38,26 @@ for (const block of S.BLOCKS) {
   assert.strictEqual(n, expected[block.name], block.name + ": carried by " + n + " pages");
 }
 console.log("PASS each block is carried by the expected pages");
+
+// Every page's inline scripts still parse: a shared block that declares a name
+// the page also declares would be a SyntaxError that breaks the whole page.
+const vm = require("vm");
+let scripts = 0;
+for (const file of pages) {
+  const rel = path.relative(S.ROOT, file);
+  const src = fs.readFileSync(file, "utf8");
+  const re = /<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    const attrs = m[1] || "";
+    if (/\bsrc\s*=/i.test(attrs) || !m[2].trim()) continue;
+    // a module script's imports cannot be parsed as a classic script; check the rest
+    const code = /\btype\s*=\s*["']?module\b/i.test(attrs) ? m[2].replace(/^\s*import\b[^;]*;/gm, "") : m[2];
+    assert.doesNotThrow(() => new vm.Script(code, { filename: rel }), rel + ": an inline script does not parse");
+    scripts++;
+  }
+}
+console.log("PASS all " + scripts + " inline scripts in " + pages.length + " pages parse");
 
 // The symlinked page is not visited twice.
 assert.ok(!pages.some((f) => f.endsWith("bldc_haptics/web/haptics_console.html")), "symlinked page listed");

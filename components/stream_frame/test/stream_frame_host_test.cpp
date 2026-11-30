@@ -10,9 +10,12 @@
 // No ESP-IDF headers required.
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -213,4 +216,112 @@ TEST_CASE("an optional u16 correlation id follows the type") {
     CHECK(frames[1].is_reply());
     CHECK(frames[1].payload.size() == sizeof(p));
   }
+}
+
+// ---- golden vectors shared with the web apps' JS codec ------------------------
+// stream_frame_vectors.txt (next to this file) holds one encoded frame per line;
+// components/dispatcher/web/test/stream_frame_test.js checks that the JS
+// encodeFrame / StreamParser every web app embeds produce and accept the same
+// bytes. Regenerate after a deliberate format change with
+//   stream_frame_host_test --no-skip -tc="generate the vectors file"
+// (run from components/stream_frame/test, where ctest runs it).
+namespace {
+struct Vector {
+  const char *name;
+  uint8_t module;
+  uint8_t type;
+  bool reply;
+  std::optional<uint16_t> correlation;
+  size_t payload_size;
+};
+
+constexpr const char *kVectorsFile = "stream_frame_vectors.txt";
+
+const Vector kVectors[] = {
+    {"empty request", 0x02, 0x01, false, std::nullopt, 0},
+    {"discovery list modules", 0xFF, 0x00, false, std::nullopt, 0},
+    {"reply with payload", 0x03, 0x05, true, std::nullopt, 5},
+    {"correlated request", 0x07, 0x10, false, uint16_t{0x0001}, 3},
+    {"correlated reply", 0x07, 0x90, true, uint16_t{0xBEEF}, 12},
+    {"type 0xff module 0", 0x00, 0xFF, false, std::nullopt, 1},
+    {"payload containing the magic", 0x04, 0x02, false, std::nullopt, 64},
+    {"255-byte payload", 0x05, 0x20, true, uint16_t{0xFFFF}, 255},
+    {"maximum payload", 0x06, 0x21, false, std::nullopt, sf::kMaxPayloadSize},
+};
+
+// Deterministic payload; the "magic" vector repeats 'T' 'O' to exercise resync.
+std::vector<uint8_t> vector_payload(const Vector &v) {
+  std::vector<uint8_t> p(v.payload_size);
+  for (size_t i = 0; i < p.size(); i++)
+    p[i] = std::string_view(v.name).starts_with("payload containing the magic")
+               ? static_cast<uint8_t>(i % 2 ? sf::kMagicByte1 : sf::kMagicByte0)
+               : static_cast<uint8_t>((i * 7 + 3) & 0xFF);
+  return p;
+}
+
+std::string hex(std::span<const uint8_t> bytes) {
+  std::string out;
+  char buf[3];
+  for (const uint8_t b : bytes) {
+    std::snprintf(buf, sizeof(buf), "%02x", b);
+    out += buf;
+  }
+  return out;
+}
+
+// name \t module \t type \t reply \t correlation (or -) \t payload hex \t frame hex
+std::string vector_line(const Vector &v) {
+  const auto payload = vector_payload(v);
+  const auto frame = sf::build_frame(v.reply, v.module, v.type, payload, v.correlation);
+  char head[64];
+  std::snprintf(head, sizeof(head), "\t%02x\t%02x\t%d\t", v.module, v.type, v.reply ? 1 : 0);
+  std::string corr = "-";
+  if (v.correlation) {
+    char c[8];
+    std::snprintf(c, sizeof(c), "%04x", *v.correlation);
+    corr = c;
+  }
+  return std::string(v.name) + head + corr + "\t" + hex(payload) + "\t" + hex(frame);
+}
+} // namespace
+
+TEST_CASE("the committed vectors file matches this codec") {
+  std::ifstream in(kVectorsFile);
+  REQUIRE_MESSAGE(in.good(), "run from components/stream_frame/test (ctest does)");
+  std::vector<std::string> lines;
+  for (std::string line; std::getline(in, line);)
+    if (!line.empty() && line[0] != '#')
+      lines.push_back(line);
+  REQUIRE(lines.size() == std::size(kVectors));
+  for (size_t i = 0; i < lines.size(); i++) {
+    CAPTURE(kVectors[i].name);
+    CHECK(lines[i] == vector_line(kVectors[i]));
+  }
+}
+
+TEST_CASE("every vector parses back to its fields") {
+  for (const auto &v : kVectors) {
+    CAPTURE(v.name);
+    const auto payload = vector_payload(v);
+    sf::StreamParser parser;
+    const auto frames =
+        parser.feed(sf::build_frame(v.reply, v.module, v.type, payload, v.correlation));
+    REQUIRE(frames.size() == 1);
+    CHECK(frames[0].module == v.module);
+    CHECK(frames[0].type == v.type);
+    CHECK(frames[0].is_reply() == v.reply);
+    CHECK(frames[0].correlation == v.correlation);
+    CHECK(frames[0].payload == payload);
+  }
+}
+
+TEST_CASE("generate the vectors file" * doctest::skip()) {
+  std::ofstream out(kVectorsFile);
+  REQUIRE(out.good());
+  out << "# stream_frame golden vectors, written by stream_frame_host_test (\"generate the vectors "
+         "file\").\n"
+      << "# Checked by that test and by components/dispatcher/web/test/stream_frame_test.js.\n"
+      << "# name\tmodule\ttype\treply\tcorrelation\tpayload\tframe (hex)\n";
+  for (const auto &v : kVectors)
+    out << vector_line(v) << "\n";
 }
