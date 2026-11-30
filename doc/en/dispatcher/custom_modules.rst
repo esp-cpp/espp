@@ -679,38 +679,29 @@ module console can reuse verbatim:
      }
    }
 
-Every shipped module console (``coredump_console.html``, ``mcp266_console.html``,
-``can_bridge_console.html``, ``ds402_panel.html``, the BLDC haptics webapp,
-``telemetry.html``) carries its own copy of the same three building blocks —
-a `crc32()` matching `stream_frame::crc32()` (golden value
-``crc32("123456789") === 0xCBF43926``), a `buildFrame(module, type, payload)`
-encoder matching `stream_frame::build_frame()`, and a parser matching
-`stream_frame::StreamParser`'s framing/CRC/resync logic — but they are
-**wire-compatible variants, not byte-for-byte copies**, so check before you
-paste one in wholesale:
+Every shipped console and the Device Hub carry the same stream_frame codec,
+written once in ``components/dispatcher/web/shared/stream_frame.js`` and
+copied into each page (see :doc:`../web_apps`, *Shared blocks*):
 
-- ``dispatcher_hub.html``, ``mcp266_console.html``, and ``ds402_panel.html``
-  correctly skip the optional correlation-id bytes when sizing a frame, but
-  their parsed frame objects (``{module, type, reply, payload}``) do not
-  surface the id — copying one of these verbatim silently drops the
-  correlation id this guide recommends for request/reply matching.
-- ``coredump_console.html``, ``can_bridge_console.html``, and the BLDC
-  haptics console *do* surface it (``{..., correlation, ...}``, ``null``
-  when the flag is clear).
-- ``telemetry.html`` uses differently-named helpers (`sfCrc32`, `sfBuild`,
-  `SfParser` instead of `crc32`, `buildFrame`, `StreamParser`) and, like the
-  hub, does not surface the correlation id.
-- ``coredump_console.html``'s parser additionally returns every skipped
-  (non-frame) byte as a ``text`` field alongside ``frames``, since it shares
-  one CDC stream with a plain-text serial console — the other consoles don't
-  need or have this.
+- the wire constants (``HEADER_SIZE``, ``MAX_PAYLOAD``, ``FLAGS_REQUEST``,
+  ``FLAGS_REPLY_BIT``, ``FLAG_CORRELATION``, ...);
+- ``crc32(bytes, seed)``, matching ``stream_frame::crc32()`` (golden value
+  ``crc32("123456789") === 0xCBF43926``);
+- ``encodeFrame(module, type, payload, {reply, correlation})``, matching
+  ``stream_frame::build_frame()`` (it throws on a payload over 4096 bytes);
+- ``StreamParser``, matching ``stream_frame::StreamParser``'s framing, CRC
+  and resync: ``feed(chunk)`` returns ``{frames, text}``, each frame
+  ``{flags, reply, correlation, module, type, payload}`` (``correlation`` is
+  ``null`` when the flag is clear), and ``text`` the skipped non-frame bytes,
+  for a stream that shares a CDC port with a plain-text console.
 
-If you're using correlation ids, copy the parser from ``coredump_console.html``
-or ``can_bridge_console.html``; otherwise ``dispatcher_hub.html`` is the
-simplest starting point. Whichever you copy, it's deliberately
-dependency-free (no build step, no CDN) so it drops straight into a
-single-file app, and keeping the codec logic byte-identical to the C++ side
-is what makes the CRC and framing agree.
+``node components/dispatcher/web/test/stream_frame_test.js`` checks it
+against ``components/stream_frame/test/stream_frame_vectors.txt``, the frames
+the C++ codec's host test produces. A new console carries the
+``// --- begin stream frame`` / ``// --- end stream frame ---`` markers and
+wraps ``encodeFrame`` in whatever ``buildFrame`` signature suits it. The
+codec has no dependencies (no build step, no CDN), so the page stays a single
+file.
 
 Discovery + the webapp side
 ==============================

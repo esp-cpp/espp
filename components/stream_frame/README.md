@@ -76,3 +76,14 @@ behaviour. From the repository root:
 
 or run its binary directly for doctest's options (`-s` shows every check,
 `-tc="*correlation*"` runs matching cases); see [test/README.md](../../test/README.md).
+
+`test/stream_frame_vectors.txt` holds golden frames from this codec. The host
+test checks the file still matches it, and
+`components/dispatcher/web/test/stream_frame_test.js` checks the JavaScript
+codec the web apps embed (`components/dispatcher/web/shared/stream_frame.js`)
+against the same file. After a deliberate format change, regenerate it from
+`components/stream_frame/test`:
+
+```
+<build>/components_stream_frame_test/stream_frame_host_test --no-skip -tc="generate the vectors file"
+```

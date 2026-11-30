@@ -84,8 +84,9 @@ supervisor) are one block in each console and the hub, and the hub's link
 builder `connectQuery` sits in its own block next to it; both are tested by
 `web/test/resolve_module_id_test.js`.
 
-The blocks every app shares (module discovery, the connection helpers, the
-app navigation links, the hand-back) live once, in `web/shared/*.js`. Each
+The blocks every app shares (the stream_frame codec, module discovery, the
+connection helpers, the app navigation links, the hand-back) live once, in
+`web/shared/*.js`. Each
 app stays a single self-contained page, so `web/shared/splice_shared.js` copies the
 shared files into every page between the block's `// --- begin <block>` /
 `// --- end <block> ---` markers. Edit the shared file, never a page's copy,
