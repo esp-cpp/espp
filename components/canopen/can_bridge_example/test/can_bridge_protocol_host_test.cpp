@@ -26,7 +26,8 @@ using espp::test::json_str;
 namespace {
 constexpr const char *kVectorsFile = "can_bridge_vectors.txt";
 
-cb::CanFrame frame(uint32_t id, bool extended, bool rtr, std::vector<uint8_t> data, uint8_t dlc) {
+cb::CanFrame frame(uint32_t id, bool extended, bool rtr, const std::vector<uint8_t> &data,
+                   uint8_t dlc) {
   cb::CanFrame f;
   f.id = id;
   f.extended = extended;
