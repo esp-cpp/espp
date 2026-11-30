@@ -8,11 +8,13 @@
 // truncated message fails, bytes after the known fields are ignored. Fields
 // added after v1 (INFO `rumbleOptions`, MAP `rumble`) appear only when the
 // device sent them, so the v1 expectations below stay exactly as they were.
-// The byte vectors are derived by hand from
-// components/gamepad_map/include/detail/gamepad_map_protocol.hpp (layouts) and
-// gamepad_map.hpp (GamepadMap's builder helpers); the rumble vectors are the
-// C++ goldens of gamepad_map_protocol_host_test.cpp and the apply() parity
-// table of gamepad_map_host_test.cpp (rumble_options.hpp). Dependency-free:
+// Every message is also checked against the C++ codec's golden vectors
+// (components/gamepad_map/test/gamepad_map_vectors.txt, written and checked by
+// gamepad_map_protocol_host_test.cpp from gamepad_map_protocol.hpp): each
+// device -> host payload must decode to the C++ value and each host -> device
+// value encode to the C++ payload. The hand-written vectors below document the
+// layouts byte by byte; the rumble apply() parity table mirrors
+// gamepad_map_host_test.cpp (rumble_options.hpp). Dependency-free:
 //
 //   node components/gamepad_map/web/test/gamepad_map_codec_test.js
 "use strict";
@@ -490,6 +492,64 @@ test("learn: the next control that changes on the raw input", () => {
   assert.deepStrictEqual(r, { kind: K.AXIS_TO_AXIS, source: A.RIGHT_Y, target: A.LEFT_Y, flags: 1, param: 100 });
   r = G.applyLearnHit(G.ruleAxis(A.LEFT_X, A.RIGHT_X, -100), { type: "button", index: B.L2 });
   assert.deepStrictEqual(r, { kind: K.BUTTON_TO_AXIS, source: B.L2, target: A.RIGHT_X, flags: 0, param: 32767 });
+});
+
+// ---- the C++ codec's golden vectors -------------------------------------------
+// components/gamepad_map/test/gamepad_map_vectors.txt is written by the C++
+// protocol host test from gamepad_map_protocol.hpp (which also checks the
+// committed file still matches it): every message in both directions, as
+// payload bytes and as the value this codec represents (JSON).
+const vectorsPath = path.join(__dirname, "..", "..", "test", "gamepad_map_vectors.txt");
+const vectors = fs.readFileSync(vectorsPath, "utf8").split("\n").filter((l) => l && !l.startsWith("#")).map((line) => {
+  const f = line.split("\t");
+  assert.strictEqual(f.length, 5, "malformed vector line: " + line);
+  return { name: f[0], dir: f[1], type: Number.parseInt(f[2], 16),
+           payload: Uint8Array.from(f[3].match(/../g) || [], (b) => Number.parseInt(b, 16)), value: JSON.parse(f[4]) };
+});
+
+test("the C++ vectors cover every message type of the protocol", () => {
+  const types = new Set(vectors.map((v) => v.type));
+  for (const t of [G.T_GET_INFO, G.T_GET_MAP, G.T_SET_MAP, G.T_ERASE_PROFILE, G.T_LIST_PROFILES, G.T_SET_STREAM,
+                   G.T_RESET_ALL, G.T_TEST_RUMBLE, G.T_INFO, G.T_MAP, G.T_OK, G.T_ERROR, G.T_PROFILES, G.T_INPUT])
+    assert.ok(types.has(t), "no vector for type 0x" + t.toString(16));
+  for (const v of vectors) assert.strictEqual(v.dir, v.type & 0x80 ? "d2h" : "h2d", v.name + ": direction");
+});
+
+test("every device -> host vector decodes to the C++ value (and rejects truncation)", () => {
+  const decoders = { [G.T_INFO]: G.decodeInfo, [G.T_MAP]: G.decodeMapReply, [G.T_OK]: G.decodeOk,
+                     [G.T_ERROR]: G.decodeError, [G.T_PROFILES]: G.decodeProfiles, [G.T_INPUT]: G.decodeInput };
+  let n = 0;
+  for (const v of vectors.filter((x) => x.dir === "d2h")) {
+    const decode = decoders[v.type];
+    assert.ok(decode, v.name + ": no decoder");
+    assert.deepStrictEqual(decode(v.payload), v.value, v.name);
+    // the error message runs to the end of the payload, so a prefix is a shorter message, not a truncation
+    if (v.type !== G.T_ERROR) rejectsTruncation(decode, v.payload, v.name);
+    n++;
+  }
+  assert.ok(n >= 10, "only " + n + " d2h vectors");
+});
+
+test("every host -> device vector is what this codec encodes from the C++ value", () => {
+  const encoders = {
+    [G.T_GET_MAP]: (j) => G.encodeGetMap(j),
+    [G.T_SET_MAP]: (j) => G.encodeSetMap(j.target, j.map, j.rumble ?? null),
+    [G.T_ERASE_PROFILE]: (j) => G.encodeEraseProfile(j),
+    [G.T_SET_STREAM]: (j) => G.encodeSetStream(j.enable, j.periodMs),
+    [G.T_TEST_RUMBLE]: (j) => G.encodeTestRumble(j),
+  };
+  let n = 0;
+  for (const v of vectors.filter((x) => x.dir === "h2d")) {
+    const encode = encoders[v.type];
+    if (!encode) {
+      // GET_INFO, LIST_PROFILES, RESET_ALL: no payload
+      assert.strictEqual(v.payload.length, 0, v.name);
+      continue;
+    }
+    eq(encode(v.value), v.payload, v.name);
+    n++;
+  }
+  assert.ok(n >= 9, "only " + n + " h2d vectors with a payload");
 });
 
 console.log("ALL PASS (" + passed + " groups)");
