@@ -56,7 +56,7 @@ else
   echo "compiler: $("$cxx" --version 2> /dev/null | head -1 || true) ($cxx)"
   if ! cmake --build "$BUILD" --config "$CONFIG" -j "$JOBS" > "$BUILD/build.log" 2>&1; then
     echo "FAIL (build) C++ tests"
-    grep -E "error|Error" "$BUILD/build.log" | sed 's/^/    /' | head -40
+    grep -E "error|Error|warning C[0-9]" "$BUILD/build.log" | sed 's/^/    /' | head -80
     failed+=("C++ tests (build)")
   fi
   ctest_filter=()
