@@ -1,7 +1,5 @@
-// Host-buildable unit tests for espp::Dispatcher (v2). Build & run with:
-//   c++ -std=c++23 -Werror -I components/dispatcher/include \
-//       -I components/stream_frame/include \
-//       components/dispatcher/test/dispatcher_host_test.cpp -o test && ./test
+// Host-buildable unit tests for espp::Dispatcher (v2). From the repository root:
+//   ./run_host_tests.sh dispatcher_host_test
 //
 // No ESP-IDF headers required.
 
@@ -12,22 +10,14 @@
 #include <string>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "dispatcher.hpp"
 #include "stream_frame.hpp"
 
 namespace sf = espp::stream_frame;
 
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
-
-static void test_routing_and_coexistence() {
-  std::printf("test_routing_and_coexistence\n");
+TEST_CASE("routing and coexistence") {
   espp::Dispatcher d;
   std::vector<uint8_t> mod0, mod4, mod200;
   bool mod4_saw_reply = false;
@@ -41,8 +31,8 @@ static void test_routing_and_coexistence() {
   });
   // A full-byte module id well beyond the old nibble range (0..15).
   d.register_module(200, [&](const sf::Frame &f) { mod200.push_back(f.type); });
-  CHECK(d.has_module(0) && d.has_module(4) && d.has_module(200));
-  CHECK(!d.has_module(1) && !d.has_module(13));
+  CHECK((d.has_module(0) && d.has_module(4) && d.has_module(200)));
+  CHECK((!d.has_module(1) && !d.has_module(13)));
 
   std::vector<uint8_t> stream;
   auto add = [&](const std::vector<uint8_t> &f) {
@@ -57,31 +47,30 @@ static void test_routing_and_coexistence() {
   add(sf::build_frame(false, 0, 0x03));     // module 0 request
 
   d.feed(stream);
-  CHECK(mod0.size() == 2 && mod0[0] == 0x02 && mod0[1] == 0x03);
-  CHECK(mod4.size() == 2 && mod4[0] == 0xC0 && mod4[1] == 0x42 && mod4_saw_reply);
-  CHECK(mod200.size() == 1 && mod200[0] == 0x99);
+  CHECK((mod0.size() == 2 && mod0[0] == 0x02 && mod0[1] == 0x03));
+  CHECK((mod4.size() == 2 && mod4[0] == 0xC0 && mod4[1] == 0x42 && mod4_saw_reply));
+  CHECK((mod200.size() == 1 && mod200[0] == 0x99));
   CHECK(d.dropped_bytes() == 0);
 }
 
-static void test_register_replace_unregister() {
-  std::printf("test_register_replace_unregister\n");
+TEST_CASE("register replace unregister") {
   espp::Dispatcher d;
   int a = 0, b = 0;
   d.register_module(3, [&](const sf::Frame &) { ++a; });
   d.feed(sf::build_frame(false, 3, 0x00));
-  CHECK(a == 1 && b == 0);
+  // cppcheck-suppress knownConditionTrueFalse // b is changed by the handler below
+  CHECK((a == 1 && b == 0));
   // Replacing the handler for a module routes to the new one.
   d.register_module(3, [&](const sf::Frame &) { ++b; });
   d.feed(sf::build_frame(false, 3, 0x00));
-  CHECK(a == 1 && b == 1);
+  CHECK((a == 1 && b == 1));
   // Unregister -> frames for the module are ignored.
   d.unregister_module(3);
   d.feed(sf::build_frame(false, 3, 0x00));
-  CHECK(a == 1 && b == 1 && !d.has_module(3));
+  CHECK((a == 1 && b == 1 && !d.has_module(3)));
 }
 
-static void test_reset() {
-  std::printf("test_reset\n");
+TEST_CASE("reset") {
   espp::Dispatcher d;
   int count = 0;
   d.register_module(0, [&](const sf::Frame &) { ++count; });
@@ -94,8 +83,7 @@ static void test_reset() {
   CHECK(count == 0); // the split frame did NOT complete after reset
 }
 
-static void test_reentrant_unregister() {
-  std::printf("test_reentrant_unregister\n");
+TEST_CASE("reentrant unregister") {
   // A handler that unregisters its own module mid-dispatch must be safe: the
   // dispatcher DEFERS register/unregister requested during a dispatch until the
   // dispatch unwinds, so handlers_ is not reallocated and the running handler is
@@ -108,11 +96,10 @@ static void test_reentrant_unregister() {
   });
   d.feed(sf::build_frame(false, 6, 0x11)); // unregisters itself while dispatching
   d.feed(sf::build_frame(false, 6, 0x22)); // ignored now (unregistered)
-  CHECK(hits == 1 && !d.has_module(6));
+  CHECK((hits == 1 && !d.has_module(6)));
 }
 
-static void test_handler_exception_recovers() {
-  std::printf("test_handler_exception_recovers\n");
+TEST_CASE("handler exception recovers") {
   // A throwing handler must not wedge the dispatcher: the internal dispatch
   // depth is restored (so later registrations still apply), and pending ops
   // queued before the throw are applied on a subsequent dispatch.
@@ -130,7 +117,7 @@ static void test_handler_exception_recovers() {
   int hits = 0;
   d.register_module(2, [&](const sf::Frame &) { ++hits; });
   d.feed(sf::build_frame(false, 2, 0x00));
-  CHECK(hits == 1 && d.has_module(2));
+  CHECK((hits == 1 && d.has_module(2)));
 }
 
 // Minimal reader for the describe() TLV payload ([len u8][bytes] strings).
@@ -166,8 +153,7 @@ struct TlvReader {
   }
 };
 
-static void test_discovery() {
-  std::printf("test_discovery\n");
+TEST_CASE("discovery") {
   using D = espp::Dispatcher;
   espp::Dispatcher d;
   d.set_device_info("espp Hub", "1.2.3");
@@ -193,13 +179,13 @@ static void test_discovery() {
   const uint8_t count = r.u8();
   CHECK(count == 2); // module 9 (no name) excluded; discovery module absent
   const auto m0 = r.record();
-  CHECK(m0.id == 0 && m0.name == "OTA" && m0.app == "ota_console.html" &&
-        m0.desc == "Firmware update");
-  CHECK(m0.protocol == "espp.ota" && m0.protocol_version == 0x0102); // u16 little-endian
+  CHECK((m0.id == 0 && m0.name == "OTA" && m0.app == "ota_console.html" &&
+         m0.desc == "Firmware update"));
+  CHECK((m0.protocol == "espp.ota" && m0.protocol_version == 0x0102)); // u16 little-endian
   const auto m1 = r.record();
-  CHECK(m1.id == 6 && m1.name == "MCP266" && m1.app == "mcp266_console.html" &&
-        m1.desc == "Motors");
-  CHECK(m1.protocol.empty() && m1.protocol_version == 0); // unset -> len 0, version 0
+  CHECK((m1.id == 6 && m1.name == "MCP266" && m1.app == "mcp266_console.html" &&
+         m1.desc == "Motors"));
+  CHECK((m1.protocol.empty() && m1.protocol_version == 0)); // unset -> len 0, version 0
   CHECK(r.p == payload.size());
 
   // serve_discovery: a ListModules request produces one reply frame carrying the
@@ -215,8 +201,8 @@ static void test_discovery() {
   sf::StreamParser sp;
   const auto frames = sp.feed(sent);
   CHECK(frames.size() == 1);
-  CHECK(frames[0].module == D::kDiscoveryModule && frames[0].is_reply());
-  CHECK(frames[0].correlation.has_value() && *frames[0].correlation == 0x1234);
+  CHECK((frames[0].module == D::kDiscoveryModule && frames[0].is_reply()));
+  CHECK((frames[0].correlation.has_value() && *frames[0].correlation == 0x1234));
   CHECK(frames[0].payload == payload);
 
   // An echoed reply frame must NOT trigger another reply (avoid loops).
@@ -226,8 +212,7 @@ static void test_discovery() {
   CHECK(sent.empty());
 }
 
-static void test_discovery_payload_bound() {
-  std::printf("test_discovery_payload_bound\n");
+TEST_CASE("discovery payload bound") {
   using D = espp::Dispatcher;
   espp::Dispatcher d;
   const std::string big(255, 'x'); // max-length metadata (each record ~1027 bytes)
@@ -248,7 +233,7 @@ static void test_discovery_payload_bound() {
   for (uint8_t m = 0; m < count; ++m)
     r.record();
   CHECK(r.p == payload.size());
-  CHECK(count > 0 && count < 40); // some fit, some were dropped
+  CHECK((count > 0 && count < 40)); // some fit, some were dropped
   // The resulting payload must be encodable as a frame (i.e. within the cap).
   CHECK(!sf::build_frame(true, D::kDiscoveryModule, static_cast<uint8_t>(D::Discovery::ListModules),
                          payload)
@@ -303,7 +288,7 @@ struct WrongHandle {
 static_assert(!espp::DispatcherModuleConcept<NotAModule>);
 static_assert(!espp::DispatcherModuleConcept<WrongHandle>);
 
-static void test_register_service() {
+TEST_CASE("register service") {
   std::printf("register_module(service)\n");
   espp::Dispatcher d;
   FakeService a(0x42, "FakeA"), b(0x43, "FakeB");
@@ -311,36 +296,17 @@ static void test_register_service() {
   d.register_module(a);
   d.register_module(b); // same class, a different configured id
   d.register_module(s);
-  CHECK(d.has_module(0x42) && d.has_module(0x43) && d.has_module(0x50));
+  CHECK((d.has_module(0x42) && d.has_module(0x43) && d.has_module(0x50)));
   d.feed(sf::build_frame(false, 0x42, 0x11));
   d.feed(sf::build_frame(true, 0x42, 0x22));  // reply: ignored by the service
   d.feed(sf::build_frame(false, 0x43, 0x33)); // routed to b, not a
   d.feed(sf::build_frame(false, 0x50, 0x44));
-  CHECK(a.types.size() == 1 && a.types[0] == 0x11);
-  CHECK(b.types.size() == 1 && b.types[0] == 0x33);
-  CHECK(s.types.size() == 1 && s.types[0] == 0x44);
+  CHECK((a.types.size() == 1 && a.types[0] == 0x11));
+  CHECK((b.types.size() == 1 && b.types[0] == 0x33));
+  CHECK((s.types.size() == 1 && s.types[0] == 0x44));
   // each instance's metadata is advertised
   const auto payload = d.describe();
   const std::string text(payload.begin(), payload.end());
-  CHECK(text.find("FakeA") != std::string::npos && text.find("FakeB") != std::string::npos &&
-        text.find("Static") != std::string::npos);
-}
-
-int main() {
-  test_register_service();
-  test_routing_and_coexistence();
-  test_register_replace_unregister();
-  test_reset();
-  test_reentrant_unregister();
-  test_discovery();
-  test_discovery_payload_bound();
-  // cppcheck-suppress throwInEntryPoint // the handler's throw is caught inside
-  // the test (cppcheck can't trace it through the std::function / feed() call)
-  test_handler_exception_recovers();
-  if (g_failures == 0) {
-    std::printf("ALL TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("%d FAILURE(S)\n", g_failures);
-  return 1;
+  CHECK((text.find("FakeA") != std::string::npos && text.find("FakeB") != std::string::npos &&
+         text.find("Static") != std::string::npos));
 }

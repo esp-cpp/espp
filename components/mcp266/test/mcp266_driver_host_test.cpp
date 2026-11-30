@@ -1,12 +1,7 @@
 // Host-buildable tests for espp::Mcp266 against a fake MCP266 SDO server. Build
 // & run from the repository root:
 //   git submodule update --init components/format/detail/fmt
-//   c++ -std=c++23 -Wall -Wextra -Werror -I components/mcp266/include \
-//       -I components/canopen/include -I components/motor_controller/include \
-//       -I components/base_component/include -I components/logger/include \
-//       -I components/format/include -isystem components/format/detail/fmt/include \
-//       components/mcp266/test/mcp266_driver_host_test.cpp \
-//       components/logger/src/logger.cpp -o test && ./test
+//   ./run_host_tests.sh mcp266_driver_host_test
 //
 // The fake answers expedited SDO uploads / downloads inline from the client's
 // send function (CanopenClient sends with no lock held that process_frame()
@@ -22,16 +17,9 @@
 #include <map>
 #include <utility>
 
-#include "mcp266.hpp"
+#include <doctest/doctest.h>
 
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
+#include "mcp266.hpp"
 
 namespace {
 
@@ -145,8 +133,7 @@ private:
 
 } // namespace
 
-static void test_fake_models_the_quirk() {
-  std::printf("test_fake_models_the_quirk\n");
+TEST_CASE("fake models the quirk") {
   FakeMcp266 fake;
   std::error_code ec;
   CHECK(fake.client().read_i32(kM1PidGet, 6, ec) == 0); // read alone: 0, as on the bench
@@ -159,8 +146,7 @@ static void test_fake_models_the_quirk() {
   CHECK(!ec);
 }
 
-static void test_read_position_limits_cold() {
-  std::printf("test_read_position_limits_cold\n");
+TEST_CASE("read position limits cold") {
   FakeMcp266 fake;
   espp::Mcp266 mcp(fake.client());
   std::error_code ec;
@@ -174,8 +160,7 @@ static void test_read_position_limits_cold() {
   CHECK(max_pos == 32000);
 }
 
-static void test_read_position_limits_after_other_reads() {
-  std::printf("test_read_position_limits_after_other_reads\n");
+TEST_CASE("read position limits after other reads") {
   FakeMcp266 fake;
   espp::Mcp266 mcp(fake.client());
   std::error_code ec;
@@ -184,7 +169,7 @@ static void test_read_position_limits_after_other_reads() {
   int32_t min_pos{}, max_pos{}, count{};
   CHECK(mcp.read_position_pid(espp::Mcp266::Axis::M1, p, i, d, max_i, deadzone, min_pos, max_pos,
                               ec));
-  CHECK(min_pos == 10000 && max_pos == 18000);
+  CHECK((min_pos == 10000 && max_pos == 18000));
   CHECK(mcp.read_encoder(espp::Mcp266::Axis::M1, count, ec)); // another object in between
   CHECK(count == 13554);
   min_pos = max_pos = -1;
@@ -193,8 +178,7 @@ static void test_read_position_limits_after_other_reads() {
   CHECK(max_pos == 18000);
 }
 
-static void test_configure_position_loop() {
-  std::printf("test_configure_position_loop\n");
+TEST_CASE("configure position loop") {
   FakeMcp266 fake;
   espp::Mcp266 mcp(fake.client());
   std::error_code ec;
@@ -206,17 +190,4 @@ static void test_configure_position_loop() {
   CHECK(mcp.read_position_limits(espp::Mcp266::Axis::M1, min_pos, max_pos, ec));
   CHECK(min_pos == -5000);
   CHECK(max_pos == 40000);
-}
-
-int main() {
-  test_fake_models_the_quirk();
-  test_read_position_limits_cold();
-  test_read_position_limits_after_other_reads();
-  test_configure_position_loop();
-  if (g_failures == 0) {
-    std::printf("ALL MCP266 DRIVER TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("%d FAILURE(S)\n", g_failures);
-  return 1;
 }

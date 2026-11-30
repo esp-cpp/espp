@@ -1,25 +1,17 @@
 // Host-side unit test for the WDI **host** role (WdiHost). Deterministic: uses a
 // fake clock and a mock send callback (no ESP-IDF, no real time).
 //
-//   c++ -std=c++23 -Wall -Wextra -Werror -I components/wdi/include \
-//       components/wdi/test/wdi_host_host_test.cpp -o wdi_host_test && ./wdi_host_test
+//   ./run_host_tests.sh wdi_host_host_test
 
 #include <cstdio>
 #include <optional>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "wdi_host.hpp"
 
 namespace wdi = espp::wdi;
-
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
 
 struct Sent {
   wdi::ReportId id;
@@ -51,8 +43,7 @@ struct Harness {
   }
 };
 
-static void test_control_delivery() {
-  std::printf("test_control_delivery\n");
+TEST_CASE("control delivery") {
   Harness h;
   auto host = h.make();
   CHECK(!host.is_connected());
@@ -73,8 +64,7 @@ static void test_control_delivery() {
   CHECK(host.last_control().has_value());
 }
 
-static void test_keepalive_response() {
-  std::printf("test_keepalive_response\n");
+TEST_CASE("keepalive response") {
   Harness h;
   auto host = h.make();
   const uint8_t trig = wdi::kTriggerValue;
@@ -89,8 +79,7 @@ static void test_keepalive_response() {
   CHECK(uuid->manufacturer_id() == static_cast<uint16_t>(wdi::ManufacturerId::LuciMobility));
 }
 
-static void test_request_feedback() {
-  std::printf("test_request_feedback\n");
+TEST_CASE("request feedback") {
   Harness h;
   auto host = h.make();
   wdi::FeedbackReport fb;
@@ -109,8 +98,7 @@ static void test_request_feedback() {
   CHECK(got->speed == 4);
 }
 
-static void test_watchdog_disconnect() {
-  std::printf("test_watchdog_disconnect\n");
+TEST_CASE("watchdog disconnect") {
   Harness h;
   auto host = h.make();
   const uint8_t trig = wdi::kTriggerValue;
@@ -137,18 +125,4 @@ static void test_watchdog_disconnect() {
   host.handle_input(wdi::ReportId::Keepalive, {&trig, 1});
   CHECK(host.is_connected());
   CHECK(h.connects == 2);
-}
-
-int main() {
-  std::printf("WDI host-role host tests\n");
-  test_control_delivery();
-  test_keepalive_response();
-  test_request_feedback();
-  test_watchdog_disconnect();
-  if (g_failures == 0) {
-    std::printf("ALL TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("%d CHECK(s) FAILED\n", g_failures);
-  return 1;
 }

@@ -1,16 +1,7 @@
 // Host-buildable unit tests for the espp hid-rp 3Dconnexion SpaceMouse report
-// descriptor (hid-rp-3dconnexion.hpp). hid-rp's own headers (and the
-// intergatedcircuits/hid-rp headers it wraps) are not -Werror clean, so they
-// are pulled in via -isystem. Build & run:
+// descriptor (hid-rp-3dconnexion.hpp). From the repository root:
 //
-//   c++ -std=c++23 -Wall -Wextra -Werror \
-//       -isystem components/hid-rp/include \
-//       -isystem components/hid-rp/detail/hid-rp/hid-rp \
-//       -isystem components/format/include \
-//       -isystem components/format/detail/fmt/include \
-//       components/hid-rp/test/hid_rp_3dconnexion_host_test.cpp -o
-//       /tmp/hid_rp_3dconnexion_host_test \
-//       && /tmp/hid_rp_3dconnexion_host_test
+//   ./run_host_tests.sh hid_rp_3dconnexion_host_test
 //
 // No ESP-IDF headers required.
 
@@ -20,16 +11,9 @@
 #include <initializer_list>
 #include <vector>
 
-#include "hid-rp-3dconnexion.hpp"
+#include <doctest/doctest.h>
 
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
+#include "hid-rp-3dconnexion.hpp"
 
 // Little-endian signed 16-bit helper, matching the wire format of the
 // translation/rotation reports.
@@ -38,8 +22,7 @@ static int16_t le16(const std::vector<uint8_t> &data, size_t index) {
   return static_cast<int16_t>(raw);
 }
 
-static void test_translation_report() {
-  std::printf("test_translation_report\n");
+TEST_CASE("translation report") {
   espp::SpaceMouseTranslationInputReport<> report;
 
   // default state is centered (0)
@@ -74,11 +57,10 @@ static void test_translation_report() {
   CHECK(report2.get_z() == report.get_z());
 
   report.reset();
-  CHECK(report.get_x() == 0 && report.get_y() == 0 && report.get_z() == 0);
+  CHECK((report.get_x() == 0 && report.get_y() == 0 && report.get_z() == 0));
 }
 
-static void test_rotation_report() {
-  std::printf("test_rotation_report\n");
+TEST_CASE("rotation report") {
   espp::SpaceMouseRotationInputReport<> report;
 
   report.set_rotation(-100, 200, -300);
@@ -93,8 +75,7 @@ static void test_rotation_report() {
   CHECK(le16(bytes, 4) == -300);
 }
 
-static void test_buttons_report() {
-  std::printf("test_buttons_report\n");
+TEST_CASE("buttons report") {
   // default (SpaceNavigator): 2 buttons
   espp::SpaceMouseButtonsInputReport<> report;
   CHECK(report.get_report().size() == 1); // 2 buttons -> 1 byte, byte-padded
@@ -129,8 +110,7 @@ static void test_buttons_report() {
   CHECK(pro_buttons.get_report()[1] == 0x40);
 }
 
-static void test_led_report() {
-  std::printf("test_led_report\n");
+TEST_CASE("led report") {
   espp::SpaceMouseLedOutputReport<> report;
   CHECK(!report.get_led());
   report.set_led(true);
@@ -142,8 +122,7 @@ static void test_led_report() {
   CHECK(!report.get_led());
 }
 
-static void test_descriptor() {
-  std::printf("test_descriptor\n");
+TEST_CASE("descriptor") {
 
   auto raw_descriptor = espp::spacemouse_descriptor<>();
   std::vector<uint8_t> descriptor(raw_descriptor.begin(), raw_descriptor.end());
@@ -153,8 +132,8 @@ static void test_descriptor() {
   CHECK(descriptor.size() >= 4);
 
   // Usage Page (Generic Desktop), Usage (Multi-Axis Controller)
-  CHECK(descriptor[0] == 0x05 && descriptor[1] == 0x01);
-  CHECK(descriptor[2] == 0x09 && descriptor[3] == 0x08);
+  CHECK((descriptor[0] == 0x05 && descriptor[1] == 0x01));
+  CHECK((descriptor[2] == 0x09 && descriptor[3] == 0x08));
 
   // Report ID 1 (translation): verify the verified-against-hardware logical
   // and physical limit bytes appear in the stream (16-bit signed -350/350
@@ -173,8 +152,8 @@ static void test_descriptor() {
   CHECK(contains({0x85, 0x04}));       // Report ID (4, LED)
 
   // Axis usages: X/Y/Z (translation) and Rx/Ry/Rz (rotation).
-  CHECK(contains({0x09, 0x30}) && contains({0x09, 0x31}) && contains({0x09, 0x32}));
-  CHECK(contains({0x09, 0x33}) && contains({0x09, 0x34}) && contains({0x09, 0x35}));
+  CHECK((contains({0x09, 0x30}) && contains({0x09, 0x31}) && contains({0x09, 0x32})));
+  CHECK((contains({0x09, 0x33}) && contains({0x09, 0x34}) && contains({0x09, 0x35})));
 
   // The hardware quirk this descriptor deliberately replicates: real
   // SpaceMice flag the (actually absolute) translation and rotation axes as
@@ -192,7 +171,7 @@ static void test_descriptor() {
   CHECK(count({0x81, 0x06}) == 2); // translation + rotation: relative
   CHECK(contains({0x81, 0x02}));   // buttons: absolute
   // LED output report: Usage Page (LEDs) + Usage (Generic Indicator), Output(Data,Var,Abs).
-  CHECK(contains({0x05, 0x08}) && contains({0x09, 0x4b}) && contains({0x91, 0x02}));
+  CHECK((contains({0x05, 0x08}) && contains({0x09, 0x4b}) && contains({0x91, 0x02})));
 
   // A button count that lands on a byte boundary (e.g. 8) needs no padding
   // item, unlike the default 2-button SpaceNavigator layout: its buttons field
@@ -223,20 +202,4 @@ static void test_descriptor() {
   CHECK(contains({0x85, 0x04}));         // default descriptor still has it
   CHECK(contains({0x09, 0x4b}));
   CHECK(descriptor_no_led.size() < descriptor.size());
-}
-
-int main() {
-  test_translation_report();
-  test_rotation_report();
-  test_buttons_report();
-  test_led_report();
-  test_descriptor();
-
-  if (g_failures == 0) {
-    std::printf("ALL TESTS PASSED\n");
-    return 0;
-  } else {
-    std::printf("%d CHECK(S) FAILED\n", g_failures);
-    return 1;
-  }
 }

@@ -1,6 +1,6 @@
 // Host-buildable tests for the bridge example's simulated CiA 402 node
-// (main/simulated_ds402_node.hpp). Build & run with:
-//   c++ -std=c++23 -I../../include -I../main simulated_node_host_test.cpp -o test && ./test
+// (main/simulated_ds402_node.hpp). From the repository root:
+//   ./run_host_tests.sh simulated_node_host_test
 //
 // The node is driven with the canopen component's client-side frame builders
 // / parsers, so a passing run means espp::CanopenClient / Ds402Drive (and the
@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "simulated_ds402_node.hpp"
 
 namespace co = espp::detail::canopen;
@@ -28,15 +30,6 @@ using can_bridge::SimulatedDs402Node;
 using espp::detail::CanFrame;
 using Frames = SimulatedDs402Node::Frames;
 using namespace std::chrono_literals;
-
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
 
 static constexpr uint8_t kNode = 7;
 
@@ -125,16 +118,15 @@ static SimulatedDs402Node make_node() {
   return SimulatedDs402Node(cfg);
 }
 
-static void test_boot_and_nmt() {
-  std::printf("test_boot_and_nmt\n");
+TEST_CASE("boot and nmt") {
   auto node = make_node();
   Frames out;
   node.tick(1ms, out);
   // the boot-up message comes first, once
-  CHECK(!out.empty() && out[0].id == co::COB_HEARTBEAT_BASE + kNode && out[0].dlc == 1 &&
-        out[0].data[0] == 0x00);
+  CHECK((!out.empty() && out[0].id == co::COB_HEARTBEAT_BASE + kNode && out[0].dlc == 1 &&
+         out[0].data[0] == 0x00));
   uint8_t nid = 0;
-  CHECK(co::parse_heartbeat(out[0], nid) == co::NmtState::BootUp && nid == kNode);
+  CHECK((co::parse_heartbeat(out[0], nid) == co::NmtState::BootUp && nid == kNode));
   CHECK(node.nmt_state() == co::NmtState::PreOperational);
   // heartbeat every 0x1017 ms (1000 by default)
   out.clear();
@@ -163,10 +155,10 @@ static void test_boot_and_nmt() {
   CHECK(write_u(node, 0x1017, 0, 333, 2));
   CHECK(write_u(node, 0x1800, 5, 20, 2));
   node.process(co::make_nmt(co::NmtCommand::ResetCommunication, kNode), out);
-  CHECK(read_u(node, 0x1017, 0, 2) == 1000u && read_u(node, 0x1800, 5, 2) == 100u);
+  CHECK((read_u(node, 0x1017, 0, 2) == 1000u && read_u(node, 0x1800, 5, 2) == 100u));
   out.clear();
   node.tick(1ms, out);
-  CHECK(!out.empty() && out[0].data[0] == 0x00);
+  CHECK((!out.empty() && out[0].data[0] == 0x00));
   CHECK(node.nmt_state() == co::NmtState::PreOperational);
   CHECK(read_u(node, 0x1000, 0, 4) == 0x00020192u);
   // a late tick catches up: 3 periods elapsed in one tick -> 3 heartbeats
@@ -190,8 +182,7 @@ static void test_boot_and_nmt() {
   CHECK(count_id(out, co::COB_HEARTBEAT_BASE + kNode) == 5);
 }
 
-static void test_identity_and_strings() {
-  std::printf("test_identity_and_strings\n");
+TEST_CASE("identity and strings") {
   auto node = make_node();
   CHECK(read_u(node, ds::OBJ_IDENTITY, 0, 1) == 4u);
   CHECK(read_u(node, ds::OBJ_IDENTITY, 1, 4) == 0x1209u);
@@ -201,59 +192,59 @@ static void test_identity_and_strings() {
   CHECK(read_u(node, 0x1200, 1, 4) == 0x600u + kNode);
   // the device name is a segmented upload
   auto name = read_segmented(node, ds::OBJ_DEVICE_NAME, 0);
-  CHECK(name && std::string(name->begin(), name->end()) == "espp simulated DS402 drive");
+  CHECK((name && std::string(name->begin(), name->end()) == "espp simulated DS402 drive"));
   // an expedited-size string still comes back expedited
   auto hw = read_segmented(node, 0x1009, 0);
-  CHECK(hw && std::string(hw->begin(), hw->end()) == "sim");
+  CHECK((hw && std::string(hw->begin(), hw->end()) == "sim"));
 }
 
-static void test_sdo_aborts() {
-  std::printf("test_sdo_aborts\n");
+TEST_CASE("sdo aborts") {
   auto node = make_node();
   uint32_t abort = 0;
   auto r = sdo(node, co::make_sdo_upload_request(kNode, 0x1234, 0));
-  CHECK(r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x06020000 && r.index == 0x1234);
+  CHECK(
+      (r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x06020000 && r.index == 0x1234));
   r = sdo(node, co::make_sdo_upload_request(kNode, ds::OBJ_IDENTITY, 9));
-  CHECK(r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x06090011);
-  CHECK(!write_u(node, ds::OBJ_STATUSWORD, 0, 1, 2, &abort) && abort == 0x06010002);
-  CHECK(!write_u(node, ds::OBJ_CONTROLWORD, 0, 1, 4, &abort) && abort == 0x06070012);
-  CHECK(!write_u(node, ds::OBJ_CONTROLWORD, 0, 1, 1, &abort) && abort == 0x06070013);
-  CHECK(!write_u(node, ds::OBJ_MODES_OF_OPERATION, 0, 2, 1, &abort) && abort == 0x06090030);
-  CHECK(!write_u(node, 0x1010, 1, 0x12345678, 4, &abort) && abort == 0x08000020);
+  CHECK((r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x06090011));
+  CHECK((!write_u(node, ds::OBJ_STATUSWORD, 0, 1, 2, &abort) && abort == 0x06010002));
+  CHECK((!write_u(node, ds::OBJ_CONTROLWORD, 0, 1, 4, &abort) && abort == 0x06070012));
+  CHECK((!write_u(node, ds::OBJ_CONTROLWORD, 0, 1, 1, &abort) && abort == 0x06070013));
+  CHECK((!write_u(node, ds::OBJ_MODES_OF_OPERATION, 0, 2, 1, &abort) && abort == 0x06090030));
+  CHECK((!write_u(node, 0x1010, 1, 0x12345678, 4, &abort) && abort == 0x08000020));
   CHECK(write_u(node, 0x1010, 1, 0x65766173, 4)); // "save"
   // the signature is a command, not a value: the entry keeps reporting its capability
   CHECK(read_u(node, 0x1010, 1, 4) == 1u);
   CHECK(write_u(node, 0x1017, 0, 250, 2));
   CHECK(write_u(node, 0x1011, 1, 0x64616F6C, 4)); // "load": defaults restored
-  CHECK(read_u(node, 0x1011, 1, 4) == 1u && read_u(node, 0x1017, 0, 2) == 1000u);
+  CHECK((read_u(node, 0x1011, 1, 4) == 1u && read_u(node, 0x1017, 0, 2) == 1000u));
   // PDO parameters the simulation does not act on are read-only; the event timer is not
-  CHECK(!write_u(node, 0x1400, 1, 0x201, 4, &abort) && abort == 0x06010002);
-  CHECK(!write_u(node, 0x1800, 1, 0x181, 4, &abort) && abort == 0x06010002);
-  CHECK(!write_u(node, 0x1800, 2, 1, 1, &abort) && abort == 0x06010002);
+  CHECK((!write_u(node, 0x1400, 1, 0x201, 4, &abort) && abort == 0x06010002));
+  CHECK((!write_u(node, 0x1800, 1, 0x181, 4, &abort) && abort == 0x06010002));
+  CHECK((!write_u(node, 0x1800, 2, 1, 1, &abort) && abort == 0x06010002));
   CHECK(write_u(node, 0x1800, 5, 50, 2));
   // software position limits must stay ordered
-  CHECK(!write_u(node, 0x607D, 1, 2000000, 4, &abort) && abort == 0x06090030);
-  CHECK(!write_u(node, 0x607D, 2, static_cast<uint32_t>(-2000000), 4, &abort) &&
-        abort == 0x06090030);
+  CHECK((!write_u(node, 0x607D, 1, 2000000, 4, &abort) && abort == 0x06090030));
+  CHECK((!write_u(node, 0x607D, 2, static_cast<uint32_t>(-2000000), 4, &abort) &&
+         abort == 0x06090030));
   // unknown command specifier
   CanFrame bad;
   bad.id = co::COB_SDO_RX_BASE + kNode;
   bad.dlc = 8;
   bad.data[0] = 0xE0;
   r = sdo(node, bad);
-  CHECK(r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x05040001);
+  CHECK((r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x05040001));
   // a segment request with no transfer in progress: the abort names no object
   // (bytes 1..3 of a segment frame are payload, not a multiplexer)
   r = sdo(node, co::make_sdo_upload_segment_request(kNode, false));
-  CHECK(r.type == co::SdoResponse::Type::Abort && r.index == 0 && r.subindex == 0);
+  CHECK((r.type == co::SdoResponse::Type::Abort && r.index == 0 && r.subindex == 0));
   // toggle bit not alternated on a segmented upload
   r = sdo(node, co::make_sdo_upload_request(kNode, ds::OBJ_DEVICE_NAME, 0));
-  CHECK(r.type == co::SdoResponse::Type::SegmentedUploadInit && r.total_size == 26);
+  CHECK((r.type == co::SdoResponse::Type::SegmentedUploadInit && r.total_size == 26));
   r = sdo(node, co::make_sdo_upload_segment_request(kNode, false));
-  CHECK(r.type == co::SdoResponse::Type::UploadSegment && !r.last);
+  CHECK((r.type == co::SdoResponse::Type::UploadSegment && !r.last));
   r = sdo(node, co::make_sdo_upload_segment_request(kNode, false)); // should be true
-  CHECK(r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x05030000 &&
-        r.index == ds::OBJ_DEVICE_NAME && r.subindex == 0); // the active transfer's object
+  CHECK((r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x05030000 &&
+         r.index == ds::OBJ_DEVICE_NAME && r.subindex == 0)); // the active transfer's object
   // RTR / extended / short frames on the SDO id are ignored, not decoded
   CanFrame rtr = co::make_sdo_upload_request(kNode, 0x1000, 0);
   rtr.rtr = true;
@@ -263,8 +254,7 @@ static void test_sdo_aborts() {
   CHECK(sdo(node, ext).type == co::SdoResponse::Type::Unknown);
 }
 
-static void test_segmented_download() {
-  std::printf("test_segmented_download\n");
+TEST_CASE("segmented download") {
   auto node = make_node();
   // 0x1017 accepts only its fixed size through a segmented download too
   CanFrame init;
@@ -283,7 +273,7 @@ static void test_segmented_download() {
   co::put_le(300, &seg.data[1], 2);
   Frames out;
   node.process(seg, out);
-  CHECK(!out.empty() && (out[0].data[0] & 0xE0) == 0x20 && (out[0].data[0] & 0x10) == 0);
+  CHECK((!out.empty() && (out[0].data[0] & 0xE0) == 0x20 && (out[0].data[0] & 0x10) == 0));
   CHECK(read_u(node, 0x1017, 0, 2) == 300u);
   // an expedited download without the size indicated (s = 0) takes a fixed-size
   // object's own size from the low-order bytes, and a variable-size object 4 bytes
@@ -301,25 +291,24 @@ static void test_segmented_download() {
   co::put_le(0x2000, &unsized.data[1], 2); // u8: only the low byte
   co::put_le(0x00000000, &unsized.data[4], 4);
   r = sdo(node, unsized);
-  CHECK(r.type == co::SdoResponse::Type::DownloadOk && read_u(node, 0x2000, 0, 1) == 0u);
+  CHECK((r.type == co::SdoResponse::Type::DownloadOk && read_u(node, 0x2000, 0, 1) == 0u));
   // a non-last segment must carry 7 data bytes (n = 0): n != 0 there is refused
   co::put_le(2, &init.data[4], 4);
   r = sdo(node, init);
   CHECK(r.type == co::SdoResponse::Type::DownloadOk);
   seg.data[0] = static_cast<uint8_t>((7 - 2) << 1); // t=0, n=5, c=0: not last
   r = sdo(node, seg);
-  CHECK(r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x05040001);
+  CHECK((r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x05040001));
   // a wrong declared size is refused at initiate
   co::put_le(4, &init.data[4], 4);
   r = sdo(node, init);
-  CHECK(r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x06070012);
+  CHECK((r.type == co::SdoResponse::Type::Abort && r.abort_code == 0x06070012));
 }
 
-static void test_eds_domain() {
-  std::printf("test_eds_domain\n");
+TEST_CASE("eds domain") {
   auto node = make_node();
   auto eds = read_segmented(node, 0x1021, 0);
-  CHECK(eds && eds->size() > 2000);
+  CHECK((eds && eds->size() > 2000));
   if (!eds)
     return;
   const std::string text(eds->begin(), eds->end());
@@ -351,17 +340,16 @@ static void test_eds_domain() {
     }
     pos += 3;
   }
-  CHECK(listed > 30 && listed == sections);
+  CHECK((listed > 30 && listed == sections));
 }
 
-static void test_state_machine() {
-  std::printf("test_state_machine\n");
+TEST_CASE("state machine") {
   auto node = make_node();
   CHECK(state(node) == ds::State::SwitchOnDisabled);
   CHECK(!(read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & 0x0010)); // voltage not enabled
   CHECK(write_u(node, ds::OBJ_CONTROLWORD, 0, ds::CW_SHUTDOWN, 2));
   CHECK(state(node) == ds::State::ReadyToSwitchOn);
-  CHECK(read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & 0x0010); // voltage enabled
+  CHECK((read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & 0x0010)); // voltage enabled
   CHECK(write_u(node, ds::OBJ_CONTROLWORD, 0, ds::CW_SWITCH_ON, 2));
   CHECK(state(node) == ds::State::SwitchedOn);
   CHECK(write_u(node, ds::OBJ_CONTROLWORD, 0, ds::CW_ENABLE_OPERATION, 2));
@@ -412,8 +400,7 @@ static void enable(SimulatedDs402Node &node) {
   write_u(node, ds::OBJ_CONTROLWORD, 0, ds::CW_ENABLE_OPERATION, 2);
 }
 
-static void test_profile_velocity_and_position() {
-  std::printf("test_profile_velocity_and_position\n");
+TEST_CASE("profile velocity and position") {
   auto node = make_node();
   // mode display follows the mode, only supported modes are accepted
   CHECK(write_u(node, ds::OBJ_MODES_OF_OPERATION, 0, 3, 1));
@@ -424,12 +411,12 @@ static void test_profile_velocity_and_position() {
   CHECK(write_u(node, ds::OBJ_TARGET_VELOCITY, 0, 1000, 4));
   tick(node, 250ms);
   auto v = read_u(node, ds::OBJ_VELOCITY_ACTUAL, 0, 4);
-  CHECK(v && i32(*v) > 400 && i32(*v) < 600);
+  CHECK((v && i32(*v) > 400 && i32(*v) < 600));
   tick(node, 1000ms);
   CHECK(read_u(node, ds::OBJ_VELOCITY_ACTUAL, 0, 4) == 1000u);
   auto p = read_u(node, ds::OBJ_POSITION_ACTUAL, 0, 4);
-  CHECK(p && i32(*p) > 900 && i32(*p) < 1100);
-  CHECK(read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & ds::SW_BIT_TARGET_REACHED);
+  CHECK((p && i32(*p) > 900 && i32(*p) < 1100));
+  CHECK((read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & ds::SW_BIT_TARGET_REACHED));
   // reverse
   CHECK(write_u(node, ds::OBJ_TARGET_VELOCITY, 0, static_cast<uint32_t>(-500), 4));
   tick(node, 2000ms);
@@ -446,7 +433,7 @@ static void test_profile_velocity_and_position() {
       node, ds::OBJ_CONTROLWORD, 0,
       ds::CW_ENABLE_OPERATION | ds::CW_BIT_NEW_SETPOINT | ds::CW_BIT_CHANGE_SET_IMMEDIATELY, 2));
   auto sw = read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0);
-  CHECK((sw & ds::SW_BIT_SETPOINT_ACKNOWLEDGE) && !(sw & ds::SW_BIT_TARGET_REACHED));
+  CHECK(((sw & ds::SW_BIT_SETPOINT_ACKNOWLEDGE) && !(sw & ds::SW_BIT_TARGET_REACHED)));
   CHECK(write_u(node, ds::OBJ_CONTROLWORD, 0, ds::CW_ENABLE_OPERATION, 2));
   CHECK(!(read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & ds::SW_BIT_SETPOINT_ACKNOWLEDGE));
   tick(node, 500ms);
@@ -454,7 +441,7 @@ static void test_profile_velocity_and_position() {
   tick(node, 5000ms);
   CHECK(node.position() == start + 3000);
   CHECK(node.velocity() == 0);
-  CHECK(read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & ds::SW_BIT_TARGET_REACHED);
+  CHECK((read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & ds::SW_BIT_TARGET_REACHED));
   // relative move
   CHECK(write_u(node, ds::OBJ_TARGET_POSITION, 0, static_cast<uint32_t>(-1000), 4));
   CHECK(write_u(node, ds::OBJ_CONTROLWORD, 0,
@@ -470,7 +457,7 @@ static void test_profile_velocity_and_position() {
   CHECK(write_u(node, 0x607D, 2, 5000, 4));
   CHECK(write_u(node, ds::OBJ_TARGET_VELOCITY, 0, 100000, 4));
   tick(node, 3000ms);
-  CHECK(node.position() == 5000 && node.velocity() == 0);
+  CHECK((node.position() == 5000 && node.velocity() == 0));
   CHECK(write_u(node, ds::OBJ_TARGET_VELOCITY, 0, 0, 4));
   CHECK(write_u(node, ds::OBJ_MODES_OF_OPERATION, 0, 1, 1));
   CHECK(write_u(node, ds::OBJ_TARGET_POSITION, 0, static_cast<uint32_t>(INT32_MAX), 4));
@@ -484,8 +471,8 @@ static void test_profile_velocity_and_position() {
       write_u(node, ds::OBJ_CONTROLWORD, 0, ds::CW_ENABLE_OPERATION | ds::CW_BIT_NEW_SETPOINT, 2));
   CHECK(write_u(node, ds::OBJ_CONTROLWORD, 0, ds::CW_ENABLE_OPERATION, 2));
   tick(node, 10000ms);
-  CHECK(node.position() == -5000 &&
-        i32(read_u(node, ds::OBJ_POSITION_ACTUAL, 0, 4).value_or(1)) == -5000);
+  CHECK((node.position() == -5000 &&
+         i32(read_u(node, ds::OBJ_POSITION_ACTUAL, 0, 4).value_or(1)) == -5000));
   // narrowing the limits pulls the axis inside them
   CHECK(write_u(node, 0x607D, 1, static_cast<uint32_t>(-100), 4));
   tick(node, 20ms);
@@ -507,7 +494,7 @@ static void test_profile_velocity_and_position() {
   tick(node, 100ms);
   CHECK(!(read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & 0x1000));
   tick(node, 600ms);
-  CHECK(read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & 0x1000);
+  CHECK((read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & 0x1000));
   CHECK(node.position() == 0);
   // power stage off: the axis stops
   CHECK(write_u(node, ds::OBJ_MODES_OF_OPERATION, 0, 3, 1));
@@ -519,8 +506,7 @@ static void test_profile_velocity_and_position() {
   CHECK(node.velocity() == 0);
 }
 
-static void test_pdos() {
-  std::printf("test_pdos\n");
+TEST_CASE("pdos") {
   auto node = make_node();
   Frames out;
   // no TPDO in pre-operational; TPDO1 every 100 ms when operational
@@ -533,8 +519,8 @@ static void test_pdos() {
   for (const auto &f : out)
     if (f.id == co::COB_TPDO1_BASE + kNode) {
       ++tpdo;
-      CHECK(f.dlc == 6 && ds::decode_state(static_cast<uint16_t>(co::get_le(&f.data[0], 2))) ==
-                              ds::State::SwitchOnDisabled);
+      CHECK((f.dlc == 6 && ds::decode_state(static_cast<uint16_t>(co::get_le(&f.data[0], 2))) ==
+                               ds::State::SwitchOnDisabled));
     }
   CHECK(tpdo == 10);
   // RPDO1: controlword + mode; the state machine follows it
@@ -555,7 +541,7 @@ static void test_pdos() {
   rtr.dlc = 6;
   out.clear();
   node.process(rtr, out);
-  CHECK(out.size() == 1 && out[0].id == co::COB_TPDO1_BASE + kNode && !out[0].rtr);
+  CHECK((out.size() == 1 && out[0].id == co::COB_TPDO1_BASE + kNode && !out[0].rtr));
   // the event timer can be turned off
   CHECK(write_u(node, 0x1800, 5, 0, 2));
   out.clear();
@@ -580,21 +566,4 @@ static void test_pdos() {
   enable(node);
   tick(node, 1000ms);
   CHECK(!(read_u(node, ds::OBJ_STATUSWORD, 0, 2).value_or(0) & 0x1000));
-}
-
-int main() {
-  test_boot_and_nmt();
-  test_identity_and_strings();
-  test_sdo_aborts();
-  test_segmented_download();
-  test_eds_domain();
-  test_state_machine();
-  test_profile_velocity_and_position();
-  test_pdos();
-  if (g_failures) {
-    std::printf("%d FAILURE(S)\n", g_failures);
-    return 1;
-  }
-  std::printf("ALL TESTS PASSED\n");
-  return 0;
 }

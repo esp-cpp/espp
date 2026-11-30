@@ -1,12 +1,7 @@
 // Host-buildable test for the PersistentData file format, version list,
 // migration chain and file helpers (include/detail/persistent_data_codec.hpp --
-// standard library + alpaca only). Build & run from the repo root, as one
-// command (alpaca is third-party, hence -isystem so its own warnings do not
-// trip -Werror):
-//   c++ -std=c++23 -Wall -Wextra -Werror
-//       -I components/persistent_data/include -I components/serialization/include
-//       -isystem components/serialization/detail/alpaca/include
-//       components/persistent_data/test/persistent_data_host_test.cpp -o test && ./test
+// standard library + alpaca only). From the repo root:
+//   ./run_host_tests.sh persistent_data_host_test
 
 #include <array>
 #include <cstdint>
@@ -15,20 +10,11 @@
 #include <string>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "detail/persistent_data_codec.hpp"
 
 namespace pd = espp::persistent_data;
-
-static int g_failures = 0;
-static int g_checks = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    ++g_checks;                                                                                    \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
 
 // ------------------------------ test types -----------------------------------
 
@@ -101,7 +87,7 @@ template <typename T> static std::vector<uint8_t> encoded(const T &value) {
   std::vector<uint8_t> bytes;
   std::error_code ec;
   bool ok = pd::encode(value, T::VERSION, bytes, ec);
-  CHECK(ok && !ec);
+  CHECK((ok && !ec));
   return bytes;
 }
 
@@ -117,13 +103,13 @@ static bool decode_full(const std::vector<uint8_t> &bytes, ConfigV3 &out, uint32
 
 // ------------------------------ tests ----------------------------------------
 
-static void test_header_layout() {
+TEST_CASE("header layout") {
   std::printf("header layout\n");
   ConfigV3 v3{.name = "abc", .gains = {0.5f}, .limits = {.min = 0, .max = 2}, .enabled = false};
   auto bytes = encoded(v3);
   CHECK(bytes.size() > pd::HEADER_SIZE);
   CHECK(pd::get_u32(bytes.data()) == pd::MAGIC);
-  CHECK(bytes[0] == 'E' && bytes[1] == 'S' && bytes[2] == 'P' && bytes[3] == 'D');
+  CHECK((bytes[0] == 'E' && bytes[1] == 'S' && bytes[2] == 'P' && bytes[3] == 'D'));
   CHECK(pd::get_u32(bytes.data() + 4) == 3);
   CHECK(pd::get_u32(bytes.data() + 8) == pd::layout::fingerprint<ConfigV3>());
   CHECK(pd::get_u32(bytes.data() + 12) == bytes.size() - pd::HEADER_SIZE);
@@ -131,7 +117,7 @@ static void test_header_layout() {
   CHECK(encoded(v3) == bytes);
 }
 
-static void test_round_trip_current() {
+TEST_CASE("round trip current") {
   std::printf("round trip of the current version\n");
   ConfigV3 v3{
       .name = "abc", .gains = {0.5f, 0.25f}, .limits = {.min = -3, .max = 3}, .enabled = false};
@@ -144,11 +130,11 @@ static void test_round_trip_current() {
   CHECK(version == 3);
   CHECK(out.name == "abc");
   CHECK(out.gains == std::vector<float>({0.5f, 0.25f}));
-  CHECK(out.limits.min == -3 && out.limits.max == 3);
+  CHECK((out.limits.min == -3 && out.limits.max == 3));
   CHECK(out.enabled == false);
 }
 
-static void test_migration_chain() {
+TEST_CASE("migration chain") {
   std::printf("migration chain v1 -> v2 -> v3\n");
   {
     auto bytes = encoded(ConfigV1{.counter = 7, .name = "one"});
@@ -159,7 +145,7 @@ static void test_migration_chain() {
     CHECK(version == 1);
     CHECK(out.name == "one (migrated)");
     CHECK(out.gains == std::vector<float>({1.0f, 1.0f})); // from v2's migrate
-    CHECK(out.limits.min == -1.0f && out.limits.max == 1.0f);
+    CHECK((out.limits.min == -1.0f && out.limits.max == 1.0f));
     CHECK(out.enabled == true); // counter 7 > 0
   }
   {
@@ -191,7 +177,7 @@ static void test_migration_chain() {
   }
 }
 
-static void test_newer_version_rejected() {
+TEST_CASE("newer version rejected") {
   std::printf("file from newer firmware\n");
   auto bytes = encoded(ConfigV4{.name = "future", .flags = 3});
   ConfigV3 out{.name = "untouched"};
@@ -203,7 +189,7 @@ static void test_newer_version_rejected() {
   CHECK(out.name == "untouched");
 }
 
-static void test_same_version_different_layout() {
+TEST_CASE("same version different layout") {
   std::printf("same version number, different layout\n");
   // the header's layout fingerprint catches a type that reuses a version number
   auto bytes = encoded(OtherV3{.a = 1, .b = 2});
@@ -221,7 +207,7 @@ static void test_same_version_different_layout() {
   CHECK(ec == espp::PersistentDataErrc::deserialize_failed);
 }
 
-static void test_layout_fingerprint() {
+TEST_CASE("layout fingerprint") {
   std::printf("layout fingerprint grammar\n");
   using ft = alpaca::detail::field_type;
   auto c = [](ft f) { return static_cast<uint8_t>(f); };
@@ -264,7 +250,7 @@ static void test_layout_fingerprint() {
         std::vector<uint8_t>({c(ft::struct_), 1, 0, c(ft::array), 3, 0, 0, 0, c(ft::uint8)}));
 }
 
-static void test_corruption() {
+TEST_CASE("corruption") {
   std::printf("corrupt / truncated / foreign files\n");
   ConfigV3 v3{.name = "abc", .gains = {0.5f}, .limits = {}, .enabled = true};
   auto good = encoded(v3);
@@ -308,7 +294,7 @@ static void test_corruption() {
   CHECK(ec == espp::PersistentDataErrc::bad_header);
 }
 
-static void test_files() {
+TEST_CASE("files") {
   std::printf("file helpers (atomic save, load, remove)\n");
   namespace fs = std::filesystem;
   fs::path dir = fs::temp_directory_path() / "espp_persistent_data_test";
@@ -336,8 +322,8 @@ static void test_files() {
   CHECK(!fs::exists(tmp)); // the temporary was renamed away
   CHECK(pd::load_file<Full>(path, 1024, out, info, ec));
   CHECK(!ec);
-  CHECK(out.name == "disk" && out.gains.size() == 3 && out.limits.max == 9);
-  CHECK(info.file_version == 3 && !info.migrated);
+  CHECK((out.name == "disk" && out.gains.size() == 3 && out.limits.max == 9));
+  CHECK((info.file_version == 3 && !info.migrated));
 
   // a save replaces the existing file (rename over it) and keeps no temporary
   v3.name = "disk2";
@@ -350,8 +336,8 @@ static void test_files() {
   CHECK(pd::save_file<pd::VersionList<ConfigV1>>(path, ConfigV1{.counter = 1, .name = "old"}, ec));
   CHECK(pd::load_file<Full>(path, 1024, out, info, ec));
   CHECK(!ec);
-  CHECK(info.file_version == 1 && info.migrated);
-  CHECK(out.name == "old (migrated)" && out.enabled);
+  CHECK((info.file_version == 1 && info.migrated));
+  CHECK((out.name == "old (migrated)" && out.enabled));
 
   // a leftover temporary from an interrupted save does not affect the load...
   {
@@ -398,17 +384,4 @@ static void test_files() {
   CHECK(ec == espp::PersistentDataErrc::io_error);
 
   fs::remove_all(dir);
-}
-
-int main() {
-  test_header_layout();
-  test_round_trip_current();
-  test_migration_chain();
-  test_newer_version_rejected();
-  test_same_version_different_layout();
-  test_layout_fingerprint();
-  test_corruption();
-  test_files();
-  std::printf("%d checks, %d failures\n", g_checks, g_failures);
-  return g_failures == 0 ? 0 : 1;
 }

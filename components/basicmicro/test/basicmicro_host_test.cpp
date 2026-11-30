@@ -1,8 +1,6 @@
 // Host-buildable unit tests for the Basicmicro (MCP / RoboClaw-family) packet
-// serial wire core. Build & run with:
-//   c++ -std=c++23 -I../include -I../../motor_controller/include \
-//       basicmicro_host_test.cpp -o test && ./test
-// (the -I../../motor_controller/include is for the shared BasicmicroCommand table)
+// serial wire core. From the repository root:
+//   ./run_host_tests.sh basicmicro_host_test
 //
 // These tests exercise the helpers in detail/basicmicro_core.hpp directly so
 // they need no ESP-IDF headers. Golden CRC values were computed by executing
@@ -16,26 +14,18 @@
 #include <string_view>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "detail/basicmicro_core.hpp"
 
 using namespace espp::detail;
-
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
 
 static uint16_t crc_of(std::string_view s) {
   return basicmicro_crc16(
       std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(s.data()), s.size()));
 }
 
-static void test_crc_golden() {
-  std::printf("test_crc_golden\n");
+TEST_CASE("crc golden") {
   // empty input leaves the initial remainder (0) untouched
   CHECK(crc_of("") == 0x0000);
   // a zero byte folded through a zero remainder stays zero
@@ -60,8 +50,7 @@ static void test_crc_golden() {
   CHECK(basicmicro_crc16(tail, basicmicro_crc16(head)) == 0xF806);
 }
 
-static void test_codecs() {
-  std::printf("test_codecs\n");
+TEST_CASE("codecs") {
   std::vector<uint8_t> v;
   append_u8(v, 0xAB);
   append_u16_be(v, 0x1234);
@@ -78,8 +67,7 @@ static void test_codecs() {
   CHECK(read_i32_be(v, 9) == -3000);
 }
 
-static void test_packet_build() {
-  std::printf("test_packet_build\n");
+TEST_CASE("packet build") {
   // write packet with payload: [addr, cmd, data..., crc_hi, crc_lo]
   std::vector<uint8_t> payload;
   append_u8(payload, 0x23);
@@ -105,8 +93,7 @@ static void test_packet_build() {
   CHECK(req == expected_req);
 }
 
-static void test_reply_validation() {
-  std::printf("test_reply_validation\n");
+TEST_CASE("reply validation") {
   // reply to ReadMainBatteryVoltage (cmd 24) at addr 0x80 with value 123
   // (12.3 V): data [0x00, 0x7B], CRC over [0x80, 0x18, 0x00, 0x7B] = 0xF806
   const std::vector<uint8_t> reply = {0x00, 0x7B, 0xF8, 0x06};
@@ -138,8 +125,7 @@ static void test_reply_validation() {
   CHECK(enc_reply[4] == 0x02);
 }
 
-static void test_round_trip() {
-  std::printf("test_round_trip\n");
+TEST_CASE("round trip") {
   // Build a write packet, then check that the packet body validates against
   // its own trailing CRC using the reply-validation seeding rules: a write
   // packet [addr, cmd, data, crc] is equivalent to a "reply" of data bytes
@@ -229,18 +215,4 @@ static void test_round_trip() {
   CHECK(read_u32_be(reply, 16) == 10);
   CHECK(read_i32_be(reply, 20) == -20000);
   CHECK(read_i32_be(reply, 24) == 20000);
-}
-
-int main() {
-  test_crc_golden();
-  test_codecs();
-  test_packet_build();
-  test_reply_validation();
-  test_round_trip();
-  if (g_failures) {
-    std::printf("%d FAILURES\n", g_failures);
-    return 1;
-  }
-  std::printf("ALL PASSED\n");
-  return 0;
 }

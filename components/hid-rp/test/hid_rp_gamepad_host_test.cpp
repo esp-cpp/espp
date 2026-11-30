@@ -2,17 +2,9 @@
 // (hid-rp-gamepad.hpp): the bytes get_report() returns and set_data() consumes
 // must line up with the fields the report descriptor declares, for byte-wide
 // axes and for no report id, not just the default uint16_t / id 1 layout.
-// hid-rp's own headers (and the intergatedcircuits/hid-rp headers it wraps)
-// are not -Werror clean, so they are pulled in via -isystem. Build & run:
+// From the repository root:
 //
-//   c++ -std=c++23 -Wall -Wextra -Werror \
-//       -isystem components/hid-rp/include \
-//       -isystem components/hid-rp/detail/hid-rp/hid-rp \
-//       -isystem components/format/include \
-//       -isystem components/format/detail/fmt/include \
-//       components/hid-rp/test/hid_rp_gamepad_host_test.cpp -o
-//       /tmp/hid_rp_gamepad_host_test \
-//       && /tmp/hid_rp_gamepad_host_test
+//   ./run_host_tests.sh hid_rp_gamepad_host_test
 //
 // No ESP-IDF headers required.
 
@@ -22,16 +14,9 @@
 #include <new>
 #include <vector>
 
-#include "hid-rp-gamepad.hpp"
+#include <doctest/doctest.h>
 
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
+#include "hid-rp-gamepad.hpp"
 
 // Little-endian unsigned 16-bit helper, matching the wire format of the
 // default report's axes and triggers.
@@ -48,8 +33,7 @@ using ByteReport = espp::GamepadInputReport<12, uint8_t, uint8_t, 0, 255, 0, 255
 // The same report with no report id at all.
 using ByteReportNoId = espp::GamepadInputReport<12, uint8_t, uint8_t, 0, 255, 0, 255, 0>;
 
-static void test_default_layout() {
-  std::printf("test_default_layout\n");
+TEST_CASE("default layout") {
   DefaultReport report;
   report.set_joystick_axis(0, uint16_t{0x0102}); // X
   report.set_joystick_axis(1, uint16_t{0x0304}); // Y
@@ -105,35 +89,27 @@ template <typename Report> static void check_byte_layout() {
   CHECK((bytes[9] & 0x01) == 0x01);
 }
 
-static void test_byte_axes_layout() {
-  std::printf("test_byte_axes_layout\n");
-  check_byte_layout<ByteReport>();
-}
+TEST_CASE("byte axes layout") { check_byte_layout<ByteReport>(); }
 
-static void test_byte_axes_layout_without_report_id() {
-  std::printf("test_byte_axes_layout_without_report_id\n");
-  check_byte_layout<ByteReportNoId>();
-}
+TEST_CASE("byte axes layout without report id") { check_byte_layout<ByteReportNoId>(); }
 
 // The consumer byte's padding bits are 0 whatever the memory held before (they
 // used to be an unnamed bit-field that reset() could not clear, so a report
 // went out with garbage in them).
-static void test_padding_bits_are_zero() {
-  std::printf("test_padding_bits_are_zero\n");
+TEST_CASE("padding bits are zero") {
   alignas(ByteReport) unsigned char storage[sizeof(ByteReport)];
   std::memset(storage, 0xFF, sizeof(storage));
   auto *report = new (storage) ByteReport();
   auto bytes = report->get_report();
   CHECK(bytes[9] == 0);
   report->set_consumer_record(true);
-  CHECK(report->get_report()[9] == 0x01 && report->get_consumer_record());
+  CHECK((report->get_report()[9] == 0x01 && report->get_consumer_record()));
   report->set_consumer_record(false);
-  CHECK(report->get_report()[9] == 0 && !report->get_consumer_record());
+  CHECK((report->get_report()[9] == 0 && !report->get_consumer_record()));
   report->~ByteReport();
 }
 
-static void test_byte_axes_centered_is_neutral() {
-  std::printf("test_byte_axes_centered_is_neutral\n");
+TEST_CASE("byte axes centered is neutral") {
   ByteReport report;
   report.set_left_joystick(0.0f, 0.0f);
   report.set_right_joystick(0.0f, 0.0f);
@@ -171,26 +147,8 @@ template <typename Report, typename AxisType> static void check_round_trip(AxisT
   CHECK(decoded.get_report() == bytes);
 }
 
-static void test_set_data_round_trip() {
-  std::printf("test_set_data_round_trip\n");
+TEST_CASE("set data round trip") {
   check_round_trip<DefaultReport>(uint16_t{0x1234}, uint16_t{0xABCD});
   check_round_trip<ByteReport>(uint8_t{0x12}, uint8_t{0xAB});
   check_round_trip<ByteReportNoId>(uint8_t{0x12}, uint8_t{0xAB});
-}
-
-int main() {
-  test_default_layout();
-  test_byte_axes_layout();
-  test_byte_axes_layout_without_report_id();
-  test_byte_axes_centered_is_neutral();
-  test_padding_bits_are_zero();
-  test_set_data_round_trip();
-
-  if (g_failures == 0) {
-    std::printf("ALL TESTS PASSED\n");
-    return 0;
-  } else {
-    std::printf("%d CHECK(S) FAILED\n", g_failures);
-    return 1;
-  }
 }

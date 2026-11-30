@@ -1,6 +1,6 @@
 // Host-buildable golden tests for the ODrive legacy native (Fibre) UART *stream*
-// framing. Build & run with:
-//   c++ -std=c++23 -I../include odrive_native_stream_test.cpp -o stream_test && ./stream_test
+// framing. From the repository root:
+//   ./run_host_tests.sh odrive_native_stream_test
 //
 // These tests exercise espp::detail (stream_frame / StreamDeframer / odrive_crc8)
 // directly, so they need no ESP-IDF headers. They freeze the wire framing that
@@ -14,20 +14,13 @@
 #include <string>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "detail/odrive_native_stream.hpp"
 
 using espp::detail::odrive_crc8;
 using espp::detail::stream_frame;
 using espp::detail::StreamDeframer;
-
-static int g_failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("  FAIL: %s (line %d)\n", #cond, __LINE__);                                      \
-      ++g_failures;                                                                                \
-    }                                                                                              \
-  } while (0)
 
 static std::string hex(std::span<const uint8_t> b) {
   static const char *d = "0123456789ABCDEF";
@@ -41,8 +34,7 @@ static std::string hex(std::span<const uint8_t> b) {
   return s;
 }
 
-static void test_crc8_golden() {
-  std::printf("test_crc8_golden\n");
+TEST_CASE("crc8 golden") {
   // crc8("") == init == 0x42
   CHECK(odrive_crc8(std::span<const uint8_t>{}) == 0x42);
   const uint8_t zero = 0x00;
@@ -53,8 +45,7 @@ static void test_crc8_golden() {
   CHECK(odrive_crc8(std::span<const uint8_t>(hdr, 2)) == 0x53);
 }
 
-static void test_frame_golden() {
-  std::printf("test_frame_golden\n");
+TEST_CASE("frame golden") {
   // The endpoint-0 read request packet from the spec:
   //   seq=0x8080, endpoint=0x8000, output_len=512, offset u32=0, trailer=1
   const std::vector<uint8_t> packet = {0x80, 0x80, 0x00, 0x80, 0x00, 0x02,
@@ -76,8 +67,7 @@ static void test_frame_golden() {
   CHECK(espp::detail::odrive_crc16(pk_plus) == 0);
 }
 
-static void test_deframe_roundtrip() {
-  std::printf("test_deframe_roundtrip\n");
+TEST_CASE("deframe roundtrip") {
   const std::vector<uint8_t> p1 = {0x80, 0x80, 0x00, 0x80, 0x00, 0x02,
                                    0x00, 0x00, 0x00, 0x00, 0x01, 0x00};
   const std::vector<uint8_t> p2 = {0x81, 0x80, 0x01, 0x80, 0x04, 0x00, 0xEC, 0x59};
@@ -116,16 +106,4 @@ static void test_deframe_roundtrip() {
   bad.back() ^= 0xFF; // corrupt low CRC16 byte
   auto r3 = d3.push(bad);
   CHECK(r3.empty());
-}
-
-int main() {
-  test_crc8_golden();
-  test_frame_golden();
-  test_deframe_roundtrip();
-  if (g_failures == 0) {
-    std::printf("\nALL STREAM TESTS PASSED\n");
-    return 0;
-  }
-  std::printf("\n%d CHECK(S) FAILED\n", g_failures);
-  return 1;
 }

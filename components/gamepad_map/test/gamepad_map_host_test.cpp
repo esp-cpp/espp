@@ -1,19 +1,8 @@
 // Host-buildable unit tests for the gamepad_map component (GamepadState,
 // GamepadMap, the hid-rp conversion, RumbleOptions and GamepadProfiles,
-// including the version 1 -> 2 file migration). Build & run from the
-// repository root (third-party headers are -isystem so their own warnings do
-// not fail the build):
+// including the version 1 -> 2 file migration). From the repository root:
 //
-//   g++ -std=c++23 -Wall -Wextra -Werror -Wno-comment \
-//       -I components/gamepad_map/include -I components/persistent_data/include \
-//       -I components/serialization/include -I components/base_component/include \
-//       -I components/logger/include -I components/format/include \
-//       -isystem components/serialization/detail/alpaca/include \
-//       -isystem components/format/detail/fmt/include \
-//       -isystem components/hid-rp/include -isystem components/hid-rp/detail/hid-rp/hid-rp \
-//       components/gamepad_map/test/gamepad_map_host_test.cpp components/logger/src/logger.cpp \
-//       -o gamepad_map_host_test
-//   ./gamepad_map_host_test
+//   ./run_host_tests.sh gamepad_map_host_test
 //
 // No ESP-IDF headers required.
 
@@ -25,21 +14,14 @@
 #include <string>
 #include <vector>
 
+#include <doctest/doctest.h>
+
 #include "gamepad_map.hpp"
 #include "gamepad_profiles.hpp"
 #include "gamepad_state_formatters.hpp"
 #include "gamepad_state_hid_rp.hpp"
 #include "rumble_options.hpp"
 #include "rumble_state.hpp"
-
-static int failures = 0;
-#define CHECK(cond)                                                                                \
-  do {                                                                                             \
-    if (!(cond)) {                                                                                 \
-      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                                  \
-      failures++;                                                                                  \
-    }                                                                                              \
-  } while (0)
 
 using espp::GamepadMap;
 using espp::GamepadMapRule;
@@ -56,11 +38,11 @@ static GamepadState state(std::initializer_list<B> pressed,
   return s;
 }
 
-static void test_state() {
+TEST_CASE("state") {
   GamepadState s;
   s.set(B::East, true);
   s.set(B::Paddle4, true);
-  CHECK(s.pressed(B::East) && s.pressed(B::Paddle4) && !s.pressed(B::South));
+  CHECK((s.pressed(B::East) && s.pressed(B::Paddle4) && !s.pressed(B::South)));
   s.set(B::East, false);
   CHECK(!s.pressed(B::East));
   s.set(B::Count, true); // ignored
@@ -80,81 +62,81 @@ static void test_state() {
         "{buttons: [south, up], lx: 0, ly: -32767, rx: 0, ry: 0, lt: 0, rt: 32767}");
 }
 
-static void test_identity() {
+TEST_CASE("identity") {
   GamepadMap map;
-  CHECK(map.is_identity() && map.valid());
+  CHECK((map.is_identity() && map.valid()));
   const auto in = state({B::South, B::Up, B::Home}, {100, -200, 300, -400, 500, 600});
   CHECK(map.apply(in) == in);
 }
 
-static void test_swap_and_disable() {
+TEST_CASE("swap and disable") {
   GamepadMap map;
   map.swap(B::South, B::East).add(GamepadMapRule::disable(B::Capture));
   CHECK(map.valid());
   auto out = map.apply(state({B::South, B::Capture, B::Start}));
-  CHECK(out.pressed(B::East) && !out.pressed(B::South));
+  CHECK((out.pressed(B::East) && !out.pressed(B::South)));
   CHECK(!out.pressed(B::Capture));
   CHECK(out.pressed(B::Start)); // untouched controls pass through
   out = map.apply(state({B::East}));
-  CHECK(out.pressed(B::South) && !out.pressed(B::East));
+  CHECK((out.pressed(B::South) && !out.pressed(B::East)));
   out = map.apply(state({B::South, B::East}));
-  CHECK(out.pressed(B::South) && out.pressed(B::East));
+  CHECK((out.pressed(B::South) && out.pressed(B::East)));
 }
 
-static void test_keep_source_and_or() {
+TEST_CASE("keep source and or") {
   GamepadMap map;
   // a paddle presses south too, keeping itself; L1 also presses south (moved)
   map.add(GamepadMapRule::button(B::Paddle1, B::South, true))
       .add(GamepadMapRule::button(B::L1, B::South));
   auto out = map.apply(state({B::Paddle1}));
-  CHECK(out.pressed(B::Paddle1) && out.pressed(B::South));
+  CHECK((out.pressed(B::Paddle1) && out.pressed(B::South)));
   out = map.apply(state({B::L1}));
-  CHECK(out.pressed(B::South) && !out.pressed(B::L1));
+  CHECK((out.pressed(B::South) && !out.pressed(B::L1)));
   out = map.apply(state({B::South}));
   CHECK(out.pressed(B::South)); // south is a target, not a source: still passes
 }
 
-static void test_axis_to_button() {
+TEST_CASE("axis to button") {
   GamepadMap map;
   map.left_stick_to_dpad(16384, /*keep_stick=*/false).triggers_to_buttons(13107, true);
   CHECK(map.valid());
   auto out = map.apply(state({}, {-20000, 20000, 0, 0, 13107, 13106}));
-  CHECK(out.pressed(B::Left) && !out.pressed(B::Right));
-  CHECK(out.pressed(B::Down) && !out.pressed(B::Up));
-  CHECK(out.axis(A::LeftX) == 0 && out.axis(A::LeftY) == 0); // the stick was moved
-  CHECK(out.pressed(B::L2) && !out.pressed(B::R2));          // >= threshold presses
-  CHECK(out.axis(A::LeftTrigger) == 13107);                  // kept
+  CHECK((out.pressed(B::Left) && !out.pressed(B::Right)));
+  CHECK((out.pressed(B::Down) && !out.pressed(B::Up)));
+  CHECK((out.axis(A::LeftX) == 0 && out.axis(A::LeftY) == 0)); // the stick was moved
+  CHECK((out.pressed(B::L2) && !out.pressed(B::R2)));          // >= threshold presses
+  CHECK(out.axis(A::LeftTrigger) == 13107);                    // kept
   out = map.apply(state({}, {16383, -16384, 0, 0, 0, 0}));
-  CHECK(!out.pressed(B::Right) && out.pressed(B::Up));
+  CHECK((!out.pressed(B::Right) && out.pressed(B::Up)));
 }
 
-static void test_button_to_axis() {
+TEST_CASE("button to axis") {
   GamepadMap map;
   map.dpad_to_left_stick(/*keep_dpad=*/false).buttons_to_triggers(true);
   auto out = map.apply(state({B::Left, B::Down, B::R2}, {1000, 0, 0, 0, 0, 0}));
   // the d-pad adds to the stick, which still passes through, then clamps
   CHECK(out.axis(A::LeftX) == -32767 + 1000);
   CHECK(out.axis(A::LeftY) == 32767);
-  CHECK(!out.pressed(B::Left) && !out.pressed(B::Down));
-  CHECK(out.axis(A::RightTrigger) == 32767 && out.pressed(B::R2));
+  CHECK((!out.pressed(B::Left) && !out.pressed(B::Down)));
+  CHECK((out.axis(A::RightTrigger) == 32767 && out.pressed(B::R2)));
   out = map.apply(state({B::Left, B::Right}));
   CHECK(out.axis(A::LeftX) == 0); // opposite directions cancel
 }
 
-static void test_axis_to_axis() {
+TEST_CASE("axis to axis") {
   GamepadMap map;
   map.invert(A::LeftY).swap_sticks();
   // invert(LeftY) moves LeftY to itself inverted; swap_sticks then moves LeftY
   // to RightY as well: both contribute to their targets
   auto out = map.apply(state({}, {100, 200, 300, 400, 0, 0}));
-  CHECK(out.axis(A::LeftX) == 300 && out.axis(A::RightX) == 100);
+  CHECK((out.axis(A::LeftX) == 300 && out.axis(A::RightX) == 100));
   CHECK(out.axis(A::RightY) == 200);
   CHECK(out.axis(A::LeftY) == 400 - 200);
 
   GamepadMap trig;
   trig.add(GamepadMapRule::axis(A::RightY, A::RightTrigger, -100)); // stick up = trigger
   out = trig.apply(state({}, {0, 0, 0, -32767, 0, 0}));
-  CHECK(out.axis(A::RightTrigger) == 32767 && out.axis(A::RightY) == 0);
+  CHECK((out.axis(A::RightTrigger) == 32767 && out.axis(A::RightY) == 0));
   out = trig.apply(state({}, {0, 0, 0, 32767, 0, 0}));
   CHECK(out.axis(A::RightTrigger) == 0); // clamped at released
 
@@ -174,27 +156,27 @@ static void test_axis_to_axis() {
   CHECK(gone.apply(state({}, {0, 0, 0, 0, 9000, 9000})).axis(A::LeftTrigger) == 0);
 }
 
-static void test_deadzone() {
+TEST_CASE("deadzone") {
   GamepadMap map;
   map.left_deadzone_percent = 10;
   auto out = map.apply(state({}, {3000, -1000, 3000, 0, 0, 0}));
-  CHECK(out.axis(A::LeftX) == 0 && out.axis(A::LeftY) == 0);
+  CHECK((out.axis(A::LeftX) == 0 && out.axis(A::LeftY) == 0));
   CHECK(out.axis(A::RightX) == 3000); // only the left stick
   out = map.apply(state({}, {32767, 0, 0, 0, 0, 0}));
   CHECK(out.axis(A::LeftX) == 32767); // full deflection still full
   out = map.apply(state({}, {-20000, 0, 0, 0, 0, 0}));
-  CHECK(out.axis(A::LeftX) < -18000 && out.axis(A::LeftX) > -20000); // rescaled
+  CHECK((out.axis(A::LeftX) < -18000 && out.axis(A::LeftX) > -20000)); // rescaled
   // a square-gate corner (both axes full) stays a full diagonal
   map.left_deadzone_percent = 1;
   out = map.apply(state({}, {32767, 32767, 0, 0, 0, 0}));
-  CHECK(out.axis(A::LeftX) == 32767 && out.axis(A::LeftY) == 32767);
+  CHECK((out.axis(A::LeftX) == 32767 && out.axis(A::LeftY) == 32767));
 }
 
-static void test_validation() {
+TEST_CASE("validation") {
   std::string why;
   GamepadMap map;
   map.add({GamepadMapRule::Kind::ButtonToButton, 40, 0, 0, 0});
-  CHECK(!map.valid(&why) && why.find("source") != std::string::npos);
+  CHECK((!map.valid(&why) && why.find("source") != std::string::npos));
   // an invalid rule is skipped by apply() instead of reading out of range
   CHECK(map.apply(state({B::South})).pressed(B::South));
   map.rules = {GamepadMapRule::axis_to_button(A::LeftX, 0, B::Left)};
@@ -213,23 +195,23 @@ static void test_validation() {
                 GamepadMapRule::KEEP_SOURCE, 0}};
   CHECK(!map.valid(&why)); // keeping the source of a rule with no target does nothing
   map.rules.assign(GamepadMap::MAX_RULES + 1, GamepadMapRule::button(B::South, B::East));
-  CHECK(!map.valid(&why) && why == "too many rules");
+  CHECK((!map.valid(&why) && why == "too many rules"));
   map.rules.clear();
   map.right_deadzone_percent = 91;
   CHECK(!map.valid(&why));
 }
 
-static void test_aliasing() {
+TEST_CASE("aliasing") {
   GamepadMap map;
   map.swap(B::South, B::East);
   auto s = state({B::South});
   map.apply(s, s);
-  CHECK(s.pressed(B::East) && !s.pressed(B::South));
+  CHECK((s.pressed(B::East) && !s.pressed(B::South)));
 }
 
 // BSP-D8 (ShanWan BM-769) in its Android mode, as reported over BLE: the
 // decoder + the conversion give a usable state, and a map applies on top.
-static void test_hid_rp_bridge() {
+TEST_CASE("hid rp bridge") {
   const char *hex =
       "050c0901a1018503751095011501269c0219012a9c028100c005010905a10185040901a1000930093109320935"
       "150026ff00750895048102c00939150025073500463b016514750495018142750495018101050919012910150025"
@@ -248,18 +230,18 @@ static void test_hid_rp_bridge() {
   espp::hid_rp::GamepadReport r;
   CHECK(decoder.update(4, pad, r));
   auto s = espp::to_gamepad_state(r);
-  CHECK(s.pressed(B::South) && s.pressed(B::Up));
-  CHECK(s.axis(A::RightTrigger) > 32000 && s.axis(A::LeftX) > 32000);
-  CHECK(!s.pressed(B::R2) && !s.pressed(B::Right)); // nothing combined
+  CHECK((s.pressed(B::South) && s.pressed(B::Up)));
+  CHECK((s.axis(A::RightTrigger) > 32000 && s.axis(A::LeftX) > 32000));
+  CHECK((!s.pressed(B::R2) && !s.pressed(B::Right))); // nothing combined
 
   // a Nintendo-style host: A is east
   GamepadMap nintendo;
   nintendo.swap(B::South, B::East).triggers_to_buttons();
   s = nintendo.apply(s);
-  CHECK(s.pressed(B::East) && !s.pressed(B::South) && s.pressed(B::R2));
+  CHECK((s.pressed(B::East) && !s.pressed(B::South) && s.pressed(B::R2)));
 }
 
-static void test_profiles() {
+TEST_CASE("profiles") {
   namespace fs = std::filesystem;
   const fs::path dir = fs::temp_directory_path() / "gamepad_map_host_test";
   fs::remove_all(dir);
@@ -278,7 +260,7 @@ static void test_profiles() {
     GamepadMap bsp;
     bsp.swap(B::South, B::East);
     CHECK(profiles.set_profile({.vid = 0x1949, .pid = 0x0402, .name = "BSP-D8", .map = bsp}, ec));
-    CHECK(!ec && fs::exists(file));
+    CHECK((!ec && fs::exists(file)));
     CHECK(profiles.map_for(0x1949, 0x0402) == bsp);
     CHECK(profiles.map_for(0x045e, 0x0b13) == legacy);
 
@@ -307,20 +289,20 @@ static void test_profiles() {
     CHECK(profiles.default_map() == legacy); // the stored default, not the configured one
     CHECK(profiles.profiles().size() == 2);
     CHECK(profiles.map_for(0x1949, 0x0402).rules.empty());
-    CHECK(profiles.erase_profile(0x1949, 0x0402, "", ec) && !ec);
-    CHECK(!profiles.erase_profile(0x1949, 0x0402, "", ec) && !ec); // already gone
+    CHECK((profiles.erase_profile(0x1949, 0x0402, "", ec) && !ec));
+    CHECK((!profiles.erase_profile(0x1949, 0x0402, "", ec) && !ec)); // already gone
     CHECK(profiles.map_for(0x1949, 0x0402) == legacy);
   }
   {
     espp::GamepadProfiles profiles({.file_path = file, .max_profiles = 1});
     CHECK(!profiles.load_error());
-    CHECK(profiles.profile_count() == 1 && profiles.has_profile(0, 0, "NoPnP"));
+    CHECK((profiles.profile_count() == 1 && profiles.has_profile(0, 0, "NoPnP")));
     CHECK(!profiles.has_profile(0x1949, 0x0402));
     CHECK(profiles.profiles().size() == 1); // NoPnP
     CHECK(!profiles.set_profile({.vid = 5, .pid = 6, .name = "full", .map = {}}, ec));
     CHECK(ec == std::errc::no_buffer_space);
-    CHECK(profiles.reset(ec) && profiles.profiles().empty() &&
-          profiles.default_map().is_identity());
+    CHECK((profiles.reset(ec) && profiles.profiles().empty() &&
+           profiles.default_map().is_identity()));
   }
   {
     // names are stored cut to MAX_NAME_LENGTH and still match by name
@@ -341,7 +323,7 @@ static void test_profiles() {
     CHECK(fs::exists(fs::path(file.string() + ".unreadable")));
     CHECK(!fs::exists(file));
     CHECK(profiles.profiles().empty());
-    CHECK(profiles.set_default_map(GamepadMap{}, ec) && fs::exists(file));
+    CHECK((profiles.set_default_map(GamepadMap{}, ec) && fs::exists(file)));
     CHECK(fs::exists(fs::path(file.string() + ".unreadable"))); // still there
   }
   {
@@ -359,12 +341,12 @@ static void test_profiles() {
     CHECK(!profiles.load_error());
     CHECK(profiles.profile_count() == 1);
     const auto kept = profiles.profile(1, 2);
-    CHECK(kept.has_value() && kept->map.rules.size() == 1 && kept->map.valid());
+    CHECK((kept.has_value() && kept->map.rules.size() == 1 && kept->map.valid()));
   }
   fs::remove_all(dir);
 }
 
-static void test_rumble_state() {
+TEST_CASE("rumble state") {
   using espp::RumbleState;
   using M = RumbleState::Motor;
   RumbleState r;
@@ -372,19 +354,19 @@ static void test_rumble_state() {
   r.set(M::Strong, 200);
   r.set(M::RightTrigger, 10);
   r.set(M::Count, 99); // ignored
-  CHECK(r.any() && r.level(M::Strong) == 200 && r.level(M::Weak) == 0 &&
-        r.level(M::RightTrigger) == 10 && r.level(M::Count) == 0);
+  CHECK((r.any() && r.level(M::Strong) == 200 && r.level(M::Weak) == 0 &&
+         r.level(M::RightTrigger) == 10 && r.level(M::Count) == 0));
   // to the encoder's levels, motor by motor
   const auto l = espp::to_rumble_levels(r);
-  CHECK(l.strong == 200 && l.weak == 0 && l.left_trigger == 0 && l.right_trigger == 10);
+  CHECK((l.strong == 200 && l.weak == 0 && l.left_trigger == 0 && l.right_trigger == 10));
   // a Switch host's left / right motors are strong / weak
   const auto s = espp::to_rumble_state(espp::hid_rp::SwitchRumble{.left = 117, .right = 40});
-  CHECK(s.level(M::Strong) == 117 && s.level(M::Weak) == 40 && s.level(M::LeftTrigger) == 0);
+  CHECK((s.level(M::Strong) == 117 && s.level(M::Weak) == 40 && s.level(M::LeftTrigger) == 0));
   r.clear();
-  CHECK(!r.any() && r == RumbleState{});
+  CHECK((!r.any() && r == RumbleState{}));
 }
 
-static void test_rumble_options() {
+TEST_CASE("rumble options") {
   using espp::RumbleOptions;
   using espp::RumbleState;
   using M = RumbleState::Motor;
@@ -429,10 +411,9 @@ static void test_rumble_options() {
       {{0, 250}, make(100, 0, 0, 0), make(200, 0, 0, 0)},      // invalid: behaves as 200
   };
   for (const auto &row : rows) {
-    if (row.o.apply(row.in) != row.out) {
-      std::printf("FAIL rumble parity row {0x%02x, %u}\n", row.o.flags, row.o.strength_percent);
-      failures++;
-    }
+    CAPTURE(row.o.flags);
+    CAPTURE(row.o.strength_percent);
+    CHECK(row.o.apply(row.in) == row.out); // the rumble parity row
   }
 
   // a stop stays a stop for every option value
@@ -469,16 +450,16 @@ static void test_rumble_options() {
         swap.apply(RumbleOptions{0, 150}.apply(sample)));
   // off keeps the stored strength (turning it back on restores it)
   const RumbleOptions off{OFF, 150};
-  CHECK(off.is_off() && off.strength_percent == 150);
+  CHECK((off.is_off() && off.strength_percent == 150));
 
   // validation
   std::string why;
   CHECK((RumbleOptions{0x03, 200}.valid()));
-  CHECK(!(RumbleOptions{0x04, 100}.valid(&why)) && why == "unknown rumble flags");
-  CHECK(!(RumbleOptions{0, 201}.valid(&why)) && why == "strength out of range (0..200 %)");
+  CHECK((!(RumbleOptions{0x04, 100}.valid(&why)) && why == "unknown rumble flags"));
+  CHECK((!(RumbleOptions{0, 201}.valid(&why)) && why == "strength out of range (0..200 %)"));
   // neutral: unknown bits ignored
-  CHECK(RumbleOptions{}.is_neutral() && (RumbleOptions{0xFC, 100}.is_neutral()));
-  CHECK(!(RumbleOptions{SWAP, 100}.is_neutral()) && !(RumbleOptions{0, 99}.is_neutral()));
+  CHECK((RumbleOptions{}.is_neutral() && (RumbleOptions{0xFC, 100}.is_neutral())));
+  CHECK((!(RumbleOptions{SWAP, 100}.is_neutral()) && !(RumbleOptions{0, 99}.is_neutral())));
 }
 
 static std::vector<uint8_t> read_file(const std::filesystem::path &path) {
@@ -493,7 +474,7 @@ static uint32_t file_version(const std::filesystem::path &path) {
                                                   (bytes[7] << 24));
 }
 
-static void test_profiles_rumble() {
+TEST_CASE("profiles rumble") {
   namespace fs = std::filesystem;
   using espp::RumbleOptions;
   const fs::path dir = fs::temp_directory_path() / "gamepad_map_host_test_rumble";
@@ -509,7 +490,7 @@ static void test_profiles_rumble() {
   {
     // Config::default_rumble applies with no file, and nothing is written
     espp::GamepadProfiles profiles({.file_path = file, .default_rumble = half});
-    CHECK(profiles.default_rumble() == half && !fs::exists(file));
+    CHECK((profiles.default_rumble() == half && !fs::exists(file)));
     CHECK(profiles.rumble_for(1, 2) == half);
   }
   {
@@ -523,30 +504,30 @@ static void test_profiles_rumble() {
         {.vid = 0x1949, .pid = 0x0402, .name = "BSP-D8", .map = bsp, .rumble = swap150}, ec));
     CHECK(profiles.rumble_for(0x1949, 0x0402) == swap150);
     CHECK(profiles.rumble_for(0x045e, 0x0b13) == profiles.default_rumble());
-    CHECK(profiles.set_default_rumble(half, ec) && profiles.default_rumble() == half);
+    CHECK((profiles.set_default_rumble(half, ec) && profiles.default_rumble() == half));
     GamepadMap inverted;
     inverted.invert(A::LeftY);
     CHECK(profiles.set_defaults(inverted, off, ec));
-    CHECK(profiles.default_map() == inverted && profiles.default_rumble() == off);
-    CHECK(profiles.set_default_map(GamepadMap{}, ec) && profiles.default_rumble() == off);
+    CHECK((profiles.default_map() == inverted && profiles.default_rumble() == off));
+    CHECK((profiles.set_default_map(GamepadMap{}, ec) && profiles.default_rumble() == off));
   }
   {
     // reloaded: everything persisted
     espp::GamepadProfiles profiles({.file_path = file});
     CHECK(!profiles.load_error());
     CHECK(profiles.rumble_for(0x1949, 0x0402) == swap150);
-    CHECK(profiles.default_rumble() == off && profiles.default_map().is_identity());
+    CHECK((profiles.default_rumble() == off && profiles.default_map().is_identity()));
 
     // set_profile_map keeps a stored profile's rumble, changes its map
     GamepadMap other;
     other.left_deadzone_percent = 7;
     CHECK(profiles.set_profile_map(0x1949, 0x0402, "BSP-D8", other, ec));
-    CHECK(profiles.map_for(0x1949, 0x0402) == other &&
-          profiles.rumble_for(0x1949, 0x0402) == swap150);
+    CHECK((profiles.map_for(0x1949, 0x0402) == other &&
+           profiles.rumble_for(0x1949, 0x0402) == swap150));
     // ... and a new profile starts from the default rumble
     CHECK(profiles.set_profile_map(0x0001, 0x0002, "new", other, ec));
     CHECK(profiles.rumble_for(0x0001, 0x0002) == off);
-    CHECK(!profiles.set_profile_map(0, 0, "", other, ec) && ec == std::errc::invalid_argument);
+    CHECK((!profiles.set_profile_map(0, 0, "", other, ec) && ec == std::errc::invalid_argument));
 
     // set_profile replaces the whole profile, rumble included
     CHECK(profiles.set_profile({.vid = 0x0001, .pid = 0x0002, .name = "new", .map = other}, ec));
@@ -554,24 +535,25 @@ static void test_profiles_rumble() {
 
     // invalid options are refused and nothing is written
     const auto before = read_file(file);
-    CHECK(!profiles.set_profile({.vid = 3, .pid = 4, .name = "x", .map = {}, .rumble = {0x04, 100}},
-                                ec) &&
-          ec == std::errc::invalid_argument);
-    CHECK(!profiles.set_default_rumble({0, 201}, ec) && ec == std::errc::invalid_argument);
-    CHECK(!profiles.set_defaults(GamepadMap{}, {0, 201}, ec) && ec == std::errc::invalid_argument);
+    CHECK((!profiles.set_profile(
+               {.vid = 3, .pid = 4, .name = "x", .map = {}, .rumble = {0x04, 100}}, ec) &&
+           ec == std::errc::invalid_argument));
+    CHECK((!profiles.set_default_rumble({0, 201}, ec) && ec == std::errc::invalid_argument));
+    CHECK(
+        (!profiles.set_defaults(GamepadMap{}, {0, 201}, ec) && ec == std::errc::invalid_argument));
     CHECK(read_file(file) == before);
 
     // erase: the controller falls back to the default; reset: default neutral
     CHECK(profiles.erase_profile(0x1949, 0x0402, "", ec));
     CHECK(profiles.rumble_for(0x1949, 0x0402) == off);
-    CHECK(profiles.reset(ec) && profiles.default_rumble() == RumbleOptions{});
+    CHECK((profiles.reset(ec) && profiles.default_rumble() == RumbleOptions{}));
   }
   {
     // full store: set_profile_map reports no_buffer_space
     espp::GamepadProfiles profiles({.file_path = file, .max_profiles = 1});
     CHECK(profiles.set_profile_map(1, 1, "a", GamepadMap{}, ec));
-    CHECK(!profiles.set_profile_map(2, 2, "b", GamepadMap{}, ec) &&
-          ec == std::errc::no_buffer_space);
+    CHECK((!profiles.set_profile_map(2, 2, "b", GamepadMap{}, ec) &&
+           ec == std::errc::no_buffer_space));
   }
   {
     // stored options are sanitized: unknown bits cleared, strength clamped, the profile kept
@@ -583,12 +565,13 @@ static void test_profiles_rumble() {
     espp::GamepadProfiles profiles({.file_path = file});
     CHECK(!profiles.load_error());
     CHECK((profiles.default_rumble() == RumbleOptions{0x00, 200}));
-    CHECK(profiles.profile_count() == 1 && (profiles.rumble_for(1, 2) == RumbleOptions{0x02, 200}));
+    CHECK(
+        (profiles.profile_count() == 1 && (profiles.rumble_for(1, 2) == RumbleOptions{0x02, 200})));
   }
   fs::remove_all(dir);
 }
 
-static void test_profiles_v1_migration() {
+TEST_CASE("profiles v1 migration") {
   namespace fs = std::filesystem;
   using espp::RumbleOptions;
   // A version 1 file as espp before rumble options wrote it (default map
@@ -630,10 +613,10 @@ static void test_profiles_v1_migration() {
     espp::GamepadProfiles profiles({.file_path = file, .default_rumble = {0, 50}});
     CHECK(!profiles.load_error());
     CHECK(profiles.default_map() == legacy);
-    CHECK(profiles.map_for(0x1949, 0x0402) == bsp && profiles.map_for(0, 0, "NoPnP") == named);
+    CHECK((profiles.map_for(0x1949, 0x0402) == bsp && profiles.map_for(0, 0, "NoPnP") == named));
     CHECK(profiles.default_rumble() == RumbleOptions{});
-    CHECK(profiles.rumble_for(0x1949, 0x0402) == RumbleOptions{} &&
-          profiles.rumble_for(0, 0, "NoPnP") == RumbleOptions{});
+    CHECK((profiles.rumble_for(0x1949, 0x0402) == RumbleOptions{} &&
+           profiles.rumble_for(0, 0, "NoPnP") == RumbleOptions{}));
     CHECK(file_version(file) == 1); // not rewritten on load
     CHECK(profiles.set_default_rumble(RumbleOptions{}, ec));
     CHECK(file_version(file) == 2); // the first change writes version 2
@@ -642,38 +625,13 @@ static void test_profiles_v1_migration() {
   {
     espp::GamepadProfiles profiles({.file_path = file});
     const auto again = profiles.data();
-    CHECK(!profiles.load_error() && again.default_map == loaded.default_map &&
-          again.default_rumble == loaded.default_rumble && again.profiles == loaded.profiles);
+    CHECK((!profiles.load_error() && again.default_map == loaded.default_map &&
+           again.default_rumble == loaded.default_rumble && again.profiles == loaded.profiles));
   }
   {
     // older firmware (V1 only) cannot read a version 2 file
     espp::PersistentData<espp::GamepadProfilesV1> old({.file_path = file, .auto_load = false});
-    CHECK(!old.load(ec) && ec == espp::PersistentDataErrc::unknown_version);
+    CHECK((!old.load(ec) && ec == espp::PersistentDataErrc::unknown_version));
   }
   fs::remove_all(dir);
-}
-
-int main() {
-  test_state();
-  test_identity();
-  test_swap_and_disable();
-  test_keep_source_and_or();
-  test_axis_to_button();
-  test_button_to_axis();
-  test_axis_to_axis();
-  test_deadzone();
-  test_validation();
-  test_aliasing();
-  test_hid_rp_bridge();
-  test_rumble_state();
-  test_rumble_options();
-  test_profiles();
-  test_profiles_rumble();
-  test_profiles_v1_migration();
-  if (failures == 0) {
-    std::printf("gamepad_map_host_test: all checks passed\n");
-    return 0;
-  }
-  std::printf("gamepad_map_host_test: %d failure(s)\n", failures);
-  return 1;
 }
