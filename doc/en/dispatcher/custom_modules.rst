@@ -773,9 +773,11 @@ a `Dispatcher` ever transmits on its own — it stays otherwise a pure router,
 and `serve_discovery()` is opt-in.
 
 On the host side every espp console embeds the same small helper block
-(`parseDiscovery` / `resolveModuleId` / `moduleOverrideFromQuery`; copy it
-from any console — ``node components/dispatcher/web/test/resolve_module_id_test.js``
-checks all copies stay identical) and the Python tools share
+(`parseDiscovery` / `resolveModuleId` / `moduleOverrideFromQuery`, from
+``components/dispatcher/web/shared/module_discovery.js``; a new console
+carries its ``// --- begin module discovery`` / ``// --- end module discovery ---``
+markers and ``node components/dispatcher/web/shared/splice_shared.js`` fills them
+in) and the Python tools share
 ``espp_ota/discovery.py`` == ``espp_coredump/discovery.py``. The rule:
 ``?module=N`` / ``--module N`` override first; else the first module whose
 `protocol` equals the host's (several → the first, with a warning); else

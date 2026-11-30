@@ -4,10 +4,11 @@
 // moduleOverrideFromQuery / describeModuleChoice), plus the Device Hub's
 // stricter parser.
 //
-// The helper block is pasted verbatim into each console (there is no shared
-// JS file: every app is a single self-contained HTML page), so this test first
-// checks that all consoles carry the IDENTICAL block, then extracts it from one
-// of them and exercises it.
+// The helper blocks come from components/dispatcher/web/shared/*.js, copied
+// into each console by splice_shared.js (every app is a single self-contained
+// HTML page; shared_blocks_test.js checks the copies are current). This test
+// checks all consoles carry the IDENTICAL block, then extracts it from one of
+// them and exercises it.
 //
 //   node components/dispatcher/web/test/resolve_module_id_test.js
 "use strict";
