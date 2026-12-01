@@ -67,7 +67,7 @@ espp_ota_ext = "espp_ota.idf_ext:action_extensions"
 # The CMake project for the host (PC) build lives in lib/; the repo root is the
 # project root so the sdist can include the components/ sources it references.
 cmake.source-dir = "lib"
-# Pure-python part of the package (espp/__init__.py, __init__.pyi, py.typed);
+# Pure-python part of the package (espp/__init__.py, the .pyi stubs, py.typed);
 # the compiled espp._espp extension is installed into it by CMake. The wheel
 # ALSO ships `espp_odrive`, the pure-python ODrive legacy-native protocol
 # client whose single source of truth lives in the odrive_native component --
@@ -138,7 +138,7 @@ skip = ["*-musllinux_*", "*_i686", "*-win32"]
 # presets inheriting Battery), plus the WDI, ODrive native, RTSP API, ThreadPool
 # and SocketReactor binding tests (no hardware; SocketReactor's uses loopback UDP
 # only).
-test-command = "python \"{project}/python/rtps_bindings_smoke.py\" && python \"{project}/python/rtps_bindings_misuse_test.py\" && python \"{project}/python/dispatcher_test.py\" && python \"{project}/python/blocking_destructors_test.py\" && python \"{project}/python/persistent_data_test.py\" && python \"{project}/python/event_manager_test.py\" && python \"{project}/python/battery_test.py\" && python \"{project}/python/wdi_test.py\" && python \"{project}/python/odrive_native_test.py\" && python \"{project}/python/rtsp_api_test.py\" && python \"{project}/python/thread_pool_test.py\" && python \"{project}/python/socket_reactor_test.py\""
+test-command = "python \"{project}/python/rtps_bindings_smoke.py\" && python \"{project}/python/rtps_bindings_misuse_test.py\" && python \"{project}/python/dispatcher_test.py\" && python \"{project}/python/blocking_destructors_test.py\" && python \"{project}/python/persistent_data_test.py\" && python \"{project}/python/event_manager_test.py\" && python \"{project}/python/battery_test.py\" && python \"{project}/python/wdi_test.py\" && python \"{project}/python/odrive_native_test.py\" && python \"{project}/python/rtsp_api_test.py\" && python \"{project}/python/thread_pool_test.py\" && python \"{project}/python/socket_reactor_test.py\" && python \"{project}/python/typing_api_test.py\""
 
 [tool.cibuildwheel.linux]
 # The repo is mounted at /project inside the manylinux container; git must

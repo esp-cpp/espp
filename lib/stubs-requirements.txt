@@ -1,0 +1,6 @@
+# Tools that generate (and check) the committed type stubs; see lib/README.md,
+# "Type stubs". pybind11's signature text is part of the output, so build the
+# module with this pybind11 too. Bump them together and regenerate.
+pybind11==3.1.0
+pybind11-stubgen==3.0.0
+mypy==2.4.1

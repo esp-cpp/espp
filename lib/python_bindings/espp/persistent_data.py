@@ -619,7 +619,8 @@ class VersionList:
         versions = list(versions)
         if not versions:
             raise TypeError("at least one version class is required")
-        self.classes = versions
+        # Any: the classes are the app's dataclasses, each with a migrate() (checked below)
+        self.classes: list[Any] = versions
         self.versions = [_version_of(c) for c in versions]
         for i in range(1, len(self.versions)):
             if self.versions[i] >= self.versions[i - 1]:
@@ -659,7 +660,7 @@ class VersionList:
         return value
 
 
-def decode(versions: Sequence[type], data: bytes):
+def decode(versions: Sequence[type] | VersionList, data: bytes):
     """Decode bytes produced by :func:`encode` (any listed version) -> ``(value, LoadInfo)``."""
     vl = versions if isinstance(versions, VersionList) else VersionList(versions)
     version, layout, payload = parse(data)
@@ -683,7 +684,7 @@ class PersistentData:
     missing or unusable.
     """
 
-    def __init__(self, versions: Sequence[type], path: os.PathLike | str, *,
+    def __init__(self, versions: Sequence[type] | VersionList, path: os.PathLike | str, *,
                  max_file_size: int = 64 * 1024, save_after_migration: bool = True,
                  auto_load: bool = False):
         self.versions = versions if isinstance(versions, VersionList) else VersionList(versions)
