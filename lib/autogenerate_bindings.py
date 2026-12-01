@@ -470,40 +470,6 @@ def _fix_base_classes(code: str) -> str:
     return code
 
 
-# The stub (.pyi) is generated alongside the pydef and needs the same base-class
-# treatment: litgen emits `class TcpSocket:` / `class UdpSocket:` without the
-# Socket base, so type checkers / IDEs would not see the inherited Socket
-# methods (set_dscp, set_receive_timeout, ...). Extend this map as further
-# developer-facing stub fixes are needed.
-_STUB_FIX = {
-    "\nclass TcpSocket:\n": "\nclass TcpSocket(Socket):\n",
-    "\nclass UdpSocket:\n": "\nclass UdpSocket(Socket):\n",
-    "\nclass BatteryLipo:\n": "\nclass BatteryLipo(Battery):\n",
-    "\nclass BatteryLion:\n": "\nclass BatteryLion(Battery):\n",
-    # Battery.update(reading), lost to the srcML bug (see _LOST_OVERLOAD_FIX)
-    (
-        "\n    def update(\n"
-        "        self,\n"
-        "        reading: Battery.Reading,\n"
-        "        now: std.chrono.steady_clock.time_point\n"
-    ): (
-        "\n    @overload\n"
-        "    def update(self, reading: Battery.Reading) -> Battery.State:\n"
-        '        """/ @brief Update the estimate with a reading taken now\n'
-        "        / @param reading The pack's voltage, current and charger state\n"
-        "        / @return The estimate\n"
-        '        """\n'
-        "        pass\n"
-        "\n"
-        "    @overload\n"
-        "    def update(\n"
-        "        self,\n"
-        "        reading: Battery.Reading,\n"
-        "        now: std.chrono.steady_clock.time_point\n"
-    ),
-}
-
-
 # The srcML inner-struct bug (above) also swallows the declaration right after
 # such a class's constructor: Battery loses update(reading), leaving a bare
 # `&espp::Battery::update` for the remaining update(reading, now) that is
@@ -533,52 +499,6 @@ def _fix_lost_overloads(code: str) -> str:
         if n != 1:
             print(f"WARNING: lost-overload fix {old.splitlines()[1].strip()!r} applied {n} times "
                   "(expected 1) - update _LOST_OVERLOAD_FIX")
-        code = code.replace(old, new)
-    return code
-
-
-# Regex fixes the stub needs to be valid python (applied to every match): litgen keeps C's
-# `struct` keyword in elaborated type names (`-> struct sockaddr_in`), and copies a default
-# written with designated initializers (`.name = "x",` on its own line) as is; in python those
-# are keyword arguments; a `///<` comment inside such a default is copied verbatim too.
-_STUB_SYNTAX_FIX = [
-    (re.compile(r"(->|:) struct (\w+)"), r"\1 \2"),
-    (re.compile(r"///<"), "#"),
-    (re.compile(r"(^\s+|\(\s*|,\s*)\.(\w+) = ", re.MULTILINE), r"\1\2="),
-]
-
-
-# A std::function signature written with parameter names (`std::function<std::string(const
-# std::string &path, int id)>`) reaches the stub as `std.function[str( str path, int id)]`: keep
-# only the types.
-_STUB_FUNCTION_SIGNATURE = re.compile(r"(std\.function\[[\w.\[\]]*\()([^()]*)(\)\])")
-
-
-_STUB_DOCSTRING = re.compile(r'(""")(.*?)(""")', re.DOTALL)
-
-
-def _drop_signature_param_names(match: re.Match) -> str:
-    params = [p.strip() for p in match.group(2).split(",") if p.strip()]
-    types = [p.rsplit(" ", 1)[0] if " " in p else p for p in params]
-    return match.group(1) + ", ".join(types) + match.group(3)
-
-
-def _postprocess_generated_stub(code: str) -> str:
-    for pattern, replacement in _STUB_SYNTAX_FIX:
-        code = pattern.sub(replacement, code)
-    code = _STUB_FUNCTION_SIGNATURE.sub(_drop_signature_param_names, code)
-    # Docstrings carry doxygen commands (`\\param`, `\\sa`): escape their backslashes, which
-    # python would otherwise read as (invalid) escape sequences.
-    code = _STUB_DOCSTRING.sub(lambda m: m.group(1) + m.group(2).replace("\\", "\\\\") + m.group(3),
-                               code)
-    # Same exactly-once contract (and loud warning) as _fix_base_classes: a
-    # count of 0 means litgen's stub output drifted and the committed
-    # inheritance would silently regress on regeneration.
-    for old, new in _STUB_FIX.items():
-        n = code.count(old)
-        if n != 1:
-            print(f"WARNING: stub fix {old!r} applied {n} times (expected 1); "
-                  "the generated .pyi may lose fixes - update _STUB_FIX")
         code = code.replace(old, new)
     return code
 
@@ -640,10 +560,19 @@ def my_litgen_options() -> "litgen.LitgenOptions":
     # we strip at parse time (see _code_preprocess) so the class can be parsed; without the clause
     # litgen would otherwise bind them for Vector2d<int> too, which does not compile. These names are
     # unique to Vector2d, so excluding them globally is safe.
-    options.fn_exclude_by_name__regex = r"^(inv_magnitude|angle|signed_angle|rotated)$"
+    # Socket::Info's from_sockaddr / ipv4_ptr / ipv6_ptr take or return raw sockaddr structs, and
+    # color_code returns an fmt::text_style: none has a python type, so calling them could only
+    # raise TypeError.
+    options.fn_exclude_by_name__regex = (
+        r"^(inv_magnitude|angle|signed_angle|rotated|from_sockaddr|ipv4_ptr|ipv6_ptr|color_code)$")
     # Socket::set_option(level, name, const void *value, size): a raw-pointer option setter that
     # python cannot call usefully (the typed setters next to it cover the common options).
-    options.fn_exclude_by_name_and_signature = {"set_option": "int, int, const void *, size_t"}
+    # Vector2d::operator==: litgen already binds __eq__ (with the other comparisons) from
+    # operator<=>, so binding operator== too would add an unreachable second __eq__ overload.
+    options.fn_exclude_by_name_and_signature = {
+        "set_option": "int, int, const void *, size_t",
+        "operator==": "const Vector2d &",
+    }
 
     # we'd like the following classes to be able to pick up new attributes
     # dynamically (within python):
@@ -740,38 +669,42 @@ def autogenerate() -> None:
     output_dir = repository_dir + "/lib/python_bindings"
 
     include_dir = repository_dir + "/components/"
-    header_files = [include_dir + "base_component/include/base_component.hpp",
+    # Order matters beyond compiling: pybind11 writes each function's signature
+    # when it is bound, so a type used in a signature must be bound before it,
+    # or the signature (help(), and the generated .pyi) shows its C++ name.
+    header_files = [include_dir + "logger/include/logger.hpp", # before everything: Logger::Verbosity
+                    include_dir + "base_component/include/base_component.hpp",
                     # cdr.hpp is excluded: template-based API, python uses pycdr2 instead (see note above).
                     include_dir + "cobs/include/cobs.hpp",
                     include_dir + "cobs/include/cobs_stream.hpp",
                     include_dir + "color/include/color.hpp",
-                    include_dir + "event_manager/include/event_manager.hpp",
                     # include_dir + "file_system/include/file_system.hpp", # can't deal with singleton that does not support constructor / destructor
                     include_dir + "ftp/include/ftp_server.hpp",
                     # include_dir + "ftp/include/ftp_client_session.hpp", can't deal with tcpsocket unique ptr in constructor
-                    include_dir + "logger/include/logger.hpp",
                     # battery after logger: its Configs' log_level defaults need
                     # Logger::Verbosity registered first
                     include_dir + "battery/include/battery.hpp",
                     include_dir + "battery/include/battery_lipo.hpp",
                     include_dir + "battery/include/battery_lion.hpp",
+                    include_dir + "math/include/vector2d.hpp", # have to set class template options; before bezier
                     include_dir + "math/include/bezier.hpp", # have to set class template options
                     include_dir + "math/include/fast_math.hpp",
                     include_dir + "math/include/gaussian.hpp",
                     include_dir + "math/include/range_mapper.hpp", # have to set class template options
-                    include_dir + "math/include/vector2d.hpp", # have to set class template options
                     include_dir + "ndef/include/ndef.hpp",
                     include_dir + "pid/include/pid.hpp",
                     # NOTE: must come before socket / thread_pool: their bindings use QosBand
                     # values as default arguments (defaults are converted at def time).
                     include_dir + "thread_pool/include/qos_band.hpp",
 
+                    include_dir + "task/include/task.hpp", # before socket: UdpSocket takes a Task::BaseConfig
+
                     include_dir + "socket/include/dscp.hpp",
                     include_dir + "socket/include/socket.hpp",
                     include_dir + "socket/include/tcp_socket.hpp",
                     include_dir + "socket/include/udp_socket.hpp",
-                    include_dir + "task/include/task.hpp",
                     include_dir + "timer/include/timer.hpp",
+                    include_dir + "event_manager/include/event_manager.hpp", # after task: add_subscriber takes a Task::BaseConfig
 
                     # NOTE: depends on timer and base_component
                     include_dir + "trajectory_planner/include/trajectory_planner.hpp",
@@ -799,6 +732,10 @@ def autogenerate() -> None:
 
                     # NOTE: this must come after socket since it depends on it!
                     include_dir + "rtsp/include/rtp_types.hpp",
+                    include_dir + "rtsp/include/rtp_packet.hpp", # before the (de)packetizers that take it
+                    include_dir + "rtsp/include/rtp_jpeg_packet.hpp", # before jpeg_frame
+                    include_dir + "rtsp/include/jpeg_header.hpp", # before jpeg_frame
+                    include_dir + "rtsp/include/jpeg_frame.hpp", # before the mjpeg depacketizer's frame callback
                     include_dir + "rtsp/include/rtp_depacketizer.hpp",
                     include_dir + "rtsp/include/rtp_packetizer.hpp",
                     include_dir + "rtsp/include/generic_depacketizer.hpp",
@@ -807,11 +744,7 @@ def autogenerate() -> None:
                     include_dir + "rtsp/include/h264_packetizer.hpp",
                     include_dir + "rtsp/include/mjpeg_depacketizer.hpp",
                     include_dir + "rtsp/include/mjpeg_packetizer.hpp",
-                    include_dir + "rtsp/include/rtp_jpeg_packet.hpp",
-                    include_dir + "rtsp/include/jpeg_frame.hpp",
-                    include_dir + "rtsp/include/jpeg_header.hpp",
                     include_dir + "rtsp/include/rtcp_packet.hpp",
-                    include_dir + "rtsp/include/rtp_packet.hpp",
                     include_dir + "rtsp/include/rtsp_client.hpp",
                     include_dir + "rtsp/include/rtsp_server.hpp",
                     include_dir + "rtsp/include/rtsp_session.hpp",
@@ -845,13 +778,17 @@ def autogenerate() -> None:
                     # include_dir + "persistent_data/include/persistent_data.hpp",
     ]
 
+    from codemanip import code_utils
+
     pydef_file = output_dir + "/pybind_espp.cpp"
-    litgen.write_generated_code_for_files(
-        options=my_litgen_options(),
-        input_cpp_header_files=header_files,
-        output_cpp_pydef_file=pydef_file,
-        output_stub_pyi_file=output_dir + "/espp/__init__.pyi",
-    )
+    # Only the pydef / glue code is written. The shipped .pyi stubs are generated
+    # from the BUILT module by generate_stubs.py (pybind11-stubgen), which sees
+    # the real signatures, inheritance and the hand-written modules too.
+    generator = litgen.LitgenGenerator(my_litgen_options())
+    for header in header_files:
+        generator.process_cpp_file(header)
+    code_utils.write_generated_code_between_markers(pydef_file, "litgen_pydef", generator.pydef_code())
+    code_utils.write_generated_code_between_markers(pydef_file, "litgen_glue_code", generator.glue_code())
 
     # Reapply the fixes that litgen/srcmlcpp cannot do via options, so the generated file compiles
     # without any manual editing (see _postprocess_generated).
@@ -861,16 +798,6 @@ def autogenerate() -> None:
     with open(pydef_file, "w") as f:
         f.write(code)
     print(f"Post-processed {pydef_file}")
-
-    # The stub is a generated artifact too - reapply its fixes so regeneration
-    # preserves them (see _postprocess_generated_stub).
-    stub_file = output_dir + "/espp/__init__.pyi"
-    with open(stub_file, "r") as f:
-        stub = f.read()
-    stub = _postprocess_generated_stub(stub)
-    with open(stub_file, "w") as f:
-        f.write(stub)
-    print(f"Post-processed {stub_file}")
 
     _format_with_repo_clang_format(repository_dir, pydef_file)
     # NOTE: all fixups are applied statically in _postprocess_generated() above, so the generated

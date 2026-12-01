@@ -1,0 +1,29 @@
+# stubtest allowlist for the generated espp stubs (lib/generate_stubs.py); see
+# .github/workflows/python_bindings.yml. Entries are regular expressions over
+# the full object name. Keep each entry explained.
+#
+# NOTE: stubtest also reports every class as "metaclass differs" (pybind11
+# classes use the pybind11_type metaclass, which has no stub); the workflow
+# filters that one message out instead of allowlisting every class here.
+
+# Classes python cannot construct: pybind11 gives them an __init__(*args,
+# **kwargs) that raises "No constructor defined!", the stub leaves __init__ out.
+espp\._espp\.BaseComponent\.__init__
+espp\._espp\.EventManager\.__init__
+espp\._espp\.RtpDepacketizer\.__init__
+espp\._espp\.RtpPacketizer\.__init__
+espp\._espp\.RtpsParticipant\.ActionClient\.__init__
+espp\._espp\.RtpsParticipant\.ActionGoalHandle\.__init__
+espp\._espp\.RtpsParticipant\.NativeActionClient\.__init__
+espp\._espp\.RtpsParticipant\.NativeGoalHandle\.__init__
+espp\._espp\.RtpsParticipant\.NativeServiceClient\.__init__
+espp\._espp\.RtpsParticipant\.ServiceClient\.__init__
+espp\._espp\.Socket\.__init__
+
+# pybind11-stubgen writes __all__ for each module; the extension has none.
+espp\._espp\.__all__
+espp\._espp\.stream_frame\.__all__
+espp\._espp\.wdi\.__all__
+
+# pybind11's per-ABI internals marker (its name depends on compiler and ABI).
+espp\._espp\..*\.__pybind11_module_local_\w+__
