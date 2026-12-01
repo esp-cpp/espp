@@ -147,7 +147,12 @@ def main() -> int:
     check(a == espp.Vector2d_int(1, 2) and not (a == b), "Vector2d_int ==")
     check(a != b and not (a != espp.Vector2d_int(1, 2)), "Vector2d_int !=")
     a2, b2 = espp.Vector2d_int(1, 2), espp.Vector2d_int(2, 0)  # equal values, other objects
-    check(a < b and not (b < a) and a <= a2 and b > a and b >= b2, "Vector2d_int < <= > >=")
+    # one bound operator per check (each is the binding under test, not arithmetic)
+    check(a < b, "Vector2d_int <")
+    check(not b < a, "Vector2d_int < (false)")
+    check(a <= a2, "Vector2d_int <=")
+    check(b > a, "Vector2d_int >")
+    check(b >= b2, "Vector2d_int >=")
     check(raises(TypeError, lambda: a == "x"), "Vector2d_int == str raises TypeError")
     check(espp.Vector2d_float(0.5, 1.0) == espp.Vector2d_float(0.5, 1.0), "Vector2d_float ==")
     check(len(espp.Vector2d_int.__eq__.__doc__.strip().splitlines()) >= 1 and
