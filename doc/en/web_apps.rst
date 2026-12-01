@@ -278,7 +278,8 @@ Shared blocks
 -------------
 
 The code every app carries (the stream_frame codec, module discovery, the
-connection helpers, the app navigation, the hand-back) is written once, in
+connection helpers, the app navigation, the hand-back, and the CAN bridge
+codec of the CAN bridge console and DS402 panel) is written once, in
 ``components/dispatcher/web/shared/*.js``. Each app is still one
 self-contained HTML page, so the shared files are copied into it, between
 markers:

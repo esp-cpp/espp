@@ -147,10 +147,17 @@ going out on a bus, and the node's own traffic streams back as `CAN_RX`:
   (controlword + modes of operation) is applied.
 
 The node is host-buildable and unit-tested against the `canopen` component's
-client-side frame builders / parsers:
+client-side frame builders / parsers (`test/simulated_node_host_test.cpp`).
+`test/can_bridge_protocol_host_test.cpp` tests the bridge protocol
+(`main/can_bridge_protocol.hpp`) and checks `test/can_bridge_vectors.txt`, every
+bridge message as bytes and as the web apps' JS value, still matches it;
+`components/canopen/web/test/can_bridge_codec_test.js` checks the CAN bridge
+console's and DS402 panel's shared codec against the same file. Both run with
+the other host tests, from the repository root:
 
 ```
-cd test && c++ -std=c++23 -I../../include -I../main simulated_node_host_test.cpp -o test && ./test
+./run_host_tests.sh can_bridge
+./run_host_tests.sh simulated_node
 ```
 
 The simulation has no bit timing, so the baudrate is only reported; in

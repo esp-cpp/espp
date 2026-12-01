@@ -28,6 +28,7 @@ console.log("PASS " + carriers + " pages carry up-to-date copies of the shared b
 // Each block's carriers, so a page that silently lost its markers shows up here.
 const expected = {
   "stream frame": 12, // every page that speaks stream_frame: 11 consoles and the hub
+  "can bridge": 2, // the CAN bridge console and the DS402 panel
   "module discovery": 11, // every dispatcher-module console
   "connection helpers": 12, // ... and the hub
   "app navigation": 19, // every web app

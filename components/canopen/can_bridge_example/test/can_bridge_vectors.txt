@@ -1,0 +1,26 @@
+# espp.can-bridge v1 golden vectors, written by can_bridge_protocol_host_test ("generate
+# the vectors file"); edit the catalogue there, not this file. Checked by that test and
+# by components/canopen/web/test/can_bridge_codec_test.js.
+# name	direction	type	payload	value (JSON)
+can_tx sdo request	h2d	50	0106000000084041600000000000	{"id":1537,"ext":false,"rtr":false,"dlc":8,"data":[64,65,96,0,0,0,0,0]}
+can_rx sdo request	d2h	d0	0106000000084041600000000000	{"id":1537,"ext":false,"rtr":false,"dlc":8,"data":[64,65,96,0,0,0,0,0]}
+can_tx nmt start all	h2d	50	0000000000020100	{"id":0,"ext":false,"rtr":false,"dlc":2,"data":[1,0]}
+can_rx nmt start all	d2h	d0	0000000000020100	{"id":0,"ext":false,"rtr":false,"dlc":2,"data":[1,0]}
+can_tx zero-length data	h2d	50	800000000000	{"id":128,"ext":false,"rtr":false,"dlc":0,"data":[]}
+can_rx zero-length data	d2h	d0	800000000000	{"id":128,"ext":false,"rtr":false,"dlc":0,"data":[]}
+can_tx extended id	h2d	50	ffffff1f0103deadbe	{"id":536870911,"ext":true,"rtr":false,"dlc":3,"data":[222,173,190]}
+can_rx extended id	d2h	d0	ffffff1f0103deadbe	{"id":536870911,"ext":true,"rtr":false,"dlc":3,"data":[222,173,190]}
+can_tx rtr with a dlc	h2d	50	010700000201	{"id":1793,"ext":false,"rtr":true,"dlc":1,"data":[]}
+can_rx rtr with a dlc	d2h	d0	010700000201	{"id":1793,"ext":false,"rtr":true,"dlc":1,"data":[]}
+can_tx extended rtr	h2d	50	10f1da180308	{"id":417001744,"ext":true,"rtr":true,"dlc":8,"data":[]}
+can_rx extended rtr	d2h	d0	10f1da180308	{"id":417001744,"ext":true,"rtr":true,"dlc":8,"data":[]}
+set_config 1 Mbit normal	h2d	51	40420f000000	{"baud":1000000,"mode":0}
+set_config 125 kbit listen-only	h2d	51	48e801000100	{"baud":125000,"mode":1}
+start	h2d	52		{}
+stop	h2d	53		{}
+get_status	h2d	54		{}
+ok	d2h	d1		{}
+error	d2h	d2	100000007374617274206661696c65643a20446576696365206f72207265736f757263652062757379	{"code":16,"message":"start failed: Device or resource busy"}
+error, no message	d2h	d2	16000000	{"code":22,"message":""}
+status, running	d2h	d3	20a107000001ffffffff0c00000003000000	{"baud":500000,"mode":0,"running":1,"rx":4294967295,"tx":12,"err":3}
+status, stopped listen-only	d2h	d3	48e801000100000000000000000000000000	{"baud":125000,"mode":1,"running":0,"rx":0,"tx":0,"err":0}
