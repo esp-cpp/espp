@@ -65,10 +65,28 @@ ract::GoalUuid make_id(uint8_t n) {
 // CANCELING, then a terminal one - so `regressions` counts the updates that
 // went back (e.g. EXECUTING then ACCEPTED, which would show a running goal as
 // waiting).
+// Where a status sits in that progression (the terminal ones share a rank).
+int progression_rank(ract::GoalStatus status) {
+  switch (status) {
+  case ract::GoalStatus::ACCEPTED:
+    return 1;
+  case ract::GoalStatus::EXECUTING:
+    return 2;
+  case ract::GoalStatus::CANCELING:
+    return 3;
+  case ract::GoalStatus::SUCCEEDED:
+  case ract::GoalStatus::CANCELED:
+  case ract::GoalStatus::ABORTED:
+    return 4;
+  default:
+    return 0; // UNKNOWN
+  }
+}
+
 struct StatusBoard {
-  std::mutex m;
+  mutable std::mutex m;
   std::vector<ract::GoalStatusEntry> entries;
-  int regressions{0};
+  std::size_t regressions{0};
   void merge(const std::vector<ract::GoalStatusEntry> &update) {
     std::lock_guard<std::mutex> lock(m);
     for (const auto &u : update) {
@@ -78,14 +96,14 @@ struct StatusBoard {
       if (it == entries.end()) {
         entries.push_back(u);
       } else {
-        if (static_cast<int>(u.status) < static_cast<int>(it->status)) {
+        if (progression_rank(u.status) < progression_rank(it->status)) {
           regressions++;
         }
         *it = u;
       }
     }
   }
-  int regression_count() {
+  std::size_t regression_count() const {
     std::lock_guard<std::mutex> lock(m);
     return regressions;
   }
