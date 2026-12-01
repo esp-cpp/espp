@@ -2697,8 +2697,15 @@ RtpsParticipant::ActionClient::ActionClient(std::unique_ptr<Impl> impl)
 RtpsParticipant::ActionClient::~ActionClient() = default;
 
 std::size_t RtpsParticipant::ActionClient::server_count() const {
+  // The three services, and a writer matched to our feedback reader: like
+  // rcl_action_server_is_available(), which also requires a publisher on the
+  // client's feedback (and status) subscriptions. Without it a goal sent at
+  // once can lose its first feedback: the server's writer may already be
+  // sending to our reader before our reader has matched it (a volatile reader
+  // drops a sample from a writer it does not know yet).
   return std::min({impl_->send_goal_client->server_count(),
-                   impl_->get_result_client->server_count(), impl_->cancel_client->server_count()});
+                   impl_->get_result_client->server_count(), impl_->cancel_client->server_count(),
+                   impl_->self->matched_writers(rtps::rpc::action_feedback_topic(impl_->action))});
 }
 
 bool RtpsParticipant::ActionClient::wait_for_server(std::chrono::milliseconds timeout) const {

@@ -623,13 +623,16 @@ public:
     ActionClient &operator=(const ActionClient &) = delete;
 
     /// Number of action servers matched to this client right now: the servers
-    /// matched to the send_goal, get_result and cancel_goal services, whichever
-    /// is fewest. 0 until discovery has run.
+    /// matched to the send_goal, get_result and cancel_goal services and the
+    /// feedback writers matched to the client's feedback reader, whichever is
+    /// fewest. 0 until discovery has run.
     std::size_t server_count() const;
 
-    /// Block until an action server is matched on all three services, like
-    /// rclcpp_action's wait_for_action_server(). \return True once matched,
-    /// false on timeout. Do not call from within an engine callback.
+    /// Block until an action server is matched on all three services and its
+    /// feedback writer is matched to this client's feedback reader, like
+    /// rclcpp_action's wait_for_action_server() (rcl_action_server_is_available()
+    /// requires the feedback publisher too). \return True once matched, false on
+    /// timeout. Do not call from within an engine callback.
     bool wait_for_server(std::chrono::milliseconds timeout) const;
 
     /// Send a goal. on_feedback is invoked for each feedback message; on_result

@@ -135,13 +135,17 @@ bool end_to_end() {
       client, {.action = "/align", .type_name = "espp_test::action::dds_::Align"});
   CHECK(act.is_valid() && cli.is_valid(), "typed action endpoints");
   CHECK(cli.wait_for_server(10s), "wait_for_server");
-  // wait_for_server() covers the three services only. The feedback writer is
-  // volatile, so feedback published before it has matched the client's
-  // feedback reader is not guaranteed to reach it: the first goal finishes in
-  // milliseconds, and its feedback went missing whenever that match landed
-  // late (seen on the Humble interop runner, even with 5 s to arrive). Wait
-  // for the match first.
+  // The first goal finishes in milliseconds, so its one feedback sample must
+  // not be published before BOTH ends of the feedback topic have matched:
+  //  - the client's reader must know the server's writer, or it drops the
+  //    sample. wait_for_server() waits for that, like
+  //    rcl_action_server_is_available() (it once covered the three services
+  //    only, and the feedback went missing on the Jazzy interop runner);
+  //  - the server's (volatile) writer must know the client's reader, or it
+  //    never sends the sample there. Nothing on the client side can see that
+  //    (rclcpp has the same window), so wait for it here.
   const auto feedback_topic = rtps::rpc::action_feedback_topic("/align");
+  CHECK(client.matched_writers(feedback_topic) >= 1, "wait_for_server covers the feedback writer");
   const auto match_deadline = std::chrono::steady_clock::now() + 10s;
   while (server.matched_readers(feedback_topic) == 0 &&
          std::chrono::steady_clock::now() < match_deadline) {

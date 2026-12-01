@@ -594,7 +594,8 @@ void py_init_rtps(py::module &m) {
   py::class_<Rtps::ActionClient, std::shared_ptr<Rtps::ActionClient>>(
       rtps, "ActionClient", "Handle for driving a ROS 2-interoperable action.")
       .def("server_count", &Rtps::ActionClient::server_count,
-           "Number of action servers matched on all three services (0 until discovery has run).")
+           "Number of action servers matched on all three services and on the feedback topic (0 "
+           "until discovery has run).")
       .def(
           "wait_for_server",
           [](Rtps::ActionClient &self, double timeout) {
