@@ -173,7 +173,8 @@ Kconfig default, so a host test sees what a default firmware build sees.
 Options a host cannot honour stay undefined (there is no `esp_timer`, so the
 encoders run on `espp::Timer`). Add an option there, with its Kconfig default,
 when a host-tested header needs it; the tests that use it check the value still
-matches the component's Kconfig (see
+matches the component's Kconfig with
+[include/kconfig_default.hpp](include/kconfig_default.hpp) (see
 [components/as5600/test](../components/as5600/test)).
 
 ## A test with its own main()

@@ -6,15 +6,14 @@
 //
 //   ./run_host_tests.sh mt6701
 #include <cstdint>
-#include <fstream>
 #include <regex>
-#include <sstream>
 #include <string>
 #include <system_error>
 
 #include <doctest/doctest.h>
 
 #include "fake_i2c_bus.hpp"
+#include "kconfig_default.hpp"
 #include "mt6701.hpp"
 
 using espp::Mt6701;
@@ -31,17 +30,6 @@ constexpr uint8_t ANGLE_H = 0x03, ANGLE_L = 0x04;
 void set_angle(FakeI2cDevice &dev, int count, uint8_t junk = 0) {
   dev.set_u8(ANGLE_H, static_cast<uint8_t>(count >> 6));
   dev.set_u8(ANGLE_L, static_cast<uint8_t>(((count & 0x3F) << 2) | (junk & 0x03)));
-}
-
-int kconfig_default(const char *path, const std::string &option) {
-  std::ifstream in(path);
-  std::stringstream text;
-  text << in.rdbuf();
-  std::smatch m;
-  const std::string s = text.str();
-  const std::regex re("config " + option + "\\b[\\s\\S]*?\\n\\s*default\\s+(\\S+)");
-  REQUIRE_MESSAGE(std::regex_search(s, m, re), "no default for ", option, " in ", path);
-  return std::stoi(m[1]);
 }
 
 // CRC-6, polynomial x^6 + x + 1, MSB first, initial value 0: the definition

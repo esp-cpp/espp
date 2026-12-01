@@ -9,9 +9,7 @@
 //   ./run_host_tests.sh as5600
 #include <chrono>
 #include <cmath>
-#include <fstream>
-#include <regex>
-#include <sstream>
+#include <numbers>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -20,6 +18,7 @@
 
 #include "as5600.hpp"
 #include "fake_i2c_bus.hpp"
+#include "kconfig_default.hpp"
 
 using espp::As5600;
 using espp::test::FakeI2cBus;
@@ -52,19 +51,6 @@ void move_to(Rig &rig, As5600 &enc, int count) {
   enc.update(ec);
   REQUIRE_FALSE(ec);
 }
-
-// The `default` of `option` in a component's Kconfig (the test runs from its
-// own directory).
-int kconfig_default(const char *path, const std::string &option) {
-  std::ifstream in(path);
-  std::stringstream text;
-  text << in.rdbuf();
-  std::smatch m;
-  const std::string s = text.str();
-  const std::regex re("config " + option + "\\b[\\s\\S]*?\\n\\s*default\\s+(\\S+)");
-  REQUIRE_MESSAGE(std::regex_search(s, m, re), "no default for ", option, " in ", path);
-  return std::stoi(m[1]);
-}
 } // namespace
 
 TEST_CASE("the host sdkconfig.h shim carries the Kconfig default of AS5600_MIN_DIFF") {
@@ -80,7 +66,7 @@ TEST_CASE("the angle is the low 12 bits of ANGLE_H:ANGLE_L") {
   CHECK(enc.get_accumulator() == 0xABC); // auto_init seeds the accumulator with the angle
   CHECK(As5600::COUNTS_PER_REVOLUTION == 4096);
   CHECK(enc.get_mechanical_degrees() == doctest::Approx(0xABC * 360.0 / 4096));
-  CHECK(enc.get_mechanical_radians() == doctest::Approx(0xABC * 2 * M_PI / 4096));
+  CHECK(enc.get_mechanical_radians() == doctest::Approx(0xABC * 2 * std::numbers::pi / 4096));
 }
 
 TEST_CASE("the accumulator follows the shortest way round, across zero in both directions") {
