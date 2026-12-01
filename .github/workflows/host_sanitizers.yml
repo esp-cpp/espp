@@ -147,4 +147,4 @@ jobs:
           export TSAN_OPTIONS="second_deadlock_stack=1"
           export ASAN_OPTIONS="detect_leaks=0"
           export UBSAN_OPTIONS="print_stacktrace=1"
-          ctest --test-dir pc/build -L unit -j1 --output-on-failure
+          ctest --test-dir pc/build -L unit -j1 --output-on-failure --no-tests=error

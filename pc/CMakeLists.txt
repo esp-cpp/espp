@@ -45,12 +45,24 @@ function(espp_pc_test_labels out_var name)
   set(${out_var} "${labels}" PARENT_SCOPE)
 endfunction()
 
+# Tests that drive the RTPS stack with raw POSIX sockets (sys/socket.h,
+# unistd.h, sys/time.h) as a hand-written peer: they build on Linux and macOS
+# only. They are `network` tests, which the Windows CI job does not run.
+set(ESPP_PC_POSIX_ONLY_TESTS
+  rtps_acknack_coalescing
+  rtps_acknack_heartbeat_reply
+  rtps_nack_frag
+  rtps_service_reply_waits_for_reader)
+
 MACRO(GEN_TESTS curdir)
   # get test files
   FILE(GLOB tests RELATIVE ${curdir} ${curdir}/tests/*.cpp)
   # create test executables
   FOREACH(test_file ${tests})
     get_filename_component(TEST_NAME ${test_file} NAME_WE)
+    if(WIN32 AND TEST_NAME IN_LIST ESPP_PC_POSIX_ONLY_TESTS)
+      continue()
+    endif()
     project(${TEST_NAME}
       LANGUAGES CXX
       VERSION 1.0.0
@@ -58,7 +70,11 @@ MACRO(GEN_TESTS curdir)
     # settings for Windows / MSVC
     if(MSVC)
       add_compile_options(/utf-8 /D_USE_MATH_DEFINES /bigobj)
-      add_definitions(-D_CRT_SECURE_NO_WARNINGS)
+      # windows.h (pulled in by the socket and cli headers) must not define
+      # the min / max macros (NOMINMAX), which break std::numeric_limits<T>::max()
+      # and std::min, nor wingdi.h's ERROR (NOGDI), which breaks
+      # Logger::Verbosity::ERROR when windows.h comes after logger.hpp's #undef.
+      add_definitions(-D_CRT_SECURE_NO_WARNINGS -DNOMINMAX -DNOGDI)
     endif()
     add_executable(${TEST_NAME} ${test_file})
 
