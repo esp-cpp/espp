@@ -155,6 +155,12 @@ services above.
        [](std::span<const uint8_t> fb) { ... },              // per-feedback
        [](int8_t status, std::span<const uint8_t> res) { ... }); // terminal result
 
+``wait_for_server()`` returns once the three services are matched *and* the
+client's feedback reader has discovered and matched the server's feedback
+writer, like rclcpp_action's ``wait_for_action_server()``. A goal sent right
+after it therefore keeps its first feedback: a reader drops samples from a writer
+it has not matched yet, and the volatile feedback topic does not resend them.
+
 Goals are identified by a 16-byte UUID; feedback, status, and the result are all
 routed to the right goal by that id. The result rides ``get_result`` (a deferred
 service reply that completes when the goal terminates).

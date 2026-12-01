@@ -2688,6 +2688,7 @@ struct RtpsParticipant::ActionClient::Impl {
   std::shared_ptr<ServiceClient> get_result_client;
   std::shared_ptr<ServiceClient> cancel_client;
   std::string action;
+  std::string feedback_topic; // rtps::rpc::action_feedback_topic(action), for server_count()
   std::mutex mutex;
   std::map<ract::GoalUuid, Goal> goals;
 };
@@ -2697,8 +2698,15 @@ RtpsParticipant::ActionClient::ActionClient(std::unique_ptr<Impl> impl)
 RtpsParticipant::ActionClient::~ActionClient() = default;
 
 std::size_t RtpsParticipant::ActionClient::server_count() const {
+  // The three services, and a writer matched to our feedback reader, as
+  // rcl_action_server_is_available() requires a publisher on the client's
+  // feedback and status subscriptions (this client subscribes to feedback
+  // only). Without it a goal sent at once can lose its first feedback: our
+  // reader drops samples from a writer it has not discovered and matched yet,
+  // and with volatile durability the writer does not send them again.
   return std::min({impl_->send_goal_client->server_count(),
-                   impl_->get_result_client->server_count(), impl_->cancel_client->server_count()});
+                   impl_->get_result_client->server_count(), impl_->cancel_client->server_count(),
+                   impl_->self->matched_writers(impl_->feedback_topic)});
 }
 
 bool RtpsParticipant::ActionClient::wait_for_server(std::chrono::milliseconds timeout) const {
@@ -2832,6 +2840,7 @@ RtpsParticipant::add_action_client(const ActionConfig &config) {
   auto impl = std::make_unique<ActionClient::Impl>();
   impl->self = this;
   impl->action = config.action;
+  impl->feedback_topic = rtps::rpc::action_feedback_topic(config.action);
   // The action's band/dscp are inherited by every underlying endpoint. On a
   // later failure exactly the handles created HERE are removed (precise
   // rollback - never a concurrently added endpoint).
