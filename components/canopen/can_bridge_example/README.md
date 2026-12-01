@@ -133,7 +133,8 @@ going out on a bus, and the node's own traffic streams back as `CAN_RX`:
   = 0) so a browser can read the device's object list from the device, the
   CiA 402 objects of a single-axis drive, and manufacturer objects: write `1`
   to `0x2000` to inject a fault (an EMCY is sent; clear it with the controlword
-  fault-reset edge).
+  fault-reset edge); `0x2002` is a writable string (up to 256 bytes) for trying
+  segmented downloads, which no standard object of the node needs.
 - The **DS402 state machine** driven by the controlword (`0x6040`) and reported
   in the statusword (`0x6041`): the enable sequence, disable / shutdown,
   quick-stop (transits to Switch On Disabled once stopped, `0x605A` = 2) and
@@ -152,12 +153,19 @@ client-side frame builders / parsers (`test/simulated_node_host_test.cpp`).
 (`main/can_bridge_protocol.hpp`) and checks `test/can_bridge_vectors.txt`, every
 bridge message as bytes and as the web apps' JS value, still matches it;
 `components/canopen/web/test/can_bridge_codec_test.js` checks the CAN bridge
-console's and DS402 panel's shared codec against the same file. Both run with
-the other host tests, from the repository root:
+console's and DS402 panel's shared codec against the same file.
+`test/sdo_vectors_host_test.cpp` records SDO conversations with the simulated
+node (expedited and segmented uploads and downloads, aborts, a declined
+oversized upload) in `test/sdo_vectors.txt`;
+`components/canopen/web/test/sdo_codec_test.js` checks the DS402 panel's SDO
+codec against every recorded frame and replays its `sdoUpload` / `sdoDownload`
+against every conversation. They run with the other host tests, from the
+repository root:
 
 ```
 ./run_host_tests.sh can_bridge
 ./run_host_tests.sh simulated_node
+./run_host_tests.sh sdo
 ```
 
 The simulation has no bit timing, so the baudrate is only reported; in

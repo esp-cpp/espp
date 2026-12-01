@@ -1,0 +1,101 @@
+# SDO conversations with the simulated DS402 node, written by sdo_vectors_host_test
+# ("generate the vectors file"); edit the conversations there, not this file. Checked
+# by that test and by components/canopen/web/test/sdo_codec_test.js.
+# conversation	call|c2s|s2c|result	CAN data (hex)	JSON
+upload u8 (error register)	call		{"fn":"upload","index":4097,"sub":0}
+upload u8 (error register)	c2s	4001100000000000	{"request":"upload","index":4097,"sub":0}
+upload u8 (error register)	s2c	4f01100000000000	{"response":"upload","expedited":true,"data":[0]}
+upload u8 (error register)	result		{"data":[0]}
+upload u16 (heartbeat time)	call		{"fn":"upload","index":4119,"sub":0}
+upload u16 (heartbeat time)	c2s	4017100000000000	{"request":"upload","index":4119,"sub":0}
+upload u16 (heartbeat time)	s2c	4b171000e8030000	{"response":"upload","expedited":true,"data":[232,3]}
+upload u16 (heartbeat time)	result		{"data":[232,3]}
+upload u32 (device type)	call		{"fn":"upload","index":4096,"sub":0}
+upload u32 (device type)	c2s	4000100000000000	{"request":"upload","index":4096,"sub":0}
+upload u32 (device type)	s2c	4300100092010200	{"response":"upload","expedited":true,"data":[146,1,2,0]}
+upload u32 (device type)	result		{"data":[146,1,2,0]}
+upload a segmented string (device name)	call		{"fn":"upload","index":4104,"sub":0}
+upload a segmented string (device name)	c2s	4008100000000000	{"request":"upload","index":4104,"sub":0}
+upload a segmented string (device name)	s2c	410810001a000000	{"response":"upload","expedited":false,"total":26}
+upload a segmented string (device name)	c2s	6000000000000000	{"request":"uploadSegment","toggle":0}
+upload a segmented string (device name)	s2c	0065737070207369	{"response":"uploadSegment","toggle":0,"data":[101,115,112,112,32,115,105],"last":false}
+upload a segmented string (device name)	c2s	7000000000000000	{"request":"uploadSegment","toggle":1}
+upload a segmented string (device name)	s2c	106d756c61746564	{"response":"uploadSegment","toggle":1,"data":[109,117,108,97,116,101,100],"last":false}
+upload a segmented string (device name)	c2s	6000000000000000	{"request":"uploadSegment","toggle":0}
+upload a segmented string (device name)	s2c	0020445334303220	{"response":"uploadSegment","toggle":0,"data":[32,68,83,52,48,50,32],"last":false}
+upload a segmented string (device name)	c2s	7000000000000000	{"request":"uploadSegment","toggle":1}
+upload a segmented string (device name)	s2c	1564726976650000	{"response":"uploadSegment","toggle":1,"data":[100,114,105,118,101],"last":true}
+upload a segmented string (device name)	result		{"data":[101,115,112,112,32,115,105,109,117,108,97,116,101,100,32,68,83,52,48,50,32,100,114,105,118,101]}
+upload a missing object	call		{"fn":"upload","index":21845,"sub":0}
+upload a missing object	c2s	4055550000000000	{"request":"upload","index":21845,"sub":0}
+upload a missing object	s2c	8055550000000206	{"response":"abort","code":100794368}
+upload a missing object	result		{"abort":100794368}
+upload a missing subindex	call		{"fn":"upload","index":4120,"sub":127}
+upload a missing subindex	c2s	4018107f00000000	{"request":"upload","index":4120,"sub":127}
+upload a missing subindex	s2c	8018107f11000906	{"response":"abort","code":101253137}
+upload a missing subindex	result		{"abort":101253137}
+upload declined, larger than maxBytes	call		{"fn":"upload","index":4104,"sub":0,"maxBytes":8}
+upload declined, larger than maxBytes	c2s	4008100000000000	{"request":"upload","index":4104,"sub":0}
+upload declined, larger than maxBytes	s2c	410810001a000000	{"response":"upload","expedited":false,"total":26}
+upload declined, larger than maxBytes	c2s	8008100005000405	{"request":"abort","index":4104,"sub":0,"code":84148229}
+upload declined, larger than maxBytes	result		{"declined":26}
+download 1 byte	call		{"fn":"download","index":8192,"sub":0,"data":[0]}
+download 1 byte	c2s	2f00200000000000	{"request":"expeditedDownload","index":8192,"sub":0,"data":[0]}
+download 1 byte	s2c	6000200000000000	{"response":"download"}
+download 1 byte	result		{}
+download 2 bytes	call		{"fn":"download","index":4119,"sub":0,"data":[250,0]}
+download 2 bytes	c2s	2b171000fa000000	{"request":"expeditedDownload","index":4119,"sub":0,"data":[250,0]}
+download 2 bytes	s2c	6017100000000000	{"response":"download"}
+download 2 bytes	result		{}
+download 3 bytes	call		{"fn":"download","index":8194,"sub":0,"data":[97,98,99]}
+download 3 bytes	c2s	2702200061626300	{"request":"expeditedDownload","index":8194,"sub":0,"data":[97,98,99]}
+download 3 bytes	s2c	6002200000000000	{"response":"download"}
+download 3 bytes	result		{}
+download 4 bytes	call		{"fn":"download","index":4101,"sub":0,"data":[128,0,0,0]}
+download 4 bytes	c2s	2305100080000000	{"request":"expeditedDownload","index":4101,"sub":0,"data":[128,0,0,0]}
+download 4 bytes	s2c	6005100000000000	{"response":"download"}
+download 4 bytes	result		{}
+upload the 3-byte string back	call		{"fn":"upload","index":8194,"sub":0}
+upload the 3-byte string back	c2s	4002200000000000	{"request":"upload","index":8194,"sub":0}
+upload the 3-byte string back	s2c	4702200061626300	{"response":"upload","expedited":true,"data":[97,98,99]}
+upload the 3-byte string back	result		{"data":[97,98,99]}
+download 14 bytes (two full segments)	call		{"fn":"download","index":8194,"sub":0,"data":[102,111,117,114,116,101,101,110,32,98,121,116,101,115]}
+download 14 bytes (two full segments)	c2s	210220000e000000	{"request":"downloadInitiate","index":8194,"sub":0,"total":14}
+download 14 bytes (two full segments)	s2c	6002200000000000	{"response":"download"}
+download 14 bytes (two full segments)	c2s	00666f7572746565	{"request":"downloadSegment","toggle":0,"data":[102,111,117,114,116,101,101],"last":false}
+download 14 bytes (two full segments)	s2c	2000000000000000	{"response":"downloadSegment","toggle":0}
+download 14 bytes (two full segments)	c2s	116e206279746573	{"request":"downloadSegment","toggle":1,"data":[110,32,98,121,116,101,115],"last":true}
+download 14 bytes (two full segments)	s2c	3000000000000000	{"response":"downloadSegment","toggle":1}
+download 14 bytes (two full segments)	result		{}
+download 22 bytes (four segments)	call		{"fn":"download","index":8194,"sub":0,"data":[104,101,108,108,111,44,32,115,105,109,117,108,97,116,101,100,32,119,111,114,108,100]}
+download 22 bytes (four segments)	c2s	2102200016000000	{"request":"downloadInitiate","index":8194,"sub":0,"total":22}
+download 22 bytes (four segments)	s2c	6002200000000000	{"response":"download"}
+download 22 bytes (four segments)	c2s	0068656c6c6f2c20	{"request":"downloadSegment","toggle":0,"data":[104,101,108,108,111,44,32],"last":false}
+download 22 bytes (four segments)	s2c	2000000000000000	{"response":"downloadSegment","toggle":0}
+download 22 bytes (four segments)	c2s	1073696d756c6174	{"request":"downloadSegment","toggle":1,"data":[115,105,109,117,108,97,116],"last":false}
+download 22 bytes (four segments)	s2c	3000000000000000	{"response":"downloadSegment","toggle":1}
+download 22 bytes (four segments)	c2s	00656420776f726c	{"request":"downloadSegment","toggle":0,"data":[101,100,32,119,111,114,108],"last":false}
+download 22 bytes (four segments)	s2c	2000000000000000	{"response":"downloadSegment","toggle":0}
+download 22 bytes (four segments)	c2s	1d64000000000000	{"request":"downloadSegment","toggle":1,"data":[100],"last":true}
+download 22 bytes (four segments)	s2c	3000000000000000	{"response":"downloadSegment","toggle":1}
+download 22 bytes (four segments)	result		{}
+upload the 22-byte string back	call		{"fn":"upload","index":8194,"sub":0}
+upload the 22-byte string back	c2s	4002200000000000	{"request":"upload","index":8194,"sub":0}
+upload the 22-byte string back	s2c	4102200016000000	{"response":"upload","expedited":false,"total":22}
+upload the 22-byte string back	c2s	6000000000000000	{"request":"uploadSegment","toggle":0}
+upload the 22-byte string back	s2c	0068656c6c6f2c20	{"response":"uploadSegment","toggle":0,"data":[104,101,108,108,111,44,32],"last":false}
+upload the 22-byte string back	c2s	7000000000000000	{"request":"uploadSegment","toggle":1}
+upload the 22-byte string back	s2c	1073696d756c6174	{"response":"uploadSegment","toggle":1,"data":[115,105,109,117,108,97,116],"last":false}
+upload the 22-byte string back	c2s	6000000000000000	{"request":"uploadSegment","toggle":0}
+upload the 22-byte string back	s2c	00656420776f726c	{"response":"uploadSegment","toggle":0,"data":[101,100,32,119,111,114,108],"last":false}
+upload the 22-byte string back	c2s	7000000000000000	{"request":"uploadSegment","toggle":1}
+upload the 22-byte string back	s2c	1d64000000000000	{"response":"uploadSegment","toggle":1,"data":[100],"last":true}
+upload the 22-byte string back	result		{"data":[104,101,108,108,111,44,32,115,105,109,117,108,97,116,101,100,32,119,111,114,108,100]}
+download to a read-only object	call		{"fn":"download","index":4096,"sub":0,"data":[1,2,3,4]}
+download to a read-only object	c2s	2300100001020304	{"request":"expeditedDownload","index":4096,"sub":0,"data":[1,2,3,4]}
+download to a read-only object	s2c	8000100002000106	{"response":"abort","code":100728834}
+download to a read-only object	result		{"abort":100728834}
+download a value too long	call		{"fn":"download","index":4119,"sub":0,"data":[1,2,3]}
+download a value too long	c2s	2717100001020300	{"request":"expeditedDownload","index":4119,"sub":0,"data":[1,2,3]}
+download a value too long	s2c	8017100012000706	{"response":"abort","code":101122066}
+download a value too long	result		{"abort":101122066}

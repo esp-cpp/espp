@@ -519,6 +519,10 @@ private:
     // --- manufacturer-specific ---------------------------------------------
     var(0x2000, "Simulate fault", kU8, Access::ReadWrite, {0});
     var(0x2001, "Simulation tick count", kU32, Access::ReadOnly, le(0, 4));
+    // a writable string (up to kMaxStringBytes), so a host can exercise
+    // segmented downloads (CiA 301 objects longer than 4 bytes) on the bench
+    var(0x2002, "Simulation note", kVisibleString, Access::ReadWrite,
+        {'s', 'i', 'm', 'u', 'l', 'a', 't', 'e', 'd', ' ', 'd', 'r', 'i', 'v', 'e'});
     // --- CiA 402 drive profile (single axis) -------------------------------
     var(0x603F, "Error code", kU16, Access::ReadOnly, le(0, 2), true);
     var(0x6040, "Controlword", kU16, Access::ReadWrite, le(0, 2), true);

@@ -325,7 +325,7 @@ TEST_CASE("eds domain") {
                   "AccessType=ro\nDefaultValue=0x0000\nPDOMapping=1\n") != std::string::npos);
   CHECK(text.find("[1021]\nParameterName=Store EDS\nObjectType=0x7\nDataType=0x000F\n") !=
         std::string::npos);
-  CHECK(text.find("[ManufacturerObjects]\nSupportedObjects=2\n1=0x2000\n2=0x2001\n") !=
+  CHECK(text.find("[ManufacturerObjects]\nSupportedObjects=3\n1=0x2000\n2=0x2001\n3=0x2002\n") !=
         std::string::npos);
   // every object listed has a section
   size_t pos = 0;

@@ -10,3 +10,9 @@ espp_add_component_test(can_bridge_protocol_host_test
   DOCTEST
   SOURCES can_bridge_protocol_host_test.cpp
   INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../main)
+# SDO conversations with the simulated node, which the DS402 panel's SDO codec
+# is checked against.
+espp_add_component_test(sdo_vectors_host_test
+  DOCTEST
+  SOURCES sdo_vectors_host_test.cpp
+  INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../main)

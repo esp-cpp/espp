@@ -1007,8 +1007,95 @@
       0x08000022: "data cannot be transferred/stored in this device state",
       0x08000023: "object dictionary dynamic generation failed / no object dictionary present",
     };
+    // --- begin sdo codec (pure: no DOM; see components/canopen/web/test/sdo_codec_test.js) ---
+    // CiA 301 SDO client request frames (8 data bytes) and the checks on the
+    // server's responses that sdoUpload / sdoDownload apply. Checked against
+    // conversations with the C++ simulated DS402 node
+    // (components/canopen/can_bridge_example/test/sdo_vectors.txt).
+    const sdoByteHex = (b) => "0x" + (b >>> 0).toString(16).padStart(2, "0");
+    function sdoMux(out, index, sub) {
+      out[1] = index & 0xFF; out[2] = (index >> 8) & 0xFF; out[3] = sub & 0xFF;
+      return out;
+    }
+    // initiate upload: ccs=2
+    function sdoUploadRequest(index, sub) {
+      const r = new Uint8Array(8);
+      r[0] = 0x40;
+      return sdoMux(r, index, sub);
+    }
+    // upload segment: ccs=3, t = toggle
+    function sdoUploadSegmentRequest(toggle) {
+      const r = new Uint8Array(8);
+      r[0] = 0x60 | (toggle << 4);
+      return r;
+    }
+    // expedited download of 1..4 bytes: ccs=1, n = 4 - size, e=1, s=1
+    function sdoExpeditedDownloadRequest(index, sub, bytes) {
+      const r = new Uint8Array(8);
+      r[0] = 0x20 | ((4 - bytes.length) << 2) | 0x03;
+      sdoMux(r, index, sub);
+      r.set(bytes, 4);
+      return r;
+    }
+    // segmented download initiate: ccs=1, e=0, s=1, the total size in bytes 4-7
+    function sdoDownloadInitiateRequest(index, sub, total) {
+      const r = new Uint8Array(8);
+      r[0] = 0x21;
+      sdoMux(r, index, sub);
+      new DataView(r.buffer).setUint32(4, total, true);
+      return r;
+    }
+    // download segment of 1..7 bytes: ccs=0, t = toggle, n = 7 - size, c = last
+    function sdoDownloadSegmentRequest(toggle, chunk, last) {
+      const r = new Uint8Array(8);
+      r[0] = (toggle << 4) | ((7 - chunk.length) << 1) | (last ? 1 : 0);
+      r.set(chunk, 1);
+      return r;
+    }
+    // abort transfer: cs=0x80, the abort code in bytes 4-7
+    function sdoAbortRequest(index, sub, code) {
+      const r = new Uint8Array(8);
+      r[0] = 0x80;
+      sdoMux(r, index, sub);
+      new DataView(r.buffer).setUint32(4, code >>> 0, true);
+      return r;
+    }
+    function sdoIsAbort(resp) { return resp[0] === 0x80; }
+    function sdoAbortCode(resp) { return (resp[4] | (resp[5] << 8) | (resp[6] << 16) | (resp[7] << 24)) >>> 0; }
+    // initiate upload response: scs=2; e=1 expedited (n unused bytes when s=1),
+    // else segmented (the total size in bytes 4-7 when s=1, null without it)
+    function sdoParseUploadResponse(resp) {
+      if ((resp[0] & 0xE0) !== 0x40) throw new Error("unexpected SDO upload response " + sdoByteHex(resp[0]));
+      const expedited = (resp[0] & 0x02) !== 0;
+      const sizeIndicated = (resp[0] & 0x01) !== 0;
+      if (expedited) {
+        const n = sizeIndicated ? ((resp[0] >> 2) & 0x03) : 0;
+        return { expedited: true, data: resp.slice(4, 4 + (4 - n)) };
+      }
+      const total = sizeIndicated ? ((resp[4] | (resp[5] << 8) | (resp[6] << 16) | (resp[7] << 24)) >>> 0) : null;
+      return { expedited: false, total };
+    }
+    // upload segment response: scs=0, t must match the request's, n = 7 - size, c = last
+    function sdoParseUploadSegment(resp, toggle) {
+      if ((resp[0] & 0xE0) !== 0x00) throw new Error("unexpected SDO upload segment " + sdoByteHex(resp[0]));
+      if (((resp[0] >> 4) & 1) !== toggle) throw new Error("SDO upload segment toggle mismatch");
+      const size = 7 - ((resp[0] >> 1) & 0x07);
+      return { data: resp.slice(1, 1 + size), last: (resp[0] & 0x01) !== 0 };
+    }
+    // download response (expedited, or a segmented initiate): scs=3
+    function sdoCheckDownloadResponse(resp, what) {
+      if ((resp[0] & 0xE0) !== 0x60) throw new Error("unexpected SDO " + what + " " + sdoByteHex(resp[0]));
+    }
+    // download segment response: scs=1, t must echo the request's
+    function sdoCheckDownloadSegmentResponse(resp, toggle) {
+      if ((resp[0] & 0xE0) !== 0x20) throw new Error("unexpected SDO download segment response " + sdoByteHex(resp[0]));
+      // The server must echo the toggle bit we sent; a mismatch means the
+      // channel is out of sync (guard against silent write corruption).
+      if (((resp[0] >> 4) & 1) !== toggle) throw new Error("SDO download segment toggle mismatch");
+    }
+    // --- end sdo codec ---
     function sdoAbortError(resp) {
-      const code = (resp[4] | (resp[5] << 8) | (resp[6] << 16) | (resp[7] << 24)) >>> 0;
+      const code = sdoAbortCode(resp);
       const name = SDO_ABORT[code] || "abort";
       return new Error("SDO abort " + hex(code, 8) + " (" + name + ")");
     }
@@ -1111,9 +1198,7 @@
     // Send a client SDO abort for the given transfer (CANopen citizenship when we
     // bail out of a transfer, e.g. an oversized upload).
     async function sendSdoAbort(node, index, sub, code) {
-      const a = new Uint8Array(8);
-      a[0] = 0x80; a[1] = index & 0xFF; a[2] = (index >> 8) & 0xFF; a[3] = sub & 0xFF;
-      new DataView(a.buffer).setUint32(4, code >>> 0, true);
+      const a = sdoAbortRequest(index, sub, code);
       try { await sendCanRaw({ id: sdoTxId(node), ext: false, rtr: false, dlc: 8, data: a }); } catch (_) {}
     }
 
@@ -1135,20 +1220,12 @@
       return withSdo(async (node) => {
         if (cancelled && cancelled()) throw new Error("SDO upload cancelled");
         const mux = { index, sub };
-        const req = new Uint8Array(8);
-        req[0] = 0x40;
-        req[1] = index & 0xFF; req[2] = (index >> 8) & 0xFF; req[3] = sub & 0xFF;
-        const resp = await sdoSendAndWait(req, node, mux);
-        if (resp[0] === 0x80) throw sdoAbortError(resp);
-        if ((resp[0] & 0xE0) !== 0x40) throw new Error("unexpected SDO upload response " + hex(resp[0], 2));
-        const expedited = (resp[0] & 0x02) !== 0;
-        const sizeIndicated = (resp[0] & 0x01) !== 0;
-        if (expedited) {
-          const n = sizeIndicated ? ((resp[0] >> 2) & 0x03) : 0;
-          return resp.slice(4, 4 + (4 - n));
-        }
+        const resp = await sdoSendAndWait(sdoUploadRequest(index, sub), node, mux);
+        if (sdoIsAbort(resp)) throw sdoAbortError(resp);
+        const init = sdoParseUploadResponse(resp);
+        if (init.expedited) return init.data;
         // segmented upload
-        const total = sizeIndicated ? ((resp[4] | (resp[5] << 8) | (resp[6] << 16) | (resp[7] << 24)) >>> 0) : null;
+        const total = init.total;
         // Refuse a declared oversized total up front (abort the transfer).
         if (total != null && total > maxBytes) {
           await sendSdoAbort(node, index, sub, 0x05040005);   // "out of memory"
@@ -1165,14 +1242,10 @@
             if (transport) { try { await sendSdoAbort(node, index, sub, 0x08000000); } catch (_) {} }   // general error: transfer cancelled
             throw new Error("SDO upload cancelled");
           }
-          const seg = new Uint8Array(8);
-          seg[0] = 0x60 | (toggle << 4);
-          const s = await sdoSendAndWait(seg, node, null);   // segment: no multiplexer
-          if (s[0] === 0x80) throw sdoAbortError(s);
-          if ((s[0] & 0xE0) !== 0x00) throw new Error("unexpected SDO upload segment " + hex(s[0], 2));
-          if (((s[0] >> 4) & 1) !== toggle) throw new Error("SDO upload segment toggle mismatch");
-          const segSize = 7 - ((s[0] >> 1) & 0x07);
-          for (let i = 0; i < segSize; i++) chunks.push(s[1 + i]);
+          const s = await sdoSendAndWait(sdoUploadSegmentRequest(toggle), node, null);   // segment: no multiplexer
+          if (sdoIsAbort(s)) throw sdoAbortError(s);
+          const segment = sdoParseUploadSegment(s, toggle);
+          for (const b of segment.data) chunks.push(b);
           // Bound an unsized transfer too: a node that never sets the last-segment
           // bit must not keep this transaction alive and grow memory forever.
           if (chunks.length > maxBytes) {
@@ -1181,7 +1254,7 @@
           }
           if (progress && chunks.length - lastProgress >= 700) { lastProgress = chunks.length; progress(chunks.length, total); }   // every ~100 segments
           toggle ^= 1;
-          if (s[0] & 0x01) break;   // c = last segment
+          if (segment.last) break;   // c = last segment
         }
         const out = Uint8Array.from(chunks);
         // Reject a short transfer: if the server declared a total size, all of it
@@ -1202,37 +1275,24 @@
       return withSdo(async (node) => {
         const mux = { index, sub };
         if (bytes.length <= 4) {
-          const req = new Uint8Array(8);
-          req[0] = 0x20 | ((4 - bytes.length) << 2) | 0x03;   // ccs=1, e=1, s=1
-          req[1] = index & 0xFF; req[2] = (index >> 8) & 0xFF; req[3] = sub & 0xFF;
-          req.set(bytes, 4);
-          const resp = await sdoSendAndWait(req, node, mux);
-          if (resp[0] === 0x80) throw sdoAbortError(resp);
-          if ((resp[0] & 0xE0) !== 0x60) throw new Error("unexpected SDO download response " + hex(resp[0], 2));
+          const resp = await sdoSendAndWait(sdoExpeditedDownloadRequest(index, sub, bytes), node, mux);
+          if (sdoIsAbort(resp)) throw sdoAbortError(resp);
+          sdoCheckDownloadResponse(resp, "download response");
           return;
         }
         // segmented download: initiate with the total size, then 7-byte segments
         const total = bytes.length;
-        const init = new Uint8Array(8);
-        init[0] = 0x21;   // ccs=1, e=0, s=1 (size in bytes 4-7)
-        init[1] = index & 0xFF; init[2] = (index >> 8) & 0xFF; init[3] = sub & 0xFF;
-        new DataView(init.buffer).setUint32(4, total, true);
-        let resp = await sdoSendAndWait(init, node, mux);
-        if (resp[0] === 0x80) throw sdoAbortError(resp);
-        if ((resp[0] & 0xE0) !== 0x60) throw new Error("unexpected SDO download init response " + hex(resp[0], 2));
+        const resp = await sdoSendAndWait(sdoDownloadInitiateRequest(index, sub, total), node, mux);
+        if (sdoIsAbort(resp)) throw sdoAbortError(resp);
+        sdoCheckDownloadResponse(resp, "download init response");
         let offset = 0, toggle = 0;
         while (offset < total) {
           const segSize = Math.min(7, total - offset);
-          const last = (offset + segSize >= total) ? 1 : 0;
-          const seg = new Uint8Array(8);
-          seg[0] = (toggle << 4) | ((7 - segSize) << 1) | last;   // ccs=0
-          for (let i = 0; i < segSize; i++) seg[1 + i] = bytes[offset + i];
+          const last = offset + segSize >= total;
+          const seg = sdoDownloadSegmentRequest(toggle, Uint8Array.from(bytes.slice(offset, offset + segSize)), last);
           const s = await sdoSendAndWait(seg, node, null);   // segment: no multiplexer
-          if (s[0] === 0x80) throw sdoAbortError(s);
-          if ((s[0] & 0xE0) !== 0x20) throw new Error("unexpected SDO download segment response " + hex(s[0], 2));
-          // The server must echo the toggle bit we sent; a mismatch means the
-          // channel is out of sync (guard against silent write corruption).
-          if (((s[0] >> 4) & 1) !== toggle) throw new Error("SDO download segment toggle mismatch");
+          if (sdoIsAbort(s)) throw sdoAbortError(s);
+          sdoCheckDownloadSegmentResponse(s, toggle);
           offset += segSize;
           toggle ^= 1;
         }
