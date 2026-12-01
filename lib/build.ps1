@@ -3,11 +3,11 @@
 # `espp` package into a local staging prefix (<repo>/install). Point ../pc (and
 # any external consumer) at it with -DCMAKE_PREFIX_PATH=<repo>/install.
 
-# Stop at the first failing command: a native command's non-zero exit is an
-# error here (PowerShell 7.3+), so a failed configure cannot be followed by a
-# build or test run that silently does nothing.
+# Stop at the first failing command, so a failed configure cannot be followed
+# by a build or test run that silently does nothing. A native command's exit
+# code is checked explicitly ($LASTEXITCODE): Windows PowerShell 5.1 has no
+# $PSNativeCommandUseErrorActionPreference (PowerShell 7.3+).
 $ErrorActionPreference = "Stop"
-$PSNativeCommandUseErrorActionPreference = $true
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
@@ -21,5 +21,7 @@ cmake -S $scriptDir -B $buildDir `
   -DESPP_INSTALL=ON `
   -DESPP_BUILD_PYTHON=ON `
   "-DCMAKE_INSTALL_PREFIX=$prefix"
+if ($LASTEXITCODE -ne 0) { throw "cmake configure failed (exit code $LASTEXITCODE)" }
 
 cmake --build $buildDir --config Release --target install --parallel 4
+if ($LASTEXITCODE -ne 0) { throw "cmake build and install failed (exit code $LASTEXITCODE)" }

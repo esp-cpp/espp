@@ -74,10 +74,11 @@ MACRO(GEN_TESTS curdir)
     # settings for Windows / MSVC
     if(MSVC)
       add_compile_options(/utf-8 /D_USE_MATH_DEFINES /bigobj)
-      # NOMINMAX / WIN32_LEAN_AND_MEAN: windows.h (pulled in by the socket
-      # headers) must not define min / max macros, which break
-      # std::numeric_limits<T>::max() and std::min in the espp headers.
-      add_definitions(-D_CRT_SECURE_NO_WARNINGS -DNOMINMAX -DWIN32_LEAN_AND_MEAN)
+      # windows.h (pulled in by the socket and cli headers) must not define
+      # the min / max macros (NOMINMAX), which break std::numeric_limits<T>::max()
+      # and std::min, nor wingdi.h's ERROR (NOGDI), which breaks
+      # Logger::Verbosity::ERROR when windows.h comes after logger.hpp's #undef.
+      add_definitions(-D_CRT_SECURE_NO_WARNINGS -DNOMINMAX -DNOGDI)
     endif()
     add_executable(${TEST_NAME} ${test_file})
 
