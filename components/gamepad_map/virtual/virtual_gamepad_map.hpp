@@ -130,18 +130,20 @@ private:
     output_.insert(output_.end(), frame.begin(), frame.end());
   }
 
+  // everything the service's callbacks write is declared (so constructed)
+  // before the service
   std::vector<uint8_t> output_;
-  GamepadProfiles profiles_;
-  GamepadMapService service_;
-  Dispatcher dispatcher_;
   GamepadMap active_map_;
   RumbleOptions active_rumble_;
+  int rumble_tests_{0};
+  RumbleOptions last_test_rumble_;
   decltype(GamepadState::buttons) buttons_{};
   std::array<std::optional<int32_t>, GamepadState::AXIS_COUNT> held_axes_{};
   std::chrono::milliseconds elapsed_{0};
   GamepadState last_raw_, last_mapped_;
-  int rumble_tests_{0};
-  RumbleOptions last_test_rumble_;
+  GamepadProfiles profiles_;
+  GamepadMapService service_;
+  Dispatcher dispatcher_;
 };
 
 } // namespace espp
