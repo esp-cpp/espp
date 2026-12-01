@@ -218,7 +218,7 @@ void test_task(espp::Logger &log) {
   });
   check(log, planner.is_running(), "the planner starts its task");
   planner.set_target(1.0f, 0.0f);
-  // wait (generously) for some output, then for the stop to complete
+  // wait (generously) for it to be moving, then for the stop to complete
   auto wait_for = [&](auto done, std::chrono::seconds limit) {
     const auto deadline = std::chrono::steady_clock::now() + limit;
     while (!done() && std::chrono::steady_clock::now() < deadline)
@@ -232,6 +232,15 @@ void test_task(espp::Logger &log) {
       },
       10s);
   check(log, got_output, "the output callback fires");
+  // the task delivers the commanded motion (not just zeros), so the stop
+  // below is a transition from motion to rest
+  const bool moving = wait_for(
+      [&] {
+        std::lock_guard<std::mutex> lk(m);
+        return max_v >= 0.1f;
+      },
+      10s);
+  check(log, moving, "the callbacks report the commanded motion");
   planner.stop();
   const bool at_rest = wait_for([&] { return planner.output().linear_velocity == 0.0f; }, 10s);
   check(log, at_rest, "stop() brings it to rest");
