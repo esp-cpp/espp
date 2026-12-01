@@ -7855,7 +7855,8 @@ class RtpsParticipant:
             """
         def server_count(self) -> int:
             """
-            Number of action servers matched on all three services and on the feedback topic (0 until discovery has run).
+            Number of action servers matched on all three services and on the feedback topic
+            (0 until discovery has run).
             """
         def wait_for_server(self, timeout: typing.SupportsFloat | typing.SupportsIndex = 5.0) -> bool:
             """
