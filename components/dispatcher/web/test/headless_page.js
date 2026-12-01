@@ -121,9 +121,14 @@ async function openPage(url, opts = {}) {
     },
     async close() {
       try { ws.close(); } catch (_) {}
-      proc.kill();
-      await new Promise((r) => proc.once("exit", r).once("error", r));
-      fs.rmSync(profile, { recursive: true, force: true });
+      if (proc.exitCode === null) {
+        proc.kill();
+        await new Promise((r) => proc.once("exit", r).once("error", r));
+      }
+      // Chrome's helper processes may still be writing the profile for a
+      // moment after the browser exits: retry, and never fail a test over
+      // removing a temporary directory
+      try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch (_) {}
     },
   };
   return page;
