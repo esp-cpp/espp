@@ -114,8 +114,16 @@ jobs:
         run: |
           # every pybind11 class is reported as "metaclass differs" (the
           # pybind11_type metaclass has no stub): drop that message only.
+          # stubtest exits 1 when it reports anything; any other status (a crash,
+          # a signal), or 1 with nothing reported, is a failure in itself.
+          status=0
           python -m mypy.stubtest espp._espp --concise \
-            --allowlist "$GITHUB_WORKSPACE/lib/stubtest_allowlist.txt" > stubtest.txt 2>&1 || true
+            --allowlist "$GITHUB_WORKSPACE/lib/stubtest_allowlist.txt" > stubtest.txt 2>&1 || status=$?
+          if [ "$status" -gt 1 ] || { [ "$status" -ne 0 ] && ! grep -q . stubtest.txt; }; then
+            cat stubtest.txt
+            echo "::error::stubtest exited with status $status."
+            exit 1
+          fi
           if grep -v "metaclass differs" stubtest.txt | grep .; then
             echo "::error::stubtest found differences between the stubs and the module (above)."
             exit 1

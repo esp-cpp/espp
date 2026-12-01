@@ -53,8 +53,8 @@ _ENUM_LOCATIONS = [
     "MediaType:espp._espp",
     "Reliability:espp._espp.RtpsParticipant",
     "Type:espp._espp.Joystick",
-    "(BleRole|BtAppearance|BtEir|BtType|CarrierPowerState|TNF|Uic|WifiAuthenticationType"
-    "|WifiEncryptionType):espp._espp.Ndef",
+    "(" + "|".join(["BleRole", "BtAppearance", "BtEir", "BtType", "CarrierPowerState", "TNF", "Uic",
+                    "WifiAuthenticationType", "WifiEncryptionType"]) + "):espp._espp.Ndef",
 ]
 
 # C++ standard-library types with no python type; std::__1:: is libc++'s inline
@@ -96,6 +96,21 @@ _FIXES = [
     ("transmit(str) overload",
      re.compile(r"^(\s+def transmit\(self, data: str, .*\) -> bool:)$", re.MULTILINE),
      r"\1  # type: ignore[overload-cannot-match]"),
+    # A std::function member reads back None while empty and accepts None (pybind11's caster).
+    ("callback properties are nullable",
+     re.compile(r"^(\s+@property\n\s+def \w+\(self\) -> )(collections\.abc\.Callable\[.*\]):$", re.MULTILINE),
+     r"\1\2 | None:"),
+    ("callback setters take None",
+     re.compile(r"^(\s+@\w+\.setter\n\s+def \w+\(self, \w+: )(collections\.abc\.Callable\[.*\])(\) -> None:)$",
+                re.MULTILINE),
+     r"\1\2 | None\3"),
+    # Binary payloads bound as const std::string &: pybind11 accepts bytes there too (and build_frame,
+    # Frame.payload hand bytes back), so a frame round-trips through them.
+    ("stream_frame payloads take bytes",
+     re.compile(r"(def (?:feed\(self, data|payload\(self, arg1|crc32\(data)|, payload): str\b"),
+     r"\1: str | bytes", "_espp/stream_frame.pyi"),
+    ("Dispatcher.feed takes bytes", re.compile(r"^(    def feed\(self, data): str(\) -> None:)$", re.MULTILINE),
+     r"\1: str | bytes\2", "_espp/__init__.pyi"),
     # wdi.HostUuid has a bytes() method, which hides the builtin in the class body.
     ("wdi bytes", re.compile(r"(?<=-> )bytes\b|(?<=: )bytes\b|(?<=\[)bytes\b|(?<=\| )bytes\b"),
      "builtins.bytes", "_espp/wdi.pyi"),

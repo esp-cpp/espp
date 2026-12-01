@@ -12,6 +12,8 @@ also covers the bindings whose signatures the stubs made visible:
   a second time): ==, != and < work, and comparing with another type raises
   TypeError (the stubs type == with the class itself);
 - Rgb and Hsv convert to each other;
+- an empty callback property is None and takes None, and stream_frame's
+  binary parameters take bytes (two of the stub fixes rest on this);
 - signatures name python types, not C++ ones (`espp::...`, `std::...`), apart
   from the few the stub generator knows how to fix (KNOWN_CPP_NAMES): a new one
   means a header is bound before a type its signatures use (see the header
@@ -124,8 +126,11 @@ def main() -> int:
         check("def hsv(self) -> Hsv:" in text, "the stub types Rgb.hsv() as Hsv")
     if stubs["__init__.pyi"].is_file():
         described = stub_names(stubs["__init__.pyi"])
-        missing = sorted(n for n in espp.__all__ if n not in described) if hasattr(espp, "__all__") \
-            else []
+        # espp has no __all__: its public names are what `from ._espp import *` and the
+        # explicit imports put there
+        exported = getattr(espp, "__all__", [n for n in dir(espp) if not n.startswith("_")])
+        check(len(exported) > 50, f"espp exports its API ({len(exported)} names)")
+        missing = sorted(n for n in exported if n not in described)
         check(not missing, f"every name espp exports has a stub (missing: {missing})")
 
     # FtpServer: root is a std::filesystem::path
@@ -141,7 +146,8 @@ def main() -> int:
     a, b = espp.Vector2d_int(1, 2), espp.Vector2d_int(2, 0)
     check(a == espp.Vector2d_int(1, 2) and not (a == b), "Vector2d_int ==")
     check(a != b and not (a != espp.Vector2d_int(1, 2)), "Vector2d_int !=")
-    check(a < b and not (b < a) and a <= a and b > a and b >= b, "Vector2d_int < <= > >=")
+    a2, b2 = espp.Vector2d_int(1, 2), espp.Vector2d_int(2, 0)  # equal values, other objects
+    check(a < b and not (b < a) and a <= a2 and b > a and b >= b2, "Vector2d_int < <= > >=")
     check(raises(TypeError, lambda: a == "x"), "Vector2d_int == str raises TypeError")
     check(espp.Vector2d_float(0.5, 1.0) == espp.Vector2d_float(0.5, 1.0), "Vector2d_float ==")
     check(len(espp.Vector2d_int.__eq__.__doc__.strip().splitlines()) >= 1 and
@@ -152,6 +158,20 @@ def main() -> int:
     hsv = red.hsv()
     check(isinstance(hsv, espp.Hsv), "Rgb.hsv() returns an Hsv")
     check(espp.Rgb(hsv) == red, "Rgb(Hsv) round trip")
+
+    # what two stub fixes rely on: std::function members are None while empty and take None,
+    # and the binary std::string parameters take bytes (a frame round-trips through them)
+    config = espp.Timer.Config()
+    check(config.callback is None, "an empty callback property reads back None")
+    config.callback = lambda: False
+    config.callback = None
+    check(config.callback is None, "a callback property can be cleared with None")
+    frame = espp.stream_frame.build_frame(4, 1, b"\x00\xff")
+    parsed = espp.stream_frame.StreamParser().feed(frame)
+    check(isinstance(frame, bytes) and len(parsed) == 1 and parsed[0].payload == b"\x00\xff",
+          "stream_frame: build_frame(bytes) -> feed(bytes) round trip")
+    check(espp.stream_frame.crc32(b"\x01\x02") == espp.stream_frame.crc32("\x01\x02"),
+          "stream_frame.crc32 takes bytes")
 
     # signatures name python types, apart from the known few
     for fn, what in [(espp.BaseComponent.get_log_level, "BaseComponent.get_log_level"),

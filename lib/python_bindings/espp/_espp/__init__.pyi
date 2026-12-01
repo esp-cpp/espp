@@ -3620,12 +3620,12 @@ class Task:
         def __init__(self, callback: collections.abc.Callable[[typing.Any, typing.Any, bool], bool] | collections.abc.Callable[[typing.Any, typing.Any], bool] | collections.abc.Callable[[], bool] | None = None, task_config: Task.BaseConfig = ..., log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
             ...
         @property
-        def callback(self) -> collections.abc.Callable[[typing.Any, typing.Any, bool], bool] | collections.abc.Callable[[typing.Any, typing.Any], bool] | collections.abc.Callable[[], bool]:
+        def callback(self) -> collections.abc.Callable[[typing.Any, typing.Any, bool], bool] | collections.abc.Callable[[typing.Any, typing.Any], bool] | collections.abc.Callable[[], bool] | None:
             """
             *< Callback function
             """
         @callback.setter
-        def callback(self, arg0: collections.abc.Callable[[typing.Any, typing.Any, bool], bool] | collections.abc.Callable[[typing.Any, typing.Any], bool] | collections.abc.Callable[[], bool]) -> None:
+        def callback(self, arg0: collections.abc.Callable[[typing.Any, typing.Any, bool], bool] | collections.abc.Callable[[typing.Any, typing.Any], bool] | collections.abc.Callable[[], bool] | None) -> None:
             ...
         @property
         def log_level(self) -> Logger.Verbosity:
@@ -4241,12 +4241,12 @@ class TcpSocket(Socket):
         def __init__(self, wait_for_response: bool = False, response_size: typing.SupportsInt | typing.SupportsIndex = 0, on_response_callback: collections.abc.Callable[[list[int]], None] | None = None, response_timeout: datetime.timedelta = ...) -> None:
             ...
         @property
-        def on_response_callback(self) -> collections.abc.Callable[[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]], None]:
+        def on_response_callback(self) -> collections.abc.Callable[[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]], None] | None:
             """
             *< If waiting for a response, this is an optional handler which is provided the response data.
             """
         @on_response_callback.setter
-        def on_response_callback(self, arg0: collections.abc.Callable[[list[int]], None]) -> None:
+        def on_response_callback(self, arg0: collections.abc.Callable[[list[int]], None] | None) -> None:
             ...
         @property
         def response_size(self) -> int:
@@ -4495,12 +4495,12 @@ class UdpSocket(Socket):
         def multicast_interface(self, arg0: str) -> None:
             ...
         @property
-        def on_receive_callback(self) -> collections.abc.Callable[[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], Socket.Info], list[int] | None]:
+        def on_receive_callback(self) -> collections.abc.Callable[[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], Socket.Info], list[int] | None] | None:
             """
             *< Function containing business logic to handle data received.
             """
         @on_receive_callback.setter
-        def on_receive_callback(self, arg0: collections.abc.Callable[[list[int], Socket.Info], collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] | None]) -> None:
+        def on_receive_callback(self, arg0: collections.abc.Callable[[list[int], Socket.Info], collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] | None] | None) -> None:
             ...
         @property
         def port(self) -> int:
@@ -4540,12 +4540,12 @@ class UdpSocket(Socket):
         def multicast_interface(self, arg0: str) -> None:
             ...
         @property
-        def on_response_callback(self) -> collections.abc.Callable[[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]], None]:
+        def on_response_callback(self) -> collections.abc.Callable[[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]], None] | None:
             """
             *< If waiting for a response, this is an optional handler which is provided the response data.
             """
         @on_response_callback.setter
-        def on_response_callback(self, arg0: collections.abc.Callable[[list[int]], None]) -> None:
+        def on_response_callback(self, arg0: collections.abc.Callable[[list[int]], None] | None) -> None:
             ...
         @property
         def port(self) -> int:
@@ -4765,12 +4765,12 @@ class Timer:
         def auto_start(self, arg0: bool) -> None:
             ...
         @property
-        def callback(self) -> collections.abc.Callable[[], bool]:
+        def callback(self) -> collections.abc.Callable[[], bool] | None:
             """
             /< The callback function to call when the timer expires.
             """
         @callback.setter
-        def callback(self, arg0: collections.abc.Callable[[], bool]) -> None:
+        def callback(self, arg0: collections.abc.Callable[[], bool] | None) -> None:
             ...
         @property
         def core_id(self) -> int:
@@ -4843,12 +4843,12 @@ class Timer:
         def auto_start(self, arg0: bool) -> None:
             ...
         @property
-        def callback(self) -> collections.abc.Callable[[], bool]:
+        def callback(self) -> collections.abc.Callable[[], bool] | None:
             """
             /< The callback function to call when the timer expires.
             """
         @callback.setter
-        def callback(self, arg0: collections.abc.Callable[[], bool]) -> None:
+        def callback(self, arg0: collections.abc.Callable[[], bool] | None) -> None:
             ...
         @property
         def delay(self) -> datetime.timedelta:
@@ -5272,12 +5272,12 @@ class TrajectoryPlanner:
         def max_reverse_linear_velocity(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
             ...
         @property
-        def output_callback(self) -> collections.abc.Callable[[TrajectoryPlanner.MotionCommand], None]:
+        def output_callback(self) -> collections.abc.Callable[[TrajectoryPlanner.MotionCommand], None] | None:
             """
             *< Optional callback invoked after each update() with the latest MotionCommand output. Leave as None to disable.
             """
         @output_callback.setter
-        def output_callback(self, arg0: collections.abc.Callable[[TrajectoryPlanner.MotionCommand], None]) -> None:
+        def output_callback(self, arg0: collections.abc.Callable[[TrajectoryPlanner.MotionCommand], None] | None) -> None:
             ...
         @property
         def planning_period(self) -> datetime.timedelta:
@@ -5792,12 +5792,12 @@ class Joystick:
         def center_deadzone_radius(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
             ...
         @property
-        def get_values(self) -> collections.abc.Callable[[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], bool]:
+        def get_values(self) -> collections.abc.Callable[[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], bool] | None:
             """
             *< Function to retrieve the latest unmapped joystick values. Required if you want to use update(), unused if you call update(float raw_x, float raw_y).
             """
         @get_values.setter
-        def get_values(self, arg0: collections.abc.Callable[[float, float], bool]) -> None:
+        def get_values(self, arg0: collections.abc.Callable[[float, float], bool] | None) -> None:
             ...
         @property
         def log_level(self) -> Logger.Verbosity:
@@ -7045,32 +7045,32 @@ class RtspClient:
         def log_level(self, arg0: Logger.Verbosity) -> None:
             ...
         @property
-        def on_connection_lost(self) -> collections.abc.Callable[[], None]:
+        def on_connection_lost(self) -> collections.abc.Callable[[], None] | None:
             """
             / Called once if the client loses the server after playback starts.
             / This callback is intended for applications that want to stop playback
             / and re-enter service discovery or reconnect logic automatically.
             """
         @on_connection_lost.setter
-        def on_connection_lost(self, arg0: collections.abc.Callable[[], None]) -> None:
+        def on_connection_lost(self, arg0: collections.abc.Callable[[], None] | None) -> None:
             ...
         @property
-        def on_frame(self) -> collections.abc.Callable[[typing.SupportsInt | typing.SupportsIndex, collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]], None]:
+        def on_frame(self) -> collections.abc.Callable[[typing.SupportsInt | typing.SupportsIndex, collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]], None] | None:
             """
             / Generic frame callback for any codec (track_id, raw frame data)
             """
         @on_frame.setter
-        def on_frame(self, arg0: collections.abc.Callable[[int, list[int]], None]) -> None:
+        def on_frame(self, arg0: collections.abc.Callable[[int, list[int]], None] | None) -> None:
             ...
         @property
-        def on_jpeg_frame(self) -> collections.abc.Callable[[JpegFrame], None]:
+        def on_jpeg_frame(self) -> collections.abc.Callable[[JpegFrame], None] | None:
             """
             / JPEG-specific frame callback (backward compatible).
             / If set and no depacketizer is registered for PT 26, an MjpegDepacketizer
             / is automatically created.
             """
         @on_jpeg_frame.setter
-        def on_jpeg_frame(self, arg0: collections.abc.Callable[[JpegFrame], None]) -> None:
+        def on_jpeg_frame(self, arg0: collections.abc.Callable[[JpegFrame], None] | None) -> None:
             ...
         @property
         def path(self) -> str:
@@ -7473,10 +7473,10 @@ class RtspSession:
         def rtsp_path(self, arg0: str) -> None:
             ...
         @property
-        def sdp_generator(self) -> collections.abc.Callable[[str, typing.SupportsInt | typing.SupportsIndex, str], str]:
+        def sdp_generator(self) -> collections.abc.Callable[[str, typing.SupportsInt | typing.SupportsIndex, str], str] | None:
             ...
         @sdp_generator.setter
-        def sdp_generator(self, arg0: collections.abc.Callable[[str, int, str], str]) -> None:
+        def sdp_generator(self, arg0: collections.abc.Callable[[str, int, str], str] | None) -> None:
             ...
         @property
         def server_address(self) -> str:
@@ -8114,7 +8114,7 @@ class Dispatcher:
         ...
     def dropped_bytes(self) -> int:
         ...
-    def feed(self, data: str) -> None:
+    def feed(self, data: str | bytes) -> None:
         """
         Parse and route received bytes to the registered module handlers.
         """

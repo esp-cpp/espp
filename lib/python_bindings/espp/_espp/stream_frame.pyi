@@ -97,7 +97,7 @@ class Frame:
     def payload(self) -> bytes:
         ...
     @payload.setter
-    def payload(self, arg1: str) -> None:
+    def payload(self, arg1: str | bytes) -> None:
         ...
     @property
     def type(self) -> int:
@@ -115,17 +115,17 @@ class StreamParser:
         ...
     def dropped_bytes(self) -> int:
         ...
-    def feed(self, data: str) -> list[Frame]:
+    def feed(self, data: str | bytes) -> list[Frame]:
         """
         Feed received bytes; returns the list of complete frames.
         """
     def reset(self) -> None:
         ...
-def build_frame(module: typing.SupportsInt | typing.SupportsIndex, type: typing.SupportsInt | typing.SupportsIndex, payload: str = '', reply: bool = False, correlation: typing.SupportsInt | typing.SupportsIndex | None = None) -> bytes:
+def build_frame(module: typing.SupportsInt | typing.SupportsIndex, type: typing.SupportsInt | typing.SupportsIndex, payload: str | bytes = '', reply: bool = False, correlation: typing.SupportsInt | typing.SupportsIndex | None = None) -> bytes:
     """
     Encode a frame (optional u16 correlation id). Returns empty bytes if the payload exceeds MAX_PAYLOAD_SIZE.
     """
-def crc32(data: str, crc: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+def crc32(data: str | bytes, crc: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
     """
     Standard zlib CRC-32 (chainable via the `crc` seed).
     """
