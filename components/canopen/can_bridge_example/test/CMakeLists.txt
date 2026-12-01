@@ -16,3 +16,9 @@ espp_add_component_test(sdo_vectors_host_test
   DOCTEST
   SOURCES sdo_vectors_host_test.cpp
   INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../main)
+# The virtual CAN bridge (../virtual): the bridge's protocol side on a manual
+# simulated bus, as the web apps' "virtual device" runs it (in WebAssembly).
+espp_add_component_test(virtual_can_bridge_host_test
+  DOCTEST
+  SOURCES virtual_can_bridge_host_test.cpp
+  INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../main ${CMAKE_CURRENT_SOURCE_DIR}/../virtual)

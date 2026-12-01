@@ -171,3 +171,37 @@ repository root:
 The simulation has no bit timing, so the baudrate is only reported; in
 listen-only mode the bridge refuses to transmit (as a real listen-only node
 cannot) while the node's heartbeat and boot-up traffic is still observed.
+
+## Virtual CAN bridge (no hardware at all)
+
+`virtual/` builds the bridge's protocol side (`main/can_bridge_service.hpp`, the
+same code the firmware runs) with the simulated node on a manual bus, behind the
+stream_frame dispatcher, into a WebAssembly module the CAN bridge console and the
+DS402 panel use as a **virtual device**:
+
+```
+source <emsdk>/emsdk_env.sh   # emsdk install 4.0.10 && emsdk activate 4.0.10
+components/canopen/can_bridge_example/virtual/build_wasm.sh
+```
+
+That writes `components/canopen/web/virtual_can_bridge.js` (gitignored), so
+opening either page from the repository offers **Connect virtual device**; the
+published apps carry it too (the docs build runs the script). While connected, a
+**simulated node plugged in** switch unplugs the node, to see SDO timeouts; plugging
+it back in boots it. Everything else is the real page talking to the real
+protocol code over its byte stream.
+
+The same module runs the web apps' end-to-end tests:
+
+- `components/canopen/web/test/virtual_can_bridge_e2e_test.js`: the apps' own
+  code (the shared stream frame, CAN bridge and virtual device blocks, the DS402
+  panel's `sdoUpload` / `sdoDownload`) over the virtual device: discovery, bus
+  configuration and its errors, CAN_TX / CAN_RX, NMT, every recorded SDO
+  conversation live through the bridge, the stored EDS with progress and
+  cancellation, and an unplugged node's timeout.
+- `components/canopen/web/test/virtual_device_ui_test.js`: both pages in headless
+  Chrome, clicked through like a bench retest.
+
+Both skip when the module (or Chrome) is missing; CI builds it and requires them
+(`.github/workflows/host_tests.yml`, job `virtual-devices`).
+`test/virtual_can_bridge_host_test.cpp` tests the virtual device itself in C++.

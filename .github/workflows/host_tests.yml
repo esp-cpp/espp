@@ -4,8 +4,9 @@ name: Component host tests
 # through the CMake + ctest project in test/), every web-tool node test
 # (components/*/web/test/*_test.js) and the python package host tests with
 # run_host_tests.sh, on Linux (g++), macOS (Apple clang) and Windows (MSVC). Also runs the
-# desktop web app's headless-Chrome smoke test. Run the same thing locally
-# with ./run_host_tests.sh.
+# desktop web app's headless-Chrome smoke test, and the web apps against the
+# virtual devices (device firmware compiled to WebAssembly). Run the same thing
+# locally with ./run_host_tests.sh.
 
 # Minimal token scope: build + run tests, never writes.
 permissions:
@@ -86,3 +87,40 @@ jobs:
         run: |
           google-chrome --version
           bash components/desktop/web/test/smoke.sh
+
+  virtual-devices:
+    name: Web apps against the virtual devices (WebAssembly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EMSDK_VERSION: "4.0.10" # pinned (each build_wasm.sh checks it)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22" # the UI tests drive Chrome with Node's built-in WebSocket
+      - name: Cache Emscripten
+        uses: actions/cache@v4
+        with:
+          path: ~/emsdk
+          key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}
+      - name: Install Emscripten
+        run: |
+          [ -d ~/emsdk ] || git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install "$EMSDK_VERSION"
+          ~/emsdk/emsdk activate "$EMSDK_VERSION"
+      - name: Build the virtual CAN bridge
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          components/canopen/can_bridge_example/virtual/build_wasm.sh
+      - name: The protocol, end to end (the apps' code over the virtual device)
+        env:
+          REQUIRE_VIRTUAL_DEVICES: "1"
+        run: node components/canopen/web/test/virtual_can_bridge_e2e_test.js
+      - name: The CAN bridge console and the DS402 panel in headless Chrome
+        env:
+          REQUIRE_VIRTUAL_DEVICES: "1"
+          CHROME: google-chrome
+        run: |
+          google-chrome --version
+          node components/canopen/web/test/virtual_device_ui_test.js
