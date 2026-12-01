@@ -3,6 +3,12 @@
 # `espp` package into a local staging prefix (<repo>/install). Point ../pc (and
 # any external consumer) at it with -DCMAKE_PREFIX_PATH=<repo>/install.
 
+# Stop at the first failing command: a native command's non-zero exit is an
+# error here (PowerShell 7.3+), so a failed configure cannot be followed by a
+# build or test run that silently does nothing.
+$ErrorActionPreference = "Stop"
+$PSNativeCommandUseErrorActionPreference = $true
+
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
 $prefix = Join-Path $repoRoot "install"
@@ -14,6 +20,6 @@ cmake -S $scriptDir -B $buildDir `
   -DCMAKE_BUILD_TYPE=Release `
   -DESPP_INSTALL=ON `
   -DESPP_BUILD_PYTHON=ON `
-  -DCMAKE_INSTALL_PREFIX=$prefix
+  "-DCMAKE_INSTALL_PREFIX=$prefix"
 
 cmake --build $buildDir --config Release --target install --parallel 4
