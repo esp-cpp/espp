@@ -60,10 +60,33 @@ ract::GoalUuid make_id(uint8_t n) {
 }
 
 // The latest status the server published for each goal id (the server
-// publishes one goal per GoalStatusArray message; merge them by id).
+// publishes one goal per GoalStatusArray message; merge them by id, as a
+// client does). A goal's status only moves forward - ACCEPTED, EXECUTING,
+// CANCELING, then a terminal one - so `regressions` counts the updates that
+// went back (e.g. EXECUTING then ACCEPTED, which would show a running goal as
+// waiting).
+// Where a status sits in that progression (the terminal ones share a rank).
+int progression_rank(ract::GoalStatus status) {
+  switch (status) {
+  case ract::GoalStatus::ACCEPTED:
+    return 1;
+  case ract::GoalStatus::EXECUTING:
+    return 2;
+  case ract::GoalStatus::CANCELING:
+    return 3;
+  case ract::GoalStatus::SUCCEEDED:
+  case ract::GoalStatus::CANCELED:
+  case ract::GoalStatus::ABORTED:
+    return 4;
+  default:
+    return 0; // UNKNOWN
+  }
+}
+
 struct StatusBoard {
-  std::mutex m;
+  mutable std::mutex m;
   std::vector<ract::GoalStatusEntry> entries;
+  std::size_t regressions{0};
   void merge(const std::vector<ract::GoalStatusEntry> &update) {
     std::lock_guard<std::mutex> lock(m);
     for (const auto &u : update) {
@@ -73,9 +96,16 @@ struct StatusBoard {
       if (it == entries.end()) {
         entries.push_back(u);
       } else {
+        if (progression_rank(u.status) < progression_rank(it->status)) {
+          regressions++;
+        }
         *it = u;
       }
     }
+  }
+  std::size_t regression_count() const {
+    std::lock_guard<std::mutex> lock(m);
+    return regressions;
   }
   ract::GoalStatus status_of(const ract::GoalUuid &id) {
     std::lock_guard<std::mutex> lock(m);
@@ -185,16 +215,17 @@ bool run() {
       std::this_thread::sleep_for(5ms);
     }
   }
+  // (each status arrives on its own; a worker may publish EXECUTING after the
+  // last goal's ACCEPTED, so wait for all four)
   CHECK(wait_until(
             [&] {
-              return board.status_of(ids[2]) == ract::GoalStatus::ACCEPTED &&
+              return board.status_of(ids[0]) == ract::GoalStatus::EXECUTING &&
+                     board.status_of(ids[1]) == ract::GoalStatus::EXECUTING &&
+                     board.status_of(ids[2]) == ract::GoalStatus::ACCEPTED &&
                      board.status_of(ids[3]) == ract::GoalStatus::ACCEPTED;
             },
             2s),
-        "the waiting goals are reported ACCEPTED");
-  CHECK(board.status_of(ids[0]) == ract::GoalStatus::EXECUTING &&
-            board.status_of(ids[1]) == ract::GoalStatus::EXECUTING,
-        "the running goals are reported EXECUTING");
+        "the running goals are reported EXECUTING, the waiting ones ACCEPTED");
 
   // 2. Cancel all: the running pair winds down, the waiting pair gets its turn.
   {
@@ -213,6 +244,8 @@ bool run() {
     CHECK(reply && ract::unwrap_get_result_response(*reply, status, result), "get_result answered");
     CHECK(status == ract::GoalStatus::CANCELED, "get_result: CANCELED");
   }
+  CHECK(board.regression_count() == 0,
+        "no goal's reported status went backwards (ACCEPTED is published before EXECUTING)");
 
   // 3. The default: one worker, goals one after another.
   constexpr const char *kSerial = "/pool_serial";

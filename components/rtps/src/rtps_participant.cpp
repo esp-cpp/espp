@@ -2028,6 +2028,10 @@ struct RtpsParticipant::ActionGoalHandle::State {
   std::vector<uint8_t> response;                         // the GetResult_Response, set on terminate
   ServiceResponder result_responder;                     // pending get_result (if any)
   std::atomic<bool> cancel_requested{false};
+  // ACCEPTED has been published (under mutex; signalled on accepted_cv): the
+  // execute job waits for it before publishing EXECUTING.
+  bool accepted_published{false};
+  std::condition_variable accepted_cv;
 };
 
 struct RtpsParticipant::ActionServerContext {
@@ -2401,6 +2405,13 @@ bool RtpsParticipant::add_action_server(const ActionConfig &config, action_goal_
           std::lock_guard<std::mutex> lock(server->goals_mutex);
           server->goals[id] = gstate;
         }
+        // ACCEPTED must reach the status topic before EXECUTING: each status
+        // message carries one goal, and a client keeps the last one it
+        // receives, so an EXECUTING published by a worker that picks the goal
+        // up at once, followed by this ACCEPTED, would show a running goal as
+        // ACCEPTED. So the worker waits for accepted_published, set once
+        // ACCEPTED is out. (The goal's mutex is not held across that publish:
+        // goals_mutex holders - pruning, cancel - take every goal's mutex.)
         if (server->execute) {
           // Runs on one of the server's execute workers (owned by the server,
           // stopped before the domain is torn down). The job captures a weak
@@ -2419,13 +2430,15 @@ bool RtpsParticipant::add_action_server(const ActionConfig &config, action_goal_
                     if (!s) {
                       return;
                     }
-                    // EXECUTING, unless the goal was cancelled while it
-                    // waited: it is CANCELING then, and stays so until the
-                    // execute callback terminates it. Under the goal's
-                    // mutex: the cancel path sets the flag and publishes
-                    // CANCELING under it too, so the two never cross.
+                    // EXECUTING (after ACCEPTED), unless the goal was
+                    // cancelled while it waited: it is CANCELING then, and
+                    // stays so until the execute callback terminates it.
+                    // Under the goal's mutex: the cancel path flips the flag
+                    // under it, so either it sees the flag here or its
+                    // CANCELING follows this EXECUTING.
                     {
-                      std::lock_guard<std::mutex> lock(gstate->mutex);
+                      std::unique_lock<std::mutex> lock(gstate->mutex);
+                      gstate->accepted_cv.wait(lock, [&] { return gstate->accepted_published; });
                       if (!gstate->cancel_requested.load()) {
                         publish_goal_status(s->self, s->status_topic, gstate->goal_id,
                                             ract::GoalStatus::EXECUTING);
@@ -2444,6 +2457,11 @@ bool RtpsParticipant::add_action_server(const ActionConfig &config, action_goal_
         // ACCEPTED now, EXECUTING once an execute worker picks the goal up (as
         // rclcpp_action reports it: the goal may wait for a worker).
         publish_goal_status(this, server->status_topic, id, ract::GoalStatus::ACCEPTED);
+        {
+          std::lock_guard<std::mutex> lock(gstate->mutex);
+          gstate->accepted_published = true;
+        }
+        gstate->accepted_cv.notify_all();
         // The acceptance stamp (builtin_interfaces/Time, wall clock), as rcl
         // reports it; a client may hand it back in a CancelGoal request.
         const auto since_epoch = gstate->accepted_at.time_since_epoch();
