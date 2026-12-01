@@ -48,7 +48,6 @@ async function connectVirtual(page) {
   assert.match(await page.text("#devInfo"), /Virtual CAN bridge/);
   assert.strictEqual(await page.eval(() => !document.getElementById("virtualRow").hidden), true, "the node switch shows");
 }
-const logText = (page) => page.text("#log");
 
 async function canBridgeConsole() {
   const page = await openPage(url("can_bridge_console.html"));

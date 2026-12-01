@@ -59,7 +59,6 @@ const SDO_TIMEOUT_MS = Number(/const SDO_TIMEOUT_MS = (\d+);/.exec(html)[1]);
 const NODE = 7; // the recorded conversations' node id
 
 const CAN_MODULE = 5;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const bytes = (a) => Array.from(a);
 const fromHex = (h) => Uint8Array.from(h.match(/../g) || [], (b) => Number.parseInt(b, 16));
 

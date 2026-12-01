@@ -4,6 +4,7 @@
 // GET_STATUS, CAN_TX to the simulated DS402 node and the CAN_RX it answers
 // with, its heartbeat over time, an unplugged node, and errors.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -51,10 +52,11 @@ struct Host {
 };
 
 std::optional<can_bridge::Status> status_in(const std::vector<sf::Frame> &frames) {
-  for (const auto &f : frames)
-    if (f.type == can_bridge::kStatus)
-      return can_bridge::decode_status(f.payload);
-  return std::nullopt;
+  const auto it = std::find_if(frames.begin(), frames.end(),
+                               [](const sf::Frame &f) { return f.type == can_bridge::kStatus; });
+  if (it == frames.end())
+    return std::nullopt;
+  return can_bridge::decode_status(it->payload);
 }
 
 bool has_type(const std::vector<sf::Frame> &frames, uint8_t type) {
