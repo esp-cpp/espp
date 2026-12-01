@@ -80,6 +80,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: "recursive" # the module builds against external/ (fmt, cli, ...)
       - uses: actions/setup-python@v6
         with:
           # the committed stubs were generated with this python
