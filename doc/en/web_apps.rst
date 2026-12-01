@@ -75,6 +75,12 @@ device may serve a protocol on any dispatcher module id.
   control by pressing it, and per-controller rumble options: off, strength,
   swap the strong / weak motors, with a Test button to try them before saving)
   and watch the controller's input before and after mapping, live.
+
+  It also offers a **virtual device**: the gamepad map example's device side
+  with its demo controller, compiled to WebAssembly and running in the page
+  (its buttons can be held, or follow a gamepad on the computer), so maps can
+  be edited and previewed without a dongle.
+
 - **System Console** (``system_console.html``) — device info (chip, firmware,
   partitions, reset reason, uptime, memory), reboot and reboot-into-bootloader
   for the :doc:`system <system/system>` component, plus live heap gauges and a

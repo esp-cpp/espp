@@ -80,7 +80,9 @@
     .status-pill.error { color: var(--danger); } .status-pill.error::before { background: var(--danger); }
     .panel { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 10px; box-shadow: var(--shadow); padding: 14px; margin-bottom: 14px; }
     .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 0 0 10px; }
+    [hidden] { display: none !important; } /* over .row's display: flex */
     .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .vpad button[aria-pressed="true"] { outline: 2px solid currentColor; font-weight: 600; }
     .row + .row { margin-top: 10px; }
     .muted { color: var(--text-muted); font-size: 12.5px; }
     .spacer { flex: 1 1 auto; }
@@ -210,6 +212,7 @@
       <div class="row">
         <button id="connectUsbBtn" class="primary">Connect (WebUSB)</button>
         <button id="connectSerialBtn">Connect (Web Serial)</button>
+        <button id="connectVirtualBtn" hidden title="The gamepad map example's device side (with its demo controller), running in this page (WebAssembly): edit maps and watch them applied, no dongle needed">Connect virtual device</button>
         <button id="disconnectBtn" class="danger" disabled>Disconnect</button>
         <label><input type="checkbox" id="anyDevice"> Any device (ignore VID/PID filter)</label>
         <label title="Reconnect automatically when the device comes back after a reboot or re-plug"><input type="checkbox" id="autoReconnect" checked> auto-reconnect</label>
@@ -224,6 +227,11 @@
         <span>Rules per map: <b id="devMaxRules">-</b></span>
         <span>Controls: <b id="devControls">-</b></span>
         <span>Rumble options: <b id="devRumble">-</b></span>
+      </div>
+      <div class="row vpad" id="virtualPad" hidden style="margin-top:10px;">
+        <span class="muted">Virtual controller (its sticks and triggers move by themselves); hold:</span>
+        <span id="virtualButtons" class="row" style="gap:6px;"></span>
+        <label title="Drive the virtual controller with a gamepad connected to this computer (the browser's Gamepad API, standard mapping)"><input type="checkbox" id="virtualUseGamepad"> follow this computer's gamepad</label>
       </div>
     </div>
 
@@ -1403,6 +1411,93 @@
       try { channel.postMessage({ type: "released", identity: identity, page: (typeof location !== "undefined" ? location.pathname : "").split("/").pop() }); } catch (_) {}
     }
     // --- end connection helpers ---
+    // --- begin virtual device (copy of components/dispatcher/web/shared/virtual_device.js: edit that, then run splice_shared.js) ---
+    // A virtual device: the device-side C++ of an espp example compiled to
+    // WebAssembly (e.g. the CAN bridge with its simulated DS402 node,
+    // components/canopen/can_bridge_example/virtual), behind the same transport
+    // interface as the pages' UsbTransport / SerialTransport -- open(), send(bytes),
+    // readLoop(onData), close(), describe(), identity() -- so a page talks to it
+    // exactly as to hardware, byte stream and all.
+    //
+    // The module is an optional script next to the page (built by the example's
+    // build_wasm.sh; the docs build publishes it with the apps): a page offers the
+    // virtual device only if loadVirtualDevice() found it. Time runs on a timer:
+    // every `tickMs` the device advances by the real time elapsed, at most
+    // VIRTUAL_MAX_TICK_MS per step: a backgrounded tab's pause is skipped, not
+    // replayed.
+    //
+    // spec: { script: "virtual_can_bridge.js", factory: "VirtualCanBridgeModule",
+    //         prefix: "vcb", name: "Virtual CAN bridge", args: [1], tickMs: 10 }
+    // The module exports <prefix>_create(...args), _destroy, _alloc, _free, _feed,
+    // _tick, _output, _output_size (and may export more, e.g. vcb_set_node_connected,
+    // reached through call()).
+    const VIRTUAL_MAX_TICK_MS = 250;
+    function loadVirtualDevice(spec) {
+      if (typeof globalThis !== "undefined" && typeof globalThis[spec.factory] === "function")
+        return Promise.resolve(true);
+      if (typeof document === "undefined") return Promise.resolve(false);
+      return new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = spec.script;
+        s.onload = () => resolve(typeof globalThis[spec.factory] === "function");
+        s.onerror = () => { s.remove(); resolve(false); };
+        document.head.appendChild(s);
+      });
+    }
+    class VirtualDeviceTransport {
+      constructor(spec) {
+        this.spec = spec; this.M = null; this.handle = 0; this.onData = null;
+        this.timer = null; this.last = 0; this.closed = null; this.finish = null;
+      }
+      fn(name) { return this.M["_" + this.spec.prefix + "_" + name]; }
+      async open() {
+        const factory = globalThis[this.spec.factory];
+        if (typeof factory !== "function") throw new Error(this.spec.name + " is not available (" + this.spec.script + " not loaded)");
+        this.M = await factory();
+        this.handle = this.fn("create")(...(this.spec.args || []));
+        if (!this.handle) throw new Error(this.spec.name + ": create failed");
+        this.closed = new Promise((resolve) => { this.finish = resolve; });
+        const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+        this.last = now();
+        this.timer = setInterval(() => {
+          if (!this.handle) return;
+          // the clock follows real time; one step is capped, so after a pause (a
+          // suspended tab) the device moves on without replaying the gap
+          const elapsed = Math.floor(now() - this.last);
+          if (elapsed <= 0) return;
+          this.last += elapsed;
+          this.fn("tick")(this.handle, Math.min(VIRTUAL_MAX_TICK_MS, elapsed));
+          this.deliver();
+        }, this.spec.tickMs || 10);
+      }
+      describe() { return this.spec.name + " [virtual device, WebAssembly]"; }
+      identity() { return null; } // nothing to find again after a reboot, nothing to hand off
+      // Call another export on the device, e.g. call("set_node_connected", 0).
+      call(name, ...args) { return this.handle ? this.fn(name)(this.handle, ...args) : undefined; }
+      async send(bytes) {
+        if (!this.handle) throw new Error("virtual device closed");
+        const p = this.fn("alloc")(bytes.length);
+        this.M.HEAPU8.set(bytes, p);
+        this.fn("feed")(this.handle, p, bytes.length);
+        this.fn("free")(p);
+        // answers arrive asynchronously, like from hardware
+        setTimeout(() => this.deliver(), 0);
+      }
+      deliver() {
+        if (!this.handle || !this.onData) return; // kept queued until readLoop() attaches
+        const p = this.fn("output")(this.handle);
+        const n = this.fn("output_size")(this.handle);
+        if (n > 0) this.onData(this.M.HEAPU8.slice(p, p + n));
+      }
+      async readLoop(onData) { this.onData = onData; return this.closed; }
+      async close() {
+        if (this.timer) { clearInterval(this.timer); this.timer = null; }
+        if (this.handle) { this.fn("destroy")(this.handle); this.handle = 0; }
+        this.onData = null;
+        if (this.finish) { this.finish(); this.finish = null; }
+      }
+    }
+    // --- end virtual device ---
     // --- begin app navigation (copy of components/dispatcher/web/shared/app_navigation.js: edit that, then run splice_shared.js) ---
     // Links back to the Device Hub (primary) and the apps page. The static hrefs
     // in the HTML are the hosted copies (always valid, also when this script
@@ -2167,6 +2262,48 @@
     if (!navigator.usb && !navigator.serial) els.unsupported.style.display = "block";
     els.connectUsbBtn.addEventListener("click", () => connect("usb"));
     els.connectSerialBtn.addEventListener("click", () => connect("serial"));
+    els.connectVirtualBtn.addEventListener("click", () => connect("virtual"));
+    // The virtual gamepad map device (components/gamepad_map/virtual): offered
+    // only when its module (virtual_gamepad_map.js) sits next to this page.
+    const VIRTUAL_GAMEPAD_MAP = { script: "virtual_gamepad_map.js", factory: "VirtualGamepadMapModule", prefix: "vgm",
+                                  name: "Virtual gamepad map device (demo controller)", args: [], tickMs: 10 };
+    loadVirtualDevice(VIRTUAL_GAMEPAD_MAP).then((ok) => { els.connectVirtualBtn.hidden = !ok; });
+    // the virtual controller's buttons (espp::GamepadState::Button indices)
+    const VPAD_BUTTONS = [["South", 0], ["East", 1], ["West", 2], ["North", 3], ["L1", 4], ["R1", 5],
+                          ["Select", 10], ["Start", 11], ["Home", 12], ["Up", 14], ["Down", 15], ["Left", 16], ["Right", 17]];
+    for (const [name, index] of VPAD_BUTTONS) {
+      const b = document.createElement("button");
+      b.className = "small"; b.textContent = name; b.dataset.button = String(index);
+      b.setAttribute("aria-pressed", "false");
+      b.title = "Hold " + name + " on the virtual controller (click again to release)";
+      b.addEventListener("click", () => {
+        if (!(transport instanceof VirtualDeviceTransport)) return;
+        const down = b.getAttribute("aria-pressed") !== "true";
+        b.setAttribute("aria-pressed", down ? "true" : "false");
+        transport.call("set_button", index, down ? 1 : 0);
+      });
+      els.virtualButtons.appendChild(b);
+    }
+    // the browser Gamepad API's standard mapping -> GamepadState buttons / axes
+    const STANDARD_TO_BUTTON = [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 8, 9, 14, 15, 16, 17, 12];
+    let gamepadTimer = null;
+    function followGamepad(on) {
+      if (gamepadTimer) { clearInterval(gamepadTimer); gamepadTimer = null; }
+      const t = transport;
+      if (!(t instanceof VirtualDeviceTransport)) return;
+      if (!on) { for (let a = 0; a < 6; a++) t.call("set_axis", a, 0, 0); return; }
+      gamepadTimer = setInterval(() => {
+        if (transport !== t) { clearInterval(gamepadTimer); gamepadTimer = null; return; }
+        const pads = typeof navigator.getGamepads === "function" ? [...navigator.getGamepads()].filter(Boolean) : [];
+        const pad = pads[0];
+        if (!pad) return;
+        STANDARD_TO_BUTTON.forEach((button, i) => { if (pad.buttons[i]) t.call("set_button", button, pad.buttons[i].pressed ? 1 : 0); });
+        for (let a = 0; a < 4 && a < pad.axes.length; a++) t.call("set_axis", a, Math.round(pad.axes[a] * 32767), 1);
+        if (pad.buttons[6]) t.call("set_axis", 4, Math.round(pad.buttons[6].value * 32767), 1);
+        if (pad.buttons[7]) t.call("set_axis", 5, Math.round(pad.buttons[7].value * 32767), 1);
+      }, 16);
+    }
+    els.virtualUseGamepad.addEventListener("change", () => followGamepad(els.virtualUseGamepad.checked));
     els.disconnectBtn.addEventListener("click", () => disconnect());
 
     // `preset`: an already-permitted USBDevice / SerialPort (no chooser).
@@ -2176,8 +2313,13 @@
     }
     async function connectLocked(kind, preset) {
       if (transport) return;
-      const t = kind === "usb" ? new UsbTransport() : new SerialTransport();
-      try { if (kind === "usb") await t.open(els.anyDevice.checked, preset); else await t.open(preset); }
+      const t = kind === "usb" ? new UsbTransport()
+              : kind === "virtual" ? new VirtualDeviceTransport(VIRTUAL_GAMEPAD_MAP) : new SerialTransport();
+      try {
+        if (kind === "usb") await t.open(els.anyDevice.checked, preset);
+        else if (kind === "virtual") await t.open();
+        else await t.open(preset);
+      }
       catch (e) { if (e && e.name === "NotFoundError" && !preset) logLine("sys", "Device selection cancelled."); else logLine("err", "Connect failed: " + (e && e.message ? e.message : e)); try { await t.close(); } catch(_){} return; }
       transport = t; connIdentity = t.identity(); reconnect.connected(); parser.reset(); moduleReady = false;
       const name = t.describe(); setStatus("connected", "Connected"); els.devInfo.textContent = name; logLine("sys", "Connected: " + name);
@@ -2214,6 +2356,12 @@
     function setConnectedUI(connected) {
       els.connectUsbBtn.disabled = connected || !navigator.usb;
       els.connectSerialBtn.disabled = connected || !navigator.serial;
+      els.connectVirtualBtn.disabled = connected;
+      els.virtualPad.hidden = !(connected && transport instanceof VirtualDeviceTransport);
+      if (!connected) {
+        for (const b of els.virtualButtons.children) b.setAttribute("aria-pressed", "false");
+        els.virtualUseGamepad.checked = false; followGamepad(false);
+      }
       els.disconnectBtn.disabled = !connected; els.anyDevice.disabled = connected;
       if (!connected) {
         els.devInfo.textContent = "Not connected. Default WebUSB filter: VID 0x1209 / PID 0x0d32 (espp default).";

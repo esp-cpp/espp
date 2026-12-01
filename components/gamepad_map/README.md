@@ -306,6 +306,34 @@ with newer ones. A console learns that a device has them from capability bits:
   the pattern (it returns promptly, and `false` with a reason, e.g. "no
   controller connected", when it cannot; the console shows that reason).
 
+## Virtual device
+
+`virtual/` builds what the [web app example](./webapp_example) serves -- the
+service over a profile store, with its demo controller, behind the dispatcher
+with discovery -- on one thread (`Config::manual_stream`: the owner calls
+`poll_stream()` instead of the service starting a task) into a WebAssembly
+module the Gamepad Map console uses as a **virtual device**:
+
+```
+source <emsdk>/emsdk_env.sh   # emsdk install 4.0.10 && emsdk activate 4.0.10
+components/gamepad_map/virtual/build_wasm.sh
+```
+
+That writes `web/virtual_gamepad_map.js` (gitignored; the docs build publishes
+it with the apps), so the console offers **Connect virtual device**: edit maps,
+save them, and watch the demo controller's input go through them, with no
+dongle. A **Virtual controller** row holds its buttons, and can follow a
+gamepad connected to the computer (the browser's Gamepad API), which previews a
+map on a real controller. The profiles live in the module's in-memory file
+system until the page is reloaded.
+
+`test/virtual_gamepad_map_host_test.cpp` drives the virtual device in C++, and
+`web/test/virtual_device_ui_test.js` runs the console against the module in
+headless Chrome (connect, live input, a held button, a preset saved and
+applied, the profile list, the rumble test, erasing the profile); CI builds the
+module and requires it (`.github/workflows/host_tests.yml`, job
+`virtual-devices`).
+
 ## Host test
 
 `test/gamepad_map_host_test.cpp` covers the rule semantics, validation, the
