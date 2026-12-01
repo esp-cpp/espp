@@ -12,8 +12,10 @@
 #include <type_traits>
 
 #include "base_peripheral.hpp"
-#include "high_resolution_timer.hpp"
 #include "timer.hpp"
+#if defined(ESP_PLATFORM)
+#include "high_resolution_timer.hpp"
+#endif
 
 namespace espp {
 /**
@@ -64,7 +66,14 @@ template <typename Derived, bool UseHighResTimer, int CountsPerRevolution, int M
 class MagneticEncoderBase : public BasePeripheral<RegisterAddressType, UseAddress> {
 public:
   /// @brief The periodic driver type selected by @p UseHighResTimer.
+#if defined(ESP_PLATFORM)
   using TimerType = std::conditional_t<UseHighResTimer, espp::HighResolutionTimer, espp::Timer>;
+#else
+  // A host build (the encoders' host tests) has no esp_timer, so it always
+  // drives the update with espp::Timer.
+  static_assert(!UseHighResTimer, "the high-resolution timer needs ESP-IDF (esp_timer)");
+  using TimerType = espp::Timer;
+#endif
 
   /**
    * @brief Filter the input raw velocity and return it.
@@ -186,7 +195,7 @@ public:
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
     // sample the timestamp and previous count before the read; both are only
     // committed once the read succeeds
-    uint64_t now_us = esp_timer_get_time();
+    uint64_t now = now_us();
     int prev_count = count_;
     // refresh count_ (and any device-specific state) via CRTP static dispatch
     static_cast<Derived *>(this)->read(ec);
@@ -197,9 +206,9 @@ public:
       return;
     }
     // measure update timing
-    auto dt = now_us - prev_time_us_;
+    auto dt = now - prev_time_us_;
     float seconds = dt / 1e6f;
-    prev_time_us_ = now_us;
+    prev_time_us_ = now;
     // compute diff
     int diff = count_ - prev_count;
     // check for zero crossing
@@ -240,15 +249,18 @@ public:
    */
   bool start() {
     logger_.info("Starting update timer with period of {:.3f} seconds", update_period_.count());
-    prev_time_us_ = esp_timer_get_time();
+    prev_time_us_ = now_us();
     if (!timer_) {
       return false;
     }
+#if defined(ESP_PLATFORM)
     if constexpr (UseHighResTimer) {
       uint64_t period_us =
           std::chrono::duration_cast<std::chrono::microseconds>(update_period_).count();
       return timer_->periodic(period_us);
-    } else {
+    } else
+#endif
+    {
       timer_->set_period(update_period_);
       return timer_->start();
     }
@@ -291,6 +303,7 @@ protected:
     // Construct the timer here in the constructor body (after update_period_ is
     // set) so the espp::Timer branch can read the period. auto_start is false so
     // that the timer does not fire until start() is called.
+#if defined(ESP_PLATFORM)
     if constexpr (UseHighResTimer) {
       // Use the same bool-returning lambda as the espp::Timer branch below: a
       // bool-returning callable converts to std::function<void()> (the current
@@ -299,7 +312,9 @@ protected:
       // signature is ever aligned with espp::Timer's.
       timer_ = std::make_unique<espp::HighResolutionTimer>(espp::HighResolutionTimer::Config{
           .name = std::string(name), .callback = [this]() { return update_task(); }});
-    } else {
+    } else
+#endif
+    {
       timer_ = std::make_unique<espp::Timer>(
           espp::Timer::Config{.name = name,
                               .period = update_period_,
@@ -340,7 +355,7 @@ protected:
     // seed the timestamp so the first update() (in particular a manual update()
     // when run_task is false) measures dt from now, not from boot. start() also
     // refreshes it for timer mode.
-    prev_time_us_ = esp_timer_get_time();
+    prev_time_us_ = now_us();
     if (!run_task) {
       logger_.info(
           "Not starting timer, run_task is false. Manually call update() to update the state.");
@@ -350,6 +365,17 @@ protected:
       logger_.error("Error starting update timer");
       ec = make_error_code(std::errc::operation_not_permitted);
     }
+  }
+
+  /// Microseconds on a monotonic clock: esp_timer on ESP-IDF, steady_clock on a host.
+  static uint64_t now_us() {
+#if defined(ESP_PLATFORM)
+    return esp_timer_get_time();
+#else
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+#endif
   }
 
   velocity_filter_fn velocity_filter_{nullptr};

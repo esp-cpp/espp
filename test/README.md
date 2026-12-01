@@ -163,6 +163,19 @@ Regenerate a file from the test's directory (ctest runs it there):
 [components/monitor/test](../components/monitor/test), read by
 `components/system/web/test/system_codec_test.js`, are complete examples.
 
+## Headers that include sdkconfig.h
+
+ESP-IDF generates `sdkconfig.h` from the project's Kconfig choices. A header
+that includes it unconditionally (the magnetic encoders do, for their
+`*_MIN_DIFF` options) builds on the host against
+[include/sdkconfig.h](include/sdkconfig.h), which holds each needed option's
+Kconfig default, so a host test sees what a default firmware build sees.
+Options a host cannot honour stay undefined (there is no `esp_timer`, so the
+encoders run on `espp::Timer`). Add an option there, with its Kconfig default,
+when a host-tested header needs it; the tests that use it check the value still
+matches the component's Kconfig (see
+[components/as5600/test](../components/as5600/test)).
+
 ## A test with its own main()
 
 A test that needs command-line options of its own declares
