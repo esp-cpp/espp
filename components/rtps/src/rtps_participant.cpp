@@ -2401,6 +2401,15 @@ bool RtpsParticipant::add_action_server(const ActionConfig &config, action_goal_
           std::lock_guard<std::mutex> lock(server->goals_mutex);
           server->goals[id] = gstate;
         }
+        // ACCEPTED must reach the status topic before EXECUTING: each status
+        // message carries one goal, and a client keeps the last one it
+        // receives, so an EXECUTING published by a worker that picks the goal
+        // up at once, followed by this ACCEPTED, would show a running goal as
+        // ACCEPTED. The worker publishes EXECUTING under the goal's mutex, so
+        // it is held here, from handing the goal to the pool until ACCEPTED is
+        // out. (It is never held while taking goals_mutex: the cancel path
+        // takes goals_mutex first, then a goal's mutex.)
+        std::unique_lock<std::mutex> status_order(gstate->mutex);
         if (server->execute) {
           // Runs on one of the server's execute workers (owned by the server,
           // stopped before the domain is torn down). The job captures a weak
@@ -2435,6 +2444,7 @@ bool RtpsParticipant::add_action_server(const ActionConfig &config, action_goal_
                   },
                   server->band);
           if (!queued) {
+            status_order.unlock();
             logger_.warn("Action server: the execute workers are stopped; goal rejected");
             std::lock_guard<std::mutex> lock(server->goals_mutex);
             server->goals.erase(id);
@@ -2444,6 +2454,7 @@ bool RtpsParticipant::add_action_server(const ActionConfig &config, action_goal_
         // ACCEPTED now, EXECUTING once an execute worker picks the goal up (as
         // rclcpp_action reports it: the goal may wait for a worker).
         publish_goal_status(this, server->status_topic, id, ract::GoalStatus::ACCEPTED);
+        status_order.unlock();
         // The acceptance stamp (builtin_interfaces/Time, wall clock), as rcl
         // reports it; a client may hand it back in a CancelGoal request.
         const auto since_epoch = gstate->accepted_at.time_since_epoch();
