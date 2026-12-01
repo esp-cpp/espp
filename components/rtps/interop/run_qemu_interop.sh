@@ -667,6 +667,13 @@ latest_heap() { grep -o " heap=[0-9]*" "$LOG" | tail -1 | cut -d= -f2; }
 latest_min_heap() { grep -o "min_heap=[0-9]*" "$LOG" | tail -1 | cut -d= -f2; }
 run_soak() {
   local cycles="${SOAK_CYCLES:-20}"
+  if [ "$cycles" -lt 2 ]; then
+    echo "SOAK_CYCLES must be at least 2 (it is $cycles): the low-water check compares the two halves of the run" >&2
+    cycles=2
+  fi
+  # the run's second half, where the low-water mark's new lows are counted:
+  # cycles half+1..cycles (11-20 of the default 20; an odd count puts the extra cycle there)
+  local half=$((cycles / 2))
   note "Soak: $cycles cycles of churn, FastDDS and CycloneDDS alternating; the heap must not trend down"
   local big; big=$(head -c 30000 /dev/zero | tr '\0' x)
   # One cycle: six ROS 2 participants and two host-engine ones come, match the
@@ -711,7 +718,7 @@ run_soak() {
   echo "baseline after the warm-up: heap=$base_heap min_heap=$base_min"
   echo "  device: $(grep -o 'RTPSTEST status.*' "$LOG" | tail -1)"
 
-  local i rmw m_last h mn new_lows=0 prev_min="$base_min"
+  local i rmw m_last h mn new_lows=0 late_lows=0 prev_min="$base_min"
   local -a heaps=()
   for i in $(seq 1 "$cycles"); do
     rmw=rmw_fastrtps_cpp; [ $((i % 2)) -eq 0 ] && rmw=rmw_cyclonedds_cpp
@@ -725,32 +732,42 @@ run_soak() {
     # prev_min is the last COUNTED low, so a decline that creeps down by less
     # than 1 KB per cycle still adds up to a counted step
     mn=$(latest_min_heap)
-    if [ "$mn" -le $((prev_min - 1024)) ]; then new_lows=$((new_lows + 1)); prev_min="$mn"; fi
+    # late_lows: the new lows of the second half of the run (see the check below)
+    if [ "$mn" -le $((prev_min - 1024)) ]; then
+      new_lows=$((new_lows + 1)); prev_min="$mn"
+      if [ "$i" -gt "$half" ]; then late_lows=$((late_lows + 1)); fi
+    fi
     echo "cycle $i ${rmw#rmw_}: $(grep -o 'RTPSTEST status.*' "$LOG" | tail -1 | sed 's/RTPSTEST status //')"
   done
   local last_rx last_be last_big; last_rx=$(count_since "$m_last" "RTPSTEST rx "); last_be=$(count_since "$m_last" "RTPSTEST be_rx "); last_big=$(count_since "$m_last" "RTPSTEST big_rx ")
   sleep 14 # every soak peer forgotten
   local end_heap end_min; end_heap=$(latest_heap); end_min=$(latest_min_heap)
-  echo "heap after the warm-up $base_heap, after cycle $((cycles / 2)) ${heaps[$((cycles / 2 - 1))]}, at the end $end_heap (free, bytes); low-water mark $base_min -> $end_min, $new_lows new low(s) of 1 KB or more over the cycles; deepest transient $((base_heap - end_min)) below the warm-up's free heap"
+  echo "heap after the warm-up $base_heap, after cycle $half ${heaps[$((half - 1))]}, at the end $end_heap (free, bytes); low-water mark $base_min -> $end_min, $new_lows new low(s) of 1 KB or more over the cycles ($late_lows in cycles $((half + 1))-$cycles); deepest transient $((base_heap - end_min)) below the warm-up's free heap"
   echo "last cycle: reliable $last_rx, best-effort $last_be, 30 KB $last_big samples delivered"
   echo "pool-exhaustion messages over the soak: $(grep -c 'RESSOURCE LIMIT EXCEEDED' "$LOG"), RX frames dropped: $(grep -c 'RX frame dropped' "$LOG")"
   # Free heap at the end within 8 KB of the baseline: a leak of 500 bytes per
   # cycle would show. The low-water mark: a transient that grows with the
-  # cycles sets a new low at most of them, so at most 5 new lows are allowed
-  # over the 20, and the deepest transient of the whole run - the low-water
-  # mark against the free heap after the warm-up - must stay within 384 KB.
-  # A global low-water mark finds a few new combinations of transients early
-  # in a run (three in 20 cycles, 40 KB in all, seen; a 64 KB one-off seen
-  # too, at a different point each run, the free heap unmoved - most likely
-  # the 64 KB per-datagram read buffer each receive handler uses with
-  # fragmentation on, the first time one more handler than before ran at
-  # once, bounded by the number of sockets). Measured against the free heap,
+  # cycles keeps setting new lows to the end of the run, so at most 4 new lows
+  # are allowed in its second half (cycles half+1..cycles: 11-20 of the default 20), and the deepest
+  # transient of the whole run - the low-water mark against the free heap
+  # after the warm-up - must stay within 384 KB. New lows in the first half
+  # are not counted: a global low-water mark finds new combinations of
+  # transients early in a run, mostly in cycles 1-6 (up to 5 in the first 10
+  # cycles, and 6 over the whole run in four CI soaks with the free heap
+  # flat, which the old limit of 5 over the 20 cycles failed). Over 66 CI
+  # soaks the second half had at most 3 new lows, while a transient growing
+  # by about 520 bytes or more per cycle gives 5 or more (a 1 KB step every
+  # other cycle). A 64 KB one-off is seen too, at a different point each run,
+  # the free heap unmoved (most likely the 64 KB per-datagram read buffer
+  # each receive handler uses with fragmentation on, the first time one more
+  # handler than before ran at once, bounded by the number of sockets): it is
+  # one new low, so it passes. The deepest transient is measured against the free heap,
   # not against the warm-up's own low: how deep the warm-up happened to dip
   # decided whether the same later dips counted as 67 KB (pass) or 104 KB
   # (fail) of "growth" between two runs whose deepest points were 307 and
   # 269 KB below the free heap.
   [ -n "$base_heap" ] && [ -n "$end_heap" ] && [ "$end_heap" -ge $((base_heap - 8192)) ]; result "soak_heap_no_leak" $?
-  [ -n "$base_heap" ] && [ -n "$end_min" ] && [ "$end_min" -ge $((base_heap - 393216)) ] && [ "$new_lows" -le 5 ]; result "soak_min_heap_stable" $?
+  [ -n "$base_heap" ] && [ -n "$end_min" ] && [ "$end_min" -ge $((base_heap - 393216)) ] && [ "$late_lows" -le 4 ]; result "soak_min_heap_stable" $?
   [ "$last_rx" -ge 50 ] && [ "$last_be" -ge 20 ] && [ "$last_big" -ge 1 ]; result "soak_still_delivering" $?
   # Every cycle's service call (Fast DDS and Cyclone alternating) must be
   # answered: the service path under churn, not just the topics. One miss over
