@@ -52,11 +52,10 @@ Every program here is also registered with ctest, labelled by what it needs:
 
 | Label | Tests | Run with |
 | --- | --- | --- |
-| `unit` | checks that run on their own (most `rtps_*`, `socket_reactor`, `thread_pool`, `event_manager`, `battery`, `odrive_native_golden`) | `ctest --test-dir build -L unit -j1` |
+| `unit` | checks that run on their own (most `rtps_*`, `socket_reactor`, `thread_pool`, `event_manager`, `battery`, `odrive_native_golden`, `trajectory_planner`) | `ctest --test-dir build -L unit -j1` |
 | `network` | the `unit` and `interop` ones that use UDP / multicast (all `rtps_*`, `socket_reactor`) | `ctest --test-dir build -L unit -LE network` runs the rest |
 | `interop` | need a FastDDS / CycloneDDS / ROS 2 peer (see `components/rtps/interop`) | |
 | `demo` | examples that print rather than check (`task`, `timer`, `udp_client`, `udp_server`, `file_system`) and the interactive `cli` | run the program |
-| `timing` | `trajectory_planner`, whose checks depend on wall-clock timing | |
 
 Run the network tests one at a time (`-j1`): the RTPS ones share ports. On
 Windows add `-C Release`. CI runs the `unit` tests under TSan and ASan
