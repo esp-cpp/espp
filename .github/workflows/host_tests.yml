@@ -109,10 +109,12 @@ jobs:
           [ -d ~/emsdk ] || git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
           ~/emsdk/emsdk install "$EMSDK_VERSION"
           ~/emsdk/emsdk activate "$EMSDK_VERSION"
-      - name: Build the virtual CAN bridge
+      - name: Build the virtual devices
         run: |
+          git submodule update --init components/format/detail/fmt components/serialization/detail/alpaca
           source ~/emsdk/emsdk_env.sh
           components/canopen/can_bridge_example/virtual/build_wasm.sh
+          components/gamepad_map/virtual/build_wasm.sh
       - name: The protocol, end to end (the apps' code over the virtual device)
         env:
           REQUIRE_VIRTUAL_DEVICES: "1"
@@ -124,3 +126,8 @@ jobs:
         run: |
           google-chrome --version
           node components/canopen/web/test/virtual_device_ui_test.js
+      - name: The Gamepad Map console in headless Chrome
+        env:
+          REQUIRE_VIRTUAL_DEVICES: "1"
+          CHROME: google-chrome
+        run: node components/gamepad_map/web/test/virtual_device_ui_test.js

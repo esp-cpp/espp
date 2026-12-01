@@ -42,7 +42,8 @@ const BLOCKS = [
   // handing a connected device back to the hub: every dispatcher-module console
   { name: "app hand-back", file: "app_hand_back.js" },
   // the "virtual device" transport over a device compiled to WebAssembly: the
-  // CAN bridge console and the DS402 panel (the virtual CAN bridge)
+  // CAN bridge console and the DS402 panel (the virtual CAN bridge), and the
+  // Gamepad Map console (the virtual gamepad map device)
   { name: "virtual device", file: "virtual_device.js" },
 ];
 

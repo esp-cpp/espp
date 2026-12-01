@@ -39,8 +39,10 @@ jobs:
         # written next to their pages (components/*/web/*.js), so the apps
         # copy below publishes them and the pages offer "Connect virtual device"
         run: |
+          git submodule update --init components/format/detail/fmt components/serialization/detail/alpaca
           source ~/emsdk/emsdk_env.sh
           components/canopen/can_bridge_example/virtual/build_wasm.sh
+          components/gamepad_map/virtual/build_wasm.sh
       - name: Build Documentation (HTML)
         run: |
           cd doc

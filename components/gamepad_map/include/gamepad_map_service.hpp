@@ -142,6 +142,11 @@ public:
     std::chrono::milliseconds stream_lease{10000};
     /// The streaming task (started on the first SET_STREAM enable).
     Task::BaseConfig task_config{.name = "gamepad_map_stream", .stack_size_bytes = 4 * 1024};
+    /// No streaming task: the owner calls poll_stream() often (at least every
+    /// min_stream_period), which sends the INPUT events that are due. For a
+    /// single-threaded build (the virtual device in WebAssembly, a host test
+    /// that steps time itself).
+    bool manual_stream{false};
     espp::Logger::Verbosity log_level{espp::Logger::Verbosity::WARN}; ///< Logger verbosity.
   };
 
@@ -248,6 +253,21 @@ public:
 
   /// @brief Whether INPUT events are being sent.
   bool streaming() const { return streaming_.load(); }
+
+  /**
+   * @brief With Config::manual_stream: send the stream's events if one is due
+   *        (a pending INFO and the latest input, once per period), and end the
+   *        stream when its lease ran out. Does nothing otherwise.
+   */
+  void poll_stream() {
+    if (!config_.manual_stream || !streaming_.load())
+      return;
+    const int64_t now = now_ms();
+    if (now < next_event_ms_.load())
+      return;
+    next_event_ms_.store(now + period_ms_.load());
+    send_stream_event();
+  }
 
   /// @brief Stop streaming (also done by the destructor, SET_STREAM 0 and the lease).
   void stop_stream() {
@@ -626,6 +646,10 @@ protected:
         info_pending_ = true;
       }
       streaming_.store(true);
+      if (config_.manual_stream) {
+        next_event_ms_.store(0); // the first event goes out on the next poll_stream()
+        return;
+      }
       if (task_ && task_active_)
         return;                    // running: the new period and lease apply on its next wake
       finished = std::move(task_); // ended itself (lease ran out): join it below
@@ -645,6 +669,18 @@ protected:
   /// lease has run out (or the stream was stopped) the task ends itself; the
   /// next SET_STREAM starts a new one.
   bool stream_step(std::mutex &m, std::condition_variable &cv, bool &notified) {
+    if (!send_stream_event())
+      return true; // end this task
+    std::unique_lock<std::mutex> lock(m);
+    cv.wait_for(lock, std::chrono::milliseconds(period_ms_.load()),
+                [&notified] { return notified; });
+    notified = false; // consumed, under the mutex, per the Task contract
+    return false;
+  }
+
+  /// Send a pending INFO and the latest input, unless the lease has run out
+  /// (or the stream was stopped): then end the stream and return false.
+  bool send_stream_event() {
     namespace proto = espp::detail::gamepad_map_protocol;
     if (!streaming_.load() || now_ms() > lease_until_.load()) {
       // decided under mutex_, where start_stream() renews the lease, so a
@@ -655,7 +691,7 @@ protected:
           logger_.info("INPUT stream lease expired; stopping the stream");
         streaming_.store(false);
         task_active_ = false;
-        return true; // end this task
+        return false;
       }
     }
     if (info_pending_.exchange(false))
@@ -670,11 +706,7 @@ protected:
       input_changed_ = false;
     }
     send_frame(proto::build_frame(Type::Input, proto::encode_input(in), module_id()));
-    std::unique_lock<std::mutex> lock(m);
-    cv.wait_for(lock, std::chrono::milliseconds(period_ms_.load()),
-                [&notified] { return notified; });
-    notified = false; // consumed, under the mutex, per the Task contract
-    return false;
+    return true;
   }
 
   static int64_t now_ms() {
@@ -725,6 +757,7 @@ private:
   std::atomic<bool> info_pending_{false}; ///< send INFO on the next stream tick
   std::atomic<int64_t> period_ms_{20};
   std::atomic<int64_t> lease_until_{0};
+  std::atomic<int64_t> next_event_ms_{0}; ///< manual_stream: when poll_stream() sends next
   GamepadState latest_raw_{};
   GamepadState latest_mapped_{};
   bool input_changed_{true};

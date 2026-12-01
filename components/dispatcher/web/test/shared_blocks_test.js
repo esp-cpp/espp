@@ -29,7 +29,7 @@ console.log("PASS " + carriers + " pages carry up-to-date copies of the shared b
 const expected = {
   "stream frame": 12, // every page that speaks stream_frame: 11 consoles and the hub
   "can bridge": 2, // the CAN bridge console and the DS402 panel
-  "virtual device": 2, // the CAN bridge console and the DS402 panel (the virtual CAN bridge)
+  "virtual device": 3, // the CAN bridge console and DS402 panel (virtual CAN bridge), the Gamepad Map console
   "module discovery": 11, // every dispatcher-module console
   "connection helpers": 12, // ... and the hub
   "app navigation": 19, // every web app
