@@ -57,6 +57,10 @@ device may serve a protocol on any dispatcher module id.
   :doc:`canopen <buses/canopen>` drive, with an object-dictionary browser (the
   device's stored EDS, an EDS file, or the built-in CiA 301/402 table, scanned
   over SDO).
+
+  Both also offer a **virtual device**: the CAN bridge firmware's protocol side
+  with a simulated DS402 node, compiled to WebAssembly and running in the page,
+  so they can be tried (and are tested) without any hardware.
 - **MCP266 Console** (``mcp266_console.html``) — status, motor, and configuration
   controls for the :doc:`mcp266 <motor_control/mcp266>` motor controller.
 - **VL53L5CX Console** (``vl53l5cx_console.html``) — live 3D view (surface or

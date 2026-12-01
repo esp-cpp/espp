@@ -74,3 +74,7 @@ install-*/
 
 # the QEMU memory job downloads every limits profile's image here
 components/rtps/interop/qemu/images/
+
+# virtual devices built for the web apps (components/*/.../virtual/build_wasm.sh);
+# the docs build publishes them, they are never committed
+components/canopen/web/virtual_can_bridge.js

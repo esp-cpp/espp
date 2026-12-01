@@ -30,6 +30,17 @@ jobs:
           sudo apt-get install doxygen graphviz texlive-full pandoc
           pip install -r doc/requirements.txt
 
+      - name: Install Emscripten (the web apps' virtual devices)
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install 4.0.10
+          ~/emsdk/emsdk activate 4.0.10
+      - name: Build the virtual devices
+        # written next to their pages (components/*/web/*.js), so the apps
+        # copy below publishes them and the pages offer "Connect virtual device"
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          components/canopen/can_bridge_example/virtual/build_wasm.sh
       - name: Build Documentation (HTML)
         run: |
           cd doc

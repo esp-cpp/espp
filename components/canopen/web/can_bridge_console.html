@@ -168,6 +168,7 @@
       margin-bottom: 14px;
     }
     .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); margin: 0 0 10px; }
+    [hidden] { display: none !important; } /* over .row's display: flex */
     .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .row + .row { margin-top: 10px; }
     .muted { color: var(--text-muted); font-size: 12.5px; }
@@ -260,9 +261,13 @@
       <div class="row">
         <button id="connectUsbBtn" class="primary">Connect WebUSB</button>
         <button id="connectSerialBtn" class="primary">Connect Web Serial</button>
+        <button id="connectVirtualBtn" hidden title="The bridge firmware's protocol side with a simulated DS402 node, running in this page (WebAssembly)">Connect virtual device</button>
         <button id="disconnectBtn" class="danger" disabled>Disconnect</button>
         <label><input type="checkbox" id="anyDevice"> show all USB devices (no VID/PID filter)</label>
         <label title="Reconnect automatically when the device comes back after a reboot or re-plug"><input type="checkbox" id="autoReconnect" checked> auto-reconnect</label>
+      </div>
+      <div class="row" id="virtualRow" hidden>
+        <label title="Unplug the simulated node to see requests go unanswered (SDO timeouts); plugging it back in boots it"><input type="checkbox" id="virtualNode" checked> simulated node plugged in</label>
       </div>
       <p id="devInfo" class="muted" style="margin: 8px 0 0;">Not connected. WebUSB default filter: any espp device (VID 0x1209); the vendor (0xFF) interface is discovered from the descriptors at runtime.</p>
     </div>
@@ -636,7 +641,7 @@
     // Elements & helpers
     // ===================================================================
     const els = {};
-    for (const id of ["status", "connectUsbBtn", "connectSerialBtn", "disconnectBtn", "anyDevice", "autoReconnect", "devInfo", "baud", "mode", "applyBtn", "startBtn", "stopBtn",
+    for (const id of ["status", "connectUsbBtn", "connectSerialBtn", "connectVirtualBtn", "virtualRow", "virtualNode", "disconnectBtn", "anyDevice", "autoReconnect", "devInfo", "baud", "mode", "applyBtn", "startBtn", "stopBtn",
                       "stRunning", "stBaud", "stMode", "stRx", "stTx", "stErr",
                       "txId", "txExt", "txRtr", "txDlc", "txData", "sendBtn", "txError",
                       "pauseBtn", "clearMonBtn", "autoscroll", "showSummary", "monCount",
@@ -869,6 +874,18 @@
 
     els.connectUsbBtn.addEventListener("click", () => connect("usb"));
     els.connectSerialBtn.addEventListener("click", () => connect("serial"));
+    els.connectVirtualBtn.addEventListener("click", () => connect("virtual"));
+    els.virtualNode.addEventListener("change", () => {
+      if (transport instanceof VirtualDeviceTransport) {
+        transport.call("set_node_connected", els.virtualNode.checked ? 1 : 0);
+        logLine("sys", "Virtual device: simulated node " + (els.virtualNode.checked ? "plugged in" : "unplugged"));
+      }
+    });
+    // The virtual CAN bridge (components/canopen/can_bridge_example/virtual):
+    // offered only when its module (virtual_can_bridge.js) sits next to this page.
+    const VIRTUAL_CAN_BRIDGE = { script: "virtual_can_bridge.js", factory: "VirtualCanBridgeModule", prefix: "vcb",
+                                 name: "Virtual CAN bridge (simulated DS402 node 1)", args: [1], tickMs: 10 };
+    loadVirtualDevice(VIRTUAL_CAN_BRIDGE).then((ok) => { els.connectVirtualBtn.hidden = !ok; });
     els.disconnectBtn.addEventListener("click", () => disconnect());
 
     // `preset`: an already-permitted USBDevice / SerialPort (no chooser).
@@ -878,9 +895,11 @@
     }
     async function connectLocked(kind, preset) {
       if (transport) return;
-      const t = kind === "usb" ? new UsbTransport() : new SerialTransport();
+      const t = kind === "usb" ? new UsbTransport()
+              : kind === "virtual" ? new VirtualDeviceTransport(VIRTUAL_CAN_BRIDGE) : new SerialTransport();
       try {
         if (kind === "usb") await t.open(els.anyDevice.checked, preset);
+        else if (kind === "virtual") await t.open();
         else await t.open(preset);
       } catch (e) {
         if (e && e.name === "NotFoundError" && !preset) logLine("sys", "Device selection cancelled.");
@@ -957,6 +976,9 @@
     function setConnectedUI(connected) {
       els.connectUsbBtn.disabled = connected || !navigator.usb;
       els.connectSerialBtn.disabled = connected || !navigator.serial;
+      els.connectVirtualBtn.disabled = connected;
+      els.virtualRow.hidden = !(connected && transport instanceof VirtualDeviceTransport);
+      if (!connected) els.virtualNode.checked = true; // a new virtual device starts with its node plugged in
       els.disconnectBtn.disabled = !connected;
       els.anyDevice.disabled = connected;
       els.applyBtn.disabled = !connected;
@@ -1334,6 +1356,91 @@
       try { channel.postMessage({ type: "released", identity: identity, page: (typeof location !== "undefined" ? location.pathname : "").split("/").pop() }); } catch (_) {}
     }
     // --- end connection helpers ---
+    // --- begin virtual device (copy of components/dispatcher/web/shared/virtual_device.js: edit that, then run splice_shared.js) ---
+    // A virtual device: the device-side C++ of an espp example compiled to
+    // WebAssembly (e.g. the CAN bridge with its simulated DS402 node,
+    // components/canopen/can_bridge_example/virtual), behind the same transport
+    // interface as the pages' UsbTransport / SerialTransport -- open(), send(bytes),
+    // readLoop(onData), close(), describe(), identity() -- so a page talks to it
+    // exactly as to hardware, byte stream and all.
+    //
+    // The module is an optional script next to the page (built by the example's
+    // build_wasm.sh; the docs build publishes it with the apps): a page offers the
+    // virtual device only if loadVirtualDevice() found it. Time runs on a timer:
+    // every `tickMs` the device advances by the real time elapsed (capped, so a
+    // backgrounded tab does not replay minutes at once).
+    //
+    // spec: { script: "virtual_can_bridge.js", factory: "VirtualCanBridgeModule",
+    //         prefix: "vcb", name: "Virtual CAN bridge", args: [1], tickMs: 10 }
+    // The module exports <prefix>_create(...args), _destroy, _alloc, _free, _feed,
+    // _tick, _output, _output_size (and may export more, e.g. vcb_set_node_connected,
+    // reached through call()).
+    const VIRTUAL_MAX_TICK_MS = 250;
+    function loadVirtualDevice(spec) {
+      if (typeof globalThis !== "undefined" && typeof globalThis[spec.factory] === "function")
+        return Promise.resolve(true);
+      if (typeof document === "undefined") return Promise.resolve(false);
+      return new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = spec.script;
+        s.onload = () => resolve(typeof globalThis[spec.factory] === "function");
+        s.onerror = () => { s.remove(); resolve(false); };
+        document.head.appendChild(s);
+      });
+    }
+    class VirtualDeviceTransport {
+      constructor(spec) {
+        this.spec = spec; this.M = null; this.handle = 0; this.onData = null;
+        this.timer = null; this.last = 0; this.closed = null; this.finish = null;
+      }
+      fn(name) { return this.M["_" + this.spec.prefix + "_" + name]; }
+      async open() {
+        const factory = globalThis[this.spec.factory];
+        if (typeof factory !== "function") throw new Error(this.spec.name + " is not available (" + this.spec.script + " not loaded)");
+        this.M = await factory();
+        this.handle = this.fn("create")(...(this.spec.args || []));
+        if (!this.handle) throw new Error(this.spec.name + ": create failed");
+        this.closed = new Promise((resolve) => { this.finish = resolve; });
+        const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+        this.last = now();
+        this.timer = setInterval(() => {
+          if (!this.handle) return;
+          const t = now();
+          const ms = Math.min(VIRTUAL_MAX_TICK_MS, Math.floor(t - this.last));
+          if (ms <= 0) return;
+          this.last += ms;
+          this.fn("tick")(this.handle, ms);
+          this.deliver();
+        }, this.spec.tickMs || 10);
+      }
+      describe() { return this.spec.name + " [virtual device, WebAssembly]"; }
+      identity() { return null; } // nothing to find again after a reboot, nothing to hand off
+      // Call another export on the device, e.g. call("set_node_connected", 0).
+      call(name, ...args) { return this.handle ? this.fn(name)(this.handle, ...args) : undefined; }
+      async send(bytes) {
+        if (!this.handle) throw new Error("virtual device closed");
+        const p = this.fn("alloc")(bytes.length);
+        this.M.HEAPU8.set(bytes, p);
+        this.fn("feed")(this.handle, p, bytes.length);
+        this.fn("free")(p);
+        // answers arrive asynchronously, like from hardware
+        setTimeout(() => this.deliver(), 0);
+      }
+      deliver() {
+        if (!this.handle || !this.onData) return; // kept queued until readLoop() attaches
+        const p = this.fn("output")(this.handle);
+        const n = this.fn("output_size")(this.handle);
+        if (n > 0) this.onData(this.M.HEAPU8.slice(p, p + n));
+      }
+      async readLoop(onData) { this.onData = onData; return this.closed; }
+      async close() {
+        if (this.timer) { clearInterval(this.timer); this.timer = null; }
+        if (this.handle) { this.fn("destroy")(this.handle); this.handle = 0; }
+        this.onData = null;
+        if (this.finish) { this.finish(); this.finish = null; }
+      }
+    }
+    // --- end virtual device ---
     // --- begin app navigation (copy of components/dispatcher/web/shared/app_navigation.js: edit that, then run splice_shared.js) ---
     // Links back to the Device Hub (primary) and the apps page. The static hrefs
     // in the HTML are the hosted copies (always valid, also when this script
