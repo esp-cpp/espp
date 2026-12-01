@@ -8,8 +8,9 @@
 // The module is an optional script next to the page (built by the example's
 // build_wasm.sh; the docs build publishes it with the apps): a page offers the
 // virtual device only if loadVirtualDevice() found it. Time runs on a timer:
-// every `tickMs` the device advances by the real time elapsed (capped, so a
-// backgrounded tab does not replay minutes at once).
+// every `tickMs` the device advances by the real time elapsed, at most
+// VIRTUAL_MAX_TICK_MS per step: a backgrounded tab's pause is skipped, not
+// replayed.
 //
 // spec: { script: "virtual_can_bridge.js", factory: "VirtualCanBridgeModule",
 //         prefix: "vcb", name: "Virtual CAN bridge", args: [1], tickMs: 10 }
@@ -46,11 +47,12 @@ class VirtualDeviceTransport {
     this.last = now();
     this.timer = setInterval(() => {
       if (!this.handle) return;
-      const t = now();
-      const ms = Math.min(VIRTUAL_MAX_TICK_MS, Math.floor(t - this.last));
-      if (ms <= 0) return;
-      this.last += ms;
-      this.fn("tick")(this.handle, ms);
+      // the clock follows real time; one step is capped, so after a pause (a
+      // suspended tab) the device moves on without replaying the gap
+      const elapsed = Math.floor(now() - this.last);
+      if (elapsed <= 0) return;
+      this.last += elapsed;
+      this.fn("tick")(this.handle, Math.min(VIRTUAL_MAX_TICK_MS, elapsed));
       this.deliver();
     }, this.spec.tickMs || 10);
   }
