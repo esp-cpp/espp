@@ -79,3 +79,4 @@ components/rtps/interop/qemu/images/
 # the docs build publishes them, they are never committed
 components/canopen/web/virtual_can_bridge.js
 components/gamepad_map/web/virtual_gamepad_map.js
+components/hid-rp/web/hid_inspector.js

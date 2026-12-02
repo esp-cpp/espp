@@ -23,6 +23,28 @@ Pop balance, only known items, a usage page for every short usage) and returns
 exceptions are enabled; without them (ESP-IDF's default) a truncated or
 malformed descriptor made it read past the buffer.
 
+## Descriptor inspector
+
+The [HID Descriptor Inspector](https://esp-cpp.github.io/espp/apps/hid_descriptor_inspector.html)
+web app shows a pasted report descriptor the way the firmware reads it: every
+item, the fields `ReportMap` maps (bit offsets, usages, logical ranges), the
+report sizes, what the decoders take it for (a gamepad and its button layout, a
+keyboard, a mouse), and any input report decoded into the `GamepadState` a
+remapper sees, typed in or live from a HID device through WebHID (browsers do
+not hand a page the raw descriptor, so it is pasted; they also keep keyboards
+and mice from WebHID). The parsing is this component's own C++
+(`inspector/hid_inspector.hpp`, host-tested by `test/hid_inspector_host_test.cpp`),
+compiled to WebAssembly:
+
+```
+source <emsdk>/emsdk_env.sh   # emsdk install 4.0.10 && emsdk activate 4.0.10
+components/hid-rp/inspector/build_wasm.sh
+```
+
+That writes `web/hid_inspector.js` (gitignored; the docs build publishes it
+with the apps). `web/test/hid_inspector_ui_test.js` runs the page in headless
+Chrome; CI builds the module and requires it.
+
 ## Rumble
 
 `hid-rp-rumble.hpp` handles rumble in both directions of a controller bridge:
