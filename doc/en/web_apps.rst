@@ -69,6 +69,12 @@ device may serve a protocol on any dispatcher module id.
   multizone ToF sensor's 4x4 or 8x8 zones, with a numeric grid, per-zone
   details, the motion indicator, every sensor setting and start / stop /
   initialize controls.
+- **HID Descriptor Inspector** (``hid_descriptor_inspector.html``) — paste a
+  USB / BLE HID report descriptor and see it as the firmware does: every item,
+  the fields :doc:`hid-rp <hid/hid-rp>`'s ``ReportMap`` maps, the report sizes,
+  what the decoders take it for, and a report (typed in, or live from a device
+  over WebHID) decoded into a gamepad state. The parsing is espp's C++ compiled
+  to WebAssembly.
 - **Gamepad Map Console** (``gamepad_map_console.html``) — edit a device's
   :doc:`gamepad maps <input/gamepad_map>` (the default map and one profile per
   controller type: button / axis rules, stick dead zones, presets, bind a

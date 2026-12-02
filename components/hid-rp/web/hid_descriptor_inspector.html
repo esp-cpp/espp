@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>espp HID Descriptor Inspector</title>
+  <meta name="description" content="Paste a USB / BLE HID report descriptor and see it the way espp's firmware does: every item, the Input and Output fields with their bit offsets, the report sizes, whether it looks like a gamepad (and its button layout), a keyboard or a mouse, and any report decoded into the gamepad state a remapper sees, typed in or live from a HID device (WebHID). The parsing is espp's own C++ (hid-rp's ReportMap and decoders) compiled to WebAssembly.">
+  <meta name="espp-category" content="input devices">
+  <meta name="espp-transports" content="webhid">
+  <!--
+    espp HID Descriptor Inspector
+
+    The C++ side (components/hid-rp/inspector/hid_inspector.hpp: hid-rp's
+    ReportMap::parse(), GamepadDecoder / KeyboardDecoder / MouseDecoder and
+    gamepad_map's to_gamepad_state(), the code the firmware runs on a device's
+    descriptor) is compiled to WebAssembly by
+    components/hid-rp/inspector/build_wasm.sh into hid_inspector.js next to
+    this page (gitignored; the docs build publishes it with the apps). This
+    page only renders the JSON it returns.
+  -->
+  <style>
+    :root {
+      --bg:#f4f6f9; --panel-bg:#fff; --panel-border:#d9dee6; --text:#1c2330; --text-muted:#5c6675;
+      --accent:#2563eb; --accent-hover:#1d4ed8; --accent-contrast:#fff; --danger:#dc2626; --ok:#16a34a;
+      --warn:#b45309; --input-bg:#fff; --input-border:#c3cbd6; --chip-bg:#eef2f8; --row-alt:#f7f9fc;
+      --shadow:0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04);
+      --main:#7c3aed; --global:#0891b2; --local:#b45309;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+        --accent:#3b82f6; --accent-hover:#60a5fa; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+        --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
+        --shadow:0 1px 3px rgba(0,0,0,.4); --main:#a78bfa; --global:#22d3ee; --local:#fbbf24;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+      --accent:#3b82f6; --accent-hover:#60a5fa; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+      --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
+      --shadow:0 1px 3px rgba(0,0,0,.4); --main:#a78bfa; --global:#22d3ee; --local:#fbbf24;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.45; min-height: 100vh; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 16px; }
+    header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    header h1 { font-size: 18px; margin: 0; }
+    .espp-nav { display: inline-flex; gap: 8px; font-size: 12.5px; }
+    .espp-nav a { color: var(--accent); text-decoration: none; }
+    .espp-nav a:hover { text-decoration: underline; }
+    .panel { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 10px; box-shadow: var(--shadow); padding: 14px; margin-bottom: 14px; }
+    .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 0 0 10px; }
+    [hidden] { display: none !important; }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .row + .row { margin-top: 10px; }
+    .muted { color: var(--text-muted); font-size: 12.5px; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field > span { font-size: 12px; color: var(--text-muted); }
+    .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+    @media (max-width: 900px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+    button { font: inherit; padding: 7px 14px; border-radius: 7px; cursor: pointer; border: 1px solid var(--panel-border); background: var(--chip-bg); color: var(--text); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    select, input, textarea { font: inherit; color: var(--text); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 6px; padding: 6px 8px; }
+    textarea { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; resize: vertical; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+    .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--chip-bg); color: var(--text-muted); border: 1px solid var(--panel-border); }
+    .badge.ok { color: var(--ok); border-color: currentColor; }
+    .badge.bad { color: var(--danger); border-color: currentColor; }
+    .chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+    .chip { padding: 2px 8px; border-radius: 6px; background: var(--chip-bg); font-size: 12.5px; }
+    .error { color: var(--danger); }
+    .tablewrap { overflow-x: auto; max-height: 520px; overflow-y: auto; border: 1px solid var(--panel-border); border-radius: 8px; }
+    table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--panel-border); white-space: nowrap; font-size: 12.5px; }
+    th { position: sticky; top: 0; background: var(--panel-bg); color: var(--text-muted); font-weight: 600; }
+    tbody tr:nth-child(even) { background: var(--row-alt); }
+    .t-main { color: var(--main); font-weight: 600; } .t-global { color: var(--global); } .t-local { color: var(--local); }
+    .notice { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--chip-bg); border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>espp HID Descriptor Inspector</h1>
+      <nav class="espp-nav" aria-label="espp web apps"><a id="navHub" class="hub" href="https://esp-cpp.github.io/espp/apps/dispatcher_hub.html" title="The espp Device Hub">Device Hub</a><a id="navApps" href="https://esp-cpp.github.io/espp/apps/index.html" title="All espp web apps">All apps</a></nav>
+    </header>
+
+    <div id="missing" class="panel notice" hidden>
+      This page needs its WebAssembly module, <span class="mono">hid_inspector.js</span>, next to it.
+      Build it with <span class="mono">components/hid-rp/inspector/build_wasm.sh</span> (Emscripten 4.0.10),
+      or use the <a href="https://esp-cpp.github.io/espp/apps/hid_descriptor_inspector.html">published copy</a>.
+    </div>
+
+    <div class="panel">
+      <h2>Report descriptor</h2>
+      <div class="row">
+        <label class="field"><span>Start from</span>
+          <select id="preset" aria-label="Example descriptors"><option value="">(paste your own)</option></select>
+        </label>
+        <button id="loadFileBtn" title="A binary descriptor (.bin) or a text file of hex bytes">Load file…</button>
+        <input type="file" id="file" hidden>
+        <button id="inspectBtn" class="primary">Inspect</button>
+      </div>
+      <div class="row">
+        <textarea id="descriptor" rows="5" spellcheck="false" aria-label="Report descriptor bytes (hex)" placeholder="05 01 09 05 a1 01 ...  (hex bytes: spaces, commas, 0x prefixes and // comments are fine)"></textarea>
+      </div>
+      <div class="row" id="summary" aria-live="polite">
+        <span class="muted">Paste a descriptor (e.g. from usbhid-dump, Wireshark, or a device's log) or pick an example.</span>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="panel">
+        <h2>Items <span id="itemCount" class="muted"></span></h2>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Offset</th><th>Bytes</th><th>Item</th><th>Value</th></tr></thead>
+            <tbody id="items"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Fields <span id="fieldCount" class="muted"></span></h2>
+        <p class="muted" style="margin:0 0 8px;">What <span class="mono">ReportMap</span> maps: each Input (and Output) field's place in its report, as the firmware reads it.</p>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Dir</th><th>ID</th><th>Bits</th><th>Usage</th><th>Logical</th><th>Kind</th></tr></thead>
+            <tbody id="fields"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Decode a report</h2>
+      <div class="row">
+        <label class="field" style="flex:1 1 320px;"><span>Input report (hex; its report ID first, when the descriptor uses IDs)</span>
+          <input type="text" id="report" class="mono" spellcheck="false" placeholder="04 ff 80 80 80 00 01 00 ff 00 00">
+        </label>
+        <label class="field"><span>VID (hex, quirks)</span><input type="text" id="vid" class="mono" size="6" placeholder="0000"></label>
+        <label class="field"><span>PID (hex)</span><input type="text" id="pid" class="mono" size="6" placeholder="0000"></label>
+        <label title="On: the left stick also drives the d-pad, the analog triggers press L2 / R2, Capture presses Home (what an emulator wants). Off: what a pass-through such as a remapper sees."><input type="checkbox" id="combine"> combine related controls</label>
+        <button id="decodeBtn">Decode</button>
+      </div>
+      <div class="row">
+        <button id="liveBtn" title="Decode the reports of a HID device connected to this computer as they arrive (WebHID; paste its descriptor above first: browsers do not hand pages the raw descriptor)">Decode live from a device (WebHID)</button>
+        <button id="stopLiveBtn" hidden>Stop</button>
+        <span id="liveInfo" class="muted"></span>
+      </div>
+      <div id="decoded" class="row" style="align-items:flex-start;"></div>
+    </div>
+  </div>
+
+  <script>
+    "use strict";
+    // --- begin app navigation (copy of components/dispatcher/web/shared/app_navigation.js: edit that, then run splice_shared.js) ---
+    // Links back to the Device Hub (primary) and the apps page. The static hrefs
+    // in the HTML are the hosted copies (always valid, also when this script
+    // never runs — a file:// page whose ES-module import is blocked). In the
+    // hosted apps directory (…/apps/ on the documentation site, or a local
+    // server in docs/apps) hub and apps page are siblings of every app, so the
+    // links are rewritten to the sibling files there; anywhere else — file://,
+    // a source tree served from http://localhost (where the haptics console is
+    // example/webapp/index.html itself) — they stay on the hosted copies.
+    const ESPP_APPS_BASE = "https://esp-cpp.github.io/espp/apps/";
+    function inHostedAppsDir(loc) {
+      if (!loc || !/^https?:$/.test(loc.protocol)) return false;
+      const dir = String(loc.pathname || "").replace(/[^/]*$/, "");
+      return /\/apps\/$/.test(dir);
+    }
+    function navHref(file) {
+      return inHostedAppsDir(typeof location !== "undefined" ? location : null) ? file : ESPP_APPS_BASE + file;
+    }
+    // Wire the #navHub / #navApps hrefs (every app). Returns the hub link.
+    function installAppNav() {
+      const hub = typeof document !== "undefined" ? document.getElementById("navHub") : null;
+      const apps = typeof document !== "undefined" ? document.getElementById("navApps") : null;
+      if (apps) apps.href = navHref("index.html");
+      if (hub) hub.href = navHref("dispatcher_hub.html");
+      return hub;
+    }
+    // --- end app navigation ---
+
+    const els = {};
+    for (const el of document.querySelectorAll("[id]")) els[el.id] = el;
+    installAppNav();
+
+    // ---- names (display only: the parsing is the C++ module's) ----
+    const PAGES = { 0x01: "Generic Desktop", 0x02: "Simulation", 0x06: "Generic Device", 0x07: "Keyboard", 0x08: "LED",
+                    0x09: "Button", 0x0a: "Ordinal", 0x0c: "Consumer", 0x0d: "Digitizer", 0x0f: "Physical Interface Device", 0x84: "Power", 0x85: "Battery System" };
+    const USAGES = {
+      0x01: { 0x01: "Pointer", 0x02: "Mouse", 0x04: "Joystick", 0x05: "Gamepad", 0x06: "Keyboard", 0x07: "Keypad", 0x08: "Multi-axis Controller",
+              0x30: "X", 0x31: "Y", 0x32: "Z", 0x33: "Rx", 0x34: "Ry", 0x35: "Rz", 0x36: "Slider", 0x37: "Dial", 0x38: "Wheel", 0x39: "Hat Switch",
+              0x85: "System Main Menu", 0x90: "D-pad Up", 0x91: "D-pad Down", 0x92: "D-pad Right", 0x93: "D-pad Left" },
+      0x02: { 0xc4: "Accelerator", 0xc5: "Brake" },
+      0x06: { 0x20: "Battery Strength" },
+      0x0c: { 0x01: "Consumer Control", 0x40: "Menu", 0xb2: "Record", 0xe9: "Volume Up", 0xea: "Volume Down", 0x223: "AC Home", 0x224: "AC Back" },
+      0x0f: { 0x21: "Set Effect Report", 0x50: "Duration", 0x70: "Magnitude", 0x7c: "Loop Count", 0x97: "DC Enable Actuators", 0xa7: "Start Delay" },
+    };
+    const COLLECTIONS = ["Physical", "Application", "Logical", "Report", "Named Array", "Usage Switch", "Usage Modifier"];
+    const hex = (n, w) => "0x" + (n >>> 0).toString(16).padStart(w, "0");
+    function pageName(page) {
+      if (page >= 0xff00) return "Vendor " + hex(page, 4);
+      return PAGES[page] || "Page " + hex(page, 2);
+    }
+    function usageName(page, usage) {
+      if (page === 0x09) return "Button " + usage;
+      if (page === 0x0a) return "Instance " + usage;
+      const name = (USAGES[page] || {})[usage];
+      return name || hex(usage, 2);
+    }
+    function mainFlags(v, tag) {
+      if (tag === 0xa) return COLLECTIONS[v] || (v >= 0x80 ? "Vendor " + hex(v, 2) : hex(v, 2));
+      const f = [(v & 1) ? "Const" : "Data", (v & 2) ? "Var" : "Array", (v & 4) ? "Rel" : "Abs"];
+      if (v & 8) f.push("Wrap");
+      if (v & 0x10) f.push("Non-linear");
+      if (v & 0x20) f.push("No preferred");
+      if (v & 0x40) f.push("Null state");
+      return f.join(", ");
+    }
+    // ---- input ----
+    // Hex bytes from text: whitespace, commas, 0x / 0X prefixes and // or # comments allowed.
+    function parseHex(text) {
+      const body = text.split("\n").map((l) => l.replace(/(\/\/|#).*$/, "")).join(" ").replace(/0x/gi, " ");
+      const tokens = body.split(/[\s,;]+/).filter(Boolean);
+      const out = [];
+      for (const t of tokens) {
+        if (!/^[0-9a-f]+$/i.test(t)) throw new Error("not hex: \"" + t + "\"");
+        if (t.length % 2) throw new Error("odd number of hex digits: \"" + t + "\"");
+        for (let i = 0; i < t.length; i += 2) out.push(parseInt(t.slice(i, i + 2), 16));
+      }
+      return Uint8Array.from(out);
+    }
+    const spaced = (h) => (h.match(/../g) || []).join(" ");
+
+    // ---- the module ----
+    let M = null;
+    function call(fn, ...args) {
+      const ptrs = [], flat = [];
+      for (const a of args) {
+        if (a instanceof Uint8Array) {
+          const p = M._hri_alloc(a.length); M.HEAPU8.set(a, p); ptrs.push(p); flat.push(p, a.length);
+        } else flat.push(a);
+      }
+      try { return JSON.parse(M.UTF8ToString(M["_hri_" + fn](...flat))); }
+      finally { for (const p of ptrs) M._hri_free(p); }
+    }
+
+    // ---- rendering ----
+    function cell(tr, text, cls) { const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.append(td); return td; }
+    function renderItems(items) {
+      els.items.textContent = "";
+      let depth = 0, page = 0;
+      const stack = [];
+      for (const it of items) {
+        if (it.type === "main" && it.tag === 0xc) depth = Math.max(0, depth - 1);
+        if (it.type === "global" && it.tag === 0x0) page = it.value;
+        if (it.type === "global" && it.tag === 0xa) stack.push(page);
+        if (it.type === "global" && it.tag === 0xb && stack.length) page = stack.pop();
+        const tr = document.createElement("tr");
+        cell(tr, String(it.offset), "mono");
+        cell(tr, spaced(it.bytes), "mono");
+        const name = cell(tr, "", "t-" + it.type);
+        name.style.paddingLeft = (8 + 16 * depth) + "px";
+        name.textContent = it.name;
+        let value = "";
+        if (it.size > 1 || it.type === "main") {
+          if (it.type === "main") value = (it.tag === 0xc) ? "" : mainFlags(it.value, it.tag);
+          else if (it.type === "global" && it.tag === 0x0) value = pageName(it.value);
+          else if (it.type === "local" && it.tag <= 2) {
+            value = it.size === 5 ? pageName(it.value >>> 16) + " / " + usageName(it.value >>> 16, it.value & 0xffff)
+                                  : usageName(page, it.value);
+          } else if (it.type === "global" && (it.tag === 1 || it.tag === 3)) value = String(it.signed); // minima: signed
+          else if (it.type === "global" && (it.tag === 2 || it.tag === 4)) value = it.signed < 0 && it.size < 5 ? it.signed + " (or " + it.value + ")" : String(it.value);
+          else value = String(it.value);
+        }
+        cell(tr, value);
+        els.items.append(tr);
+        if (it.type === "main" && it.tag === 0xa) depth++;
+      }
+      els.itemCount.textContent = "(" + items.length + ")";
+    }
+    function renderFields(r) {
+      els.fields.textContent = "";
+      const rows = [...(r.fields || []).map((f) => ["In", f]), ...(r.output_fields || []).map((f) => ["Out", f])];
+      for (const [dir, f] of rows) {
+        const tr = document.createElement("tr");
+        cell(tr, dir);
+        cell(tr, String(f.report_id), "mono");
+        cell(tr, f.bit_offset + "+" + f.bit_size, "mono");
+        const usage = f.array ? usageName(f.usage_page, f.usage) + " … " + usageName(f.usage_page, f.usage_max)
+                              : usageName(f.usage_page, f.usage);
+        cell(tr, pageName(f.usage_page) + " / " + usage);
+        cell(tr, f.logical_min + " … " + f.logical_max, "mono");
+        cell(tr, (f.array ? "array" : "variable") + (f.relative ? ", relative" : ""));
+        els.fields.append(tr);
+      }
+      els.fieldCount.textContent = "(" + (r.fields || []).length + " in, " + (r.output_fields || []).length + " out)";
+    }
+    function renderSummary(r, size) {
+      const s = els.summary;
+      s.textContent = "";
+      const badge = (text, cls) => { const b = document.createElement("span"); b.className = "badge " + cls; b.textContent = text; s.append(b); };
+      badge(r.ok ? "parses" : "refused", r.ok ? "ok" : "bad");
+      const info = document.createElement("span"); info.className = "muted";
+      info.textContent = size + " bytes, " + r.items.length + " items";
+      s.append(info);
+      if (r.ok) {
+        const chips = document.createElement("span"); chips.className = "chips";
+        const kinds = Object.entries(r.kind).filter(([, v]) => v).map(([k]) => k === "gamepad" && r.gamepad_layout ? "gamepad (" + r.gamepad_layout + " layout)" : k);
+        for (const k of kinds.length ? kinds : ["not a gamepad, keyboard or mouse"]) { const c = document.createElement("span"); c.className = "chip"; c.textContent = k; chips.append(c); }
+        s.append(chips);
+        const reports = document.createElement("span"); reports.className = "muted";
+        const fmt = (list) => list.map((x) => (r.uses_report_ids ? "#" + x.id + ": " : "") + x.bytes + " B").join(", ");
+        reports.textContent = "input reports " + fmt(r.reports) + (r.output_reports.length ? "; output " + fmt(r.output_reports) : "");
+        s.append(reports);
+      }
+      if (r.error) { const e = document.createElement("span"); e.className = "error"; e.textContent = r.error; s.append(e); }
+    }
+    let current = null; // the descriptor bytes inspected last
+    function inspect() {
+      let bytes;
+      try { bytes = parseHex(els.descriptor.value); }
+      catch (e) { els.summary.innerHTML = ""; const span = document.createElement("span"); span.className = "error"; span.textContent = e.message; els.summary.append(span); return; }
+      if (!M) return;
+      const r = call("parse", bytes);
+      current = bytes;
+      renderSummary(r, bytes.length);
+      renderItems(r.items);
+      renderFields(r);
+      els.decodeBtn.disabled = !r.ok;
+    }
+    function decode() {
+      if (!M || !current) return;
+      const out = els.decoded;
+      out.textContent = "";
+      let report;
+      try { report = parseHex(els.report.value); }
+      catch (e) { const span = document.createElement("span"); span.className = "error"; span.textContent = e.message; out.append(span); return; }
+      const id = (el) => { const v = parseInt(el.value || "0", 16); return Number.isInteger(v) ? v & 0xffff : 0; };
+      const d = call("decode", current, report, id(els.vid), id(els.pid), els.combine.checked ? 1 : 0);
+      if (!d.ok) { const span = document.createElement("span"); span.className = "error"; span.textContent = d.error; out.append(span); return; }
+      const block = (title) => { const div = document.createElement("div"); div.className = "panel"; div.style.margin = "0"; div.style.flex = "1 1 280px";
+                                 const h = document.createElement("h2"); h.textContent = title; div.append(h); out.append(div); return div; };
+      if (d.gamepad) {
+        const b = block("Gamepad state (" + d.gamepad.layout + " layout)");
+        const chips = document.createElement("div"); chips.className = "chips"; chips.id = "decodedButtons";
+        for (const name of d.gamepad.state.buttons) { const c = document.createElement("span"); c.className = "chip"; c.textContent = name; chips.append(c); }
+        if (!d.gamepad.state.buttons.length) chips.textContent = "no buttons pressed";
+        b.append(chips);
+        const t = document.createElement("table"); t.id = "decodedAxes";
+        for (const [name, v] of Object.entries(d.gamepad.state.axes)) { const tr = document.createElement("tr"); cell(tr, name); cell(tr, String(v), "mono"); t.append(tr); }
+        b.append(t);
+        const raw = document.createElement("p"); raw.className = "muted mono";
+        raw.textContent = "hat " + d.gamepad.hat + ", raw buttons " + hex(Number(d.gamepad.raw_buttons), 4);
+        b.append(raw);
+      }
+      if (d.keyboard) {
+        const b = block("Keyboard");
+        b.append(document.createTextNode(d.keyboard.usages.length ? "keys (usages): " + d.keyboard.usages.map((u) => hex(u, 2)).join(" ") : "no keys"));
+      }
+      if (d.mouse) {
+        const b = block("Mouse");
+        b.append(document.createTextNode("dx " + d.mouse.dx + ", dy " + d.mouse.dy + ", wheel " + d.mouse.wheel + ", buttons " + hex(d.mouse.buttons, 2)));
+      }
+      const note = document.createElement("span"); note.className = "muted";
+      note.textContent = "report " + d.report_id + ": " + d.payload_bytes + " of " + d.expected_bytes + " payload bytes";
+      out.append(note);
+    }
+
+    // ---- live reports (WebHID) ----
+    let live = null, liveBytes = null, liveTimer = null;
+    async function startLive() {
+      if (!navigator.hid) { els.liveInfo.textContent = "WebHID is not available in this browser (Chrome / Edge, over https or file://)."; return; }
+      if (!current) { els.liveInfo.textContent = "Inspect the device's descriptor first."; return; }
+      let devices;
+      try { devices = await navigator.hid.requestDevice({ filters: [] }); } catch (e) { els.liveInfo.textContent = String(e.message || e); return; }
+      const d = devices && devices[0];
+      if (!d) return;
+      try { if (!d.opened) await d.open(); } catch (e) { els.liveInfo.textContent = "open failed: " + (e.message || e); return; }
+      await stopLive();
+      live = d;
+      els.vid.value = d.vendorId.toString(16).padStart(4, "0");
+      els.pid.value = d.productId.toString(16).padStart(4, "0");
+      els.liveBtn.hidden = true; els.stopLiveBtn.hidden = false;
+      let count = 0;
+      d.oninputreport = (e) => {
+        // WebHID hands the report ID separately: put it back first when the
+        // descriptor uses IDs, as the firmware's decoder takes the report
+        const data = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+        liveBytes = e.reportId ? Uint8Array.of(e.reportId, ...data) : data;
+        count++;
+      };
+      // decode the latest report at most 20 times a second
+      liveTimer = setInterval(() => {
+        if (!liveBytes) return;
+        els.report.value = [...liveBytes].map((b) => b.toString(16).padStart(2, "0")).join(" ");
+        decode();
+        els.liveInfo.textContent = (d.productName || "device") + " · " + count + " reports";
+      }, 50);
+    }
+    async function stopLive() {
+      if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+      if (live) { live.oninputreport = null; try { await live.close(); } catch (_) {} live = null; }
+      liveBytes = null;
+      els.liveBtn.hidden = false; els.stopLiveBtn.hidden = true;
+    }
+    els.liveBtn.addEventListener("click", startLive);
+    els.stopLiveBtn.addEventListener("click", () => { stopLive(); els.liveInfo.textContent = "stopped"; });
+    if (navigator.hid && navigator.hid.addEventListener)
+      navigator.hid.addEventListener("disconnect", (e) => { if (e.device === live) { stopLive(); els.liveInfo.textContent = "device disconnected"; } });
+
+    // ---- wiring ----
+    let presets = [];
+    els.preset.addEventListener("change", () => {
+      const p = presets[Number(els.preset.value)];
+      if (!p) return;
+      els.descriptor.value = spaced(p.descriptor);
+      els.report.value = spaced(p.report || "");
+      inspect();
+      if (p.report) decode(); else els.decoded.textContent = "";
+    });
+    els.inspectBtn.addEventListener("click", inspect);
+    els.decodeBtn.addEventListener("click", decode);
+    els.combine.addEventListener("change", () => { if (els.decoded.childNodes.length) decode(); });
+    els.loadFileBtn.addEventListener("click", () => els.file.click());
+    els.file.addEventListener("change", async () => {
+      const f = els.file.files && els.file.files[0];
+      if (!f) return;
+      const buf = new Uint8Array(await f.arrayBuffer());
+      const text = new TextDecoder().decode(buf);
+      // a text file of hex, or the raw descriptor bytes
+      let isText = true;
+      try { parseHex(text); } catch (_) { isText = false; }
+      els.descriptor.value = isText ? text : [...buf].map((b) => b.toString(16).padStart(2, "0")).join(" ");
+      els.preset.value = "";
+      inspect();
+    });
+    els.decodeBtn.disabled = true;
+
+    function start() {
+      window.HidInspectorModule().then((m) => {
+        M = m;
+        presets = call("presets");
+        presets.forEach((p, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = p.name; els.preset.append(o); });
+        document.body.dataset.ready = "hid-inspector";
+      });
+    }
+    const script = document.createElement("script");
+    script.src = "hid_inspector.js";
+    script.onload = () => (typeof window.HidInspectorModule === "function" ? start() : (els.missing.hidden = false));
+    script.onerror = () => { els.missing.hidden = false; els.inspectBtn.disabled = true; };
+    document.head.append(script);
+  </script>
+</body>
+</html>

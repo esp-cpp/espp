@@ -32,7 +32,7 @@ const expected = {
   "virtual device": 3, // the CAN bridge console and DS402 panel (virtual CAN bridge), the Gamepad Map console
   "module discovery": 11, // every dispatcher-module console
   "connection helpers": 12, // ... and the hub
-  "app navigation": 19, // every web app
+  "app navigation": 20, // every web app
   "app hand-back": 11, // every dispatcher-module console
 };
 for (const block of S.BLOCKS) {
