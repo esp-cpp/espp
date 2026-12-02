@@ -16,6 +16,13 @@ works out where every field sits. Input fields (`fields()`) feed the decoders
 (`GamepadDecoder`, `KeyboardDecoder`, ...). Output fields (`output_fields()`,
 host to device: rumble, LEDs) are mapped too, each with its unit.
 
+The descriptor comes from the device, so `parse()` first checks it is well
+formed (`ReportMap::well_formed()`: every item fits, collections and Push /
+Pop balance, only known items, a usage page for every short usage) and returns
+`std::nullopt` otherwise. hid-rp's own checks only stop the parse when
+exceptions are enabled; without them (ESP-IDF's default) a truncated or
+malformed descriptor made it read past the buffer.
+
 ## Rumble
 
 `hid-rp-rumble.hpp` handles rumble in both directions of a controller bridge:

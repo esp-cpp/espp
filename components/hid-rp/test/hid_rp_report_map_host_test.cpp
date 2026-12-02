@@ -5,6 +5,7 @@
 //
 // No ESP-IDF headers required.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -528,4 +529,150 @@ TEST_CASE("switch pro full scale joystick") {
   CHECK(ry == SwitchPro::joystick_center + SwitchPro::joystick_range);
   CHECK(rx == 4094);
   CHECK(ry == 4094);
+}
+
+// A descriptor comes from the device, so it can be truncated (a short read, a
+// BLE attribute cut at its MTU) or malicious: an item that runs past the end
+// must make parse() fail, not read beyond the buffer (it did, inside hid-rp's
+// item walk; caught by ASan).
+TEST_CASE("truncated items are rejected") {
+  using espp::hid_rp::ReportMap;
+  // a 2-byte Logical Maximum with 1 data byte left
+  CHECK_FALSE(ReportMap::parse(std::vector<uint8_t>{0x05, 0x01, 0x26, 0xff}).has_value());
+  // an Input (1 data byte) with none left
+  CHECK_FALSE(
+      ReportMap::parse(std::vector<uint8_t>{0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x81}).has_value());
+  // long items (hid-rp does not take them), cut or not
+  CHECK_FALSE(ReportMap::parse(std::vector<uint8_t>{0xfe, 0x04}).has_value());
+  CHECK_FALSE(ReportMap::well_formed(std::vector<uint8_t>{0xfe, 0x02, 0x00, 0x01, 0x02}));
+  CHECK(ReportMap::well_formed({}));
+}
+
+// What hid-rp's parser asserts on - and, built without exceptions as on
+// ESP-IDF, then reads on past: each is refused before it parses.
+TEST_CASE("structurally malformed descriptors are rejected") {
+  using espp::hid_rp::ReportMap;
+  using Bytes = std::vector<uint8_t>;
+  const Bytes app_open{0x05, 0x01, 0x09, 0x05, 0xa1, 0x01};          // GD, Gamepad, Application
+  const Bytes button{0x75, 0x01, 0x95, 0x01, 0x15, 0x00, 0x25, 0x01, // 1 x 1 bit
+                     0x05, 0x09, 0x09, 0x01, 0x81, 0x02};            // Button 1, Input
+  auto with = [&](std::initializer_list<Bytes> parts) {
+    Bytes d;
+    for (const auto &p : parts)
+      d.insert(d.end(), p.begin(), p.end());
+    return d;
+  };
+  const Bytes ok = with({app_open, button, {0xc0}});
+  CHECK(ReportMap::well_formed(ok));
+  CHECK(ReportMap::parse(ok).has_value());
+  CHECK_FALSE(ReportMap::well_formed(with({app_open, button}))); // collection not closed
+  CHECK_FALSE(ReportMap::well_formed(with({button})));           // Input outside a collection
+  CHECK_FALSE(
+      ReportMap::well_formed(with({app_open, button, {0xc0, 0xc0}}))); // End Collection unmatched
+  CHECK_FALSE(ReportMap::well_formed(
+      with({app_open, {0xa1, 0x01}, button, {0xc0, 0xc0}}))); // nested application
+  CHECK_FALSE(ReportMap::well_formed(with({app_open, {0xb4}, button, {0xc0}}))); // Pop unmatched
+  CHECK_FALSE(ReportMap::well_formed(with({app_open, {0xa4}, button, {0xc0}}))); // Push unmatched
+  CHECK_FALSE(ReportMap::well_formed(with({app_open,
+                                           {0xa4, 0xa4, 0xa4, 0xa4},
+                                           button,
+                                           {0xb4, 0xb4, 0xb4, 0xb4, 0xc0}}))); // Push 4 deep
+  CHECK(ReportMap::well_formed(
+      with({app_open, {0xa4, 0xa4, 0xa4}, button, {0xb4, 0xb4, 0xb4, 0xc0}}))); // 3 deep is fine
+  CHECK_FALSE(
+      ReportMap::well_formed(with({app_open, {0xa5, 0x00}, button, {0xc0}})));   // Push with data
+  CHECK_FALSE(ReportMap::well_formed(with({app_open, {0xc4}, button, {0xc0}}))); // global tag 0xC
+  CHECK_FALSE(
+      ReportMap::well_formed(with({app_open, {0x85, 0x00}, button, {0xc0}})));   // Report ID 0
+  CHECK_FALSE(ReportMap::well_formed(with({app_open, {0xd0}, button, {0xc0}}))); // main tag 0xD
+  CHECK_FALSE(ReportMap::well_formed(with({app_open, {0x0c}, button, {0xc0}}))); // reserved type
+  // a usage with no usage page in effect (Pop restored the state before the page)
+  CHECK_FALSE(ReportMap::well_formed(Bytes{0xa4, 0x05, 0x01, 0xb4, 0x09, 0x05, 0xa1, 0x01, 0x75,
+                                           0x01, 0x95, 0x01, 0x09, 0x30, 0x81, 0x02, 0xc0}));
+  // a 4-byte usage carries its own page
+  CHECK(ReportMap::well_formed(Bytes{0x0b, 0x05, 0x00, 0x01, 0x00, 0xa1, 0x01, 0x75, 0x01, 0x95,
+                                     0x01, 0x0b, 0x30, 0x00, 0x01, 0x00, 0x81, 0x02, 0xc0}));
+}
+
+// Every prefix of real descriptors (each cut point a truncated read), and
+// pseudo-random bytes: parse() returns a map or nullopt and never reads past
+// the end (the host tests run under ASan in CI's sanitizer job).
+TEST_CASE("descriptor prefixes and random bytes never read out of bounds") {
+  using espp::hid_rp::ReportMap;
+  const auto xbox = espp::xbox_descriptor();
+  const std::vector<uint8_t> full(xbox.begin(), xbox.end());
+  for (size_t n = 0; n <= full.size(); n++) {
+    // a copy of exactly n bytes, so reading past it is a heap overflow
+    std::vector<uint8_t> cut(full.begin(), full.begin() + static_cast<std::ptrdiff_t>(n));
+    (void)ReportMap::parse(cut);
+  }
+  uint32_t seed = 0x2545F491u;
+  auto next = [&seed]() {
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return seed;
+  };
+  for (int round = 0; round < 2000; round++) {
+    std::vector<uint8_t> bytes(next() % 64);
+    std::generate(bytes.begin(), bytes.end(), [&next]() { return static_cast<uint8_t>(next()); });
+    (void)ReportMap::parse(bytes);
+    // a real descriptor with one byte changed
+    std::vector<uint8_t> mutated = full;
+    mutated[next() % mutated.size()] = static_cast<uint8_t>(next());
+    (void)ReportMap::parse(mutated);
+  }
+  CHECK(ReportMap::parse(full).has_value());
+}
+
+// Report Size x Report Count comes from the device: a huge count must not
+// overflow the bit cursor or exhaust memory.
+TEST_CASE("oversized reports are refused, fields are capped") {
+  using espp::hid_rp::ReportMap;
+  using Bytes = std::vector<uint8_t>;
+  // 8 bits x 0xFFFFFFFF
+  const Bytes huge{0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x75, 0x08, 0x97, 0xff, 0xff, 0xff, 0xff,
+                   0x15, 0x00, 0x25, 0x01, 0x05, 0x09, 0x19, 0x01, 0x29, 0x10, 0x81, 0x02, 0xc0};
+  CHECK_FALSE(ReportMap::parse(huge).has_value());
+  // exactly kMaxReportBytes (8 bits x 4096) is fine, one byte more is not
+  auto sized = [](uint16_t count) {
+    return Bytes{0x05,
+                 0x01,
+                 0x09,
+                 0x05,
+                 0xa1,
+                 0x01,
+                 0x75,
+                 0x08,
+                 0x96,
+                 static_cast<uint8_t>(count & 0xff),
+                 static_cast<uint8_t>(count >> 8),
+                 0x15,
+                 0x00,
+                 0x25,
+                 0x01,
+                 0x05,
+                 0x09,
+                 0x19,
+                 0x01,
+                 0x29,
+                 0x10,
+                 0x81,
+                 0x02,
+                 0xc0};
+  };
+  const auto max = ReportMap::parse(sized(ReportMap::kMaxReportBytes));
+  REQUIRE(max.has_value());
+  CHECK(max->report_bytes(0) == ReportMap::kMaxReportBytes);
+  CHECK(max->fields().size() == ReportMap::kMaxFields); // 4096 fields, 1024 kept
+  CHECK_FALSE(ReportMap::parse(sized(ReportMap::kMaxReportBytes + 1)).has_value());
+  // a zero-width field with a huge count carries no bits: it maps nothing and
+  // costs nothing (the field handler returns before any per-field loop)
+  const Bytes zero_width{0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x75, 0x00, 0x97, 0xff,
+                         0xff, 0xff, 0xff, 0x81, 0x02, 0x75, 0x01, 0x95, 0x01, 0x15,
+                         0x00, 0x25, 0x01, 0x05, 0x09, 0x09, 0x01, 0x81, 0x02, 0xc0};
+  const auto zw = ReportMap::parse(zero_width);
+  REQUIRE(zw.has_value());
+  CHECK(zw->fields().size() == 1); // only the 1-bit button
+  CHECK(zw->report_bytes(0) == 1);
 }
