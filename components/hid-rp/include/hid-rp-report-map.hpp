@@ -576,13 +576,16 @@ public:
     latest_.resize(report_ids_.size());
   }
 
-  /// Whether a map looks like a gamepad (buttons plus a direction source).
+  /// Whether a map looks like a gamepad: buttons plus an absolute direction
+  /// source (a stick, hat or d-pad). Relative X / Y is pointer motion, so a
+  /// mouse, a keyboard with a built-in pointer or a SpaceMouse is not a
+  /// gamepad; a keyboard has no Button-page fields at all.
   static bool looks_like_gamepad(const ReportMap &map) {
     bool buttons = false, direction = false;
     for (const auto &f : map.fields()) {
       if (f.usage_page == usage::PAGE_BUTTON)
         buttons = true;
-      if (f.usage_page == usage::PAGE_GENERIC_DESKTOP &&
+      if (f.usage_page == usage::PAGE_GENERIC_DESKTOP && !f.relative &&
           (f.usage == usage::GD_HAT || f.usage == usage::GD_X || f.usage == usage::GD_Y ||
            (f.usage >= usage::GD_DPAD_UP && f.usage <= usage::GD_DPAD_LEFT)))
         direction = true;

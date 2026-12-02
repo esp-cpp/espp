@@ -57,12 +57,12 @@ TEST_CASE("the Xbox descriptor: items, fields, a gamepad with the Android layout
   CHECK(has(j, R"("output_fields":[{)")); // the rumble output report
 }
 
-// What the decoders conclude, not what the device is: the SpaceMouse's axes
-// and buttons make it look like a gamepad and a mouse to them.
+// What the decoders conclude, not what the device is: the SpaceMouse's
+// relative axes read as pointer motion (a mouse), not as a gamepad's sticks.
 TEST_CASE("the SpaceMouse, as the decoders classify it") {
   const auto j = parse_json(preset("SpaceMouse").descriptor);
   CHECK(has(j, "\"ok\":true"));
-  CHECK(has(j, R"("kind":{"gamepad":true,"keyboard":false,"mouse":true})"));
+  CHECK(has(j, R"("kind":{"gamepad":false,"keyboard":false,"mouse":true})"));
 }
 
 TEST_CASE("a real controller's report, as a pass-through sees it") {

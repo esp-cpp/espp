@@ -9,12 +9,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <span>
 #include <utility>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "hid-rp-3dconnexion.hpp"
 #include "hid-rp-gamepad.hpp"
+#include "hid-rp-playstation.hpp"
+#include "hid-rp-ps4.hpp"
 #include "hid-rp-report-map.hpp"
 #include "hid-rp-switch-pro.hpp"
 #include "hid-rp-xbox.hpp"
@@ -284,6 +288,88 @@ TEST_CASE("mouse") {
   CHECK(m.dx == -5);
   CHECK(m.dy == 3);
   CHECK(m.wheel == -1);
+}
+
+// What each decoder's looks_like_*() concludes. Relative X / Y is pointer
+// motion: a mouse, a keyboard with a built-in pointer and a SpaceMouse are not
+// gamepads (they have buttons, but no absolute stick, hat or d-pad).
+TEST_CASE("classification: gamepads, mice, keyboards, a SpaceMouse") {
+  using espp::hid_rp::GamepadDecoder;
+  using espp::hid_rp::KeyboardDecoder;
+  using espp::hid_rp::MouseDecoder;
+  using espp::hid_rp::ReportMap;
+  struct Kind {
+    bool gamepad, keyboard, mouse;
+  };
+  auto kind = [](std::span<const uint8_t> desc) {
+    auto map = ReportMap::parse(desc);
+    REQUIRE(map.has_value());
+    return Kind{GamepadDecoder::looks_like_gamepad(*map),
+                KeyboardDecoder::looks_like_keyboard(*map), MouseDecoder::looks_like_mouse(*map)};
+  };
+  auto bytes = [](const auto &desc) { return std::vector<uint8_t>(desc.begin(), desc.end()); };
+
+  SUBCASE("hid-rp's controllers are gamepads, and nothing else") {
+    const std::vector<std::pair<const char *, std::vector<uint8_t>>> pads{
+        {"xbox", bytes(espp::xbox_descriptor())},
+        {"dualsense", bytes(espp::playstation_dualsense_ble_descriptor())},
+        {"dualshock4", bytes(espp::ps4_dualshock4_descriptor())},
+        {"switch pro", bytes(espp::switch_pro_descriptor())},
+    };
+    for (const auto &[name, desc] : pads) {
+      CAPTURE(name);
+      const auto k = kind(desc);
+      CHECK(k.gamepad);
+      CHECK_FALSE(k.keyboard);
+      CHECK_FALSE(k.mouse);
+    }
+  }
+
+  SUBCASE("a mouse is not a gamepad") {
+    // the HID 1.11 appendix B.2 boot mouse: 3 buttons, relative X / Y
+    const std::vector<uint8_t> mouse{0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00,
+                                     0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01,
+                                     0x95, 0x03, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05,
+                                     0x81, 0x01, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81,
+                                     0x25, 0x7f, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06, 0xc0, 0xc0};
+    const auto k = kind(mouse);
+    CHECK_FALSE(k.gamepad);
+    CHECK_FALSE(k.keyboard);
+    CHECK(k.mouse);
+  }
+
+  SUBCASE("a SpaceMouse is not a gamepad") {
+    const auto k = kind(bytes(espp::spacemouse_descriptor()));
+    CHECK_FALSE(k.gamepad);
+    CHECK_FALSE(k.keyboard);
+  }
+
+  SUBCASE("a keyboard is not a gamepad, with or without a built-in pointer") {
+    // the boot keyboard: modifiers, a reserved byte, six key slots
+    const std::vector<uint8_t> keyboard{
+        0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25,
+        0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x06,
+        0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xc0};
+    const auto k = kind(keyboard);
+    CHECK_FALSE(k.gamepad);
+    CHECK(k.keyboard);
+    CHECK_FALSE(k.mouse);
+
+    // the same keyboard (report 1) plus a touchpad / trackpoint mouse (report
+    // 2) in one descriptor, as wireless keyboards often send
+    std::vector<uint8_t> combo{0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x01};
+    combo.insert(combo.end(), keyboard.begin() + 6, keyboard.end());
+    const std::vector<uint8_t> pointer{
+        0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x02, 0x09, 0x01, 0xa1, 0x00, 0x05,
+        0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01,
+        0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x01, 0x05, 0x01, 0x09, 0x30, 0x09,
+        0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06, 0xc0, 0xc0};
+    combo.insert(combo.end(), pointer.begin(), pointer.end());
+    const auto kc = kind(combo);
+    CHECK_FALSE(kc.gamepad);
+    CHECK(kc.keyboard);
+    CHECK(kc.mouse);
+  }
 }
 
 // Report IDs, a Consumer-page array item, and DPad usages (the Xbox-style

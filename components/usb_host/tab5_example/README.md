@@ -112,5 +112,5 @@ class driver come from the registry, as in the plain `usb_host` example).
   interfaces.
 - A SpaceMouse is recognised by 3Dconnexion's vendor id (`0x256F`), or by the
   product ids of the early Logitech-branded SpaceNavigator / SpaceExplorer /
-  SpacePilot (`0x046D:C62x`), before the descriptor is looked at: its six axes
-  and buttons would otherwise pass for a gamepad.
+  SpacePilot (`0x046D:C62x`), before the descriptor is looked at: its six
+  relative axes and buttons would otherwise pass for a mouse.
