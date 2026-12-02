@@ -5,6 +5,7 @@
 //
 // No ESP-IDF headers required.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -614,8 +615,7 @@ TEST_CASE("descriptor prefixes and random bytes never read out of bounds") {
   };
   for (int round = 0; round < 2000; round++) {
     std::vector<uint8_t> bytes(next() % 64);
-    for (auto &b : bytes)
-      b = static_cast<uint8_t>(next());
+    std::generate(bytes.begin(), bytes.end(), [&next]() { return static_cast<uint8_t>(next()); });
     (void)ReportMap::parse(bytes);
     // a real descriptor with one byte changed
     std::vector<uint8_t> mutated = full;
@@ -666,4 +666,13 @@ TEST_CASE("oversized reports are refused, fields are capped") {
   CHECK(max->report_bytes(0) == ReportMap::kMaxReportBytes);
   CHECK(max->fields().size() == ReportMap::kMaxFields); // 4096 fields, 1024 kept
   CHECK_FALSE(ReportMap::parse(sized(ReportMap::kMaxReportBytes + 1)).has_value());
+  // a zero-width field with a huge count carries no bits: it maps nothing and
+  // costs nothing (the field handler returns before any per-field loop)
+  const Bytes zero_width{0x05, 0x01, 0x09, 0x05, 0xa1, 0x01, 0x75, 0x00, 0x97, 0xff,
+                         0xff, 0xff, 0xff, 0x81, 0x02, 0x75, 0x01, 0x95, 0x01, 0x15,
+                         0x00, 0x25, 0x01, 0x05, 0x09, 0x09, 0x01, 0x81, 0x02, 0xc0};
+  const auto zw = ReportMap::parse(zero_width);
+  REQUIRE(zw.has_value());
+  CHECK(zw->fields().size() == 1); // only the 1-bit button
+  CHECK(zw->report_bytes(0) == 1);
 }
