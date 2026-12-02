@@ -11,6 +11,7 @@
 //
 // No ESP-IDF headers required.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -20,6 +21,7 @@
 
 #include <doctest/doctest.h>
 
+#include "hid-rp-3dconnexion-formatters.hpp"
 #include "hid-rp-3dconnexion.hpp"
 #include "hid-rp-gamepad.hpp"
 #include "hid-rp-playstation.hpp"
@@ -79,6 +81,15 @@ TEST_CASE("spacemouse") {
   CHECK((rot.get_report()[0] == 0x0B && rot.get_report()[1] == 0x01));
   CHECK((rot.get_report()[2] == 0xD4 && rot.get_report()[3] == 0xFE)); // -300
   CHECK((rot.get_report()[4] == 0x05 && rot.get_report()[5] == 0x01));
+  // the getters and the formatters read the (packed, odd-offset) axes back
+  CHECK(t.get_x() == 0x0102);
+  CHECK(t.get_y() == -2);
+  CHECK(t.get_z() == 0x0103);
+  CHECK(rot.get_ry() == -300);
+  CHECK(fmt::format("{}", t) == "SpaceMouseTranslationInputReport {x: 258, y: -2, z: 259}");
+  CHECK(fmt::format("{}", rot) == "SpaceMouseRotationInputReport {rx: 267, ry: -300, rz: 261}");
+  t.reset();
+  CHECK(t.get_report() == (std::vector<uint8_t>{0, 0, 0, 0, 0, 0}));
   using RotationNoId = espp::SpaceMouseRotationInputReport<-350, 350, 0>;
   RotationNoId rot0;
   rot0.set_rotation(0x010B, static_cast<std::int16_t>(-300), 0x0105);
@@ -103,6 +114,25 @@ TEST_CASE("spacemouse") {
   led0.set_data({0x01});
   check_offset_and_size(led0, 1);
   CHECK(led0.get_led());
+}
+
+// The IMU sits at an odd offset in the packed report: the accessors copy it
+// in and out through the packed gyro / accel members.
+TEST_CASE("dualsense imu") {
+  espp::PlaystationDualsenseBLEComplexInputReport<> r;
+  const std::array<int16_t, 6> imu{0x0102, -2, 0x0304, 0x0506, -300, 0x0708};
+  r.set_imu_data(imu);
+  CHECK(r.get_imu_data() == imu);
+  // on the wire: the six values back to back, little-endian, after the
+  // timestamp, sticks, triggers, counter, buttons, the unknown byte and the
+  // vendor block's 4-byte coarse timestamp
+  constexpr std::size_t imu_offset =
+      1 + 4 + 2 + 1 + sizeof(espp::PlaystationDualsenseGamepadButtons) + 1 + 4;
+  const std::vector<uint8_t> le{0x02, 0x01, 0xFE, 0xFF, 0x04, 0x03,
+                                0x06, 0x05, 0xD4, 0xFE, 0x08, 0x07};
+  const auto bytes = r.get_report();
+  REQUIRE(bytes.size() >= imu_offset + le.size());
+  CHECK(std::equal(le.begin(), le.end(), bytes.begin() + imu_offset));
 }
 
 TEST_CASE("gamepad leds") {

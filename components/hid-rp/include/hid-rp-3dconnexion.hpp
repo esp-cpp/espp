@@ -51,7 +51,7 @@ namespace espp {
 //
 // NOTE: the whole class (including the base `hid::report::base`) must be
 // defined with 1-byte packing so that no alignment padding is inserted
-// before the 2-byte-aligned `axes` array below; get_report()/set_data() rely
+// before the axis members below; get_report()/set_data() rely
 // on the wire layout being exactly
 // [report id][x_lo][x_hi][y_lo][y_hi][z_lo][z_hi] with no gaps. The pragma
 // must precede the `class` keyword itself (not just appear inside the class
@@ -91,7 +91,13 @@ protected:
                 "SpaceMouseTranslationInputReport serializes std::int16_t axes to the wire via "
                 "direct object-representation copy, which assumes a little-endian host");
 
-  std::array<std::int16_t, 3> axes{0, 0, 0}; // X, Y, Z
+  // Plain members rather than a std::array: the class is 1-byte packed, so
+  // they sit at odd offsets. Direct member access in a packed class is
+  // well-defined (the compiler emits misalignment-safe loads and stores);
+  // a std::array's member functions, and references to its elements, are not.
+  std::int16_t x_{0}; ///< X
+  std::int16_t y_{0}; ///< Y
+  std::int16_t z_{0}; ///< Z
 
 public:
   /// Construct a new Translation Input Report object
@@ -103,25 +109,23 @@ public:
   }
 
   /// Reset the translation axes to their centered (0) value
-  constexpr void reset() { axes.fill(0); }
+  constexpr void reset() {
+    x_ = 0;
+    y_ = 0;
+    z_ = 0;
+  }
 
   /// Set the X (left/right) translation axis value
   /// \param value The value to set the X axis to, in the range [logical_min, logical_max].
-  constexpr void set_x(std::int16_t value) {
-    axes[0] = std::clamp(value, logical_min, logical_max);
-  }
+  constexpr void set_x(std::int16_t value) { x_ = std::clamp(value, logical_min, logical_max); }
 
   /// Set the Y (forward/backward) translation axis value
   /// \param value The value to set the Y axis to, in the range [logical_min, logical_max].
-  constexpr void set_y(std::int16_t value) {
-    axes[1] = std::clamp(value, logical_min, logical_max);
-  }
+  constexpr void set_y(std::int16_t value) { y_ = std::clamp(value, logical_min, logical_max); }
 
   /// Set the Z (up/down) translation axis value
   /// \param value The value to set the Z axis to, in the range [logical_min, logical_max].
-  constexpr void set_z(std::int16_t value) {
-    axes[2] = std::clamp(value, logical_min, logical_max);
-  }
+  constexpr void set_z(std::int16_t value) { z_ = std::clamp(value, logical_min, logical_max); }
 
   /// Set all three translation axes at once
   /// \param x The X axis value, in the range [logical_min, logical_max].
@@ -135,24 +139,24 @@ public:
 
   /// Get the X (left/right) translation axis value
   /// \return The X axis value.
-  constexpr std::int16_t get_x() const { return axes[0]; }
+  constexpr std::int16_t get_x() const { return x_; }
 
   /// Get the Y (forward/backward) translation axis value
   /// \return The Y axis value.
-  constexpr std::int16_t get_y() const { return axes[1]; }
+  constexpr std::int16_t get_y() const { return y_; }
 
   /// Get the Z (up/down) translation axis value
   /// \return The Z axis value.
-  constexpr std::int16_t get_z() const { return axes[2]; }
+  constexpr std::int16_t get_z() const { return z_; }
 
   /// Get all three translation axes at once
   /// \param x[out] The X axis value.
   /// \param y[out] The Y axis value.
   /// \param z[out] The Z axis value.
   constexpr void get_translation(std::int16_t &x, std::int16_t &y, std::int16_t &z) const {
-    x = axes[0];
-    y = axes[1];
-    z = axes[2];
+    x = x_;
+    y = y_;
+    z = z_;
   }
 
   /// Get the input report as a vector of bytes
@@ -251,7 +255,13 @@ protected:
                 "SpaceMouseRotationInputReport serializes std::int16_t axes to the wire via "
                 "direct object-representation copy, which assumes a little-endian host");
 
-  std::array<std::int16_t, 3> axes{0, 0, 0}; // Rx, Ry, Rz
+  // Plain members rather than a std::array: the class is 1-byte packed, so
+  // they sit at odd offsets. Direct member access in a packed class is
+  // well-defined (the compiler emits misalignment-safe loads and stores);
+  // a std::array's member functions, and references to its elements, are not.
+  std::int16_t rx_{0}; ///< Rx
+  std::int16_t ry_{0}; ///< Ry
+  std::int16_t rz_{0}; ///< Rz
 
 public:
   /// Construct a new Rotation Input Report object
@@ -263,25 +273,23 @@ public:
   }
 
   /// Reset the rotation axes to their centered (0) value
-  constexpr void reset() { axes.fill(0); }
+  constexpr void reset() {
+    rx_ = 0;
+    ry_ = 0;
+    rz_ = 0;
+  }
 
   /// Set the Rx (pitch, tilt forward/back) rotation axis value
   /// \param value The value to set the Rx axis to, in the range [logical_min, logical_max].
-  constexpr void set_rx(std::int16_t value) {
-    axes[0] = std::clamp(value, logical_min, logical_max);
-  }
+  constexpr void set_rx(std::int16_t value) { rx_ = std::clamp(value, logical_min, logical_max); }
 
   /// Set the Ry (yaw, twist left/right) rotation axis value
   /// \param value The value to set the Ry axis to, in the range [logical_min, logical_max].
-  constexpr void set_ry(std::int16_t value) {
-    axes[1] = std::clamp(value, logical_min, logical_max);
-  }
+  constexpr void set_ry(std::int16_t value) { ry_ = std::clamp(value, logical_min, logical_max); }
 
   /// Set the Rz (roll, tilt left/right) rotation axis value
   /// \param value The value to set the Rz axis to, in the range [logical_min, logical_max].
-  constexpr void set_rz(std::int16_t value) {
-    axes[2] = std::clamp(value, logical_min, logical_max);
-  }
+  constexpr void set_rz(std::int16_t value) { rz_ = std::clamp(value, logical_min, logical_max); }
 
   /// Set all three rotation axes at once
   /// \param rx The Rx axis value, in the range [logical_min, logical_max].
@@ -295,24 +303,24 @@ public:
 
   /// Get the Rx (pitch) rotation axis value
   /// \return The Rx axis value.
-  constexpr std::int16_t get_rx() const { return axes[0]; }
+  constexpr std::int16_t get_rx() const { return rx_; }
 
   /// Get the Ry (yaw) rotation axis value
   /// \return The Ry axis value.
-  constexpr std::int16_t get_ry() const { return axes[1]; }
+  constexpr std::int16_t get_ry() const { return ry_; }
 
   /// Get the Rz (roll) rotation axis value
   /// \return The Rz axis value.
-  constexpr std::int16_t get_rz() const { return axes[2]; }
+  constexpr std::int16_t get_rz() const { return rz_; }
 
   /// Get all three rotation axes at once
   /// \param rx[out] The Rx axis value.
   /// \param ry[out] The Ry axis value.
   /// \param rz[out] The Rz axis value.
   constexpr void get_rotation(std::int16_t &rx, std::int16_t &ry, std::int16_t &rz) const {
-    rx = axes[0];
-    ry = axes[1];
-    rz = axes[2];
+    rx = rx_;
+    ry = ry_;
+    rz = rz_;
   }
 
   /// Get the input report as a vector of bytes

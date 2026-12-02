@@ -85,7 +85,10 @@ union PlaystationDualsenseVendorDefinedData {
   struct {
     std::uint32_t coarse_timestamp; ///< Coarse timestamp
     union {
-      std::array<std::int16_t, 6> imu; ///< IMU data as array
+      /// IMU data as an array. It sits at an odd offset in a packed report:
+      /// read and write it with get_imu_data() / set_imu_data() or through
+      /// gyro / accel, not with std::array's member functions or references.
+      std::array<std::int16_t, 6> imu;
       struct {
         Gyroscope gyro;                   ///< 3 axes of gyroscope data
         Accelerometer accel;              ///< 3 axes of accelerometer data
@@ -815,8 +818,25 @@ public:
   }
   constexpr uint32_t get_coarse_timestamp() const { return vendor_defined.coarse_timestamp; }
 
-  constexpr void set_imu_data(const std::array<int16_t, 6> &data) { vendor_defined.imu = data; }
-  constexpr const std::array<int16_t, 6> &get_imu_data() const { return vendor_defined.imu; }
+  /// Set the IMU data: gyroscope X / Y / Z, then accelerometer X / Y / Z.
+  /// \param data The six IMU values.
+  /// \note Written through the (1-byte packed) gyro / accel members: the
+  ///       std::array view of the same bytes sits at an odd offset.
+  constexpr void set_imu_data(const std::array<int16_t, 6> &data) {
+    vendor_defined.gyro.X = data[0];
+    vendor_defined.gyro.Y = data[1];
+    vendor_defined.gyro.Z = data[2];
+    vendor_defined.accel.X = data[3];
+    vendor_defined.accel.Y = data[4];
+    vendor_defined.accel.Z = data[5];
+  }
+  /// Get the IMU data: gyroscope X / Y / Z, then accelerometer X / Y / Z.
+  /// \return A copy of the six IMU values (a reference into the packed report
+  ///         would be misaligned).
+  constexpr std::array<int16_t, 6> get_imu_data() const {
+    return {vendor_defined.gyro.X,  vendor_defined.gyro.Y,  vendor_defined.gyro.Z,
+            vendor_defined.accel.X, vendor_defined.accel.Y, vendor_defined.accel.Z};
+  }
 
   /// Set the battery level as a percentage (0-100) and if it is charging
   /// @param level The battery level as a percentage (0-100)
