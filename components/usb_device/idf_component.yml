@@ -30,6 +30,8 @@ dependencies:
   idf:
     version: '>=5.3'
   espp/base_component: '>=1.0'
+  # the X-Input wire format (xinput.hpp), shared with the host side (xbox_host)
+  espp/xinput: '>=1.0'
   # >= 3.0.0: esp_tinyusb ships TinyUSB (0.21.0~2 in 3.0.0) as its own
   # submodule and no longer depends on the registry `tinyusb` component. Do not
   # add a `tinyusb` dependency here: with esp_tinyusb 3.x it pulls a second copy

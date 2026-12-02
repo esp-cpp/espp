@@ -198,6 +198,7 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/stream_frame/example/main/stream_frame_example.cpp \
   $(PROJECT_PATH)/components/switch2_pro/example/main/switch2_pro_example.cpp \
   $(PROJECT_PATH)/components/switch_pro/example/main/switch_pro_example.cpp \
+  $(PROJECT_PATH)/components/switch_pro/host_example/main/switch_pro_host_example.cpp \
   $(PROJECT_PATH)/components/sx126x/example/main/sx126x_example.cpp \
   $(PROJECT_PATH)/components/system/example/main/system_example.cpp \
   $(PROJECT_PATH)/components/tabulate/example/main/tabulate_example.cpp \
@@ -217,6 +218,7 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/usb_device/example/main/usb_device_example.cpp \
   $(PROJECT_PATH)/components/usb_device/msc_example/main/msc_example.cpp \
   $(PROJECT_PATH)/components/usb_device/xinput_example/main/xinput_example.cpp \
+  $(PROJECT_PATH)/components/xbox_host/example/main/xbox_host_example.cpp \
   $(PROJECT_PATH)/components/usb_host/example/main/usb_host_example.cpp \
   $(PROJECT_PATH)/components/usb_host/tab5_example/main/usb_host_tab5_example.cpp \
   $(PROJECT_PATH)/components/wdi/ble_example/main/wdi_ble_example.cpp \
@@ -506,6 +508,7 @@ INPUT = \
   $(PROJECT_PATH)/components/switch2_pro/include/switch2_pro_protocol.hpp \
   $(PROJECT_PATH)/components/switch2_pro/include/switch2_pro_report.hpp \
   $(PROJECT_PATH)/components/switch_pro/include/switch_pro.hpp \
+  $(PROJECT_PATH)/components/switch_pro/include/switch_pro_host.hpp \
   $(PROJECT_PATH)/components/sx126x/include/sx126x.hpp \
   $(PROJECT_PATH)/components/system/include/system_control.hpp \
   $(PROJECT_PATH)/components/system/include/system_info.hpp \
@@ -529,8 +532,11 @@ INPUT = \
   $(PROJECT_PATH)/components/tt21100/include/tt21100.hpp \
   $(PROJECT_PATH)/components/usb_device/include/usb_device.hpp \
   $(PROJECT_PATH)/components/usb_device/include/usb_cdc.hpp \
-  $(PROJECT_PATH)/components/usb_device/include/xinput.hpp \
+  $(PROJECT_PATH)/components/xinput/include/xinput.hpp \
   $(PROJECT_PATH)/components/usb_host/include/usb_host.hpp \
+  $(PROJECT_PATH)/components/xbox_host/include/xbox_host.hpp \
+  $(PROJECT_PATH)/components/xbox_host/include/gip.hpp \
+  $(PROJECT_PATH)/components/xbox_host/include/xbox_gamepad_state.hpp \
   $(PROJECT_PATH)/components/wdi/include/detail/wdi_protocol.hpp \
   $(PROJECT_PATH)/components/wdi/include/wdi.hpp \
   $(PROJECT_PATH)/components/wdi/include/wdi_hid.hpp \

@@ -7,12 +7,18 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # add only the component directories that we want to use
 set(EXTRA_COMPONENT_DIRS
   "../../../components/base_component"
+  "../../../components/dispatcher"
   "../../../components/format"
+  "../../../components/gamepad_map"
+  "../../../components/persistent_data"
+  "../../../components/serialization"
+  "../../../components/stream_frame"
   "../../../components/logger"
   "../../../components/task"
   "../../../components/timer"
   "../../../components/hid-rp"
   "../../../components/usb_device"
+  "../../../components/xinput"
   "../../../components/switch_pro"
 )
 

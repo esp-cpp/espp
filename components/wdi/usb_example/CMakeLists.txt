@@ -13,6 +13,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/timer"
   "../../../components/hid-rp"
   "../../../components/usb_device"
+  "../../../components/xinput"
   "../../../components/wdi"
 )
 

@@ -1,6 +1,7 @@
 // Host-buildable unit tests for the espp X-Input (Xbox 360) helpers in
-// include/xinput.hpp: the 20-byte input-report packing and the interface + XID +
-// endpoint descriptor builder. No ESP-IDF / TinyUSB headers required.
+// include/xinput.hpp: the 20-byte input report (packed by a device, parsed by a
+// host), the rumble / LED reports and the interface + XID + endpoint descriptor
+// builder. No ESP-IDF / TinyUSB headers required.
 //
 // From the repository root:
 //   ./run_host_tests.sh xinput_host_test
@@ -72,4 +73,43 @@ TEST_CASE("rumble reports from the host") {
     const uint8_t short_report[4] = {0x00, 0x08, 0x00, 0xFF};
     CHECK(!decode_rumble(short_report).has_value());
   }
+}
+
+TEST_CASE("a host parses a controller's input report") {
+  GamepadState s;
+  s.set(Button::B, true);
+  s.set(Button::Guide, true);
+  s.set(Button::DpadLeft, true);
+  s.left_trigger = 17;
+  s.right_trigger = 255;
+  s.lx = -32768;
+  s.ly = 12345;
+  s.rx = 1;
+  s.ry = -1;
+  const auto r = s.report();
+  const auto parsed = parse_report(r);
+  REQUIRE(parsed.has_value());
+  CHECK(parsed->buttons == s.buttons);
+  CHECK((parsed->left_trigger == 17 && parsed->right_trigger == 255));
+  CHECK((parsed->lx == -32768 && parsed->ly == 12345 && parsed->rx == 1 && parsed->ry == -1));
+  CHECK((parsed->get(Button::B) && parsed->get(Button::Guide) && parsed->get(Button::DpadLeft)));
+
+  // other messages on the IN endpoint are not input reports
+  const uint8_t led_status[3] = {0x01, 0x03, 0x06};
+  CHECK(!parse_report(led_status).has_value());
+  const uint8_t too_short[8] = {0x00, 0x14, 0, 0, 0, 0, 0, 0};
+  CHECK(!parse_report(too_short).has_value());
+}
+
+TEST_CASE("a host builds rumble and LED reports") {
+  const auto rumble = rumble_report(Rumble{0xC8, 0x40});
+  CHECK(rumble == std::array<uint8_t, 8>{0x00, 0x08, 0x00, 0xC8, 0x40, 0x00, 0x00, 0x00});
+  // what the device side decodes
+  CHECK(decode_rumble(rumble) == Rumble{0xC8, 0x40});
+
+  CHECK(led_report(Led::Player2) == std::array<uint8_t, 3>{0x01, 0x03, 0x07});
+  CHECK(player_led(1) == Led::Player1);
+  CHECK(player_led(4) == Led::Player4);
+  CHECK(player_led(0) == Led::Off);
+  CHECK(player_led(5) == Led::Off);
 }

@@ -68,6 +68,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/system"
   "../../../components/task"
   "../../../components/usb_device"
+  "../../../components/xinput"
   "../../../components/wifi"
 )
 

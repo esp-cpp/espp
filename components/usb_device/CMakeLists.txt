@@ -15,7 +15,8 @@ idf_component_register(
   # vfs: route_console_to_cdc() registers a VFS device (esp_vfs_register /
   # esp_vfs_t) to redirect stdout to the CDC interface.
   # sdmmc: the public header names sdmmc_card_t (MscMedium::sd_card).
-  REQUIRES base_component esp_tinyusb sdmmc vfs
+  # xinput: the X-Input wire format (xinput.hpp), used by the public header
+  REQUIRES base_component esp_tinyusb sdmmc vfs xinput
   PRIV_REQUIRES ${usb_device_priv_requires}
 )
 

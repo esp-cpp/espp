@@ -4,9 +4,11 @@
 //
 // This header is dependency-free and host-testable (no ESP-IDF / TinyUSB
 // headers): it defines the X-Input wire constants, a gamepad-state model that
-// packs the 20-byte input report, and a builder for the USB interface + XID +
-// interrupt-endpoint descriptor bytes. `espp::UsbDevice`'s XInput function
-// (usb_device.hpp) consumes these on-device; a host test exercises `report()`.
+// packs (device) and parses (host) the 20-byte input report, the rumble and
+// LED-ring reports (host -> device), and a builder for the USB interface + XID
+// + interrupt-endpoint descriptor bytes. Both ends use it: `espp::UsbDevice`'s
+// XInput function (usb_device) presents an X-Input controller, and
+// `espp::XboxHost` (xbox_host) reads one plugged into a USB host port.
 //
 // X-Input is Microsoft's proprietary protocol for the Xbox 360 controller. The
 // device presents a vendor-specific interface (bInterfaceClass 0xFF /
@@ -114,6 +116,25 @@ struct GamepadState {
   }
 };
 
+/// The gamepad state in a 20-byte input report from a controller (the inverse
+/// of GamepadState::report()), or nullopt for a report that is not an input
+/// report. Controllers send other messages on the IN endpoint too (LED status
+/// `01 03 ..`, headset / chatpad `02 ..` / `03 ..`), which are skipped here.
+inline std::optional<GamepadState> parse_report(std::span<const uint8_t> r) {
+  if (r.size() < 14 || r[0] != 0x00 || r[1] < 14)
+    return std::nullopt;
+  auto get16 = [&](std::size_t i) { return static_cast<int16_t>(r[i] | (r[i + 1] << 8)); };
+  GamepadState s;
+  s.buttons = static_cast<uint16_t>(r[2] | (r[3] << 8));
+  s.left_trigger = r[4];
+  s.right_trigger = r[5];
+  s.lx = get16(6);
+  s.ly = get16(8);
+  s.rx = get16(10);
+  s.ry = get16(12);
+  return s;
+}
+
 /// The two motor levels of an X-Input rumble report.
 struct Rumble {
   uint8_t left{0};  ///< the large, low-frequency motor (left grip), 0..255
@@ -130,6 +151,36 @@ inline std::optional<Rumble> decode_rumble(std::span<const uint8_t> report) {
   if (report.size() < 5 || report[0] != 0x00)
     return std::nullopt;
   return Rumble{report[3], report[4]};
+}
+
+/// The rumble report a host sends on the OUT endpoint: `00 08 00 <left> <right>
+/// 00 00 00` (the inverse of decode_rumble()).
+inline std::array<uint8_t, kReportOutSize> rumble_report(const Rumble &rumble) {
+  return {0x00, 0x08, 0x00, rumble.left, rumble.right, 0x00, 0x00, 0x00};
+}
+
+/// The animations of the LED ring around the Guide button (the pattern byte of
+/// an LED report; the "player" ones light that quadrant after a short flash).
+enum class Led : uint8_t {
+  Off = 0x00,
+  BlinkAll = 0x01,
+  Player1 = 0x06, ///< flash, then quadrant 1 on
+  Player2 = 0x07,
+  Player3 = 0x08,
+  Player4 = 0x09,
+  Rotate = 0x0A,
+  SlowBlinkAll = 0x0D,
+  Alternate = 0x0E,
+};
+
+/// The LED ring for a player number (1..4; anything else: all off).
+constexpr Led player_led(int player) {
+  return player >= 1 && player <= 4 ? static_cast<Led>(0x05 + player) : Led::Off;
+}
+
+/// The LED report a host sends on the OUT endpoint: `01 03 <pattern>`.
+inline std::array<uint8_t, 3> led_report(Led pattern) {
+  return {0x01, 0x03, static_cast<uint8_t>(pattern)};
 }
 
 /// Build the interface + XID + two interrupt-endpoint descriptor bytes for an

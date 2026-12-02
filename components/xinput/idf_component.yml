@@ -1,0 +1,18 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "Header-only X-Input (Xbox 360 controller) wire format: the 20-byte input report, rumble and LED-ring reports and the interface / XID descriptor, for USB devices and hosts"
+url: "https://github.com/esp-cpp/espp/tree/main/components/xinput"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/buses/usb_cdc.html"
+tags:
+  - cpp
+  - Component
+  - USB
+  - XInput
+  - Xbox
+  - Gamepad
+dependencies:
+  idf:
+    version: '>=5.0'

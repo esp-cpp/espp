@@ -1,6 +1,6 @@
 ## IDF Component Manager Manifest File
 license: "MIT"
-description: "Nintendo Switch Pro (NS1) controller USB emulation protocol engine for ESP-IDF"
+description: "Nintendo Switch Pro (NS1) controller over USB, both ends: a protocol engine that emulates the controller to a Switch, and one that reads a real controller on a USB host port (handshake, calibration, GamepadState, rumble)"
 url: "https://github.com/esp-cpp/espp/tree/main/components/switch_pro"
 repository: "git://github.com/esp-cpp/espp.git"
 maintainers:
@@ -8,10 +8,12 @@ maintainers:
 documentation: "https://esp-cpp.github.io/espp/hid/switch_pro.html"
 examples:
   - path: example
+  - path: host_example
 tags:
   - cpp
   - Component
   - USB
+  - USB-Host
   - HID
   - Gamepad
   - Nintendo
@@ -20,5 +22,7 @@ dependencies:
   idf:
     version: '>=5.0'
   espp/base_component: '>=1.0'
+  # GamepadState / RumbleState (SwitchProHost)
+  espp/gamepad_map: '>=1.4.6'
   espp/hid-rp: '>=1.0'
   espp/timer: '>=1.0'

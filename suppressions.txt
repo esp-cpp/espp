@@ -20,3 +20,10 @@ unreadVariable:components/wdi/test/wdi_device_host_test.cpp
 redundantAssignment:components/wdi/test/wdi_device_host_test.cpp
 unreadVariable:components/wdi/test/wdi_host_host_test.cpp
 redundantAssignment:components/wdi/test/wdi_host_host_test.cpp
+
+// The SwitchProHost host test drives the handshake through a fake controller
+// whose send / state callbacks (std::function) fill vectors; cppcheck can't
+// trace those writes through the lambdas, so it reports the vectors as always
+// empty (and the fake's send as always succeeding).
+knownConditionTrueFalse:components/switch_pro/test/switch_pro_host_test.cpp
+containerOutOfBounds:components/switch_pro/test/switch_pro_host_test.cpp

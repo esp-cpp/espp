@@ -1,0 +1,35 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "Wired Xbox controllers on an ESP32-S2/-S3/-P4 USB host port: Xbox 360 / X-Input and Xbox One / Series (GIP), decoded into gamepad_map's GamepadState, with rumble and the player LED"
+url: "https://github.com/esp-cpp/espp/tree/main/components/xbox_host"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/buses/xbox_host.html"
+examples:
+  - path: example
+tags:
+  - cpp
+  - Component
+  - USB
+  - USB-Host
+  - Xbox
+  - XInput
+  - GIP
+  - Gamepad
+  - Controller
+dependencies:
+  # like espp/usb_host: the USB Host Library is built into ESP-IDF before 6.0
+  # and is the esp-usb `usb` registry component from 6.0
+  idf:
+    version: '>=5.4'
+  espp/base_component: '>=1.0'
+  # GamepadState / RumbleState
+  espp/gamepad_map: '>=1.4.6'
+  espp/task: '>=1.0'
+  espp/xinput: '>=1.0'
+  espressif/usb:
+    version: '>=1.3.0'
+    public: true
+    rules:
+      - if: "idf_version >=6.0"
