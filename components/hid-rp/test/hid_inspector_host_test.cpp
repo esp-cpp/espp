@@ -65,7 +65,7 @@ TEST_CASE("the SpaceMouse, as the decoders classify it") {
 }
 
 TEST_CASE("a real controller's report, as a pass-through sees it") {
-  const auto &p = preset("ShanWan");
+  const auto p = preset("ShanWan"); // a copy: g++ -Wdangling-reference cannot see it is a static
   const auto j = decode_json(p.descriptor, p.sample_report, 0, 0, /*combine=*/false);
   CHECK(has(j, "\"ok\":true"));
   CHECK(has(j, "\"report_id\":4"));
