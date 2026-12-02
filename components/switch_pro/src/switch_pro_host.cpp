@@ -93,15 +93,18 @@ bool same_state(const GamepadState &a, const GamepadState &b) {
   return a.buttons == b.buttons && a.axes == b.axes;
 }
 
-// A stick reading (12 bits) in -32767..32767 with the calibration.
-int32_t normalize(uint16_t raw, const SwitchProHost::StickCalibration::Axis &a) {
-  const int32_t v = static_cast<int32_t>(raw) - a.center;
-  const int32_t range = v >= 0 ? a.above : a.below;
+} // namespace
+
+int32_t SwitchProHost::normalize_axis(uint16_t raw, const StickCalibration::Axis &axis) {
+  const int32_t v = static_cast<int32_t>(raw) - axis.center;
+  const int32_t range = v >= 0 ? axis.above : axis.below;
   if (range <= 0)
     return 0;
-  return v * GamepadState::AXIS_MAX / range;
+  // a reading past the calibrated travel (a worn stick, a calibration that
+  // does not quite reach the edge) is full deflection, not more
+  return std::clamp<int32_t>(v * GamepadState::AXIS_MAX / range, -GamepadState::AXIS_MAX,
+                             GamepadState::AXIS_MAX);
 }
-} // namespace
 
 SwitchProHost::SwitchProHost(const Config &config)
     : BaseComponent("SwitchProHost", config.log_level)
@@ -453,9 +456,9 @@ std::optional<GamepadState> SwitchProHost::decode_input(std::span<const uint8_t>
   const uint16_t ly = static_cast<uint16_t>((report[7] >> 4) | (report[8] << 4));
   const uint16_t rx = static_cast<uint16_t>(report[9] | ((report[10] & 0x0F) << 8));
   const uint16_t ry = static_cast<uint16_t>((report[10] >> 4) | (report[11] << 4));
-  g.set(A::LeftX, normalize(lx, left.x));
-  g.set(A::LeftY, -normalize(ly, left.y)); // up positive on the wire, down in GamepadState
-  g.set(A::RightX, normalize(rx, right.x));
-  g.set(A::RightY, -normalize(ry, right.y));
+  g.set(A::LeftX, normalize_axis(lx, left.x));
+  g.set(A::LeftY, -normalize_axis(ly, left.y)); // up positive on the wire, down in GamepadState
+  g.set(A::RightX, normalize_axis(rx, right.x));
+  g.set(A::RightY, -normalize_axis(ry, right.y));
   return g;
 }

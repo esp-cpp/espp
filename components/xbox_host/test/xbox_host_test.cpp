@@ -143,6 +143,25 @@ TEST_CASE("GIP input -> GamepadState") {
   CHECK(!xbox::to_gamepad_state(in, false).pressed(B::Home));
 }
 
+TEST_CASE("the conversions stay in the axis range at the extremes") {
+  using xbox::detail::flip_y;
+  using xbox::detail::stick;
+  using xbox::detail::trigger;
+  CHECK(stick(-32768) == -GamepadState::AXIS_MAX);
+  CHECK(stick(32767) == GamepadState::AXIS_MAX);
+  CHECK(flip_y(-32768) == GamepadState::AXIS_MAX); // -(-32768) would be 32768
+  CHECK(flip_y(32767) == -GamepadState::AXIS_MAX);
+  CHECK(trigger(0, gip::kTriggerMax) == 0);
+  CHECK(trigger(gip::kTriggerMax, gip::kTriggerMax) == GamepadState::AXIS_MAX);
+  CHECK(trigger(0xFFFF, gip::kTriggerMax) == GamepadState::AXIS_MAX); // past a full press
+  CHECK(trigger(255, 255) == GamepadState::AXIS_MAX);
+  // a GIP packet whose trigger field is past 1023 is a full press, not more
+  gip::InputState in;
+  in.left_trigger = 0xFFFF;
+  const auto s = xbox::to_gamepad_state(in, false);
+  CHECK((s.axis(A::LeftTrigger) == GamepadState::AXIS_MAX && s.pressed(B::L2)));
+}
+
 TEST_CASE("RumbleState -> the controllers' rumble levels") {
   using M = RumbleState::Motor;
   RumbleState r;

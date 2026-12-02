@@ -135,6 +135,10 @@ public:
   ///        nullopt for an unprogrammed (all 0xFF) block.
   static std::optional<StickCalibration> parse_calibration(std::span<const uint8_t, 9> data,
                                                            bool left);
+  /// @brief One stick axis reading (12 bits) with its calibration, in
+  ///        -GamepadState::AXIS_MAX..AXIS_MAX (right / up positive, as on the
+  ///        wire); a reading past the calibrated travel is full deflection.
+  static int32_t normalize_axis(uint16_t raw, const StickCalibration::Axis &axis);
   /// @brief The state in a full input report (0x30, byte 0 the report ID), or
   ///        nullopt for any other report.
   static std::optional<GamepadState> decode_input(std::span<const uint8_t> report,

@@ -199,6 +199,18 @@ TEST_CASE("input reports decode with the calibration") {
   CHECK(!SwitchProHost::decode_input(reply, left, right).has_value());
 }
 
+TEST_CASE("a stick reading past its calibrated travel is full deflection") {
+  const SwitchProHost::StickCalibration::Axis a{2000, 1400, 1200}; // center, above, below
+  CHECK(SwitchProHost::normalize_axis(2000, a) == 0);
+  CHECK(SwitchProHost::normalize_axis(2000 + 700, a) == GamepadState::AXIS_MAX / 2);
+  CHECK(SwitchProHost::normalize_axis(2000 + 1400, a) == GamepadState::AXIS_MAX);
+  CHECK(SwitchProHost::normalize_axis(4095, a) == GamepadState::AXIS_MAX); // past the travel
+  CHECK(SwitchProHost::normalize_axis(2000 - 1200, a) == -GamepadState::AXIS_MAX);
+  CHECK(SwitchProHost::normalize_axis(0, a) == -GamepadState::AXIS_MAX); // past the travel
+  const SwitchProHost::StickCalibration::Axis none{2048, 0, 0};
+  CHECK(SwitchProHost::normalize_axis(4095, none) == 0); // no travel: no deflection
+}
+
 TEST_CASE("an unprogrammed calibration block is ignored") {
   std::array<uint8_t, 9> blank;
   blank.fill(0xFF);

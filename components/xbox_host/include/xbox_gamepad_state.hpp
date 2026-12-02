@@ -19,8 +19,20 @@ namespace xbox {
 inline constexpr int32_t kTriggerButtonThreshold = 30 * GamepadState::AXIS_MAX / 255;
 
 namespace detail {
+/// A stick axis in -AXIS_MAX..AXIS_MAX (the controllers' int16 reaches -32768).
+constexpr int32_t stick(int32_t v) {
+  return v < -GamepadState::AXIS_MAX  ? -GamepadState::AXIS_MAX
+         : v > GamepadState::AXIS_MAX ? GamepadState::AXIS_MAX
+                                      : v;
+}
 /// A stick's Y with up positive (the controllers) to down positive (GamepadState).
-constexpr int32_t flip_y(int16_t y) { return -static_cast<int32_t>(y); }
+constexpr int32_t flip_y(int16_t y) { return stick(-static_cast<int32_t>(y)); }
+/// A trigger reading of 0..@p full in 0..AXIS_MAX (a reading past full, which
+/// a GIP packet's 16-bit field allows, is a full press).
+constexpr int32_t trigger(uint32_t v, uint32_t full) {
+  return v >= full ? GamepadState::AXIS_MAX
+                   : static_cast<int32_t>(v * static_cast<uint32_t>(GamepadState::AXIS_MAX) / full);
+}
 } // namespace detail
 
 /// The GamepadState of an X-Input (Xbox 360) controller's input report.
@@ -44,12 +56,12 @@ inline GamepadState to_gamepad_state(const xinput::GamepadState &in) {
   s.set(B::Down, in.get(X::DpadDown));
   s.set(B::Left, in.get(X::DpadLeft));
   s.set(B::Right, in.get(X::DpadRight));
-  s.set(A::LeftX, in.lx);
+  s.set(A::LeftX, detail::stick(in.lx));
   s.set(A::LeftY, detail::flip_y(in.ly));
-  s.set(A::RightX, in.rx);
+  s.set(A::RightX, detail::stick(in.rx));
   s.set(A::RightY, detail::flip_y(in.ry));
-  s.set(A::LeftTrigger, in.left_trigger * GamepadState::AXIS_MAX / 255);
-  s.set(A::RightTrigger, in.right_trigger * GamepadState::AXIS_MAX / 255);
+  s.set(A::LeftTrigger, detail::trigger(in.left_trigger, 255));
+  s.set(A::RightTrigger, detail::trigger(in.right_trigger, 255));
   s.set(B::L2, s.axis(A::LeftTrigger) > kTriggerButtonThreshold);
   s.set(B::R2, s.axis(A::RightTrigger) > kTriggerButtonThreshold);
   return s;
@@ -78,12 +90,12 @@ inline GamepadState to_gamepad_state(const gip::InputState &in, bool guide) {
   s.set(B::Down, in.get(G::DpadDown));
   s.set(B::Left, in.get(G::DpadLeft));
   s.set(B::Right, in.get(G::DpadRight));
-  s.set(A::LeftX, in.lx);
+  s.set(A::LeftX, detail::stick(in.lx));
   s.set(A::LeftY, detail::flip_y(in.ly));
-  s.set(A::RightX, in.rx);
+  s.set(A::RightX, detail::stick(in.rx));
   s.set(A::RightY, detail::flip_y(in.ry));
-  s.set(A::LeftTrigger, in.left_trigger * GamepadState::AXIS_MAX / gip::kTriggerMax);
-  s.set(A::RightTrigger, in.right_trigger * GamepadState::AXIS_MAX / gip::kTriggerMax);
+  s.set(A::LeftTrigger, detail::trigger(in.left_trigger, gip::kTriggerMax));
+  s.set(A::RightTrigger, detail::trigger(in.right_trigger, gip::kTriggerMax));
   s.set(B::L2, s.axis(A::LeftTrigger) > kTriggerButtonThreshold);
   s.set(B::R2, s.axis(A::RightTrigger) > kTriggerButtonThreshold);
   return s;
