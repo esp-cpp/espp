@@ -49,12 +49,27 @@ struct ReportField {
 /// The Input fields of a report descriptor, parsed at runtime.
 class ReportMap {
 public:
-  /// Parse a report descriptor. Returns nullopt for a descriptor the parser
-  /// rejects (malformed items, unmatched push/pop) or that has no Input
-  /// fields. Input items are mapped into fields(), Output items into
-  /// output_fields() (each with its own report layout, as a device's input and
-  /// output reports are separate); Feature items are skipped.
+  /// The longest input or output report parse() accepts, in bytes (a USB
+  /// full-speed interrupt report is at most 64, a BLE HID one at most 512).
+  static constexpr uint32_t kMaxReportBytes = 4096;
+  /// The most Input (and, separately, Output) fields a map keeps.
+  static constexpr size_t kMaxFields = 1024;
+
+  /// Parse a report descriptor. Returns nullopt for a descriptor that is not
+  /// well formed (see well_formed()), has a report longer than
+  /// kMaxReportBytes, or has no Input fields. Input items are mapped into
+  /// fields(), Output items into output_fields() (each with its own report
+  /// layout, as a device's input and output reports are separate); Feature
+  /// items are skipped.
   static std::optional<ReportMap> parse(std::span<const uint8_t> descriptor) {
+    // The descriptor comes from the device. hid-rp's parser checks what it
+    // reads with HID_RDF_ASSERT, which throws when exceptions are on but is a
+    // no-op without them (as on ESP-IDF), and then reads on: past the end of
+    // the buffer for a truncated item, out of its global item array for an
+    // unknown tag or an unbalanced push / pop, through a null pointer for a
+    // usage with no usage page. So reject everything it would assert on first.
+    if (!well_formed(descriptor))
+      return std::nullopt;
     ReportMap map;
     // hid-rp reports malformed descriptors through HID_RDF_ASSERT, which
     // throws when exceptions are enabled and is a no-op otherwise.
@@ -75,10 +90,91 @@ public:
     [[maybe_unused]] Parser parser(
         map, ::hid::rdf::descriptor_view(descriptor.data(), descriptor.size()));
 #endif
-    if (map.fields_.empty()) {
+    if (map.too_large_ || map.fields_.empty()) {
       return std::nullopt;
     }
     return map;
+  }
+
+  /// Whether `descriptor` is well formed by the rules hid-rp's parser asserts
+  /// (see parse()), checked without it: every item fits in the descriptor (a
+  /// short item is a prefix byte and 0, 1, 2 or 4 data bytes, HID 1.11
+  /// 6.2.2.2); no long or reserved-type items; known main and global tags; data
+  /// items inside a collection, no application collection inside another,
+  /// collections closed; Push / Pop without data, balanced, at most 3 deep; no
+  /// Report ID 0; and a usage page in effect for every 1- or 2-byte usage (a
+  /// 4-byte usage carries its own page) when the main item that uses it comes.
+  static bool well_formed(std::span<const uint8_t> descriptor) {
+    static constexpr size_t kMaxPushDepth = 3; // hid-rp's global stack holds 4 levels
+    bool has_page[kMaxPushDepth + 1] = {false, false, false, false};
+    size_t depth = 0;
+    int collections = 0;
+    bool short_usage = false; // a 1- / 2-byte usage since the last main item
+    size_t i = 0;
+    while (i < descriptor.size()) {
+      const uint8_t prefix = descriptor[i];
+      if (prefix == 0xFE)
+        return false; // a long item (hid-rp does not take them; no device uses them)
+      static constexpr size_t data_sizes[4] = {0, 1, 2, 4};
+      const size_t data_size = data_sizes[prefix & 0x3];
+      if (1 + data_size > descriptor.size() - i)
+        return false; // the item runs past the end
+      uint32_t value = 0;
+      for (size_t b = 0; b < data_size; b++)
+        value |= static_cast<uint32_t>(descriptor[i + 1 + b]) << (8 * b);
+      const unsigned type = (prefix >> 2) & 0x3, tag = prefix >> 4;
+      switch (type) {
+      case 0: // main
+        switch (tag) {
+        case 0x8: // Input
+        case 0x9: // Output
+        case 0xB: // Feature
+          if (collections <= 0)
+            return false;
+          break;
+        case 0xA: // Collection
+          if (++collections > 1 && value == 0x01)
+            return false; // an application collection inside another
+          break;
+        case 0xC: // End Collection
+          if (--collections < 0)
+            return false;
+          break;
+        default:
+          return false;
+        }
+        if (short_usage && !has_page[depth])
+          return false;
+        short_usage = false;
+        break;
+      case 1:             // global
+        if (tag == 0xA) { // Push
+          if (data_size != 0 || depth == kMaxPushDepth)
+            return false;
+          has_page[depth + 1] = has_page[depth];
+          depth++;
+        } else if (tag == 0xB) { // Pop
+          if (data_size != 0 || depth == 0)
+            return false;
+          depth--;
+        } else if (tag > 0x9) {
+          return false; // past Report Count: not a global item hid-rp stores
+        } else if (tag == 0x0) {
+          has_page[depth] = true; // Usage Page
+        } else if (tag == 0x8 && value == 0) {
+          return false; // Report ID 0
+        }
+        break;
+      case 2: // local
+        if (tag <= 0x2 && data_size < 4)
+          short_usage = true; // Usage, Usage Minimum, Usage Maximum
+        break;
+      default:
+        return false; // reserved item type
+      }
+      i += 1 + data_size;
+    }
+    return depth == 0 && collections == 0;
   }
 
   /// Every Input field, in descriptor order.
@@ -212,6 +308,14 @@ private:
         map_.uses_report_ids_ = true;
       }
       uint32_t &cursor = (is_input ? map_.bit_cursor_ : map_.out_bit_cursor_)[report_id];
+      // Report Size x Report Count comes from the device: a report longer than
+      // kMaxReportBytes is refused (the whole descriptor), so the bit cursor
+      // cannot overflow and a huge count cannot exhaust memory.
+      if (static_cast<uint64_t>(cursor) + static_cast<uint64_t>(report_size) * report_count >
+          static_cast<uint64_t>(kMaxReportBytes) * 8) {
+        map_.too_large_ = true;
+        return control::BREAK;
+      }
 
       // local items of this main section: a usage list and/or a usage range
       std::vector<uint32_t> usages; // full usage (page << 16 | id)
@@ -305,7 +409,10 @@ private:
           f.usage_max = static_cast<uint16_t>(hi & 0xFFFF);
         }
         cursor += report_size;
-        dest_fields.push_back(f);
+        // past kMaxFields the field still takes its bits (later offsets stay
+        // right) but is not kept: no decoder needs more
+        if (dest_fields.size() < kMaxFields)
+          dest_fields.push_back(f);
       }
       return control::CONTINUE;
     }
@@ -323,6 +430,7 @@ private:
 
   std::vector<ReportField> fields_;
   std::vector<ReportField> output_fields_;
+  bool too_large_{false}; ///< a report longer than kMaxReportBytes (parse() refuses the map)
   std::map<uint8_t, uint32_t> bit_cursor_;     ///< input bit position per report ID
   std::map<uint8_t, uint32_t> out_bit_cursor_; ///< output bit position per report ID
   bool uses_report_ids_{false};
