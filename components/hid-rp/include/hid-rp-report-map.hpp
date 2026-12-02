@@ -577,7 +577,8 @@ public:
   }
 
   /// Whether a map looks like a gamepad: buttons plus an absolute direction
-  /// source (a stick, hat or d-pad). Relative X / Y is pointer motion, so a
+  /// source (an absolute X or Y axis, a hat or a d-pad). Relative X / Y is
+  /// pointer motion, so a
   /// mouse, a keyboard with a built-in pointer or a SpaceMouse is not a
   /// gamepad; a keyboard has no Button-page fields at all.
   static bool looks_like_gamepad(const ReportMap &map) {

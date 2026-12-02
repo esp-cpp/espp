@@ -342,6 +342,7 @@ TEST_CASE("classification: gamepads, mice, keyboards, a SpaceMouse") {
     const auto k = kind(bytes(espp::spacemouse_descriptor()));
     CHECK_FALSE(k.gamepad);
     CHECK_FALSE(k.keyboard);
+    CHECK(k.mouse); // its relative axes read as pointer motion
   }
 
   SUBCASE("a keyboard is not a gamepad, with or without a built-in pointer") {
