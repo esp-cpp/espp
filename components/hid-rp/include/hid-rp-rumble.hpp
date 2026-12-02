@@ -273,6 +273,35 @@ inline uint8_t switch_rumble_motor(std::span<const uint8_t, 4> m) {
 }
 } // namespace detail
 
+namespace detail {
+// One motor's 4 bytes for a level (0..255): the amplitude code whose
+// amplitude (switch_rumble_amplitude) is closest, in both bands, at the
+// frequencies of the neutral packet (high band 320 Hz, low band 160 Hz). Level
+// 0 is the neutral 00 01 40 40.
+inline std::array<uint8_t, 4> switch_rumble_motor_bytes(uint8_t level) {
+  const float target = level / 255.0f;
+  int code = 0;
+  float best = target; // code 0: amplitude 0
+  for (int c = 1; c <= 100; c++) {
+    const float err = std::fabs(switch_rumble_amplitude(c) - target);
+    if (err < best) {
+      best = err;
+      code = c;
+    }
+  }
+  return {0x00, static_cast<uint8_t>((code << 1) | 0x01),
+          static_cast<uint8_t>(0x40 | ((code & 1) << 7)), static_cast<uint8_t>(0x40 + (code >> 1))};
+}
+} // namespace detail
+
+/// The 8-byte rumble packet a host sends a Switch controller for two motor
+/// levels (the inverse of decode_switch_rumble(), to within a level's rounding).
+inline std::array<uint8_t, 8> encode_switch_rumble(const SwitchRumble &rumble) {
+  const auto l = detail::switch_rumble_motor_bytes(rumble.left);
+  const auto r = detail::switch_rumble_motor_bytes(rumble.right);
+  return {l[0], l[1], l[2], l[3], r[0], r[1], r[2], r[3]};
+}
+
 /// The motor levels in an 8-byte Switch rumble packet (left motor's 4 bytes,
 /// then the right's). The neutral packet (00 01 40 40 per motor) is 0 / 0.
 inline SwitchRumble decode_switch_rumble(std::span<const uint8_t, 8> data) {

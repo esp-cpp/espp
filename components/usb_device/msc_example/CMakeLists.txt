@@ -11,6 +11,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/logger"
   "../../../components/sdcard"
   "../../../components/usb_device"
+  "../../../components/xinput"
   # The T-Dongle-S3 BSP (menuconfig: MSC_EXAMPLE_MEDIUM_BSP_T_DONGLE_S3) and the
   # components it requires. The BSP is always compiled so the medium can be
   # picked in menuconfig; it is only instantiated when selected.

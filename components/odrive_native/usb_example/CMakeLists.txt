@@ -21,6 +21,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/odrive_ascii"
   "../../../components/odrive_native"
   "../../../components/usb_device"
+  "../../../components/xinput"
 )
 
 set(

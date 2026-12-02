@@ -14,3 +14,4 @@ external chips.
    canopen
    usb_cdc
    usb_host
+   xbox_host

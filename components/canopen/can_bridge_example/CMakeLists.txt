@@ -33,6 +33,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/task"
   "../../../components/twai"
   "../../../components/usb_device"
+  "../../../components/xinput"
 )
 
 # With the component manager disabled (IDF_COMPONENT_MANAGER=0, e.g. in CI so the

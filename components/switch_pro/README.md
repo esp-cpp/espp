@@ -98,7 +98,56 @@ The example's `sdkconfig.defaults` enables the TinyUSB HID class
 keeps the console on UART0 (the native USB port is taken by the HID interface;
 see the `usb_device` docs on the shared ESP32-S3 USB PHY).
 
+## Host side: `espp::SwitchProHost`
+
+`espp::SwitchProHost` (`switch_pro_host.hpp`) is the other end of the cable: it
+reads a real Pro controller plugged into a USB **host** port. Over USB the Pro
+controller is a HID device, but a generic HID gamepad decoder cannot read it: it
+reports nothing useful until a host runs its handshake, and its full input
+report (`0x30`) is vendor-defined. `SwitchProHost` runs that handshake and
+decodes the reports into gamepad_map's `espp::GamepadState`:
+
+1. init commands (OUTPUT report `0x80`): device info, handshake, baud rate,
+   handshake, USB only (no Bluetooth timeout);
+2. subcommands (OUTPUT report `0x01`): the full input report mode (`0x30`), the
+   stick calibration from the controller's SPI flash (factory at `0x603D`, then
+   the user calibration at `0x8010` when it has one), vibration on, and the
+   player lights;
+3. then every `0x30` report is decoded with that calibration, and
+   `set_rumble()` (gamepad_map's `espp::RumbleState`) / `set_player()` drive the
+   motors and the lights.
+
+It is transport-light too: give it a function that sends an OUTPUT report
+(`espp::UsbHost::HidDevice::send_output_report()` takes the same arguments),
+feed it every INPUT report (`on_input_report()`, byte 0 the report ID), and call
+`update()` every 10..50 ms while it starts: it resends a step whose reply is late
+and skips one that is never answered (with typical values for a calibration it
+could not read), so a controller that only partly follows the protocol still
+ends up streaming input. A calibration that covers the whole 12-bit range, as
+some third-party controllers that present themselves as a Pro controller store,
+is also replaced by typical values, so their sticks still reach full deflection.
+
+```cpp
+std::shared_ptr<espp::UsbHost::HidDevice> device = ...; // VID/PID 057E:2009
+espp::SwitchProHost pro({
+    .send_report = [device](uint8_t id, std::span<const uint8_t> payload) {
+      std::error_code ec;
+      return device->send_output_report(id, payload, ec);
+    },
+    .on_state = [](const espp::GamepadState &state) { /* ... */ },
+    .player = 1,
+});
+device->set_input_callback([&](std::span<const uint8_t> report) { pro.on_input_report(report); });
+pro.start();
+// ... and pro.update() from a timer every ~20 ms
+```
+
+The [host example](./host_example) does this with `espp::UsbHost` on an
+ESP32-S3: it logs the controller's state and rumbles it with ZL / ZR.
+
 ## Requirements
 
 - An ESP with the native USB-OTG peripheral (ESP32-S3 / S2 / P4).
 - espp `usb_device` (or another USB HID transport), `hid-rp`, `timer`.
+- For the host side: espp `usb_host` (or another HID host transport) and
+  `gamepad_map` (`GamepadState` / `RumbleState`).

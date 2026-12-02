@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -203,4 +204,23 @@ TEST_CASE("switch rumble") {
   CHECK(!decode_switch_rumble_report(init).has_value());
   const uint8_t short_report[9] = {0x10, 0x00, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40};
   CHECK(!decode_switch_rumble_report(short_report).has_value());
+}
+
+TEST_CASE("a host's Switch rumble packets decode back to their levels") {
+  using espp::hid_rp::SwitchRumble;
+  // off is the neutral packet
+  CHECK(espp::hid_rp::encode_switch_rumble(SwitchRumble{}) ==
+        std::array<uint8_t, 8>{0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40});
+  // every level comes back within the encoding's step
+  for (int left = 0; left <= 255; left += 5) {
+    const SwitchRumble r{static_cast<uint8_t>(left), static_cast<uint8_t>(255 - left)};
+    const auto packet = espp::hid_rp::encode_switch_rumble(r);
+    const auto back = espp::hid_rp::decode_switch_rumble(packet);
+    CHECK(std::abs(back.left - r.left) <= 12);
+    CHECK(std::abs(back.right - r.right) <= 12);
+  }
+  // full strength stays at (not beyond) the table's top code, 100
+  const auto full = espp::hid_rp::encode_switch_rumble(SwitchRumble{255, 255});
+  CHECK((full[1] >> 1) <= 100);
+  CHECK(espp::hid_rp::decode_switch_rumble(full) == SwitchRumble{255, 255});
 }

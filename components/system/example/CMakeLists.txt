@@ -29,6 +29,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/system"
   "../../../components/task"
   "../../../components/usb_device"
+  "../../../components/xinput"
 )
 
 if(DEFINED ENV{IDF_COMPONENT_MANAGER} AND "$ENV{IDF_COMPONENT_MANAGER}" STREQUAL "0")

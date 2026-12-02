@@ -27,7 +27,7 @@ Today it can enable, in any combination (subject to the endpoint budget):
 - An **X-Input** function that presents the device as a wired **Xbox 360
   controller** (served by a small custom TinyUSB application class driver built
   into this component — no `CFG_TUD_*` count required). Gamepad state is sent with
-  `update_xinput_state()` (`include/xinput.hpp`), and rumble/LED reports arrive via an
+  `update_xinput_state()` (`xinput.hpp`, from the [`xinput`](../xinput) component), and rumble/LED reports arrive via an
   `on_rumble` callback. On its own it advertises the Xbox 360 controller's
   identity (0xFF/0xFF/0xFF device class) so a PC recognizes it; beside a WebUSB
   vendor function it stays a composite device and is recognized through the
@@ -241,7 +241,7 @@ skips LED reports). The interface uses
 one interrupt-IN endpoint (0x81, 20-byte input reports) and one interrupt-OUT
 endpoint (rumble/LED); the two use **separate endpoint numbers**, and the DMA
 report buffers are word-aligned, as the ESP32-S3 DWC2 requires. See
-`include/xinput.hpp` for the report/`GamepadState` API and the button/axis layout.
+`xinput.hpp` ([`xinput`](../xinput) component, shared with the host side) for the report/`GamepadState` API and the button/axis layout.
 
 How a PC recognizes the controller depends on what else the device carries:
 
