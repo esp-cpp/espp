@@ -5,7 +5,9 @@
 // From the repository root:
 //   ./run_host_tests.sh switch_pro_host_test
 
+#include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <map>
 #include <vector>
 
@@ -88,8 +90,8 @@ struct FakeController {
     return true;
   }
   void deliver(SwitchProHost &host) {
-    auto pending = std::move(replies);
-    replies.clear();
+    std::vector<std::vector<uint8_t>> pending;
+    pending.swap(replies);
     for (auto &r : pending)
       host.on_input_report(r);
   }
@@ -126,8 +128,9 @@ TEST_CASE("the USB handshake runs to the end against a controller that answers")
 
   // what was sent, in order: the init commands, then the subcommands
   std::vector<std::pair<uint8_t, uint8_t>> steps; // (report id, command / subcommand)
-  for (const auto &r : pad.sent)
-    steps.emplace_back(r[0], r[0] == 0x80 ? r[1] : r[10]);
+  std::transform(pad.sent.begin(), pad.sent.end(), std::back_inserter(steps), [](const auto &r) {
+    return std::pair<uint8_t, uint8_t>(r[0], r[0] == 0x80 ? r[1] : r[10]);
+  });
   const std::vector<std::pair<uint8_t, uint8_t>> expected = {
       {0x80, 0x01}, {0x80, 0x02}, {0x80, 0x03}, {0x80, 0x02}, {0x80, 0x04},
       {0x01, 0x03}, {0x01, 0x10}, {0x01, 0x10}, {0x01, 0x48}, {0x01, 0x30}};
@@ -158,9 +161,8 @@ TEST_CASE("a step that is never answered is skipped after its tries") {
     host.update();
   }
   CHECK(host.running());
-  int device_info_sends = 0;
-  for (const auto &r : pad.sent)
-    device_info_sends += r[0] == 0x80 && r[1] == 0x01;
+  const auto device_info_sends = std::count_if(
+      pad.sent.begin(), pad.sent.end(), [](const auto &r) { return r[0] == 0x80 && r[1] == 0x01; });
   CHECK(device_info_sends == 3);
 }
 

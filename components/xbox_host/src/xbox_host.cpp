@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <iterator>
 #include <thread>
 
 #include <esp_err.h>
@@ -213,10 +214,8 @@ bool XboxHost::deinitialize(std::error_code &ec) {
 std::vector<std::shared_ptr<XboxHost::Controller>> XboxHost::controllers() const {
   std::lock_guard<std::mutex> lk(mutex_);
   std::vector<std::shared_ptr<Controller>> out;
-  for (const auto &c : controllers_) {
-    if (c->connected())
-      out.push_back(c);
-  }
+  std::copy_if(controllers_.begin(), controllers_.end(), std::back_inserter(out),
+               [](const auto &c) { return c->connected(); });
   return out;
 }
 
@@ -295,10 +294,9 @@ int XboxHost::next_free_player() const {
 void XboxHost::open_device(uint8_t address) {
   {
     std::lock_guard<std::mutex> lk(mutex_);
-    for (const auto &c : controllers_) {
-      if (c->info_.address == address && c->connected())
-        return; // already ours (scanned and announced)
-    }
+    if (std::any_of(controllers_.begin(), controllers_.end(),
+                    [&](const auto &c) { return c->info_.address == address && c->connected(); }))
+      return; // already ours (scanned and announced)
   }
   usb_device_handle_t dev = nullptr;
   if (usb_host_device_open(client_, address, &dev) != ESP_OK)
@@ -445,12 +443,10 @@ void XboxHost::on_device_gone(usb_device_handle_t device) {
   std::shared_ptr<Controller> c;
   {
     std::lock_guard<std::mutex> lk(mutex_);
-    for (const auto &x : controllers_) {
-      if (x->device_ == device) {
-        c = x;
-        break;
-      }
-    }
+    auto it = std::find_if(controllers_.begin(), controllers_.end(),
+                           [&](const auto &x) { return x->device_ == device; });
+    if (it != controllers_.end())
+      c = *it;
   }
   if (c)
     begin_close(c);
@@ -505,11 +501,9 @@ bool XboxHost::try_finish_close(const std::shared_ptr<Controller> &c) {
 
 std::shared_ptr<XboxHost::Controller> XboxHost::find(const Controller *c) const {
   std::lock_guard<std::mutex> lk(mutex_);
-  for (const auto &x : controllers_) {
-    if (x.get() == c)
-      return x;
-  }
-  return nullptr;
+  auto it = std::find_if(controllers_.begin(), controllers_.end(),
+                         [&](const auto &x) { return x.get() == c; });
+  return it != controllers_.end() ? *it : nullptr;
 }
 
 void XboxHost::in_transfer_cb(usb_transfer_t *transfer) {

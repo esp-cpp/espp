@@ -199,8 +199,7 @@ inline std::array<uint8_t, 7> led(uint8_t sequence, uint8_t mode = 0x01,
 class Sequence {
 public:
   uint8_t next() {
-    if (++value_ == 0)
-      value_ = 1;
+    value_ = static_cast<uint8_t>(value_ % 255 + 1); // 1, 2, ... 255, 1, ...
     return value_;
   }
 

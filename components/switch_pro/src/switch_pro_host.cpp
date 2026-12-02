@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string_view>
 
 #include "format.hpp"
 #include "hid-rp-rumble.hpp"
@@ -247,6 +248,8 @@ void SwitchProHost::update() {
     }
     ready = std::exchange(ready_pending_, false);
   }
+  // (finish() sets ready_pending_ under the lock, which cppcheck does not follow)
+  // cppcheck-suppress knownConditionTrueFalse
   if (ready && config_.on_ready)
     config_.on_ready();
 }
@@ -310,8 +313,20 @@ void SwitchProHost::handle_reply(std::span<const uint8_t> report) {
     const uint32_t address =
         data[0] | (data[1] << 8) | (data[2] << 16) | (static_cast<uint32_t>(data[3]) << 24);
     const auto bytes = data.subspan(5);
-    logger_.debug("SPI {:#06x} ({} bytes, ack {:#04x}): {::02x}", address, data[4], report[13],
-                  bytes.first(std::min<size_t>(bytes.size(), data[4])));
+    {
+      // the bytes as hex, by hand: fmt's range formatter trips MSVC's
+      // unreachable-code warning (C4702) in fmt/ranges.h
+      static constexpr char kDigits[] = "0123456789abcdef";
+      char hex[3 * 32 + 1] = {};
+      size_t n = 0;
+      for (uint8_t b : bytes.first(std::min<size_t>({bytes.size(), data[4], 32}))) {
+        hex[n++] = kDigits[b >> 4];
+        hex[n++] = kDigits[b & 0x0F];
+        hex[n++] = ' ';
+      }
+      logger_.debug("SPI {:#06x} ({} bytes, ack {:#04x}): {}", address, data[4], report[13],
+                    std::string_view(hex, n));
+    }
     if (stage_ == Stage::FactoryCalibration && address == kFactoryStickCalibration &&
         bytes.size() >= 18) {
       if (auto l = parse_calibration(bytes.subspan<0, 9>(), true); l && plausible(*l)) {
