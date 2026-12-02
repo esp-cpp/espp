@@ -145,8 +145,8 @@ extern "C" void app_main(void) {
                         .protocol = params.protocol,
                         .report_descriptor_bytes = device->report_descriptor().size(),
                         .kind = Gui::Kind::Unknown};
-          // A SpaceMouse first, by vendor id: its descriptor (six axes and
-          // buttons) would otherwise pass for a gamepad. Everything else is
+          // A SpaceMouse first, by vendor id: its descriptor (six relative
+          // axes and buttons) would otherwise pass for a mouse. Everything else is
           // classified from its report descriptor; UsbHost has already asked a
           // boot-subclass interface for the report protocol, so the descriptor
           // describes what the device actually sends.
