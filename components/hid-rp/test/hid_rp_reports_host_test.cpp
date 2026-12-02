@@ -123,11 +123,16 @@ TEST_CASE("dualsense imu") {
   const std::array<int16_t, 6> imu{0x0102, -2, 0x0304, 0x0506, -300, 0x0708};
   r.set_imu_data(imu);
   CHECK(r.get_imu_data() == imu);
-  // on the wire: the six values back to back, little-endian
+  // on the wire: the six values back to back, little-endian, after the
+  // timestamp, sticks, triggers, counter, buttons, the unknown byte and the
+  // vendor block's 4-byte coarse timestamp
+  constexpr std::size_t imu_offset =
+      1 + 4 + 2 + 1 + sizeof(espp::PlaystationDualsenseGamepadButtons) + 1 + 4;
   const std::vector<uint8_t> le{0x02, 0x01, 0xFE, 0xFF, 0x04, 0x03,
                                 0x06, 0x05, 0xD4, 0xFE, 0x08, 0x07};
   const auto bytes = r.get_report();
-  CHECK(std::search(bytes.begin(), bytes.end(), le.begin(), le.end()) != bytes.end());
+  REQUIRE(bytes.size() >= imu_offset + le.size());
+  CHECK(std::equal(le.begin(), le.end(), bytes.begin() + imu_offset));
 }
 
 TEST_CASE("gamepad leds") {
