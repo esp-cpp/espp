@@ -3,6 +3,7 @@
 // report into a GamepadState, malformed descriptors, and the presets. (The web
 // app's own test, web/test/hid_inspector_ui_test.js, parses every JSON string.)
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -23,11 +24,11 @@ bool has(const std::string &s, const std::string &part) {
 
 const espp::hid_inspector::Preset &preset(const std::string &prefix) {
   static const auto all = presets();
-  for (const auto &p : all)
-    if (p.name.rfind(prefix, 0) == 0)
-      return p;
-  FAIL("no preset " << prefix);
-  return all.front();
+  static const espp::hid_inspector::Preset none{}; // returned (empty) when the check fails
+  const auto it = std::find_if(all.begin(), all.end(),
+                               [&prefix](const auto &p) { return p.name.rfind(prefix, 0) == 0; });
+  REQUIRE_MESSAGE(it != all.end(), "no preset " << prefix);
+  return it != all.end() ? *it : none;
 }
 } // namespace
 

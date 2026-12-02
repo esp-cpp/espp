@@ -292,16 +292,16 @@ inline std::string parse_json(std::span<const uint8_t> descriptor) {
   j.end_array();
   const auto map = detail::parse_map(descriptor);
   j.field("ok", map.has_value());
-  j.field("well_formed", hid_rp::ReportMap::well_formed(descriptor));
+  const bool well_formed = hid_rp::ReportMap::well_formed(descriptor);
+  j.field("well_formed", well_formed);
   if (!map) {
     std::string why = item_error;
     if (why.empty())
-      why = hid_rp::ReportMap::well_formed(descriptor)
-                ? "it has no Input field, or a report longer than " +
-                      std::to_string(hid_rp::ReportMap::kMaxReportBytes) + " bytes"
-                : "it is not well formed (an unbalanced collection or Push / Pop, a data "
-                  "item outside a collection, an unknown or long item, Report ID 0, or a "
-                  "usage with no usage page)";
+      why = well_formed ? "it has no Input field, or a report longer than " +
+                              std::to_string(hid_rp::ReportMap::kMaxReportBytes) + " bytes"
+                        : "it is not well formed (an unbalanced collection or Push / Pop, a data "
+                          "item outside a collection, an unknown or long item, Report ID 0, or a "
+                          "usage with no usage page)";
     j.field("error", "ReportMap::parse() refuses the descriptor: " + why);
   }
   if (map) {

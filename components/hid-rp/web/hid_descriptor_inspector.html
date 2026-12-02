@@ -392,7 +392,14 @@
         // WebHID hands the report ID separately: put it back first when the
         // descriptor uses IDs, as the firmware's decoder takes the report
         const data = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
-        liveBytes = e.reportId ? Uint8Array.of(e.reportId, ...data) : data;
+        if (e.reportId) {
+          const withId = new Uint8Array(data.length + 1);
+          withId[0] = e.reportId;
+          withId.set(data, 1);
+          liveBytes = withId;
+        } else {
+          liveBytes = data;
+        }
         count++;
       };
       // decode the latest report at most 20 times a second
@@ -442,18 +449,25 @@
     });
     els.decodeBtn.disabled = true;
 
+    function moduleFailed(why) {
+      els.missing.hidden = false;
+      if (why) els.missing.append(" (" + why + ")");
+      els.inspectBtn.disabled = true;
+      els.decodeBtn.disabled = true;
+      els.liveBtn.disabled = true;
+    }
     function start() {
       window.HidInspectorModule().then((m) => {
         M = m;
         presets = call("presets");
         presets.forEach((p, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = p.name; els.preset.append(o); });
         document.body.dataset.ready = "hid-inspector";
-      });
+      }).catch((e) => moduleFailed("it failed to load: " + (e && e.message ? e.message : e)));
     }
     const script = document.createElement("script");
     script.src = "hid_inspector.js";
-    script.onload = () => (typeof window.HidInspectorModule === "function" ? start() : (els.missing.hidden = false));
-    script.onerror = () => { els.missing.hidden = false; els.inspectBtn.disabled = true; };
+    script.onload = () => (typeof window.HidInspectorModule === "function" ? start() : moduleFailed("it does not define HidInspectorModule"));
+    script.onerror = () => moduleFailed();
     document.head.append(script);
   </script>
 </body>
