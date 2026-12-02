@@ -17,8 +17,10 @@ struct fmt::formatter<espp::SpaceMouseTranslationInputReport<LOGICAL_MIN, LOGICA
   auto
   format(const espp::SpaceMouseTranslationInputReport<LOGICAL_MIN, LOGICAL_MAX, REPORT_ID> &report,
          FormatContext &ctx) const {
+    // by value: fmt takes its arguments by reference, and the axes are members
+    // of a packed class
     return fmt::format_to(ctx.out(), "SpaceMouseTranslationInputReport {{x: {}, y: {}, z: {}}}",
-                          report.axes[0], report.axes[1], report.axes[2]);
+                          report.get_x(), report.get_y(), report.get_z());
   }
 };
 
@@ -33,7 +35,7 @@ struct fmt::formatter<espp::SpaceMouseRotationInputReport<LOGICAL_MIN, LOGICAL_M
   format(const espp::SpaceMouseRotationInputReport<LOGICAL_MIN, LOGICAL_MAX, REPORT_ID> &report,
          FormatContext &ctx) const {
     return fmt::format_to(ctx.out(), "SpaceMouseRotationInputReport {{rx: {}, ry: {}, rz: {}}}",
-                          report.axes[0], report.axes[1], report.axes[2]);
+                          report.get_rx(), report.get_ry(), report.get_rz());
   }
 };
 
