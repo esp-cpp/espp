@@ -161,7 +161,8 @@ bool UdpSocket::receive(size_t max_num_bytes, std::vector<uint8_t> &data,
   data.resize(max_num_bytes);
   logger_.debug("Receiving up to {} bytes", max_num_bytes);
   int num_bytes_received =
-      recvfrom(socket_, reinterpret_cast<char *>(data.data()), static_cast<int>(max_num_bytes), 0,
+      recvfrom(socket_.load(std::memory_order_relaxed), reinterpret_cast<char *>(data.data()),
+               static_cast<int>(max_num_bytes), 0,
                reinterpret_cast<struct sockaddr *>(remote_address), &socklen);
   // if we didn't receive anything return false and don't do anything else
   if (num_bytes_received < 0) {

@@ -41,13 +41,13 @@ Author: i11 - Embedded Software, RWTH Aachen University
 // worker, reused, never allocated per datagram). A longer datagram is
 // truncated, so this must cover the largest datagram a peer can deliver. With
 // fragmentation a peer (e.g. FastDDS / ROS 2) sends DATA_FRAG datagrams of up
-// to ~64 KB; without it the default stays 8 KB. On ESP-IDF the component sets
-// RTPS_CFG_RECEIVE_BUFFER_SIZE: menuconfig RTPS -> Receive buffer size, whose
+// to the largest UDP payload (65507 bytes); without it the default stays 8 KB. On ESP-IDF the
+// component sets RTPS_CFG_RECEIVE_BUFFER_SIZE: menuconfig RTPS -> Receive buffer size, whose
 // automatic value (0) is 1472 when lwIP cannot reassemble IPv4 fragments (the
 // largest datagram an MTU-1500 link then delivers) - issue #969.
 #ifndef RTPS_CFG_RECEIVE_BUFFER_SIZE
 #if defined(RTPS_ENABLE_FRAGMENTATION)
-#define RTPS_CFG_RECEIVE_BUFFER_SIZE (64u * 1024u)
+#define RTPS_CFG_RECEIVE_BUFFER_SIZE 65507u // the largest UDP payload over IPv4
 #else
 #define RTPS_CFG_RECEIVE_BUFFER_SIZE (8u * 1024u)
 #endif
@@ -55,8 +55,8 @@ Author: i11 - Embedded Software, RWTH Aachen University
 namespace rtps {
 namespace Config {
 inline constexpr unsigned int RECEIVE_BUFFER_SIZE = RTPS_CFG_RECEIVE_BUFFER_SIZE; // byte
-static_assert(RECEIVE_BUFFER_SIZE > 0 && RECEIVE_BUFFER_SIZE <= 65536,
-              "RTPS_CFG_RECEIVE_BUFFER_SIZE must be 1..65536 bytes (one UDP datagram)");
+static_assert(RECEIVE_BUFFER_SIZE > 0 && RECEIVE_BUFFER_SIZE <= 65507,
+              "RTPS_CFG_RECEIVE_BUFFER_SIZE must be 1..65507 bytes (one IPv4 UDP datagram)");
 } // namespace Config
 } // namespace rtps
 

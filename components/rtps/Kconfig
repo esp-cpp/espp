@@ -460,15 +460,15 @@ menu "RTPS"
     config RTPS_RECEIVE_BUFFER_SIZE
         int "Receive buffer size, bytes (0 = automatic)"
         default 0
-        range 0 65536
+        range 0 65507
         help
             The most of one UDP datagram the transport reads. The socket
             reactor keeps one buffer of this size per receive worker (reused,
             never allocated per datagram); a longer datagram is truncated, so
             it must cover the largest datagram a peer can deliver.
 
-            0 picks it automatically: 64 KB with fragmentation enabled (a
-            peer's DATA_FRAG datagrams); otherwise 1472 bytes when lwIP IPv4
+            0 picks it automatically: 65507 bytes (the largest UDP payload)
+            with fragmentation enabled (a peer's DATA_FRAG datagrams); otherwise 1472 bytes when lwIP IPv4
             reassembly (LWIP_IP4_REASSEMBLY) is off - the largest datagram an
             MTU-1500 link delivers unfragmented - and 8 KB when it is on.
 

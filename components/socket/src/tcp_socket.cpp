@@ -138,7 +138,8 @@ size_t TcpSocket::receive(uint8_t *data, size_t max_num_bytes) {
   }
   logger_.debug("Receiving up to {} bytes", max_num_bytes);
   // now actually read data from the socket
-  int num_bytes_received = ::recv(socket_, reinterpret_cast<char *>(data), max_num_bytes, 0);
+  int num_bytes_received = ::recv(socket_.load(std::memory_order_relaxed),
+                                  reinterpret_cast<char *>(data), max_num_bytes, 0);
   // if we didn't receive anything return false and don't do anything else
   if (num_bytes_received < 0) {
     // if we got an error, log it and return 0 (error_string() allocates: only

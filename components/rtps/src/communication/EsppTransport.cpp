@@ -212,14 +212,13 @@ bool EsppTransport::startReceiver(Channel &channel, Ip4Port_t receivePort,
   // for traffic sent from this socket (dedicated endpoint ports).
   receive_config.band = options.band;
   receive_config.dscp = options.dscp;
-  // The most of one datagram to read (Config::RECEIVE_BUFFER_SIZE): ~64 KB with
-  // fragmentation (a peer's DATA_FRAG datagrams), 8 KB without, and on ESP-IDF
-  // 1472 by default when lwIP cannot reassemble IPv4 fragments (menuconfig
-  // RTPS -> Receive buffer size). The reactor reads into pooled buffers of this
-  // size - one per receive worker, sized at registration - so receiving does
-  // not allocate per datagram (issue #969). One spare byte: a datagram that
-  // fills it was longer than RECEIVE_BUFFER_SIZE and arrived truncated, so
-  // onReceive() drops it (and says so) rather than parse a cut-off message.
+  // The most of one datagram to read (Config::RECEIVE_BUFFER_SIZE): 65507 bytes
+  // (the largest UDP payload) with fragmentation (a peer's DATA_FRAG datagrams), 8 KB without, and
+  // on ESP-IDF 1472 by default when lwIP cannot reassemble IPv4 fragments (menuconfig RTPS ->
+  // Receive buffer size). The reactor reads into pooled buffers of this size - one per receive
+  // worker, sized at registration - so receiving does not allocate per datagram (issue #969). One
+  // spare byte: a datagram that fills it was longer than RECEIVE_BUFFER_SIZE and arrived truncated,
+  // so onReceive() drops it (and says so) rather than parse a cut-off message.
   receive_config.buffer_size = Config::RECEIVE_BUFFER_SIZE + 1;
   receive_config.on_receive_callback =
       [this, receivePort](std::vector<uint8_t> &data,

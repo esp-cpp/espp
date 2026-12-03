@@ -127,7 +127,7 @@ foreach(knob ${RTPS_TUNING_KNOBS})
 endforeach()
 
 # Receive buffer per datagram (Kconfig "Receive buffer size"): a nonzero value
-# is used as is; 0 (automatic) leaves the profile default (64 KB with
+# is used as is; 0 (automatic) leaves the profile default (65507 bytes with
 # fragmentation, 8 KB otherwise) except when lwIP cannot reassemble IPv4
 # fragments, where no datagram longer than one MTU-1500 frame (1472 bytes of
 # UDP payload) can arrive from the network - so 1472 (issue #969: each receive

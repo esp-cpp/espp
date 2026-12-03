@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -264,12 +265,12 @@ private:
       if (size_ == slots_.size()) {
         grow();
       }
-      slots_[(head_ + size_) & (slots_.size() - 1)] = std::move(entry);
+      slots_[(head_ + size_) & mask_] = std::move(entry);
       ++size_;
     }
     void pop_front() {
       slots_[head_] = Entry{}; // release the job (and what it captured) now
-      head_ = (head_ + 1) & (slots_.size() - 1);
+      head_ = (head_ + 1) & mask_;
       --size_;
     }
     void clear() {
@@ -281,15 +282,20 @@ private:
 
   private:
     void grow() {
-      // capacity stays a power of two, so the index wraps with a mask
-      std::vector<Entry> bigger(slots_.empty() ? 8 : slots_.size() * 2);
+      // The capacity is a power of two (8, then doubling), so an index wraps
+      // with `& mask_`; mask_ is only ever set here, from the new capacity.
+      const std::size_t capacity = slots_.empty() ? 8 : slots_.size() * 2;
+      assert((capacity & (capacity - 1)) == 0 && "the ring capacity must be a power of two");
+      std::vector<Entry> bigger(capacity);
       for (std::size_t i = 0; i < size_; ++i) {
-        bigger[i] = std::move(slots_[(head_ + i) & (slots_.size() - 1)]);
+        bigger[i] = std::move(slots_[(head_ + i) & mask_]);
       }
       slots_ = std::move(bigger);
+      mask_ = capacity - 1;
       head_ = 0;
     }
     std::vector<Entry> slots_;
+    std::size_t mask_{0}; ///< slots_.size() - 1: the capacity is a power of two
     std::size_t head_{0};
     std::size_t size_{0};
   };

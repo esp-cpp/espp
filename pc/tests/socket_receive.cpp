@@ -9,6 +9,7 @@
 // exactly what the receive side allocates. Exit code 0 on full pass, 1 on any
 // failure.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -85,6 +86,54 @@ void *operator new[](std::size_t n, const std::nothrow_t &) noexcept {
   alloc_count::record();
   return std::malloc(n ? n : 1);
 }
+// The aligned forms too, so no allocation slips past the count. The block is
+// over-allocated and the malloc'd pointer kept just before the aligned address.
+static void *aligned_new(std::size_t n, std::align_val_t al) noexcept {
+  alloc_count::record();
+  const std::size_t alignment = std::max(static_cast<std::size_t>(al), sizeof(void *));
+  void *raw = std::malloc(n + alignment + sizeof(void *));
+  if (raw == nullptr) {
+    return nullptr;
+  }
+  const auto base = reinterpret_cast<std::uintptr_t>(raw) + sizeof(void *);
+  const auto aligned = (base + alignment - 1) & ~(static_cast<std::uintptr_t>(alignment) - 1);
+  reinterpret_cast<void **>(aligned)[-1] = raw;
+  return reinterpret_cast<void *>(aligned);
+}
+static void aligned_delete(void *p) noexcept {
+  if (p != nullptr) {
+    std::free(reinterpret_cast<void **>(p)[-1]);
+  }
+}
+void *operator new(std::size_t n, std::align_val_t al) {
+  if (void *p = aligned_new(n, al)) {
+    return p;
+  }
+  throw std::bad_alloc();
+}
+void *operator new[](std::size_t n, std::align_val_t al) {
+  if (void *p = aligned_new(n, al)) {
+    return p;
+  }
+  throw std::bad_alloc();
+}
+void *operator new(std::size_t n, std::align_val_t al, const std::nothrow_t &) noexcept {
+  return aligned_new(n, al);
+}
+void *operator new[](std::size_t n, std::align_val_t al, const std::nothrow_t &) noexcept {
+  return aligned_new(n, al);
+}
+void operator delete(void *p, std::align_val_t) noexcept { aligned_delete(p); }
+void operator delete[](void *p, std::align_val_t) noexcept { aligned_delete(p); }
+void operator delete(void *p, std::size_t, std::align_val_t) noexcept { aligned_delete(p); }
+void operator delete[](void *p, std::size_t, std::align_val_t) noexcept { aligned_delete(p); }
+void operator delete(void *p, std::align_val_t, const std::nothrow_t &) noexcept {
+  aligned_delete(p);
+}
+void operator delete[](void *p, std::align_val_t, const std::nothrow_t &) noexcept {
+  aligned_delete(p);
+}
+
 void operator delete(void *p) noexcept { std::free(p); }
 void operator delete[](void *p) noexcept { std::free(p); }
 void operator delete(void *p, std::size_t) noexcept { std::free(p); }
