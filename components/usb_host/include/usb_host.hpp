@@ -424,8 +424,12 @@ private:
   // An event queued by the HID driver task for the dispatch task. Input
   // reports are stored inline (no heap traffic on the driver task) unless a
   // larger Config::max_input_report_size was requested.
-  // Capacity reserved past Config::max_queued_events for the disconnect events
-  // the queue always keeps (one per open device); more only reallocates once.
+  // Capacity reserved past Config::max_queued_events for the Disconnected events
+  // the queue keeps even when full (one per open device). Input reports never
+  // take the queue past max_queued_events, so the report path never allocates
+  // whatever this is; only a burst of more than this many disconnects queued on
+  // top of a full queue can grow a buffer, on that lifecycle event, and the
+  // buffer then keeps the larger capacity.
   static constexpr size_t kLifecycleHeadroom = 8;
   struct Event {
     static constexpr size_t kInlineBytes = 64; // full-speed HID interrupt max packet

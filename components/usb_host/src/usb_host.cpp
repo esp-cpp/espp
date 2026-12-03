@@ -1126,9 +1126,10 @@ void UsbHost::stop_dispatch_task() {
     dispatch_task_->stop();
     dispatch_task_.reset();
   }
+  // (batch_ needs no clearing: the dispatch task empties it at the end of every
+  // pass, its last one included)
   std::lock_guard<std::mutex> lk(queue_mutex_);
   queue_.clear();
-  batch_.clear(); // (the dispatch task has stopped)
   overflow_pool_.clear();
 }
 
