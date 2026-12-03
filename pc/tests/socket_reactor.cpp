@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "crash_diagnostics.hpp"
 #include "socket_reactor.hpp"
 #include "tcp_socket.hpp"
 #include "udp_socket.hpp"
@@ -72,6 +73,7 @@ bool udp_echo_roundtrip(size_t port, const ByteVector &request) {
 // Mirrors python/socket_reactor_test.py, plus the TCP listener/stream paths
 // (which are C++-only). Exit code 0 on full pass, 1 on any failure.
 int main() {
+  install_crash_diagnostics(); // keep the log, and say why, if the test crashes
   espp::Logger logger({.tag = "SocketReactor Test", .level = espp::Logger::Verbosity::INFO});
 
   int total_passed = 0;

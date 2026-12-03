@@ -23,6 +23,7 @@
 #include <thread>
 #include <vector>
 
+#include "crash_diagnostics.hpp"
 #include "socket_reactor.hpp"
 #include "tcp_socket.hpp"
 #include "udp_socket.hpp"
@@ -188,6 +189,7 @@ template <typename Predicate> bool wait_until(Predicate &&pred, std::chrono::mil
 } // namespace
 
 int main() {
+  install_crash_diagnostics(); // keep the log, and say why, if the test crashes
   espp::Logger logger({.tag = "Socket receive test", .level = espp::Logger::Verbosity::INFO});
   int passed = 0;
   int total = 0;
