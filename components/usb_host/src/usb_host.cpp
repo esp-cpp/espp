@@ -442,6 +442,14 @@ bool UsbHost::initialize(std::error_code &ec) {
 
   // 3) Start the dispatch task (runs device open/close + all user callbacks off
   //    the driver task, so callbacks may issue control transfers).
+  {
+    // the queue's bound (see Config::max_queued_events) plus room for the
+    // disconnects that are always kept, so neither buffer grows per report
+    const size_t capacity = config_.max_queued_events + kLifecycleHeadroom;
+    std::lock_guard<std::mutex> lk(queue_mutex_);
+    queue_.reserve(capacity);
+    batch_.reserve(capacity);
+  }
   dispatch_run_.store(true);
   dispatch_task_ = espp::Task::make_unique({
       .callback = [this](std::mutex &m,
@@ -1075,15 +1083,16 @@ void UsbHost::on_interface_event(hid_host_device_handle_t handle,
 // Dispatch task side: the real work + user callbacks
 // ---------------------------------------------------------------------------
 bool UsbHost::dispatch_task_fn(std::mutex & /*m*/, std::condition_variable & /*cv*/) {
-  std::deque<Event> batch;
   {
     std::unique_lock<std::mutex> lk(queue_mutex_);
     // Bounded wait so Task::stop() is never held up for long; the stop path
     // also notifies queue_cv_ directly.
     queue_cv_.wait_for(lk, 100ms, [this] { return !queue_.empty() || !dispatch_run_.load(); });
-    batch.swap(queue_);
+    // take the queued events, leaving the (empty, reserved) batch buffer as the
+    // queue: no allocation either side
+    queue_.swap(batch_);
   }
-  for (auto &ev : batch) {
+  for (auto &ev : batch_) {
     if (!dispatch_run_.load()) {
       break;
     }
@@ -1105,6 +1114,7 @@ bool UsbHost::dispatch_task_fn(std::mutex & /*m*/, std::condition_variable & /*c
       break;
     }
   }
+  batch_.clear();               // keeps its capacity for the next wake
   return !dispatch_run_.load(); // true = stop the task
 }
 
@@ -1116,6 +1126,8 @@ void UsbHost::stop_dispatch_task() {
     dispatch_task_->stop();
     dispatch_task_.reset();
   }
+  // (batch_ needs no clearing: the dispatch task empties it at the end of every
+  // pass, its last one included)
   std::lock_guard<std::mutex> lk(queue_mutex_);
   queue_.clear();
   overflow_pool_.clear();

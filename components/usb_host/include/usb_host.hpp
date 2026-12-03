@@ -5,7 +5,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -425,6 +424,13 @@ private:
   // An event queued by the HID driver task for the dispatch task. Input
   // reports are stored inline (no heap traffic on the driver task) unless a
   // larger Config::max_input_report_size was requested.
+  // Capacity reserved past Config::max_queued_events for the Disconnected events
+  // the queue keeps even when full (one per open device). Input reports never
+  // take the queue past max_queued_events, so the report path never allocates
+  // whatever this is; only a burst of more than this many disconnects queued on
+  // top of a full queue can grow a buffer, on that lifecycle event, and the
+  // buffer then keeps the larger capacity.
+  static constexpr size_t kLifecycleHeadroom = 8;
   struct Event {
     static constexpr size_t kInlineBytes = 64; // full-speed HID interrupt max packet
     enum class Type { NewDevice, Input, Disconnected } type;
@@ -513,7 +519,11 @@ private:
   // Event queue (driver task -> dispatch task) + dispatch task.
   std::mutex queue_mutex_;
   std::condition_variable queue_cv_;
-  std::deque<Event> queue_;
+  // The queue and the dispatch task's batch swap buffers each wake, and both
+  // keep their capacity (reserved before the dispatch task starts): a steady
+  // stream of Input reports does no heap work on either task.
+  std::vector<Event> queue_;
+  std::vector<Event> batch_;   // the dispatch task's only
   uint32_t dropped_inputs_{0}; // guarded by queue_mutex_; rate-limits the drop log
   // Recycled Event::overflow buffers (only used when max_input_report_size >
   // Event::kInlineBytes) so large reports don't allocate per report either.
