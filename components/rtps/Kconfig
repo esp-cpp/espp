@@ -457,6 +457,26 @@ menu "RTPS"
             bounded by RTPS_MAX_SAMPLE_SIZE (256 KB on the embedded profile) and
             the participant's max payload size rises accordingly.
 
+    config RTPS_RECEIVE_BUFFER_SIZE
+        int "Receive buffer size, bytes (0 = automatic)"
+        default 0
+        range 0 65536
+        help
+            The most of one UDP datagram the transport reads. The socket
+            reactor keeps one buffer of this size per receive worker (reused,
+            never allocated per datagram); a longer datagram is truncated, so
+            it must cover the largest datagram a peer can deliver.
+
+            0 picks it automatically: 64 KB with fragmentation enabled (a
+            peer's DATA_FRAG datagrams); otherwise 1472 bytes when lwIP IPv4
+            reassembly (LWIP_IP4_REASSEMBLY) is off - the largest datagram an
+            MTU-1500 link delivers unfragmented - and 8 KB when it is on.
+
+            Set it larger only if this device receives unfragmented samples
+            bigger than one link MTU: with IPv4 reassembly on, or from another
+            participant on the same chip (lwIP loops those back without
+            fragmenting them). Each receive worker holds one such buffer.
+
     config RTPS_ENABLE_RPC
         bool "Enable RPC: services + actions (RMI/AMI)"
         default y
