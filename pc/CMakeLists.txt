@@ -27,7 +27,9 @@ add_compile_definitions(ODRIVE_GOLDEN_HAS_ESPP_LIB=1)
 
 # Every test is registered with ctest and labelled:
 #   unit     runs on its own, no peer needed (`ctest -L unit`); `network` also
-#            marks the ones that use UDP / multicast on the loopback
+#            marks the RTPS ones, which use multicast on the loopback (the
+#            socket tests - socket_reactor, socket_receive - use unicast
+#            loopback only, so they run everywhere, Windows included)
 #   interop  needs a ROS 2 / FastDDS / CycloneDDS peer (rtps/interop runs them)
 #   demo     an example that prints rather than checks (always exits 0), or
 #            interactive (cli)
@@ -37,7 +39,7 @@ function(espp_pc_test_labels out_var name)
     set(labels interop network)
   elseif(name MATCHES "^(cli|task|timer|udp_client|udp_server|file_system)$")
     set(labels demo)
-  elseif(name MATCHES "^(rtps_|socket_reactor$)")
+  elseif(name MATCHES "^rtps_")
     set(labels unit network)
   else()
     set(labels unit)
