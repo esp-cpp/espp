@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <mutex>
 #include <thread>
 #include <utility>
 
@@ -622,6 +623,19 @@ void SocketReactor::wake() {
 }
 
 bool SocketReactor::create_wakeup_socket() {
+#if defined(_WIN32)
+  // The wakeup socket is a raw ::socket(), and a reactor may be started before
+  // any espp::Socket exists, so Winsock may not be started yet (Socket's
+  // constructor starts it). WSAStartup is reference-counted: calling it here
+  // as well is harmless.
+  static std::once_flag winsock_once;
+  std::call_once(winsock_once, [this]() {
+    WSADATA wsa_data;
+    if (int err = WSAStartup(MAKEWORD(2, 2), &wsa_data); err != 0) {
+      logger_.error("WSAStartup failed: {}", err);
+    }
+  });
+#endif
   const sock_type_t fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (!Socket::is_valid_fd(fd)) {
     logger_.error("Could not create wakeup socket");
