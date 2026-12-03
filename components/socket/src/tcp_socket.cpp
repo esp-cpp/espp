@@ -79,7 +79,11 @@ bool TcpSocket::transmit(std::span<const uint8_t> data, const TransmitConfig &tr
   }
   // write
   logger_.info("Client sending {} bytes", data.size());
-  int num_bytes_sent = write(socket_, data.data(), data.size());
+  // send(), not write(): on Windows write() is the C runtime's file-descriptor
+  // write, which rejects a Winsock SOCKET as an invalid parameter and aborts.
+  int num_bytes_sent =
+      ::send(socket_.load(std::memory_order_relaxed), reinterpret_cast<const char *>(data.data()),
+             static_cast<int>(data.size()), 0);
   if (num_bytes_sent < 0) {
     logger_.error("Error occurred during sending: {}", error_string());
     // update our connection state here since remote end was likely closed...
