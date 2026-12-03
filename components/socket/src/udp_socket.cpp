@@ -38,11 +38,15 @@ UdpSocket::UdpSocket(const UdpSocket::Config &config)
 UdpSocket::~UdpSocket() { stop_receiving(); }
 
 void UdpSocket::stop_receiving() {
-  // Close the socket first so any blocking recvfrom returns and the task can stop.
-  cleanup();
+  // Stop the receive task first - it waits for data in bounded select() slices
+  // (see server_task_function), so this returns promptly - and only then close
+  // the socket. Closing a descriptor another thread is blocked on to wake it is
+  // a race (the number can be reused by the next socket opened), which
+  // ThreadSanitizer reports.
   if (task_ && task_->is_started()) {
     task_->stop();
   }
+  cleanup();
 }
 
 bool UdpSocket::send(const std::vector<uint8_t> &data, const UdpSocket::SendConfig &send_config) {
@@ -220,6 +224,11 @@ bool UdpSocket::start_receiving(Task::BaseConfig &task_config,
   }
   // the task receives every datagram into this buffer: size it once, now
   server_receive_data_.reserve(receive_config.buffer_size);
+  // The task waits for data with select() before receiving; bound the receive
+  // too, for a readiness select() reports spuriously (e.g. a datagram that
+  // fails its checksum and is discarded in between), so the task - and
+  // stop_receiving() - always make progress.
+  set_receive_timeout(std::chrono::seconds(1));
   // set the callback function
   using namespace std::placeholders;
   // start the thread
@@ -234,12 +243,17 @@ bool UdpSocket::start_receiving(Task::BaseConfig &task_config,
 
 bool UdpSocket::server_task_function(size_t buffer_size, std::mutex &m, std::condition_variable &cv,
                                      bool &task_notified) {
+  // Wait (bounded) for a datagram, so the task never blocks indefinitely in
+  // recvfrom and stop_receiving() can stop it before closing the socket.
+  using namespace std::chrono_literals;
+  if (select(100ms) == 0) {
+    return false; // nothing yet: give the task a chance to stop
+  }
   // receive data, into buffers the task reuses for every datagram
   auto &received_data = server_receive_data_;
   auto &sender_info = server_sender_info_;
   if (!receive(buffer_size, received_data, sender_info)) {
     // if we failed to receive, then likely we should delay a little bit
-    using namespace std::chrono_literals;
     std::unique_lock<std::mutex> lk(m);
     auto stop_requested = cv.wait_for(lk, 1ms, [&task_notified] { return task_notified; });
     task_notified = false;
