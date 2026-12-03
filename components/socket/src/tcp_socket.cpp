@@ -114,14 +114,14 @@ bool TcpSocket::transmit(std::span<const uint8_t> data, const TransmitConfig &tr
 }
 
 bool TcpSocket::receive(std::vector<uint8_t> &data, size_t max_num_bytes) {
-  // make some space for received data - put it on the heap so that our
-  // stack usage doesn't change depending on max_num_bytes
-  std::unique_ptr<uint8_t[]> receive_buffer(new uint8_t[max_num_bytes]());
-  int num_bytes_received = receive(receive_buffer.get(), max_num_bytes);
+  // Receive straight into the caller's vector, then shrink it to what arrived:
+  // no separate buffer and no copy, and a vector reused across calls keeps its
+  // capacity, so it allocates nothing once it holds max_num_bytes.
+  data.resize(max_num_bytes);
+  size_t num_bytes_received = receive(data.data(), max_num_bytes);
+  data.resize(num_bytes_received);
   if (num_bytes_received > 0) {
-    logger_.info("Received {} bytes", num_bytes_received);
-    uint8_t *data_ptr = receive_buffer.get();
-    data.assign(data_ptr, data_ptr + num_bytes_received);
+    logger_.debug("Received {} bytes", num_bytes_received);
     return true;
   }
   return false;
@@ -136,13 +136,16 @@ size_t TcpSocket::receive(uint8_t *data, size_t max_num_bytes) {
     logger_.error("Socket not connected, cannot receive.");
     return 0;
   }
-  logger_.info("Receiving up to {} bytes", max_num_bytes);
+  logger_.debug("Receiving up to {} bytes", max_num_bytes);
   // now actually read data from the socket
   int num_bytes_received = ::recv(socket_, reinterpret_cast<char *>(data), max_num_bytes, 0);
   // if we didn't receive anything return false and don't do anything else
   if (num_bytes_received < 0) {
-    // if we got an error, log it and return 0
-    logger_.debug("Receive failed: {}", error_string());
+    // if we got an error, log it and return 0 (error_string() allocates: only
+    // build it when it would be printed)
+    if (logger_.get_verbosity() <= espp::Logger::Verbosity::DEBUG) {
+      logger_.debug("Receive failed: {}", error_string());
+    }
     return 0;
   } else if (num_bytes_received == 0) {
     logger_.warn("Remote socket closed!");

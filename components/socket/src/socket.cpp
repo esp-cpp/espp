@@ -514,9 +514,12 @@ std::string Socket::error_string(int err) const {
 
 void Socket::cleanup() {
   if (is_valid()) {
-    auto socket_fd = socket_;
+    // claim the descriptor: of two threads cleaning up at once, only one closes it
 #ifdef _WIN32
-    socket_ = INVALID_SOCKET;
+    const sock_type_t socket_fd = socket_.exchange(INVALID_SOCKET);
+    if (socket_fd == INVALID_SOCKET) {
+      return;
+    }
     int status = shutdown(socket_fd, SD_BOTH);
     if (status != 0) {
       int err = WSAGetLastError();
@@ -528,7 +531,10 @@ void Socket::cleanup() {
       logger_.debug("close failed: {}", error_string(WSAGetLastError()));
     }
 #else
-    socket_ = -1;
+    const sock_type_t socket_fd = socket_.exchange(-1);
+    if (socket_fd < 0) {
+      return;
+    }
     int status = shutdown(socket_fd, SHUT_RDWR);
     if (status != 0) {
       int err = errno;

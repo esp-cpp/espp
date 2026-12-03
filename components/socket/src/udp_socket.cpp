@@ -149,22 +149,25 @@ bool UdpSocket::receive(size_t max_num_bytes, std::vector<uint8_t> &data,
   // recvfrom
   auto remote_address = remote_info.ipv4_ptr();
   socklen_t socklen = sizeof(*remote_address);
-  // put it on the heap so that our stack usage doesn't change depending on
-  // max_num_bytes
-  std::unique_ptr<uint8_t[]> receive_buffer(new uint8_t[max_num_bytes]());
-  // now actually receive
-  logger_.info("Receiving up to {} bytes", max_num_bytes);
+  // Receive straight into the caller's vector, then shrink it to what arrived:
+  // no separate buffer and no copy. A vector reused across calls keeps its
+  // capacity, so from the second call on this allocates nothing (issue #969:
+  // a per-datagram allocation fails on a fragmented embedded heap, and with
+  // exceptions off a failed `new` aborts).
+  data.resize(max_num_bytes);
+  logger_.debug("Receiving up to {} bytes", max_num_bytes);
   int num_bytes_received =
-      recvfrom(socket_, reinterpret_cast<char *>(receive_buffer.get()), max_num_bytes, 0,
+      recvfrom(socket_, reinterpret_cast<char *>(data.data()), static_cast<int>(max_num_bytes), 0,
                reinterpret_cast<struct sockaddr *>(remote_address), &socklen);
   // if we didn't receive anything return false and don't do anything else
   if (num_bytes_received < 0) {
-    logger_.info("Receive failed: {}", error_string());
+    data.clear();
+    if (logger_.get_verbosity() <= espp::Logger::Verbosity::DEBUG) {
+      logger_.debug("Receive failed: {}", error_string());
+    }
     return false;
   }
-  // we received data, so call the callback function if one was provided.
-  uint8_t *data_ptr = receive_buffer.get();
-  data.assign(data_ptr, data_ptr + num_bytes_received);
+  data.resize(static_cast<size_t>(num_bytes_received));
   remote_info.update();
   logger_.debug("Received {} bytes from {}", num_bytes_received, remote_info);
   return true;
@@ -215,6 +218,8 @@ bool UdpSocket::start_receiving(Task::BaseConfig &task_config,
   if (!bind(receive_config)) {
     return false;
   }
+  // the task receives every datagram into this buffer: size it once, now
+  server_receive_data_.reserve(receive_config.buffer_size);
   // set the callback function
   using namespace std::placeholders;
   // start the thread
@@ -229,9 +234,9 @@ bool UdpSocket::start_receiving(Task::BaseConfig &task_config,
 
 bool UdpSocket::server_task_function(size_t buffer_size, std::mutex &m, std::condition_variable &cv,
                                      bool &task_notified) {
-  // receive data
-  std::vector<uint8_t> received_data;
-  Socket::Info sender_info;
+  // receive data, into buffers the task reuses for every datagram
+  auto &received_data = server_receive_data_;
+  auto &sender_info = server_sender_info_;
   if (!receive(buffer_size, received_data, sender_info)) {
     // if we failed to receive, then likely we should delay a little bit
     using namespace std::chrono_literals;
@@ -253,7 +258,7 @@ bool UdpSocket::server_task_function(size_t buffer_size, std::mutex &m, std::con
   if (!maybe_response.has_value()) {
     return false;
   }
-  auto response = maybe_response.value();
+  const auto &response = maybe_response.value();
   // sendto
   logger_.info("Server responding to {} with message of length {}", sender_info, response.size());
   auto sender_address = sender_info.ipv4_ptr();

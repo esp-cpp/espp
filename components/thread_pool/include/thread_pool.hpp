@@ -251,6 +251,49 @@ private:
     std::chrono::steady_clock::time_point enqueued_at{};
   };
 
+  /// @brief One band's FIFO: a ring buffer that doubles when full and never
+  ///        shrinks, so a steady stream of submit / run never touches the heap.
+  ///        (std::deque frees and re-allocates its blocks as entries pass
+  ///        through - with MSVC's tiny blocks, on every push.)
+  class EntryQueue {
+  public:
+    bool empty() const { return size_ == 0; }
+    std::size_t size() const { return size_; }
+    Entry &front() { return slots_[head_]; }
+    void push_back(Entry &&entry) {
+      if (size_ == slots_.size()) {
+        grow();
+      }
+      slots_[(head_ + size_) & (slots_.size() - 1)] = std::move(entry);
+      ++size_;
+    }
+    void pop_front() {
+      slots_[head_] = Entry{}; // release the job (and what it captured) now
+      head_ = (head_ + 1) & (slots_.size() - 1);
+      --size_;
+    }
+    void clear() {
+      while (!empty()) {
+        pop_front();
+      }
+      head_ = 0;
+    }
+
+  private:
+    void grow() {
+      // capacity stays a power of two, so the index wraps with a mask
+      std::vector<Entry> bigger(slots_.empty() ? 8 : slots_.size() * 2);
+      for (std::size_t i = 0; i < size_; ++i) {
+        bigger[i] = std::move(slots_[(head_ + i) & (slots_.size() - 1)]);
+      }
+      slots_ = std::move(bigger);
+      head_ = 0;
+    }
+    std::vector<Entry> slots_;
+    std::size_t head_{0};
+    std::size_t size_{0};
+  };
+
   bool worker_task_fn(std::size_t max_band);
 
   bool submit_impl(Job &&job, QosBand band, bool allow_blocking_when_full);
@@ -267,8 +310,8 @@ private:
   mutable std::mutex queue_mutex_;
   std::condition_variable queue_has_work_cv_;
   std::condition_variable queue_has_space_cv_;
-  std::array<std::deque<Entry>, kNumBands> queues_; ///< One FIFO per band; index = QosBand.
-  std::size_t total_queued_{0};                     ///< Sum of all band queue sizes.
+  std::array<EntryQueue, kNumBands> queues_; ///< One FIFO per band; index = QosBand.
+  std::size_t total_queued_{0};              ///< Sum of all band queue sizes.
 
   std::vector<std::unique_ptr<espp::Task>> workers_;
   std::atomic<bool> running_{false};

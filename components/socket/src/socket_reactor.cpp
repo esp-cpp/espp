@@ -170,10 +170,58 @@ SocketReactor::Id SocketReactor::allocate_id() {
   return next_id_;
 }
 
+std::unique_ptr<std::vector<uint8_t>> SocketReactor::acquire_buffer(size_t capacity) {
+  std::unique_ptr<std::vector<uint8_t>> buffer;
+  {
+    std::lock_guard<std::mutex> lock(buffers_mutex_);
+    if (!free_buffers_.empty()) {
+      buffer = std::move(free_buffers_.back());
+      free_buffers_.pop_back();
+    } else {
+      // More handlers are running at once than ever before: one more buffer
+      // (and room to return it), the only time a dispatch allocates.
+      ++buffer_count_;
+      free_buffers_.reserve(buffer_count_);
+    }
+  }
+  if (!buffer) {
+    buffer = std::make_unique<std::vector<uint8_t>>();
+  }
+  if (buffer->capacity() < capacity) {
+    buffer->reserve(capacity);
+  }
+  return buffer;
+}
+
+void SocketReactor::release_buffer(std::unique_ptr<std::vector<uint8_t>> buffer) {
+  buffer->clear(); // keeps the capacity
+  std::lock_guard<std::mutex> lock(buffers_mutex_);
+  free_buffers_.push_back(std::move(buffer)); // capacity reserved in acquire_buffer
+}
+
+void SocketReactor::reserve_buffers(size_t capacity) {
+  // As many buffers as handlers can run at once (one per pool worker), each
+  // able to hold `capacity` bytes. A buffer checked out right now is grown the
+  // next time it is acquired instead.
+  const size_t wanted = std::max<size_t>(1, pool_ ? pool_->worker_count() : 1);
+  std::lock_guard<std::mutex> lock(buffers_mutex_);
+  while (buffer_count_ < wanted) {
+    free_buffers_.push_back(std::make_unique<std::vector<uint8_t>>());
+    ++buffer_count_;
+  }
+  free_buffers_.reserve(buffer_count_);
+  for (auto &buffer : free_buffers_) {
+    if (buffer->capacity() < capacity) {
+      buffer->reserve(capacity);
+    }
+  }
+}
+
 void SocketReactor::insert_entry(Id id, sock_type_t fd, ReadHandler handler, QosBand band) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    entries_[id] = Entry{.fd = fd, .handler = std::move(handler), .band = band};
+    entries_[id] = Entry{
+        .fd = fd, .handler = std::make_shared<const ReadHandler>(std::move(handler)), .band = band};
   }
   wake(); // interrupt select() so the new fd is picked up
 }
@@ -235,8 +283,14 @@ SocketReactor::add_udp_receiver(espp::UdpSocket &socket,
                    static_cast<uint8_t>(receive_config.dscp.value()), receive_config.port);
     }
   }
+  // Every datagram is read into a buffer checked out of the reactor's pool and
+  // returned after the callback, so steady-state receive allocates nothing
+  // (issue #969). Size the pool now, at registration, rather than in a worker
+  // in the middle of traffic.
+  reserve_buffers(buffer_size);
   auto handler = [this, &socket, callback, buffer_size]() {
-    std::vector<uint8_t> data;
+    BufferLease lease(*this, buffer_size);
+    auto &data = lease.data();
     Socket::Info sender;
     if (!socket.receive(buffer_size, data, sender)) {
       // Transient (e.g. spurious wakeup) - the socket will be re-armed and we
@@ -287,8 +341,11 @@ SocketReactor::Id SocketReactor::add_tcp_stream(espp::TcpSocket &connection,
   }
   // Reserve the id first so the handler can unregister itself on disconnect.
   Id id = allocate_id();
+  // Reads go into a pooled buffer (see add_udp_receiver).
+  reserve_buffers(buffer_size);
   auto handler = [this, &connection, on_data, on_close, buffer_size, id]() {
-    std::vector<uint8_t> data;
+    BufferLease lease(*this, buffer_size);
+    auto &data = lease.data();
     if (connection.receive(data, buffer_size)) {
       if (on_data) {
         on_data(connection, data);
@@ -385,25 +442,25 @@ void SocketReactor::dispatch(SocketReactor::Id id) {
     ~CountGuard() { --count; }
   } count_guard{in_flight_count_};
 
-  ReadHandler handler;
+  std::shared_ptr<const ReadHandler> handler;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = entries_.find(id);
     if (it == entries_.end()) {
       return; // removed before we got here
     }
-    handler = it->second.handler; // copy so we can run it unlocked
+    handler = it->second.handler; // share (not copy) so we can run it unlocked
   }
   // Run the user handler without holding the lock (it may call back into the
   // reactor, block on a mutex, etc.). Mark the thread so a stop() invoked from
   // within the handler is detected rather than deadlocking, and never let a
   // handler exception escape into the pool worker (it would kill the worker and
   // leave the entry stuck in_flight).
-  if (handler) {
+  if (handler && *handler) {
     DispatchGuard guard;
 #if defined(__cpp_exceptions) && __cpp_exceptions
     try {
-      handler();
+      (*handler)();
     } catch (const std::exception &e) {
       logger_.error("Exception in reactor handler: {}", e.what());
     } catch (...) {
@@ -413,7 +470,7 @@ void SocketReactor::dispatch(SocketReactor::Id id) {
     // C++ exceptions are disabled (e.g. the ESP-IDF default), so a throwing
     // handler would abort regardless; call it directly. The RAII CountGuard
     // still keeps in_flight_count_ consistent for normal returns.
-    handler();
+    (*handler)();
 #endif
   }
   bool wake_needed = false;
@@ -491,10 +548,15 @@ bool SocketReactor::loop_iteration(std::mutex &, std::condition_variable &, bool
   }
 
   // Collect readable entries, disarming each so it is not dispatched again
-  // until its handler completes.
-  std::vector<std::pair<Id, QosBand>> ready;
+  // until its handler completes. ready_ is reused (loop thread only) and only
+  // grows when the number of registrations does.
+  auto &ready = ready_;
+  ready.clear();
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (ready.capacity() < entries_.size()) {
+      ready.reserve(entries_.size());
+    }
     for (auto &[id, entry] : entries_) {
       if (entry.armed && !entry.in_flight && Socket::is_valid_fd(entry.fd) &&
           (FD_ISSET(entry.fd, &readfds) || FD_ISSET(entry.fd, &exceptfds))) {
@@ -505,11 +567,14 @@ bool SocketReactor::loop_iteration(std::mutex &, std::condition_variable &, bool
     }
   }
 
-  // Dispatch in band order (most urgent first; stable, so same-band sockets
-  // keep their registration order). Submitting urgent sockets first also means
-  // they win the remaining pool slots when the pool is nearly saturated.
-  std::stable_sort(ready.begin(), ready.end(),
-                   [](const auto &a, const auto &b) { return a.second < b.second; });
+  // Dispatch in band order (most urgent first; same-band sockets keep their
+  // registration order, i.e. id order - entries_ is ordered by id, so this is
+  // the order stable_sort by band gave). std::sort, unlike std::stable_sort,
+  // never allocates a temporary buffer. Submitting urgent sockets first also
+  // means they win the remaining pool slots when the pool is nearly saturated.
+  std::sort(ready.begin(), ready.end(), [](const auto &a, const auto &b) {
+    return a.second != b.second ? a.second < b.second : a.first < b.first;
+  });
 
   for (const auto &[id, band] : ready) {
     ++in_flight_count_;

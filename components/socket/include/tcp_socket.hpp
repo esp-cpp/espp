@@ -175,7 +175,10 @@ public:
    * @brief Call read on the socket, assuming it has already been configured
    *        appropriately.
    *
-   * @param data Vector of bytes of received data.
+   * @param data Vector of bytes of received data: received straight into, then
+   *        resized to the bytes received (cleared on failure). Its capacity is
+   *        kept, so passing the same vector to every call allocates nothing
+   *        once it holds max_num_bytes.
    * @param max_num_bytes Maximum number of bytes to receive.
    * @return true if successfully received, false otherwise.
    */

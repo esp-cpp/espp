@@ -175,6 +175,12 @@ public:
    *       socket's handling is dispatched at, and its dscp field (if set) is
    *       applied to the socket via IP_TOS here (best-effort, marks
    *       transmitted packets - see UdpSocket::ReceiveConfig).
+   * @note Steady-state receive does not allocate: datagrams are read into
+   *       buffers the reactor pools and reuses (sized here, at registration:
+   *       one of buffer_size bytes per pool worker), and the callback is handed
+   *       that buffer, which returns to the pool when the callback returns.
+   *       Copy what must outlive the callback; moving out of it is allowed, but
+   *       that buffer then has to be grown again.
    * @param socket A UdpSocket to bind and receive on. Must outlive the
    *        registration (call remove() before destroying it).
    * @param receive_config Port / multicast / buffer_size / callback / band /
@@ -205,7 +211,9 @@ public:
    *        automatically unregisters the stream.
    * @param connection A connected TcpSocket (e.g. from add_tcp_listener's
    *        callback or TcpSocket::connect). Must outlive the registration.
-   * @param on_data Callback given the connection and the bytes read.
+   * @param on_data Callback given the connection and the bytes read. The bytes
+   *        are in a pooled buffer that is reused once the callback returns
+   *        (see add_udp_receiver): copy what must outlive the call.
    * @param buffer_size Max bytes to read per readable event.
    * @param on_close Optional callback fired once when the peer closes.
    * @param band Priority band to dispatch read handling at (see espp::QosBand;
@@ -286,12 +294,15 @@ protected:
 
   struct Entry {
     sock_type_t fd{static_cast<sock_type_t>(-1)}; ///< Watched file descriptor.
-    ReadHandler handler;                          ///< Handler run on the pool.
-    QosBand band{QosBand::Normal};                ///< Priority band for dispatch.
-    bool armed{true};                             ///< In the select set (not currently dispatched).
-    bool in_flight{false};                        ///< A pool job is currently running the handler.
-    bool remove_requested{false};                 ///< remove() was called while in-flight.
-    RemovedCallback on_removed{};                 ///< Fired (unlocked) when the entry is erased.
+    /// Handler run on the pool. Shared so dispatch() can take a reference to it
+    /// (an atomic count) instead of copying the std::function, which allocates
+    /// whenever the handler's captures outgrow its small buffer.
+    std::shared_ptr<const ReadHandler> handler;
+    QosBand band{QosBand::Normal}; ///< Priority band for dispatch.
+    bool armed{true};              ///< In the select set (not currently dispatched).
+    bool in_flight{false};         ///< A pool job is currently running the handler.
+    bool remove_requested{false};  ///< remove() was called while in-flight.
+    RemovedCallback on_removed{};  ///< Fired (unlocked) when the entry is erased.
   };
 
   /// Validate an fd for registration: must be valid and (for the select()
@@ -325,6 +336,43 @@ protected:
   mutable std::mutex mutex_; ///< Guards entries_ and next_id_.
   std::map<Id, Entry> entries_;
   Id next_id_{INVALID_ID};
+  /// Entries found readable by one loop iteration (loop thread only): reused,
+  /// so an iteration does not allocate.
+  std::vector<std::pair<Id, QosBand>> ready_;
+
+  /// Check a receive buffer out of the pool (allocating only when more handlers
+  /// run at once than ever before), with at least @p capacity bytes reserved.
+  std::unique_ptr<std::vector<uint8_t>> acquire_buffer(size_t capacity);
+  /// Return a buffer to the pool (its capacity is kept).
+  void release_buffer(std::unique_ptr<std::vector<uint8_t>> buffer);
+  /// Make the pool hold one buffer of at least @p capacity bytes per pool
+  /// worker. Called at registration so traffic finds them ready.
+  void reserve_buffers(size_t capacity);
+
+  /// A pooled receive buffer for the duration of one handler run.
+  class BufferLease {
+  public:
+    BufferLease(SocketReactor &reactor, size_t capacity)
+        : reactor_(reactor)
+        , buffer_(reactor.acquire_buffer(capacity)) {}
+    ~BufferLease() { reactor_.release_buffer(std::move(buffer_)); }
+    BufferLease(const BufferLease &) = delete;
+    BufferLease &operator=(const BufferLease &) = delete;
+    std::vector<uint8_t> &data() { return *buffer_; }
+
+  private:
+    SocketReactor &reactor_;
+    std::unique_ptr<std::vector<uint8_t>> buffer_;
+  };
+
+  /// Receive buffers shared by the UDP / TCP handlers: one is checked out per
+  /// running handler and returned after, so the pool only ever holds as many as
+  /// handlers have run at once (about one per pool worker), not one per
+  /// registration, and their capacity only grows. Steady-state dispatch never
+  /// allocates.
+  std::mutex buffers_mutex_;
+  std::vector<std::unique_ptr<std::vector<uint8_t>>> free_buffers_;
+  size_t buffer_count_{0}; ///< buffers in existence (free or checked out)
 
   std::atomic<sock_type_t> wakeup_recv_{
       static_cast<sock_type_t>(-1)};  ///< Loopback UDP socket in the select set. Atomic so wake()

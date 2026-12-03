@@ -18,6 +18,7 @@ typedef SOCKET sock_type_t;
 typedef int sock_type_t;
 #endif
 
+#include <atomic>
 #include <functional>
 #include <optional>
 #include <string>
@@ -361,7 +362,10 @@ protected:
   static constexpr int address_family_{AF_INET};
   static constexpr int ip_protocol_{IPPROTO_IP};
 
-  sock_type_t socket_;
+  /// The descriptor. Atomic because closing a socket from another thread is
+  /// how a blocked receive is interrupted (UdpSocket::stop_receiving() calls
+  /// cleanup() while its task may be inside receive()).
+  std::atomic<sock_type_t> socket_;
 };
 } // namespace espp
 
