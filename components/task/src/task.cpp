@@ -477,14 +477,17 @@ void Task::thread_function() {
 #endif // ESP_PLATFORM
   while (started_) {
     bool should_stop = false;
+    // Call the callback by reference: copying the std::function every
+    // iteration allocated whenever its captures outgrew the small buffer
+    // (callback_ is set once, in the constructor, so the reference is stable).
     if (std::holds_alternative<callback_m_cv_notified_fn>(callback_)) {
-      auto cb = std::get<callback_m_cv_notified_fn>(callback_);
+      const auto &cb = std::get<callback_m_cv_notified_fn>(callback_);
       should_stop = cb(cv_m_, cv_, notified_);
     } else if (std::holds_alternative<callback_m_cv_fn>(callback_)) {
-      auto cb = std::get<callback_m_cv_fn>(callback_);
+      const auto &cb = std::get<callback_m_cv_fn>(callback_);
       should_stop = cb(cv_m_, cv_);
     } else if (std::holds_alternative<callback_no_params_fn>(callback_)) {
-      auto cb = std::get<callback_no_params_fn>(callback_);
+      const auto &cb = std::get<callback_no_params_fn>(callback_);
       should_stop = cb();
     } else {
       started_ = false;

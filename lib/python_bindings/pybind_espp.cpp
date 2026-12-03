@@ -2356,9 +2356,12 @@ void py_init_module_espp(py::module &m) {
       .def("receive", py::overload_cast<std::vector<uint8_t> &, size_t>(&espp::TcpSocket::receive),
            py::arg("data"), py::arg("max_num_bytes"),
            "*\n   * @brief Call read on the socket, assuming it has already been configured\n   *  "
-           "      appropriately.\n   *\n   * @param data Vector of bytes of received data.\n   * "
-           "@param max_num_bytes Maximum number of bytes to receive.\n   * @return True if "
-           "successfully received, False otherwise.\n",
+           "      appropriately.\n   *\n   * @param data Vector of bytes of received data: "
+           "received straight into, then\n   *        resized to the bytes received (cleared on "
+           "failure). Its capacity is\n   *        kept, so passing the same vector to every call "
+           "allocates nothing\n   *        once it holds max_num_bytes.\n   * @param max_num_bytes "
+           "Maximum number of bytes to receive.\n   * @return True if successfully received, False "
+           "otherwise.\n",
            py::call_guard<py::gil_scoped_release>())
       .def("receive", py::overload_cast<uint8_t *, size_t>(&espp::TcpSocket::receive),
            py::arg("data"), py::arg("max_num_bytes"),
@@ -2574,10 +2577,13 @@ void py_init_module_espp(py::module &m) {
            py::arg("remote_info"),
            "*\n   * @brief Call recvfrom on the socket, assuming it has already been\n   *        "
            "configured appropriately.\n   *\n   * @param max_num_bytes Maximum number of bytes to "
-           "receive.\n   * @param data Vector of bytes of received data.\n   * @param remote_info "
-           "Socket::Info containing the sender's information. This\n   *        will be populated "
-           "with the information about the sender.\n   * @return True if successfully received, "
-           "False otherwise.\n",
+           "receive.\n   * @param data Vector of bytes of received data: the datagram is "
+           "received\n   *        straight into it and it is then resized to the bytes received\n  "
+           " *        (cleared on failure). Its capacity is kept, so passing the same\n   *        "
+           "vector to every call allocates nothing once it holds\n   *        max_num_bytes.\n   * "
+           "@param remote_info Socket::Info containing the sender's information. This\n   *        "
+           "will be populated with the information about the sender.\n   * @return True if "
+           "successfully received, False otherwise.\n",
            py::call_guard<py::gil_scoped_release>())
       .def("bind", &espp::UdpSocket::bind, py::arg("receive_config"),
            "*\n   * @brief Bind the socket as a server according to \\p receive_config (bind to\n  "

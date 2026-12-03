@@ -267,6 +267,8 @@ private:
   /// Set under m_pendingMutex whenever m_pendingByKey is non-empty; the retry
   /// task waits for it (through its own mutex/cv, published below).
   std::atomic<bool> m_pendingWork{false};
+  /// Datagrams dropped because they did not fit Config::RECEIVE_BUFFER_SIZE.
+  mutable std::atomic<uint32_t> m_truncatedDatagrams{0};
   static constexpr std::chrono::milliseconds RETRY_PERIOD{20};
   std::unique_ptr<espp::Task> m_retryTask;
   bool m_retryTaskRunning{false}; ///< start() succeeded; else rejected jobs are dropped

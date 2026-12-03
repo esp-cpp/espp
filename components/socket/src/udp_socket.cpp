@@ -2,9 +2,36 @@
 
 #include <thread>
 
+#if !defined(_WIN32) && !defined(ESP_PLATFORM)
+#include <poll.h>
+#endif
+
 using namespace espp;
 
 namespace {
+// Wait up to `timeout` for `fd` to become readable: > 0 readable (or in error,
+// which the following receive reports), 0 timed out, < 0 the wait failed.
+// poll() on POSIX hosts, where a valid descriptor may be >= FD_SETSIZE and
+// FD_SET would write outside its fd_set; select() on Windows (an fd_set holds
+// socket handles, not bits) and on ESP-IDF (lwIP descriptors are always below
+// its FD_SETSIZE).
+int wait_readable(sock_type_t fd, std::chrono::milliseconds timeout) {
+#if defined(_WIN32) || defined(ESP_PLATFORM)
+  fd_set readfds;
+  FD_ZERO(&readfds);
+  FD_SET(fd, &readfds);
+  struct timeval tv;
+  tv.tv_sec = static_cast<long>(timeout.count() / 1000);
+  tv.tv_usec = static_cast<long>((timeout.count() % 1000) * 1000);
+  return ::select(static_cast<int>(fd) + 1, &readfds, nullptr, nullptr, &tv);
+#else
+  struct pollfd pfd {};
+  pfd.fd = fd;
+  pfd.events = POLLIN;
+  return ::poll(&pfd, 1, static_cast<int>(timeout.count()));
+#endif
+}
+
 #ifdef _WIN32
 int last_socket_error() { return WSAGetLastError(); }
 #else
@@ -38,11 +65,15 @@ UdpSocket::UdpSocket(const UdpSocket::Config &config)
 UdpSocket::~UdpSocket() { stop_receiving(); }
 
 void UdpSocket::stop_receiving() {
-  // Close the socket first so any blocking recvfrom returns and the task can stop.
-  cleanup();
+  // Stop the receive task first - it waits for data in bounded select() slices
+  // (see server_task_function), so this returns promptly - and only then close
+  // the socket. Closing a descriptor another thread is blocked on to wake it is
+  // a race (the number can be reused by the next socket opened), which
+  // ThreadSanitizer reports.
   if (task_ && task_->is_started()) {
     task_->stop();
   }
+  cleanup();
 }
 
 bool UdpSocket::send(const std::vector<uint8_t> &data, const UdpSocket::SendConfig &send_config) {
@@ -149,22 +180,26 @@ bool UdpSocket::receive(size_t max_num_bytes, std::vector<uint8_t> &data,
   // recvfrom
   auto remote_address = remote_info.ipv4_ptr();
   socklen_t socklen = sizeof(*remote_address);
-  // put it on the heap so that our stack usage doesn't change depending on
-  // max_num_bytes
-  std::unique_ptr<uint8_t[]> receive_buffer(new uint8_t[max_num_bytes]());
-  // now actually receive
-  logger_.info("Receiving up to {} bytes", max_num_bytes);
+  // Receive straight into the caller's vector, then shrink it to what arrived:
+  // no separate buffer and no copy. A vector reused across calls keeps its
+  // capacity, so from the second call on this allocates nothing (issue #969:
+  // a per-datagram allocation fails on a fragmented embedded heap, and with
+  // exceptions off a failed `new` aborts).
+  data.resize(max_num_bytes);
+  logger_.debug("Receiving up to {} bytes", max_num_bytes);
   int num_bytes_received =
-      recvfrom(socket_, reinterpret_cast<char *>(receive_buffer.get()), max_num_bytes, 0,
+      recvfrom(socket_.load(std::memory_order_relaxed), reinterpret_cast<char *>(data.data()),
+               static_cast<int>(max_num_bytes), 0,
                reinterpret_cast<struct sockaddr *>(remote_address), &socklen);
   // if we didn't receive anything return false and don't do anything else
   if (num_bytes_received < 0) {
-    logger_.info("Receive failed: {}", error_string());
+    data.clear();
+    if (logger_.get_verbosity() <= espp::Logger::Verbosity::DEBUG) {
+      logger_.debug("Receive failed: {}", error_string());
+    }
     return false;
   }
-  // we received data, so call the callback function if one was provided.
-  uint8_t *data_ptr = receive_buffer.get();
-  data.assign(data_ptr, data_ptr + num_bytes_received);
+  data.resize(static_cast<size_t>(num_bytes_received));
   remote_info.update();
   logger_.debug("Received {} bytes from {}", num_bytes_received, remote_info);
   return true;
@@ -215,6 +250,20 @@ bool UdpSocket::start_receiving(Task::BaseConfig &task_config,
   if (!bind(receive_config)) {
     return false;
   }
+  // the task receives every datagram into this buffer: size it once, now
+  server_receive_data_.reserve(receive_config.buffer_size);
+  // The task waits (bounded) for data before receiving; bound the receive too,
+  // for a readiness reported spuriously (e.g. a datagram that fails its
+  // checksum and is discarded in between), so the task - and stop_receiving(),
+  // which stops it before closing the socket - always make progress. Without
+  // the bound that is not guaranteed, so refuse to start (as SocketReactor
+  // refuses such a registration).
+  if (!set_receive_timeout(std::chrono::seconds(1))) {
+    logger_.error("Could not set a receive timeout on port {}; not starting the receive task "
+                  "(an unbounded blocking receive could hang stop_receiving())",
+                  receive_config.port);
+    return false;
+  }
   // set the callback function
   using namespace std::placeholders;
   // start the thread
@@ -229,12 +278,17 @@ bool UdpSocket::start_receiving(Task::BaseConfig &task_config,
 
 bool UdpSocket::server_task_function(size_t buffer_size, std::mutex &m, std::condition_variable &cv,
                                      bool &task_notified) {
-  // receive data
-  std::vector<uint8_t> received_data;
-  Socket::Info sender_info;
+  // Wait (bounded) for a datagram, so the task never blocks indefinitely in
+  // recvfrom and stop_receiving() can stop it before closing the socket.
+  using namespace std::chrono_literals;
+  if (wait_readable(socket_.load(std::memory_order_relaxed), 100ms) == 0) {
+    return false; // nothing yet: give the task a chance to stop
+  }
+  // receive data, into buffers the task reuses for every datagram
+  auto &received_data = server_receive_data_;
+  auto &sender_info = server_sender_info_;
   if (!receive(buffer_size, received_data, sender_info)) {
     // if we failed to receive, then likely we should delay a little bit
-    using namespace std::chrono_literals;
     std::unique_lock<std::mutex> lk(m);
     auto stop_requested = cv.wait_for(lk, 1ms, [&task_notified] { return task_notified; });
     task_notified = false;
@@ -253,7 +307,7 @@ bool UdpSocket::server_task_function(size_t buffer_size, std::mutex &m, std::con
   if (!maybe_response.has_value()) {
     return false;
   }
-  auto response = maybe_response.value();
+  const auto &response = maybe_response.value();
   // sendto
   logger_.info("Server responding to {} with message of length {}", sender_info, response.size());
   auto sender_address = sender_info.ipv4_ptr();

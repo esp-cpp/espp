@@ -167,7 +167,11 @@ public:
    *        configured appropriately.
    *
    * @param max_num_bytes Maximum number of bytes to receive.
-   * @param data Vector of bytes of received data.
+   * @param data Vector of bytes of received data: the datagram is received
+   *        straight into it and it is then resized to the bytes received
+   *        (cleared on failure). Its capacity is kept, so passing the same
+   *        vector to every call allocates nothing once it holds
+   *        max_num_bytes.
    * @param remote_info Socket::Info containing the sender's information. This
    *        will be populated with the information about the sender.
    * @return true if successfully received, false otherwise.
@@ -219,5 +223,7 @@ protected:
 
   std::unique_ptr<Task> task_;
   receive_callback_fn server_receive_callback_;
+  std::vector<uint8_t> server_receive_data_; ///< reused by the receive task for every datagram
+  Socket::Info server_sender_info_;          ///< reused by the receive task for every datagram
 };
 } // namespace espp

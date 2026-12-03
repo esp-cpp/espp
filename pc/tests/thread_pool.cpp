@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -804,6 +805,110 @@ int main() {
   }
 
   // ---------------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
+  // Band queue ring buffer: FIFO across wrap-around and growth, captures
+  // released once a job has run, queued jobs dropped (and counted) on stop()
+  // ---------------------------------------------------------------------------
+  logger.info("--- queue ring: wrap-around + growth ---");
+  {
+    std::mutex gate_mtx;
+    std::condition_variable gate_cv;
+    int gate = 0; // jobs wait for `gate` to reach their number
+    auto wait_gate = [&](int n) {
+      std::unique_lock<std::mutex> lk(gate_mtx);
+      gate_cv.wait(lk, [&] { return gate >= n; });
+    };
+    auto open_gate = [&](int n) {
+      {
+        std::lock_guard<std::mutex> lk(gate_mtx);
+        gate = n;
+      }
+      gate_cv.notify_all();
+    };
+    std::mutex order_mtx;
+    std::vector<int> order;
+    auto record = [&](int id) {
+      std::lock_guard<std::mutex> lk(order_mtx);
+      order.push_back(id);
+    };
+
+    espp::ThreadPool pool({.worker_count = 1,
+                           .auto_start = true,
+                           .worker_task_config = {.name = "tp_ring", .stack_size_bytes = 4096}});
+    // the one worker parks on a gate, so everything below stays queued
+    std::atomic<bool> parked{false};
+    pool.submit([&] {
+      parked = true;
+      wait_gate(1);
+    });
+    wait_until([&] { return parked.load(); }, 2s);
+    // 0..5 queued; 3 parks the worker again once 0..2 have run, which moves the
+    // ring's head forward (to slot 4 of the initial 8)
+    for (int i = 0; i < 6; ++i) {
+      pool.submit([&, i] {
+        record(i);
+        if (i == 3) {
+          wait_gate(2);
+        }
+      });
+    }
+    open_gate(1);
+    wait_until(
+        [&] {
+          std::lock_guard<std::mutex> lk(order_mtx);
+          return order.size() == 4;
+        },
+        2s);
+    // 4 and 5 are still queued at the back of the ring: 30 more wrap the tail
+    // past the end and then grow the ring (twice) while it is wrapped
+    for (int i = 6; i < 36; ++i) {
+      pool.submit([&, i] { record(i); });
+    }
+    check(pool.queue_size() == 32, "32 jobs queued across a wrapped, grown ring");
+    // a job's captures are released as soon as it has run
+    auto token = std::make_shared<int>(7);
+    std::weak_ptr<int> watch = token;
+    pool.submit([&, token = std::move(token)] { record(*token == 7 ? 36 : -1); });
+    open_gate(2);
+    const bool drained = wait_until([&] { return pool.queue_size() == 0; }, 2s);
+    wait_until(
+        [&] {
+          std::lock_guard<std::mutex> lk(order_mtx);
+          return order.size() == 37;
+        },
+        2s);
+    std::vector<int> expected(37);
+    for (int i = 0; i < 37; ++i) {
+      expected[i] = i;
+    }
+    {
+      std::lock_guard<std::mutex> lk(order_mtx);
+      check(drained && order == expected, "every job ran once, in FIFO order");
+    }
+    check(wait_until([&] { return watch.expired(); }, 1s),
+          "a finished job's captures are released, not held by the queue");
+
+    // jobs still queued at stop() are dropped and counted as rejected
+    std::atomic<bool> parked_again{false};
+    pool.submit([&] {
+      parked_again = true;
+      wait_gate(3);
+    });
+    wait_until([&] { return parked_again.load(); }, 2s);
+    const auto rejected_before = pool.stats().rejected;
+    for (int i = 0; i < 10; ++i) {
+      pool.submit([] {});
+    }
+    std::thread opener([&] {
+      std::this_thread::sleep_for(50ms);
+      open_gate(3);
+    });
+    pool.stop();
+    opener.join();
+    check(pool.stats().rejected - rejected_before == 10,
+          "the 10 jobs still queued at stop() are dropped and counted");
+  }
+
   // Summary
   // ---------------------------------------------------------------------------
   logger.info("==================== Results ====================");

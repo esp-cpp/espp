@@ -212,16 +212,14 @@ bool EsppTransport::startReceiver(Channel &channel, Ip4Port_t receivePort,
   // for traffic sent from this socket (dedicated endpoint ports).
   receive_config.band = options.band;
   receive_config.dscp = options.dscp;
-#ifdef RTPS_ENABLE_FRAGMENTATION
-  // With fragmentation enabled a peer (e.g. FastDDS/ROS 2) may send DATA_FRAG
-  // fragments as large as a full UDP datagram (~64 KB), so the per-datagram read
-  // buffer must accept any single datagram or large fragments get truncated on
-  // receive. The ESP32 default build (fragmentation off) keeps the small 8 KB
-  // buffer, paying nothing for this.
-  receive_config.buffer_size = 64 * 1024;
-#else
-  receive_config.buffer_size = 1024 * 8;
-#endif
+  // The most of one datagram to read (Config::RECEIVE_BUFFER_SIZE): 65507 bytes
+  // (the largest UDP payload) with fragmentation (a peer's DATA_FRAG datagrams), 8 KB without, and
+  // on ESP-IDF 1472 by default when lwIP cannot reassemble IPv4 fragments (menuconfig RTPS ->
+  // Receive buffer size). The reactor reads into pooled buffers of this size - one per receive
+  // worker, sized at registration - so receiving does not allocate per datagram (issue #969). One
+  // spare byte: a datagram that fills it was longer than RECEIVE_BUFFER_SIZE and arrived truncated,
+  // so onReceive() drops it (and says so) rather than parse a cut-off message.
+  receive_config.buffer_size = Config::RECEIVE_BUFFER_SIZE + 1;
   receive_config.on_receive_callback =
       [this, receivePort](std::vector<uint8_t> &data,
                           const espp::Socket::Info &sender) -> std::optional<std::vector<uint8_t>> {
@@ -289,6 +287,17 @@ EsppTransport::Channel *EsppTransport::createChannel(Ip4Port_t receivePort, bool
 void EsppTransport::onReceive(Ip4Port_t receivePort, std::vector<uint8_t> &data,
                               const espp::Socket::Info &sender) const {
   if (m_rxCallback == nullptr) {
+    return;
+  }
+  if (data.size() > Config::RECEIVE_BUFFER_SIZE) {
+    // Longer than the receive buffer: the datagram was truncated. Drop it, and
+    // say so on the first one and every 100th after.
+    const auto truncated = ++m_truncatedDatagrams;
+    if (truncated == 1 || truncated % 100 == 0) {
+      logger_.warn("Dropped {} datagram(s) longer than the {}-byte receive buffer (port {}); "
+                   "raise RTPS_RECEIVE_BUFFER_SIZE (menuconfig RTPS -> Receive buffer size)",
+                   truncated, Config::RECEIVE_BUFFER_SIZE, receivePort);
+    }
     return;
   }
 

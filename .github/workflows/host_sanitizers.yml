@@ -36,6 +36,7 @@ on:
       - "lib/include/espp.hpp"
       - "pc/tests/rtps_*"
       - "pc/tests/socket_reactor.cpp"
+      - "pc/tests/socket_receive.cpp"
       - "pc/tests/thread_pool.cpp"
       - "pc/tests/event_manager.cpp"
       - "pc/tests/battery.cpp"
@@ -64,6 +65,7 @@ on:
       - "lib/include/espp.hpp"
       - "pc/tests/rtps_*"
       - "pc/tests/socket_reactor.cpp"
+      - "pc/tests/socket_receive.cpp"
       - "pc/tests/thread_pool.cpp"
       - "pc/tests/event_manager.cpp"
       - "pc/tests/battery.cpp"
@@ -126,7 +128,8 @@ jobs:
 
       - name: Run the unit tests under ${{ matrix.sanitizer }} sanitizer
         # Every pc/ test labelled `unit` (pc/CMakeLists.txt): the rtps loopback
-        # tests, socket_reactor, thread_pool, event_manager, battery, odrive
+        # tests, socket_reactor, socket_receive (no allocation per received
+        # datagram / event), thread_pool, event_manager, battery, odrive
         # golden. The interop ones need a FastDDS / ROS 2 peer (the docker
         # matrix covers them). One at a time (the rtps tests share ports); each
         # has a 300 s ctest timeout, generous for the sanitizer's slowdown, so a

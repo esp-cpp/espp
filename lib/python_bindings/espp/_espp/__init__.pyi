@@ -4332,7 +4332,10 @@ class TcpSocket(Socket):
            * @brief Call read on the socket, assuming it has already been configured
            *        appropriately.
            *
-           * @param data Vector of bytes of received data.
+           * @param data Vector of bytes of received data: received straight into, then
+           *        resized to the bytes received (cleared on failure). Its capacity is
+           *        kept, so passing the same vector to every call allocates nothing
+           *        once it holds max_num_bytes.
            * @param max_num_bytes Maximum number of bytes to receive.
            * @return True if successfully received, False otherwise.
         """
@@ -4614,7 +4617,11 @@ class UdpSocket(Socket):
            *        configured appropriately.
            *
            * @param max_num_bytes Maximum number of bytes to receive.
-           * @param data Vector of bytes of received data.
+           * @param data Vector of bytes of received data: the datagram is received
+           *        straight into it and it is then resized to the bytes received
+           *        (cleared on failure). Its capacity is kept, so passing the same
+           *        vector to every call allocates nothing once it holds
+           *        max_num_bytes.
            * @param remote_info Socket::Info containing the sender's information. This
            *        will be populated with the information about the sender.
            * @return True if successfully received, False otherwise.
