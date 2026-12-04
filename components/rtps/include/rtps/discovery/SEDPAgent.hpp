@@ -29,6 +29,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #include "base_component.hpp"
 #include "rtps/config.hpp"
 #include "rtps/discovery/BuiltInEndpoints.hpp"
+#include "rtps/discovery/LocatorRelocation.hpp"
 #include "rtps/discovery/TopicData.hpp"
 
 #include <cstdint>
@@ -64,6 +65,12 @@ public:
   /// called after proxies were freed (a remote participant left), so an
   /// endpoint that found no room in a proxy pool takes the slot.
   void retryKnownRemoteEndpoints();
+  /// Points the registry's records of the remote participant `guidPrefix`'s
+  /// endpoints at the locators it now announces. The caller holds getMutex()
+  /// (Participant::relocateRemoteParticipant takes it first, by the lock
+  /// order); this does not lock it again. Returns how many moved.
+  int relocateKnownRemoteEndpointsOfParticipantLocked(const GuidPrefix_t &guidPrefix,
+                                                      const LocatorRelocation &relocation);
 
   /// The agent's discovery mutex (recursive). Exposed so an endpoint deletion
   /// can be made ATOMIC with the participant's slot removal under the global
@@ -118,6 +125,10 @@ private:
   /// The same for a remote reader on a local writer.
   bool matchRemoteReader(Writer &writer, const ReaderProxy &proxy);
   template <typename Pool> static bool isKnown(Pool &pool, const Guid_t &guid);
+  /// A known endpoint's record takes the locator its re-announcement names.
+  template <typename Pool>
+  static void relocateKnown(Pool &pool, const TopicDataCompressed &announced);
+  void logRelocatedEndpoint(const Guid_t &guid, const LocatorIPv4 &locator, const TopicData &local);
   /// The same told by a status-info parameter inside the payload.
   void handleRemoteEndpointDeletion(const TopicData &topic, const ReaderCacheChange &change,
                                     bool writers);
@@ -125,6 +136,10 @@ private:
   /// Whether the sender of `change` may dispose `guid`: its own user endpoint,
   /// of the kind the leg announces.
   bool isDisposableBy(const Guid_t &guid, const ReaderCacheChange &change, bool writers);
+  /// Whether `topic`, announced by the sender of `change`, is that
+  /// participant's own endpoint: an announcement may match, and move, only
+  /// the announcer's own endpoints (as isDisposableBy() for a dispose).
+  bool isAnnouncedByOwner(const TopicData &topic, const ReaderCacheChange &change);
   void removeRemoteEndpoint(const Guid_t &guid);
 
   void (*mfp_onNewPublisherCallback)(void *arg) = nullptr;

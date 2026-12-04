@@ -153,9 +153,25 @@ public:
     Known,   ///< a known participant; its lease and highest SPDP number were refreshed
     Restart, ///< a known participant restarted with this prefix (SPDPAgent::isRestart):
              ///< forget it and discover it afresh; nothing was refreshed
+    Moved,   ///< a known participant announced other unicast locators in a newer
+             ///< announcement (its address changed): relocateRemoteParticipant();
+             ///< nothing was refreshed
   };
-  AnnouncementVerdict noteRemoteParticipantAnnouncement(const GuidPrefix_t &prefix,
-                                                        const SequenceNumber_t &sn);
+  /// `announced` is the announcement as parsed; without it a known
+  /// participant is never Moved.
+  AnnouncementVerdict
+  noteRemoteParticipantAnnouncement(const GuidPrefix_t &prefix, const SequenceNumber_t &sn,
+                                    const ParticipantProxyData *announced = nullptr);
+  /// A known participant announced other unicast locators (Verdict::Moved):
+  /// take them, and point every proxy of its endpoints - at our builtin and
+  /// user endpoints - and the SEDP registry's records of them at the new
+  /// address, without unmatching anything. Refreshes its lease and highest
+  /// SPDP number as Verdict::Known does. Returns false when the participant
+  /// is no longer known. Lock order as removeRemoteParticipant().
+  bool relocateRemoteParticipant(const ParticipantProxyData &announced, const SequenceNumber_t &sn);
+  /// Points every local endpoint's proxy of the remote endpoint `guid` at
+  /// `locator` (its SEDP re-announcement named another one). Returns how many moved.
+  int relocateRemoteEndpoint(const Guid_t &guid, const LocatorIPv4 &locator);
   uint32_t getRemoteParticipantCount();
   MessageReceiver *getMessageReceiver();
   bool checkAndResetHeartbeats();

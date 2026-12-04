@@ -336,10 +336,21 @@ void SPDPAgent::processProxyData(const SequenceNumber_t &announcementSn) {
            m_proxyDataBuffer.m_guid.prefix.id[7]);
   using Verdict = Participant::AnnouncementVerdict;
   const Verdict verdict = mp_participant->noteRemoteParticipantAnnouncement(
-      m_proxyDataBuffer.m_guid.prefix, announcementSn);
+      m_proxyDataBuffer.m_guid.prefix, announcementSn, &m_proxyDataBuffer);
   if (verdict == Verdict::Known) {
     SPDP_LOG("Not adding this participant");
     return; // Already in our list, lease refreshed
+  }
+  if (verdict == Verdict::Moved) {
+    // Same participant, same sequence of announcements, other unicast
+    // locators: its address changed and it replaced its announcement in place
+    // (RTPS 2.5 8.5.3.1). Follow it - its proxies and endpoint records move to
+    // the new address - instead of forgetting and rediscovering it, so no
+    // match is lost and no user sample waits for rediscovery. Lock order as
+    // for a restart: this agent's mutex, then the SEDP agent's and the
+    // participant's inside relocateRemoteParticipant.
+    (void)mp_participant->relocateRemoteParticipant(m_proxyDataBuffer, announcementSn);
+    return;
   }
   if (verdict == Verdict::Restart) {
     // The peer restarted with the prefix we know it by (see isRestart):
@@ -354,13 +365,8 @@ void SPDPAgent::processProxyData(const SequenceNumber_t &announcementSn) {
                  "prefix (SPDP sequence {} far below what it had reached): rediscovering it",
                  p.id[0], p.id[1], p.id[2], p.id[3], announcementSn.low);
     mp_participant->removeRemoteParticipant(p);
-    // The parser stops at the GUID of a participant it already knows (nothing
-    // but the lease was refreshed): now that it is forgotten, parse the
-    // announcement in full for its locators and builtin endpoints.
-    if (!parseAnnouncement()) {
-      SPDP_LOG("ParticipantProxyData deserialization failed");
-      return;
-    }
+    // The announcement was parsed in full (known participants are too), so
+    // m_proxyDataBuffer holds its locators and builtin endpoints already.
   }
   m_proxyDataBuffer.m_lastSpdpSn = announcementSn;
 

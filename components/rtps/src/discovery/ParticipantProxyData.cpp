@@ -133,10 +133,9 @@ bool ParticipantProxyData::readFromBuffer(CdrReader &buffer, Participant *partic
         return false;
       }
       m_guid.entityId.entityKind = static_cast<EntityKind_t>(*kind);
-      if (participant->findRemoteParticipant(m_guid.prefix)) {
-        PPD_LOG("stopping deserialization early, participant is known");
-        return true;
-      }
+      // A known participant's announcement is read in full as well: it may
+      // list other locators than the ones we hold (its address changed), see
+      // SPDPAgent::processProxyData.
       PPD_LOG("Participant GUID: {} {} {} {} {} {} {} {} {} {}", m_guid.prefix.id[0],
               m_guid.prefix.id[1], m_guid.prefix.id[2], m_guid.prefix.id[3], m_guid.prefix.id[4],
               m_guid.prefix.id[5], m_guid.prefix.id[6], m_guid.prefix.id[7], m_guid.prefix.id[8],
@@ -228,6 +227,26 @@ bool ParticipantProxyData::readFromBuffer(CdrReader &buffer, Participant *partic
     alignTo4(buffer);
   }
   return true;
+}
+
+namespace {
+// Every valid locator of `a` is in `b`.
+bool containsAll(const std::array<rtps::LocatorIPv4, rtps::Config::SPDP_MAX_NUM_LOCATORS> &a,
+                 const std::array<rtps::LocatorIPv4, rtps::Config::SPDP_MAX_NUM_LOCATORS> &b) {
+  return std::all_of(a.begin(), a.end(), [&b](const rtps::LocatorIPv4 &l) {
+    return !l.isValid() || std::any_of(b.begin(), b.end(), [&l](const rtps::LocatorIPv4 &m) {
+      return rtps::isSameLocator(l, m);
+    });
+  });
+}
+} // namespace
+
+bool ParticipantProxyData::hasSameUnicastLocators(const ParticipantProxyData &other) const {
+  // As sets: a peer may list them in another order without having moved.
+  return containsAll(m_metatrafficUnicastLocatorList, other.m_metatrafficUnicastLocatorList) &&
+         containsAll(other.m_metatrafficUnicastLocatorList, m_metatrafficUnicastLocatorList) &&
+         containsAll(m_defaultUnicastLocatorList, other.m_defaultUnicastLocatorList) &&
+         containsAll(other.m_defaultUnicastLocatorList, m_defaultUnicastLocatorList);
 }
 
 bool ParticipantProxyData::readLocatorIntoList(

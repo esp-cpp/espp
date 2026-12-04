@@ -27,6 +27,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #define RTPS_WRITER_H
 
 #include "base_component.hpp"
+#include "rtps/discovery/LocatorRelocation.hpp"
 #include "rtps/discovery/TopicData.hpp"
 #include "rtps/entities/ReaderProxy.hpp"
 #include "rtps/storages/CacheChange.hpp"
@@ -62,6 +63,13 @@ public:
   /// Whether the remote reader `guid` is matched to this writer.
   bool isProxy(const Guid_t &guid);
   virtual void removeAllProxiesOfParticipant(const GuidPrefix_t &guidPrefix);
+  /// Points the matched readers of the remote participant `guidPrefix` at the
+  /// locators it now announces (see LocatorRelocation). Returns how many moved.
+  int relocateProxiesOfParticipant(const GuidPrefix_t &guidPrefix,
+                                   const LocatorRelocation &relocation);
+  /// Points the matched remote reader `guid` at `locator` (its SEDP
+  /// re-announcement named another one). Returns true when it moved.
+  bool relocateProxy(const Guid_t &guid, const LocatorIPv4 &locator);
   /// Whether a matched remote reader belongs to the participant with this prefix.
   bool hasProxyOfParticipant(const GuidPrefix_t &guidPrefix);
   /// Whether this exact remote reader is matched.

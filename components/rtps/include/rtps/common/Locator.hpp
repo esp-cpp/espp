@@ -237,6 +237,11 @@ struct LocatorIPv4 {
   }
 };
 
+/// The same locator: kind, address and port.
+inline bool isSameLocator(const LocatorIPv4 &a, const LocatorIPv4 &b) {
+  return a.kind == b.kind && a.address == b.address && a.port == b.port;
+}
+
 } // namespace rtps
 
 #if defined(_MSC_VER)

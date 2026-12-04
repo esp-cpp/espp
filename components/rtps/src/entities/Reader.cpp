@@ -414,6 +414,33 @@ void Reader::removeAllProxiesOfParticipant(const GuidPrefix_t &guidPrefix) {
 #endif
 }
 
+int Reader::relocateProxiesOfParticipant(const GuidPrefix_t &guidPrefix,
+                                         const LocatorRelocation &relocation) {
+  std::lock_guard<std::recursive_mutex> lock(m_proxies_mutex);
+  int moved = 0;
+  for (auto &proxy : m_proxies) {
+    if (proxy.remoteWriterGuid.prefix == guidPrefix &&
+        relocation.apply(proxy.remoteLocator, proxy.remoteWriterGuid.entityId)) {
+      ++moved;
+    }
+  }
+  return moved;
+}
+
+bool Reader::relocateProxy(const Guid_t &guid, const LocatorIPv4 &locator) {
+  if (!locator.isValid()) {
+    return false;
+  }
+  std::lock_guard<std::recursive_mutex> lock(m_proxies_mutex);
+  for (auto &proxy : m_proxies) {
+    if (proxy.remoteWriterGuid == guid && !isSameLocator(proxy.remoteLocator, locator)) {
+      proxy.remoteLocator = locator;
+      return true;
+    }
+  }
+  return false;
+}
+
 bool Reader::isBuiltinEndpoint() const {
   const auto kind = m_attributes.endpointGuid.entityId.entityKind;
   return !(kind == EntityKind_t::USER_DEFINED_READER_WITHOUT_KEY ||
