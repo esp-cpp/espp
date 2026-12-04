@@ -124,7 +124,7 @@ cd /tmp/espp
 cmake -S lib -B lib/build -DCMAKE_BUILD_TYPE=Release -DESPP_INSTALL=ON -DCMAKE_INSTALL_PREFIX=/tmp/espp/install > /tmp/cmake_lib.log 2>&1 \
   && cmake --build lib/build -j"$(nproc)" --target install > /tmp/build_lib.log 2>&1 \
   && cmake -S pc -B pc/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/tmp/espp/install > /tmp/cmake.log 2>&1 \
-  && cmake --build pc/build -j"$(nproc)" --target rtps_interop_pub rtps_interop_sub > /tmp/build.log 2>&1
+  && cmake --build pc/build -j"$(nproc)" --target rtps_interop_pub rtps_interop_sub rtps_interop_mover > /tmp/build.log 2>&1
 build_rc=$?
 result "host_build" $build_rc
 if [ $build_rc -ne 0 ]; then tail -30 /tmp/cmake_lib.log /tmp/build_lib.log /tmp/cmake.log /tmp/build.log; exit 1; fi
@@ -296,6 +296,103 @@ device_restart_case() { # (args unused; runs once, watching both stacks)
   [ $rc -eq 0 ] && [ "${fd_pre:-0}" -ge 1 ] && [ "${pubs_fd:-2}" -le 1 ]; result "restart_fastdds_old_incarnation_dropped" $?
   [ $rc -eq 0 ] && [ "${cy_pre:-0}" -ge 1 ] && [ "${pubs_cy:-2}" -le 1 ]; result "restart_cyclone_old_incarnation_dropped" $?
 }
+# The device moves to another address and back, in place (issue #973): the
+# readdress magic request to /qemu_add_two_ints makes the firmware change its
+# netif's address with esp_netif_set_ip_info() (RTPS_QEMU_IP <->
+# RTPS_QEMU_ALT_IP), as a DHCP client given another lease does, and the
+# participant follows the GOT_IP event by itself
+# (Config::follow_interface_address_changes): it takes a new identity (new
+# GUID incarnation) and disposes the old one, nothing rebuilt. A FastDDS and a
+# CycloneDDS peer watch every move, each with a subscriber to the device's
+# publisher and a publisher to its subscriber, and each stack's daemon is up
+# throughout. kReaddressRounds moves (an even number: the device ends where it
+# started, at $DEV_IP, for the cases that follow). Per move:
+#  - both subscribers get the device's samples again (its publisher's counter
+#    carries on: the writer is the same object under a new identity);
+#  - the device receives both publishers again;
+#  - each daemon counts ONE publisher on /qemu_tx again, well inside the old
+#    identity's 30 s lease: the dispose took the old one;
+#  - the device answers a ping at the new address, and the next move's
+#    service call (an RPC to the new identity) is answered.
+# Then the heap: free heap after the last move within 4 KB of after the
+# second one (the move allocates nothing; a leak per move would show).
+# Results: readdress_{fastdds,cyclone}_sub_follows, readdress_device_sub_receives,
+# readdress_{fastdds,cyclone}_old_identity_dropped, readdress_ping_new_address,
+# readdress_service_after_move, readdress_heap_flat.
+DEV_ALT_IP=192.168.100.3 # sdkconfig.ci.defaults: CONFIG_RTPS_QEMU_ALT_IP
+kReaddressRounds=6
+device_readdress_case() {
+  local cyc='<CycloneDDS><Domain><Discovery><MaxAutoParticipantIndex>60</MaxAutoParticipantIndex></Discovery></Domain></CycloneDDS>'
+  local efd=/tmp/fastdds_readdress_echo.log ecy=/tmp/cyclone_readdress_echo.log
+  local window=$((kReaddressRounds * 45 + 60))
+  RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CYCLONEDDS_URI="$cyc" ros2 daemon start > /dev/null 2>&1
+  timeout "$window" ros2 topic echo /qemu_tx std_msgs/msg/String > "$efd" 2>&1 &
+  local echo_fd=$!
+  RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CYCLONEDDS_URI="$cyc" \
+    timeout "$window" ros2 topic echo /qemu_tx std_msgs/msg/String > "$ecy" 2>&1 &
+  local echo_cy=$!
+  timeout "$window" ros2 topic pub -r 5 /qemu_rx std_msgs/msg/String "data: 'across move fastdds'" > /dev/null 2>&1 &
+  local pub_fd=$!
+  RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CYCLONEDDS_URI="$cyc" \
+    timeout "$window" ros2 topic pub -r 5 /qemu_rx std_msgs/msg/String "data: 'across move cyclone'" > /dev/null 2>&1 &
+  local pub_cy=$!
+  sleep 15 # both stacks matched and flowing, and both daemons know the device
+  local r i m to lfd lcy nfd ncy rfd rcy pfd pcy t0 took
+  local ok_fd=0 ok_cy=0 ok_rx=0 ok_drop_fd=0 ok_drop_cy=0 ok_ping=0 ok_srv=0 heap2="" heapN=""
+  for r in $(seq 1 "$kReaddressRounds"); do
+    if [ $((r % 2)) -eq 1 ]; then to=$DEV_ALT_IP; else to=$DEV_IP; fi
+    m=$(mark); lfd=$(wc -l < "$efd"); lcy=$(wc -l < "$ecy")
+    timeout 20 ros2 service call /qemu_add_two_ints example_interfaces/srv/AddTwoInts \
+      "{a: 434343, b: 0}" > "/tmp/readdress_call_$r.log" 2>&1
+    # from the second move on, the call reached the identity the previous move made
+    if [ "$r" -gt 1 ] && grep -q "sum=434343" "/tmp/readdress_call_$r.log"; then ok_srv=$((ok_srv + 1)); fi
+    if ! wait_for_marker_since "$m" "RTPSTEST readdressed ip=$to " 20; then
+      echo "  move $r: the device did not move to $to"; since "$m" | grep -a "RTPSTEST readdress" | sed 's/^/    /'
+      continue
+    fi
+    since "$m" | grep -a -o "RTPSTEST readdressed.*" | head -1 | sed "s/^/  move $r: /"
+    t0=$(date +%s)
+    # the device's samples at both subscribers again, and both publishers' at the device
+    for i in $(seq 1 30); do
+      nfd=$(tail -n +"$((lfd + 1))" "$efd" | grep -c -E '^data: qemu [0-9]+$')
+      ncy=$(tail -n +"$((lcy + 1))" "$ecy" | grep -c -E '^data: qemu [0-9]+$')
+      rfd=$(count_since "$m" "RTPSTEST rx across move fastdds")
+      rcy=$(count_since "$m" "RTPSTEST rx across move cyclone")
+      [ "$nfd" -ge 3 ] && [ "$ncy" -ge 3 ] && [ "$rfd" -ge 3 ] && [ "$rcy" -ge 3 ] && break
+      sleep 1
+    done
+    took=$(( $(date +%s) - t0 ))
+    [ "$nfd" -ge 3 ] && ok_fd=$((ok_fd + 1)); [ "$ncy" -ge 3 ] && ok_cy=$((ok_cy + 1))
+    [ "$rfd" -ge 3 ] && [ "$rcy" -ge 3 ] && ok_rx=$((ok_rx + 1))
+    # each daemon: one publisher on /qemu_tx once the old identity is disposed
+    pfd=2; pcy=2
+    for i in $(seq 1 10); do
+      pfd=$(timeout 6 ros2 topic info -v /qemu_tx 2>/dev/null | grep -c 'Endpoint type: PUBLISHER')
+      pcy=$(RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CYCLONEDDS_URI="$cyc" \
+        timeout 6 ros2 topic info -v /qemu_tx 2>/dev/null | grep -c 'Endpoint type: PUBLISHER')
+      [ "${pfd:-2}" -eq 1 ] && [ "${pcy:-2}" -eq 1 ] && break
+      sleep 1
+    done
+    [ "${pfd:-2}" -eq 1 ] && ok_drop_fd=$((ok_drop_fd + 1)); [ "${pcy:-2}" -eq 1 ] && ok_drop_cy=$((ok_drop_cy + 1))
+    ping -c 2 -W 2 "$to" > /dev/null 2>&1 && ok_ping=$((ok_ping + 1))
+    sleep 3 # a status line from after the move
+    [ "$r" -eq 2 ] && heap2=$(latest_heap)
+    [ "$r" -eq "$kReaddressRounds" ] && heapN=$(latest_heap)
+    echo "  move $r -> $to: traffic both ways after ${took} s (FastDDS sub $nfd, CycloneDDS sub $ncy, device got $rfd + $rcy); publishers on /qemu_tx: FastDDS daemon ${pfd:-?}, CycloneDDS daemon ${pcy:-?}; heap $(latest_heap)"
+  done
+  stop_pids $echo_fd $echo_cy $pub_fd $pub_cy
+  RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CYCLONEDDS_URI="$cyc" ros2 daemon stop > /dev/null 2>&1
+  local n=$kReaddressRounds
+  [ "$ok_fd" -eq "$n" ]; result "readdress_fastdds_sub_follows" $?
+  [ "$ok_cy" -eq "$n" ]; result "readdress_cyclone_sub_follows" $?
+  [ "$ok_rx" -eq "$n" ]; result "readdress_device_sub_receives" $?
+  [ "$ok_drop_fd" -eq "$n" ]; result "readdress_fastdds_old_identity_dropped" $?
+  [ "$ok_drop_cy" -eq "$n" ]; result "readdress_cyclone_old_identity_dropped" $?
+  [ "$ok_ping" -eq "$n" ]; result "readdress_ping_new_address" $?
+  [ "$ok_srv" -eq $((n - 1)) ]; result "readdress_service_after_move" $?
+  echo "  free heap after move 2: ${heap2:-?}, after move $n: ${heapN:-?}"
+  [ -n "$heap2" ] && [ -n "$heapN" ] && [ "$heapN" -ge $((heap2 - 4096)) ]; result "readdress_heap_flat" $?
+}
 wait_for_marker_since() { # mark marker timeout_s
   local i
   for i in $(seq 1 "$3"); do [ "$(count_since "$1" "$2")" -ge 1 ] && return 0; sleep 1; done
@@ -361,6 +458,9 @@ ros2_cases() { # prefix log-tag
   # own handling of a restarted peer is covered by
   # pc/tests/rtps_participant_restart.cpp.
   if [ "$t" = fastdds ]; then
+    note "${p}the device moves to another address and back, $kReaddressRounds times, in place: both the FastDDS and the CycloneDDS peer drop each old identity and follow the new one"
+    device_readdress_case
+    settle
     note "${p}the device restarts within its lease: both the FastDDS and the CycloneDDS peer drop the old incarnation and talk to the new one"
     device_restart_case
     settle
@@ -511,6 +611,102 @@ m=$(mark)
 pub=$!; sleep 30; stop_pids $pub
 n=$(count_since "$m" "RTPSTEST big_rx len=30000"); echo "device reassembled $n"
 [ "$n" -ge 1 ]; result "espp_host_frag_30k->device_sub" $?
+settle
+
+# --- the ROS 2 side moves to another address (issue #973) ----------------------------------------
+# The host's tap gets a second address, $HOST_ALT_IP. Fast DDS and Cyclone DDS
+# do not follow an address change in a running participant: a ROS 2 node
+# whose host moved is restarted, and comes back as a NEW participant at the
+# new address. ros_side_new_address_case plays that for one rmw: a publisher
+# to the device and a subscriber of the device's publisher, both bound to
+# $HOST_IP, are killed (-9: no dispose, as when the address vanished) and
+# started again bound to $HOST_ALT_IP. The device must talk to the new ones
+# at once (its pool still holds the dead ones until their capped 8 s lease).
+# Results: ros_side_new_address_<tag>_device_sub_receives,
+# ros_side_new_address_<tag>_sub_receives.
+HOST_ALT_IP=192.168.100.5
+ros_bound_env() { # rmw address: the environment that binds a ROS 2 process to `address`
+  if [ "$1" = rmw_cyclonedds_cpp ]; then
+    echo "CYCLONEDDS_URI=<CycloneDDS><Domain><General><Interfaces><NetworkInterface address=\"$2\"/></Interfaces></General><Discovery><MaxAutoParticipantIndex>60</MaxAutoParticipantIndex></Discovery></Domain></CycloneDDS>"
+  else
+    local xml="/tmp/fastdds_bound_$2.xml"
+    cat > "$xml" <<EOF
+<?xml version="1.0" encoding="UTF-8" ?>
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>bound_udp</transport_id>
+      <type>UDPv4</type>
+      <interfaceWhiteList><address>$2</address></interfaceWhiteList>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="bound" is_default_profile="true">
+    <rtps>
+      <userTransports><transport_id>bound_udp</transport_id></userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
+    </rtps>
+  </participant>
+</profiles>
+EOF
+    echo "FASTRTPS_DEFAULT_PROFILES_FILE=$xml"
+  fi
+}
+kill_hard() { # pids (timeout wrappers): no TERM, so nothing is disposed
+  local p
+  for p in "$@"; do pkill -KILL -P "$p" 2>/dev/null; kill -9 "$p" 2>/dev/null; done
+  wait "$@" 2>/dev/null || true
+}
+ros_side_new_address_case() { # rmw tag
+  local rmw="$1" tag="$2" m old new i n=0 got=0 pub sub
+  local old_env new_env; old_env=$(ros_bound_env "$rmw" $HOST_IP); new_env=$(ros_bound_env "$rmw" $HOST_ALT_IP)
+  env RMW_IMPLEMENTATION="$rmw" "$old_env" timeout 60 ros2 topic pub -r 5 /qemu_rx std_msgs/msg/String "data: 'from the old address'" > /dev/null 2>&1 &
+  pub=$!
+  env RMW_IMPLEMENTATION="$rmw" "$old_env" timeout 60 ros2 topic echo /qemu_tx std_msgs/msg/String > "/tmp/${tag}_old_addr_echo.log" 2>&1 &
+  sub=$!
+  m=$(mark)
+  for i in $(seq 1 25); do [ "$(count_since "$m" "RTPSTEST rx from the old address")" -ge 3 ] && break; sleep 1; done
+  old=$(count_since "$m" "RTPSTEST rx from the old address")
+  echo "  at $HOST_IP: the device received $old, the subscriber $(grep -c '^data: qemu' "/tmp/${tag}_old_addr_echo.log")"
+  kill_hard $pub $sub
+  m=$(mark)
+  env RMW_IMPLEMENTATION="$rmw" "$new_env" timeout 60 ros2 topic pub -r 5 /qemu_rx std_msgs/msg/String "data: 'from the new address'" > /dev/null 2>&1 &
+  pub=$!
+  env RMW_IMPLEMENTATION="$rmw" "$new_env" timeout 60 ros2 topic echo /qemu_tx std_msgs/msg/String > "/tmp/${tag}_new_addr_echo.log" 2>&1 &
+  sub=$!
+  for i in $(seq 1 30); do
+    n=$(count_since "$m" "RTPSTEST rx from the new address")
+    got=$(grep -c '^data: qemu' "/tmp/${tag}_new_addr_echo.log")
+    [ "$n" -ge 3 ] && [ "$got" -ge 3 ] && break
+    sleep 1
+  done
+  echo "  restarted at $HOST_ALT_IP: after ${i} s the device received $n, the subscriber $got"
+  stop_pids $pub $sub
+  [ "$old" -ge 3 ] && [ "$n" -ge 3 ]; result "ros_side_new_address_${tag}_device_sub_receives" $?
+  [ "$got" -ge 3 ]; result "ros_side_new_address_${tag}_sub_receives" $?
+}
+
+note "the ROS 2 side moves to $HOST_ALT_IP: its nodes are restarted there as new participants, the device talks to them at once"
+ip addr add $HOST_ALT_IP/24 dev $TAP
+ros_side_new_address_case rmw_fastrtps_cpp fastdds
+settle
+ros_side_new_address_case rmw_cyclonedds_cpp cyclone
+settle
+
+# A peer that keeps its participant (its GUID) and only announces the new
+# address (RTPS 2.5 8.5.3.1) - neither ROS 2 stack does that itself, so
+# rtps_interop_mover plays it with hand-crafted datagrams: a reader of the
+# device's /qemu_tx at $HOST_IP, then the same participant at $HOST_ALT_IP
+# (other ports too). The device must send everything to the new address from
+# then on and nothing to the old one, without rediscovering anything.
+# Results: ros_side_same_guid_move (the mover's own checks),
+# ros_side_same_guid_move_logged (the device logged that it followed).
+note "a peer moves to $HOST_ALT_IP keeping its GUID: the device follows it in place"
+m=$(mark)
+"$BIN"/rtps_interop_mover $DEV_IP $HOST_IP $HOST_ALT_IP rt/qemu_tx std_msgs::msg::dds_::String_ 20 > /tmp/mover.log 2>&1
+rc=$?; cat /tmp/mover.log; result "ros_side_same_guid_move" $rc
+since "$m" | grep -a -o "announced other unicast locators.*" | head -2 | sed 's/^/  device: /'
+[ "$(count_since "$m" "announced other unicast locators")" -ge 1 ]; result "ros_side_same_guid_move_logged" $?
+ip addr del $HOST_ALT_IP/24 dev $TAP
 settle
 
 # --- fault injection: loss and delay on the device's link ------------------------------------

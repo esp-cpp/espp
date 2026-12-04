@@ -24,4 +24,14 @@ menu "RTPS QEMU interop firmware"
         depends on RTPS_QEMU_STATIC_IP
         default "192.168.100.1"
 
+    config RTPS_QEMU_ALT_IP
+        string "Second IPv4 address (the readdress case)"
+        depends on RTPS_QEMU_STATIC_IP
+        default "192.168.100.3"
+        help
+            The readdress case asks the device to move between RTPS_QEMU_IP
+            and this address (on the same network): the netif's address is
+            changed with esp_netif_set_ip_info(), and the participant follows
+            it (Config::follow_interface_address_changes).
+
 endmenu

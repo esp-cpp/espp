@@ -53,6 +53,7 @@ endfunction()
 set(ESPP_PC_POSIX_ONLY_TESTS
   rtps_acknack_coalescing
   rtps_acknack_heartbeat_reply
+  rtps_interop_mover
   rtps_nack_frag
   rtps_service_reply_waits_for_reader)
 
