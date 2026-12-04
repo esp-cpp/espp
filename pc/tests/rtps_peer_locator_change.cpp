@@ -26,9 +26,12 @@
 //     and a duplicate do not move it back.
 //  3. Its reader is re-announced in SEDP with another port: that proxy and
 //     its record take it.
-//  4. It lists the same locators in another order: nothing moves.
-//  5. It moves to two networks, listing an off-subnet locator first: its
+//  4. It moves to two networks, listing an off-subnet locator first: its
 //     builtin proxies take the one on our subnet, as on discovery.
+//  5. It lists the same locators in another order: nothing moves.
+//  6. It keeps its address and announces another default port: the proxy of
+//     the endpoint that uses the participant's default follows it, port
+//     included; an endpoint's own port is kept.
 //
 // Exits 0 on success, 1 on the first failed check.
 
@@ -113,7 +116,7 @@ rtps::Ip4AddressBytes loopback(uint8_t host) { return {127, 0, 0, host}; }
 
 // The peer's participant announcement, with its unicast locators (metatraffic
 // and default) on each of `ips`, in that order.
-Bytes spdp(const std::vector<rtps::Ip4AddressBytes> &ips) {
+Bytes spdp(const std::vector<rtps::Ip4AddressBytes> &ips, uint32_t default_port = kUserPort) {
   Bytes p{0x00, 0x03, 0x00, 0x00}; // PL_CDR_LE
   param(p, ParameterId::PID_PROTOCOL_VERSION,
         {rtps::PROTOCOLVERSION.major, rtps::PROTOCOLVERSION.minor, 0, 0});
@@ -122,7 +125,7 @@ Bytes spdp(const std::vector<rtps::Ip4AddressBytes> &ips) {
   // parser used to stop at the GUID of a participant it knew).
   param(p, ParameterId::PID_PARTICIPANT_GUID, guid(rtps::ENTITYID_BUILD_IN_PARTICIPANT));
   for (const auto &ip : ips) {
-    param(p, ParameterId::PID_DEFAULT_UNICAST_LOCATOR, locator(ip, kUserPort));
+    param(p, ParameterId::PID_DEFAULT_UNICAST_LOCATOR, locator(ip, default_port));
   }
   for (const auto &ip : ips) {
     param(p, ParameterId::PID_METATRAFFIC_UNICAST_LOCATOR, locator(ip, kMetaPort));
@@ -233,9 +236,9 @@ struct Fixture {
   uint32_t sub_sn = 0; // the peer's SEDP subscriptions writer
   uint32_t pub_sn = 0; // the peer's SEDP publications writer
 
-  void announce(const std::vector<rtps::Ip4AddressBytes> &ips) {
+  void announce(const std::vector<rtps::Ip4AddressBytes> &ips, uint32_t default_port = kUserPort) {
     feed(part, rtps::ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,
-         rtps::ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER, ++spdp_sn, spdp(ips));
+         rtps::ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER, ++spdp_sn, spdp(ips, default_port));
   }
   void announce_reader(const rtps::Ip4AddressBytes &ip, uint32_t port) {
     feed(part, rtps::ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_WRITER,
@@ -256,7 +259,8 @@ struct Fixture {
   // Everything we hold for the peer sends to `ip` (metatraffic on kMetaPort,
   // the user reader on `reader_port`, the user writer's ACKNACKs on kUserPort),
   // and each endpoint holds exactly one proxy of it: nothing was unmatched.
-  bool holds(const rtps::Ip4AddressBytes &ip, uint32_t reader_port) const {
+  bool holds(const rtps::Ip4AddressBytes &ip, uint32_t reader_port,
+             uint32_t default_port = kUserPort) const {
     const rtps::ParticipantProxyData *proxy = part->findRemoteParticipant(kPeer);
     CHECK(proxy != nullptr, "the peer is known");
     bool meta = false;
@@ -265,7 +269,7 @@ struct Fixture {
       meta = meta || is(l, ip, kMetaPort);
     }
     for (const auto &l : proxy->m_defaultUnicastLocatorList) {
-      user = user || is(l, ip, kUserPort);
+      user = user || is(l, ip, default_port);
     }
     CHECK(meta, "the participant's metatraffic locators list the new address");
     CHECK(user, "the participant's default locators list the new address");
@@ -306,7 +310,7 @@ struct Fixture {
     const Found w = reader_proxy(in, kPeerWriter);
     print("user reader -> peer's writer (default locator)", w.locator);
     CHECK(w.count == 1, "our reader still holds the peer's writer, once");
-    CHECK(is(w.locator, ip, kUserPort), "our reader's ACKNACKs go to the new address");
+    CHECK(is(w.locator, ip, default_port), "our reader's ACKNACKs go to the new address");
     return true;
   }
 };
@@ -375,6 +379,14 @@ bool run_checks() {
   std::printf("5. the same locators in another order: nothing moves\n");
   fx.announce({loopback(44), other});
   if (!fx.holds(loopback(44), 7499)) {
+    return false;
+  }
+
+  std::printf("6. same address, another default port: what used the default follows it\n");
+  fx.announce({loopback(44), other}, 7421);
+  // The writer that announced no locator of its own moves to :7421; the
+  // reader that announced its own port (7499) keeps it.
+  if (!fx.holds(loopback(44), 7499, 7421)) {
     return false;
   }
 

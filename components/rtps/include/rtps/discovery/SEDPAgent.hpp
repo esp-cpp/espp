@@ -66,10 +66,11 @@ public:
   /// endpoint that found no room in a proxy pool takes the slot.
   void retryKnownRemoteEndpoints();
   /// Points the registry's records of the remote participant `guidPrefix`'s
-  /// endpoints at the locators it now announces (Participant::
-  /// relocateRemoteParticipant). Returns how many moved.
-  int relocateKnownRemoteEndpointsOfParticipant(const GuidPrefix_t &guidPrefix,
-                                                const LocatorRelocation &relocation);
+  /// endpoints at the locators it now announces. The caller holds getMutex()
+  /// (Participant::relocateRemoteParticipant takes it first, by the lock
+  /// order); this does not lock it again. Returns how many moved.
+  int relocateKnownRemoteEndpointsOfParticipantLocked(const GuidPrefix_t &guidPrefix,
+                                                      const LocatorRelocation &relocation);
 
   /// The agent's discovery mutex (recursive). Exposed so an endpoint deletion
   /// can be made ATOMIC with the participant's slot removal under the global

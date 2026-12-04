@@ -350,10 +350,9 @@ void SEDPAgent::relocateKnown(Pool &pool, const TopicDataCompressed &announced) 
   }
 }
 
-int SEDPAgent::relocateKnownRemoteEndpointsOfParticipant(const GuidPrefix_t &guidPrefix,
-                                                         const LocatorRelocation &relocation) {
-  std::lock_guard<std::recursive_mutex> lock(m_mutex);
-  int moved = 0;
+int SEDPAgent::relocateKnownRemoteEndpointsOfParticipantLocked(
+    const GuidPrefix_t &guidPrefix, const LocatorRelocation &relocation) {
+  int moved = 0; // the caller holds m_mutex (see the declaration)
   for (auto &entry : m_knownRemoteWriters) {
     if (entry.endpointGuid.prefix == guidPrefix &&
         relocation.apply(entry.unicastLocator, entry.endpointGuid.entityId)) {

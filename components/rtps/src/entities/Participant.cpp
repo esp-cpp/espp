@@ -656,8 +656,13 @@ bool Participant::relocateRemoteParticipant(const ParticipantProxyData &announce
                                                      m_localIpAddress, m_localPrefixLength)) {
     relocation.metatraffic = *meta;
   }
+  if (const LocatorIPv4 *previous = chooseUnicastLocator(remote->m_defaultUnicastLocatorList,
+                                                         m_localIpAddress, m_localPrefixLength)) {
+    relocation.previousDefault = *previous;
+  }
   if (const LocatorIPv4 *user = chooseUnicastLocator(announced.m_defaultUnicastLocatorList,
                                                      m_localIpAddress, m_localPrefixLength)) {
+    relocation.newDefault = *user;
     relocation.userAddress = user->address;
     relocation.hasUserAddress = true;
   } else if (relocation.metatraffic.isValid()) {
@@ -689,7 +694,8 @@ bool Participant::relocateRemoteParticipant(const ParticipantProxyData &announce
       moved += writer->relocateProxiesOfParticipant(prefix, relocation);
     }
   }
-  const int records = m_sedpAgent.relocateKnownRemoteEndpointsOfParticipant(prefix, relocation);
+  const int records =
+      m_sedpAgent.relocateKnownRemoteEndpointsOfParticipantLocked(prefix, relocation);
   const auto &to = relocation.metatraffic;
   logger_.warn("Remote participant {:02x}{:02x}{:02x}{:02x}... announced other unicast locators "
                "(metatraffic {}.{}.{}.{}:{} -> {}.{}.{}.{}:{}): {} of its proxies and {} of its "

@@ -30,11 +30,6 @@ THE SOFTWARE.
 
 namespace rtps {
 
-/// The same locator: kind, address and port.
-inline bool isSameLocator(const LocatorIPv4 &a, const LocatorIPv4 &b) {
-  return a.kind == b.kind && a.address == b.address && a.port == b.port;
-}
-
 /// Where a known remote participant's traffic goes after it announced other
 /// unicast locators under the same GUID prefix (its address changed - a DHCP
 /// client given another lease - and it replaced its announcement in place,
@@ -50,9 +45,15 @@ struct LocatorRelocation {
   /// The metatraffic unicast locator now chosen for it (as on discovery:
   /// one on our subnet first), for the proxies of its builtin endpoints.
   LocatorIPv4 metatraffic;
-  /// The address of the default unicast locator now chosen for it, for its
-  /// user endpoints' locators that named a gone address (their port is kept:
-  /// an endpoint may have a port of its own).
+  /// The default unicast locator chosen for it before and now (as on
+  /// discovery). A user endpoint's locator that was the previous one - an
+  /// endpoint that announced none uses its participant's default (Cyclone
+  /// DDS) - becomes the new one, port included.
+  LocatorIPv4 previousDefault;
+  LocatorIPv4 newDefault;
+  /// The address user endpoints' other locators that named a gone address
+  /// move to: the new default's (or, without one, the metatraffic locator's).
+  /// Their port is kept: an endpoint may have a port of its own.
   Ip4AddressBytes userAddress{};
   bool hasUserAddress = false;
 
@@ -78,6 +79,14 @@ struct LocatorRelocation {
         return false;
       }
       locator = metatraffic;
+      return true;
+    }
+    if (previousDefault.isValid() && newDefault.isValid() &&
+        isSameLocator(locator, previousDefault)) {
+      if (isSameLocator(locator, newDefault)) {
+        return false;
+      }
+      locator = newDefault; // it was using the participant's default
       return true;
     }
     if (!hasUserAddress || !isGone(locator.address) || locator.address == userAddress) {

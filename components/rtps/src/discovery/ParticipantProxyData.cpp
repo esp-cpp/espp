@@ -24,7 +24,6 @@ Author: i11 - Embedded Software, RWTH Aachen University
 */
 
 #include "rtps/discovery/ParticipantProxyData.hpp"
-#include "rtps/discovery/LocatorRelocation.hpp"
 #include "rtps/entities/Participant.hpp"
 #include "rtps/utils/Log.hpp"
 
