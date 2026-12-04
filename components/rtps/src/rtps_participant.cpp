@@ -1718,11 +1718,12 @@ struct RtpsParticipant::ServiceClient::Impl
   // and a request sent between the writer's reset and adopt_identity() can
   // reuse an old call's number (adopt_identity() then detaches both).
   void register_locked(uint64_t key, Pending entry, std::vector<Pending> &displaced) {
-    auto [it, inserted] = pending.try_emplace(key, std::move(entry));
-    if (!inserted) {
+    if (auto it = pending.find(key); it != pending.end()) {
       displaced.push_back(std::move(it->second));
       it->second = std::move(entry);
+      return;
     }
+    pending.emplace(key, std::move(entry));
   }
 
   std::optional<uint64_t> send_pinned(std::span<const uint8_t> request, reply_callback_t on_reply,
