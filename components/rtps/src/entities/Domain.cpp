@@ -31,6 +31,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #include <cassert>
 #include <mutex>
 #include <random>
+#include <thread>
 
 #if defined(ESP_PLATFORM)
 #include "esp_attr.h"
@@ -48,6 +49,13 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #endif
 
 using rtps::Domain;
+
+namespace {
+// Set while this thread runs Domain::receiveCallback (an RTPS receive handler,
+// and every callback it makes): changeLocalAddress() waits for receive
+// handlers to finish, so it must not be called from one.
+thread_local bool t_inReceiveHandler = false;
+} // namespace
 
 namespace {
 #if defined(ESP_PLATFORM)
@@ -83,16 +91,19 @@ void Domain::drawGuidIncarnation() {
   const bool valid =
       s_incarnationRecord.magic == kIncarnationMagic &&
       s_incarnationRecord.check == static_cast<uint16_t>(~s_incarnationRecord.incarnation);
-  if (valid) {
-    m_previousIncarnation = s_incarnationRecord.incarnation;
-  }
+  // After changeLocalAddress() the record holds this Domain's own current
+  // incarnation, which so becomes the previous one.
+  const int32_t previous = valid ? static_cast<int32_t>(s_incarnationRecord.incarnation) : -1;
+  uint16_t incarnation = 0;
   do {
-    m_incarnation = static_cast<uint16_t>(esp_random());
-  } while (m_previousIncarnation && m_incarnation == *m_previousIncarnation);
+    incarnation = static_cast<uint16_t>(esp_random());
+  } while (previous >= 0 && incarnation == static_cast<uint16_t>(previous));
+  m_previousIncarnation = previous;
+  m_incarnation = incarnation;
   s_incarnationRecord =
-      IncarnationRecord{kIncarnationMagic, m_incarnation, static_cast<uint16_t>(~m_incarnation)};
-  s_currentIncarnation = m_incarnation;
-  s_currentPrevious = m_previousIncarnation ? static_cast<int32_t>(*m_previousIncarnation) : -1;
+      IncarnationRecord{kIncarnationMagic, incarnation, static_cast<uint16_t>(~incarnation)};
+  s_currentIncarnation = incarnation;
+  s_currentPrevious = previous;
 #endif
 }
 
@@ -229,6 +240,82 @@ void Domain::stop() {
   m_transport->stop();
 }
 
+rtps::Ip4AddressBytes Domain::localAddress() {
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  return m_localIpAddress;
+}
+
+bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLength) {
+  if (t_inReceiveHandler) {
+    // It waits for the receive handlers to finish: this one never would.
+    logger_.error("changeLocalAddress() called from an RTPS receive callback: refused");
+    return false;
+  }
+  std::lock_guard<std::mutex> one_at_a_time(m_changeAddressMutex);
+  const auto started = std::chrono::steady_clock::now();
+  // No receive handler runs meanwhile: close the gate and wait for the ones in
+  // flight to finish - before taking any lock, since a handler (or a callback
+  // it runs) may be waiting for one of them (creating an endpoint takes
+  // m_mutex).
+  m_receiveGateClosed = true;
+  while (m_receivesInFlight.load() != 0) {
+    std::this_thread::yield();
+  }
+  uint16_t was = 0;
+  uint16_t incarnation = 0;
+  {
+    // Serializes with endpoint creation and deletion (they take m_mutex), and
+    // the protocol loop neither announces nor ticks a heartbeat meanwhile.
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    std::lock_guard<std::mutex> work(m_protocolWorkMutex);
+    if (!m_initComplete || !m_protocolTask) {
+      m_receiveGateClosed = false;
+      logger_.error("changeLocalAddress() before completeInit() or after stop(): refused");
+      return false;
+    }
+
+    // A new incarnation for the new identity (the current one becomes the
+    // previous one, as after a reboot).
+    was = m_incarnation.load();
+#if defined(ESP_PLATFORM)
+    drawGuidIncarnation();
+#else
+    {
+      std::random_device rd;
+      uint16_t next = was;
+      while (next == was) {
+        next = static_cast<uint16_t>(rd());
+      }
+      m_incarnation = next;
+      m_previousIncarnation = was;
+    }
+#endif
+    incarnation = m_incarnation.load();
+    m_localIpAddress = address;
+    m_config.local_prefix_length = prefixLength;
+    for (uint8_t slot = 0; slot < m_numParticipants; ++slot) {
+      Participant &part = m_participants[slot];
+      GuidPrefix_t prefix = part.m_guidPrefix; // the rest of the prefix is kept
+      prefix.id[10] = static_cast<uint8_t>(incarnation >> 8);
+      prefix.id[11] = static_cast<uint8_t>(incarnation & 0xFF);
+      if (prefix == part.m_guidPrefix) {
+        prefix.id[11] ^= 0x01; // a host prefix's random bytes matched: still a new one
+      }
+      part.changeIdentity(prefix, address, prefixLength);
+    }
+    // Dispose the old identity and announce the new one right away.
+    m_nextSpdpAnnounce = std::chrono::steady_clock::now();
+    m_receiveGateClosed = false;
+  }
+  nudgeProtocol();
+  const auto took = std::chrono::duration_cast<std::chrono::microseconds>(
+      std::chrono::steady_clock::now() - started);
+  logger_.info("New address {}.{}.{}.{}/{} and identity (incarnation {:04x}, was {:04x}) in {} us",
+               address[0], address[1], address[2], address[3], prefixLength, incarnation, was,
+               static_cast<long long>(took.count()));
+  return true;
+}
+
 void Domain::receiveJumppad(void *callee, const PacketInfo &packet) {
   auto domain = static_cast<Domain *>(callee);
   domain->receiveCallback(packet);
@@ -236,6 +323,7 @@ void Domain::receiveJumppad(void *callee, const PacketInfo &packet) {
 
 bool Domain::protocolLoop(std::mutex &m, std::condition_variable &cv, bool &notified) {
   using clock = std::chrono::steady_clock;
+  std::unique_lock<std::mutex> work(m_protocolWorkMutex); // see changeLocalAddress()
   const auto now = clock::now();
 
   // SPDP announcements for every running participant, at the configured cadence.
@@ -256,6 +344,8 @@ bool Domain::protocolLoop(std::mutex &m, std::condition_variable &cv, bool &noti
     const auto writer_deadline = writer.heartbeatTick(now);
     next_deadline = std::min(next_deadline, writer_deadline);
   }
+
+  work.unlock(); // not held while sleeping
 
   // Publish the task's synchronization objects for nudgeProtocol() under the
   // nudge mutex: nudges arrive from arbitrary publisher threads, so unguarded
@@ -315,6 +405,22 @@ void Domain::datagramJumppad(void *arg, const uint8_t *data, std::size_t size, I
 }
 
 void Domain::receiveCallback(const PacketInfo &packet) {
+  // The receive gate (see m_receiveGateClosed): counted in first, then the
+  // gate is checked, so changeLocalAddress() either sees this handler in
+  // flight or this handler sees the gate closed.
+  ++m_receivesInFlight;
+  struct InFlight {
+    std::atomic<uint32_t> &count;
+    bool previous;
+    ~InFlight() {
+      t_inReceiveHandler = previous;
+      --count;
+    }
+  } in_flight{m_receivesInFlight, t_inReceiveHandler};
+  if (m_receiveGateClosed.load()) {
+    return; // the identity is being changed: dropped, discovery repeats
+  }
+  t_inReceiveHandler = true;
   if (packet.payload.empty()) {
     DOMAIN_LOG("Dropping packet without payload");
     return;
@@ -439,7 +545,7 @@ rtps::Participant *Domain::createParticipant() {
   auto &entry = m_participants[slot];
   entry.reuse(generateGuidPrefix(candidate), candidate, m_localIpAddress,
               m_config.local_prefix_length);
-  if (const auto previous = m_previousIncarnation; previous.has_value()) {
+  if (const auto previous = previousGuidIncarnation(); previous.has_value()) {
     // The same board, participant id, vendor and domain with the previous
     // boot's incarnation bytes: what peers still hold if we came back within
     // our lease. Disposed by the SPDP agent before the first announcement.
@@ -1098,8 +1204,9 @@ rtps::GuidPrefix_t Domain::generateGuidPrefix(ParticipantId_t id) const {
     // Bytes 10-11: this boot's incarnation (see guidIncarnation()). Everything
     // before it is stable across boots, which is what lets the SPDP agent
     // dispose the previous incarnation and peers tell the two apart.
-    prefix.id[10] = static_cast<uint8_t>(m_incarnation >> 8);
-    prefix.id[11] = static_cast<uint8_t>(m_incarnation & 0xFF);
+    const uint16_t incarnation = m_incarnation.load();
+    prefix.id[10] = static_cast<uint8_t>(incarnation >> 8);
+    prefix.id[11] = static_cast<uint8_t>(incarnation & 0xFF);
     return prefix;
   }
 #endif

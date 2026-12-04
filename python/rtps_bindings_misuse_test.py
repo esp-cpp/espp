@@ -133,6 +133,9 @@ def main():
     check(not p.add_reader("rt/x", "std_msgs::msg::dds_::String_", on_sample=lambda b: None),
           "add_reader before start() returns False")
     check(not p.publish("rt/x", EMPTY), "publish before start() returns False")
+    check(not p.set_interface_address("127.0.0.1"), "set_interface_address before start() returns False")
+    check(not p.set_interface_address("127.0.0.1", "255.0.0.0"),
+          "set_interface_address with a netmask before start() returns False")
     check(not p.add_service_server("/s", "example_interfaces::srv::dds_::AddTwoInts", lambda req: EMPTY),
           "add_service_server before start() returns False")
     check(p.add_service_client("/s", "example_interfaces::srv::dds_::AddTwoInts") is None,

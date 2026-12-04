@@ -556,6 +556,16 @@ const rtps::ParticipantProxyData *Participant::findRemoteParticipant(const GuidP
   return m_remoteParticipants.find(thunk, &isElementToFind);
 }
 
+bool Participant::copyRemoteParticipant(const GuidPrefix_t &prefix, ParticipantProxyData &out) {
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  const ParticipantProxyData *remote = findRemoteParticipant(prefix);
+  if (remote == nullptr) {
+    return false;
+  }
+  out = *remote;
+  return true;
+}
+
 Participant::AnnouncementVerdict Participant::noteRemoteParticipantAnnouncement(
     const GuidPrefix_t &prefix, const SequenceNumber_t &sn, const ParticipantProxyData *announced) {
   std::lock_guard<std::recursive_mutex> lock(m_mutex);
@@ -701,6 +711,59 @@ bool Participant::relocateRemoteParticipant(const ParticipantProxyData &announce
                from.address[1], from.address[2], from.address[3], from.port, to.address[0],
                to.address[1], to.address[2], to.address[3], to.port, moved, records);
   return true;
+}
+
+void Participant::changeIdentity(const GuidPrefix_t &prefix, const Ip4AddressBytes &address,
+                                 uint8_t prefixLength) {
+  // Lock order: SPDP agent -> SEDP agent -> participant (as on discovery).
+  std::lock_guard<std::recursive_mutex> spdp_lock(m_spdpAgent.m_mutex);
+  std::lock_guard<std::recursive_mutex> sedp_lock(m_sedpAgent.getMutex());
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+
+  // Every remote participant knows us by the old identity: forget them all
+  // (their proxies at our endpoints and the registry's records go with them);
+  // they are rediscovered under the new one.
+  std::array<GuidPrefix_t, Config::SPDP_MAX_NUMBER_FOUND_PARTICIPANTS> remotes{};
+  std::size_t count = 0;
+  for (const auto &remote : m_remoteParticipants) {
+    if (count < remotes.size()) {
+      remotes[count++] = remote.m_guid.prefix;
+    }
+  }
+  for (std::size_t i = 0; i < count; ++i) {
+    removeRemoteParticipant(remotes[i]);
+  }
+
+  m_previousIncarnationPrefix = m_guidPrefix;
+  m_hasPreviousIncarnation = true;
+  m_guidPrefix = prefix;
+  m_localIpAddress = address;
+  m_localPrefixLength = prefixLength;
+  for (auto *writer : m_writers) {
+    if (writer != nullptr) {
+      writer->changeIdentity(prefix, address); // the SEDP writers' histories too
+    }
+  }
+  for (auto *reader : m_readers) {
+    if (reader != nullptr) {
+      reader->changeIdentity(prefix, address);
+    }
+  }
+  // Announce the user endpoints under the new identity (the SEDP agent skips
+  // the builtin ones), in creation order.
+  for (auto *writer : m_writers) {
+    if (writer != nullptr && writer->isInitialized() && !m_sedpAgent.addWriter(*writer)) {
+      logger_.error("Could not announce writer '{}' under the new identity",
+                    writer->m_attributes.topicName);
+    }
+  }
+  for (auto *reader : m_readers) {
+    if (reader != nullptr && reader->isInitialized() && !m_sedpAgent.addReader(*reader)) {
+      logger_.error("Could not announce reader '{}' under the new identity",
+                    reader->m_attributes.topicName);
+    }
+  }
+  m_spdpAgent.onIdentityChanged();
 }
 
 int Participant::relocateRemoteEndpoint(const Guid_t &guid, const LocatorIPv4 &locator) {

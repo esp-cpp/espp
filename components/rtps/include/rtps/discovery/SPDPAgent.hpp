@@ -69,6 +69,10 @@ public:
   /// scheduler at SPDP_RESEND_PERIOD_MS cadence instead of a dedicated
   /// broadcast thread.
   void announce();
+  /// Domain::changeLocalAddress(): the participant took a new GUID prefix and
+  /// address. Rebuilds the announcement and disposes the previous identity
+  /// (Participant::m_previousIncarnationPrefix) on the next announce cycles.
+  void onIdentityChanged();
   /// `announced` is the sequence number of the announcement just received from
   /// a known participant whose highest so far is `last`. A number far below
   /// the highest (at most half of it, once the peer has announced at least

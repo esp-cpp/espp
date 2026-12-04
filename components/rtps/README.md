@@ -235,13 +235,33 @@ address, and nothing is unmatched. Only an announcement numbered above the
 newest one moves it, so one delayed in the network cannot move it back. An
 endpoint re-announced in SEDP with another locator is followed the same way.
 
-**This participant's** own address is fixed when it starts:
-`interface_address` is read by `start()`, and the participant announces it and
-gives it to every endpoint for its lifetime. When the interface's address
-changes (`IP_EVENT_*_GOT_IP` with `ip_changed` set), recreate the participant
-and its endpoints. Its peers then see a new incarnation and drop the old one at
-once (see above). A way to give a running participant its new address is being
-worked on (issue #973).
+**This participant** moves to a new address with
+`RtpsParticipant::set_interface_address(address, netmask)`, or by itself on ESP
+targets with `Config::follow_interface_address_changes = true` (it follows
+`IP_EVENT_STA/ETH/PPP_GOT_IP` with `ip_changed` set for the netif whose previous
+address it uses). The participant is not rebuilt: its sockets are bound to
+`INADDR_ANY` and stay as they are, nothing is allocated or freed, and every
+writer, reader, service and action stays valid. It does take a **new identity**
+(new incarnation bytes in its GUID prefix) and disposes the old one, as a board
+does after a reboot: a peer that only saw new locators under the old identity
+would keep its discovery traffic on the old address (Cyclone DDS, and Fast DDS
+with simple discovery, never re-point a known participant's discovery
+endpoints), while a new participant is discovered at once by every stack. What
+the application sees:
+
+- the matches are made again: matched counts drop to zero and come back, within
+  a fraction of a second on a LAN once the new address is up;
+- samples published while the peers rediscover it do not reach them, and the
+  writers' histories are dropped - to the peers they are new writers, so
+  nothing written for the old identity is sent again (no duplicates);
+- service and action client calls in flight fail at once (`call()` returns
+  `std::nullopt`, `call_async()`'s `on_abandon` runs, a ROS 2 action goal ends
+  `ABORTED`): their replies would be addressed to the old identity. Retry them;
+- requests in flight to this participant's servers may be lost with the old
+  identity, as in any network outage.
+
+Call it from a task of your own, not from an RTPS callback on the receive path
+(it waits for the receive handlers and returns false there).
 
 So that addresses change as rarely as possible, give RTPS / ROS 2 nodes stable
 addresses where you control the network: a static address or a DHCP

@@ -21,6 +21,8 @@ idf_component_register(
     "include"
   REQUIRES
     base_component cdr task thread_pool timer socket
+  PRIV_REQUIRES
+    esp_event esp_netif
 )
 
 # Select the RTPS static-limits profile from Kconfig (see Kconfig in this

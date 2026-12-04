@@ -8011,6 +8011,14 @@ class RtpsParticipant:
         """
         Publish a CDR-encapsulated sample (bytes) on a topic added with add_writer().
         """
+    def set_interface_address(self, address: str, netmask: str = '') -> bool:
+        """
+        Move the running participant to a new IPv4 address (a DHCP client given another
+        lease), in place and with a new identity: peers drop the old one at once and
+        discover the new one. Writers, readers, services and actions stay valid; client
+        calls in flight fail at once. netmask as Config.interface_netmask. False when not
+        started, the address is invalid, or called from a receive callback.
+        """
     def start(self) -> bool:
         """
         Start the participant (transport + SPDP/SEDP discovery).

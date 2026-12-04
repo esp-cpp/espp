@@ -86,6 +86,11 @@ public:
   bool addNewMatchedReader(const ReaderProxy &newProxy) override;
   void onNewAckNack(const SubmessageAckNack &msg, const GuidPrefix_t &sourceGuidPrefix) override;
   void reset() override;
+
+protected:
+  void dropHistory() override;
+
+public:
   void updateChangeKind(SequenceNumber_t &sequence_number);
 
 private:

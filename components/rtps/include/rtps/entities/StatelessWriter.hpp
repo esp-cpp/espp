@@ -55,6 +55,10 @@ public:
   void onNewAckNack(const SubmessageAckNack &msg, const GuidPrefix_t &sourceGuidPrefix) override;
   void reset() override;
 
+protected:
+  void dropHistory() override;
+
+public:
 private:
 #ifdef RTPS_ENABLE_FRAGMENTATION
   // Split next->data into DATA_FRAG submessages (one per datagram) to

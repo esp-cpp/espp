@@ -143,6 +143,10 @@ public:
   void removeProxyFromAllEndpoints(const Guid_t &guid);
 
   const ParticipantProxyData *findRemoteParticipant(const GuidPrefix_t &prefix);
+  /// A copy of what we hold for the remote participant `prefix`, taken under
+  /// the participant mutex (safe while discovery runs, unlike reading through
+  /// findRemoteParticipant()'s pointer). False when it is not known.
+  bool copyRemoteParticipant(const GuidPrefix_t &prefix, ParticipantProxyData &out);
   void refreshRemoteParticipantLiveliness(const GuidPrefix_t &prefix);
   /// What an SPDP announcement from `prefix`, numbered `sn`, means for the
   /// remote participant we may know by that prefix - decided and recorded in
@@ -169,6 +173,14 @@ public:
   /// SPDP number as Verdict::Known does. Returns false when the participant
   /// is no longer known. Lock order as removeRemoteParticipant().
   bool relocateRemoteParticipant(const ParticipantProxyData &announced, const SequenceNumber_t &sn);
+  /// Domain::changeLocalAddress() for this participant: take `prefix` and
+  /// `address` / `prefixLength`, forget every remote participant, move every
+  /// endpoint to the new identity (dropping the writers' histories) and
+  /// announce the user endpoints again; the previous prefix is disposed by
+  /// the SPDP agent on its next announce cycles. Called with the receive
+  /// path gated off and the protocol loop held (see the Domain).
+  void changeIdentity(const GuidPrefix_t &prefix, const Ip4AddressBytes &address,
+                      uint8_t prefixLength);
   /// Points every local endpoint's proxy of the remote endpoint `guid` at
   /// `locator` (its SEDP re-announcement named another one). Returns how many moved.
   int relocateRemoteEndpoint(const Guid_t &guid, const LocatorIPv4 &locator);

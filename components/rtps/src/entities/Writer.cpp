@@ -1,4 +1,5 @@
 #include "rtps/utils/Log.hpp"
+#include <algorithm>
 #include <mutex>
 #include <rtps/config.hpp>
 #include <rtps/entities/ReaderProxy.hpp>
@@ -110,6 +111,24 @@ void rtps::Writer::removeAllProxiesOfParticipant(const GuidPrefix_t &guidPrefix)
   };
 
   m_proxies.remove(thunk, &isElementToRemove);
+  resetSendOptions();
+}
+
+void rtps::Writer::changeIdentity(const GuidPrefix_t &prefix, const Ip4AddressBytes &address) {
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  if (!m_is_initialized_) {
+    return;
+  }
+  const GuidPrefix_t old = m_attributes.endpointGuid.prefix;
+  m_attributes.endpointGuid.prefix = prefix;
+  moveOwnLocator(m_attributes.unicastLocator, address);
+  for (auto &proxy : m_proxies) {
+    if (proxy.remoteReaderGuid.prefix == old) {
+      proxy.remoteReaderGuid.prefix = prefix; // our own participant's endpoint
+    }
+  }
+  dropHistory();
+  m_nextSequenceNumberToSend = {0, 1};
   resetSendOptions();
 }
 

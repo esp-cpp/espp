@@ -414,6 +414,14 @@ void Reader::removeAllProxiesOfParticipant(const GuidPrefix_t &guidPrefix) {
 #endif
 }
 
+void Reader::changeIdentity(const GuidPrefix_t &prefix, const Ip4AddressBytes &address) {
+  // m_attributes is read on the receive path (gated off while the Domain
+  // changes identity) and by the ACKNACK senders, under m_proxies_mutex.
+  std::lock_guard<std::recursive_mutex> lock(m_proxies_mutex);
+  m_attributes.endpointGuid.prefix = prefix;
+  rtps::moveOwnLocator(m_attributes.unicastLocator, address);
+}
+
 int Reader::relocateProxiesOfParticipant(const GuidPrefix_t &guidPrefix,
                                          const LocatorRelocation &relocation) {
   std::lock_guard<std::recursive_mutex> lock(m_proxies_mutex);

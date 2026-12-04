@@ -172,6 +172,13 @@ public:
     /// (host), or a /24 on ESP targets - set it from the netif's ip_info
     /// netmask there when the network is not a /24.
     std::string interface_netmask{};
+    /// ESP targets: follow the interface's address when it changes (a DHCP
+    /// client given another lease). On IP_EVENT_STA/ETH/PPP_GOT_IP with
+    /// ip_changed set, for the netif whose previous address is the one this
+    /// participant uses, set_interface_address() is run with the new address
+    /// and netmask on the RTPS worker pool. Off by default: the application
+    /// may call set_interface_address() itself. No effect on the host.
+    bool follow_interface_address_changes{false};
     matched_callback_t on_publisher_matched{nullptr};     ///< A writer gained a remote reader.
     matched_callback_t on_subscriber_matched{nullptr};    ///< A reader gained a remote writer.
     Logger::Verbosity log_level{Logger::Verbosity::WARN}; ///< Facade log verbosity.
@@ -253,6 +260,38 @@ public:
   /// Stop the participant and its discovery/transport threads. Registered
   /// callbacks will not be invoked after stop() returns.
   void stop();
+
+  /// The interface's IPv4 address changed (a DHCP client given another
+  /// lease): move the running participant to `address`, in place. It takes a
+  /// new identity with it (new GUID-prefix incarnation bytes; the old identity
+  /// is disposed, so peers drop it at once and discover the new one within
+  /// moments) - a peer that only saw new locators under the old identity
+  /// would keep its discovery traffic on the old address (Cyclone DDS, and
+  /// Fast DDS with simple discovery, never re-point a known participant's
+  /// discovery endpoints). Every writer, reader, service and action stays
+  /// valid; the matches are made again, so matched counts drop to zero and
+  /// come back. What the application sees:
+  ///  - samples published while the peers rediscover it (a fraction of a
+  ///    second on a LAN) do not reach them, and the writers' histories are
+  ///    dropped (to the peers they are new writers: nothing written for the
+  ///    old identity is sent again, no duplicates);
+  ///  - service and action client calls in flight fail at once (call()
+  ///    returns nullopt, call_async()'s on_abandon runs, an action goal ends
+  ///    ABORTED): their replies would be addressed to the old identity;
+  ///  - requests in flight to this participant's servers may be lost with the
+  ///    old identity, as with any network outage.
+  /// Nothing is allocated or freed, so it can be repeated. `netmask` as
+  /// Config::interface_netmask (empty: a /24 on ESP targets, the interface's
+  /// own on the host). Must not be called from an RTPS callback that runs on
+  /// the receive path (a subscriber or reply callback); call it from another
+  /// task, or set Config::follow_interface_address_changes on ESP targets.
+  /// \param address The new IPv4 address (dotted quad). On the host, empty
+  ///        auto-detects again, as start() does.
+  /// \param netmask The new network's netmask or prefix length.
+  /// \return True when the participant now uses the new address and identity;
+  ///         false when not started, the address is invalid, or it was called
+  ///         from a receive callback.
+  bool set_interface_address(const std::string &address, const std::string &netmask = "");
 
   /// \return True if the participant has been started and not stopped.
   bool is_started() const { return started_; }
@@ -901,7 +940,17 @@ protected:
 
   /// Resolve Config::interface_address / interface_netmask into the local
   /// address and the prefix length of its network (auto-detecting on the host).
-  bool resolve_interface(std::array<uint8_t, 4> &ip_bytes, uint8_t &prefix_length) const;
+  bool resolve_interface(const std::string &address, const std::string &netmask,
+                         std::array<uint8_t, 4> &ip_bytes, uint8_t &prefix_length) const;
+  /// set_interface_address(): the RPC clients correlate with the new
+  /// identity from now on, and their calls in flight are given up.
+  void on_identity_changed();
+#if defined(ESP_PLATFORM)
+  /// Config::follow_interface_address_changes: the IP event handler
+  /// registered by start() and unregistered by stop().
+  static void ip_event_handler(void *arg, const char *base, int32_t id, void *data);
+  void *ip_event_handler_instance_{nullptr};
+#endif
 
   /// Rollback helpers for partially-built composite endpoints (services /
   /// actions): remove a previously added writer/reader so a failed composite

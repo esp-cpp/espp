@@ -77,6 +77,13 @@ bool MessageReceiver::processHeader(MessageProcessingInfo &msgInfo,
     RECV_LOG("[MessageReceiver]: Received own message.");
     return false; // Don't process our own packet
   }
+  if (mp_part->m_hasPreviousIncarnation &&
+      header.guidPrefix.id == mp_part->m_previousIncarnationPrefix.id) {
+    // Our own previous identity (Domain::changeLocalAddress(), or the previous
+    // boot): a datagram of it still on its way back to us over multicast
+    // loopback must not be "discovered" as a remote participant.
+    return false;
+  }
 
   if (header.protocolName != RTPS_PROTOCOL_NAME ||
       header.protocolVersion.major != PROTOCOLVERSION.major) {

@@ -109,7 +109,7 @@ public:
   /// lease ran out). Host builds return 0: their prefixes are random per
   /// process already (or the configured template, for tests). The static
   /// form reports the most recently constructed Domain's value.
-  uint16_t guidIncarnation() const { return m_incarnation; }
+  uint16_t guidIncarnation() const { return m_incarnation.load(); }
   static uint16_t currentGuidIncarnation();
   /// The incarnation before this Domain's, when known: ESP targets keep the
   /// last one in RTC memory across a software reset (not a power cycle), so
@@ -117,8 +117,41 @@ public:
   /// a recreation. The SPDP agent disposes that incarnation's participant on
   /// its first announce cycles, so peers drop it at once. nullopt on host
   /// builds and after a power-on.
-  std::optional<uint16_t> previousGuidIncarnation() const { return m_previousIncarnation; }
+  std::optional<uint16_t> previousGuidIncarnation() const {
+    const int32_t previous = m_previousIncarnation.load();
+    return previous >= 0 ? std::optional<uint16_t>(static_cast<uint16_t>(previous)) : std::nullopt;
+  }
   static std::optional<uint16_t> currentPreviousGuidIncarnation();
+
+  /// The interface's IPv4 address changed (a DHCP client given another
+  /// lease): give every participant of this Domain the new address AND a new
+  /// identity, in place (issue #973). Each participant
+  ///  - takes new incarnation bytes (10-11 of its GUID prefix; the rest is
+  ///    kept) and the new address, its endpoints with it: every builtin and
+  ///    user endpoint keeps its entity id, its port and its matching rules,
+  ///    and the application's Writer / Reader pointers stay valid;
+  ///  - forgets every remote participant (they are rediscovered at once: the
+  ///    new identity announces itself straight away, and peers answer a new
+  ///    participant directly);
+  ///  - drops its writers' histories (samples written for the old identity
+  ///    are not sent to the new one's matches - our endpoints announce
+  ///    VOLATILE durability - and their numbering starts again, as for any
+  ///    new writer) and announces its endpoints again under the new identity;
+  ///  - disposes the old identity, as that participant, on its next announce
+  ///    cycles (as after a reboot, see previousGuidIncarnation()), so every
+  ///    peer drops it at once instead of when its lease runs out.
+  /// A peer that only replaced the old participant's locators would keep its
+  /// discovery traffic on the old address (Cyclone DDS and Fast DDS with
+  /// simple discovery never re-point a known participant's builtin
+  /// endpoints), hence the new identity. Nothing is allocated or freed (the
+  /// pools and tasks are kept), so it can be repeated; sockets stay bound
+  /// (they are bound to INADDR_ANY). Datagrams that arrive while it runs are
+  /// dropped. Blocks until done; must not be called from an RTPS receive
+  /// callback (returns false). Also false before completeInit() or after stop().
+  bool changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLength);
+  /// The address this Domain announces (the constructor's, or the last
+  /// changeLocalAddress()).
+  Ip4AddressBytes localAddress();
   Writer *createWriter(Participant &part, const char *topicName, const char *typeName,
                        bool reliable, bool enforceUnicast = false,
                        const EndpointOptions &options = {});
@@ -256,10 +289,28 @@ private:
 
   bool m_initComplete = false;
   bool m_transportSetupOk = true;
-  uint16_t m_incarnation = 0;
-  std::optional<uint16_t> m_previousIncarnation{};
+  std::atomic<uint16_t> m_incarnation{0};
+  std::atomic<int32_t> m_previousIncarnation{-1}; // -1: none
   void drawGuidIncarnation();
   std::recursive_mutex m_mutex;
+
+  // --- changeLocalAddress() ---------------------------------------------------
+  /// Held by the protocol loop while it works (announcements, heartbeat
+  /// ticks) and by changeLocalAddress() for the whole switch, so the two
+  /// never interleave. Lock order: Domain::m_mutex -> this -> the agents' and
+  /// participants' mutexes -> the endpoints' mutexes (the protocol loop takes
+  /// only this and the endpoints' mutexes).
+  std::mutex m_protocolWorkMutex;
+  /// The receive gate: receiveCallback() counts itself in m_receivesInFlight
+  /// and returns at once while m_receiveGateClosed is set; changeLocalAddress()
+  /// closes the gate and waits for the count to drain before it changes
+  /// anything a receive handler reads (participants' and endpoints' GUIDs and
+  /// locators). Both sequentially consistent, so a handler either sees the
+  /// gate closed or is counted before the switch looks.
+  std::atomic<bool> m_receiveGateClosed{false};
+  /// One changeLocalAddress() at a time (taken before the gate is closed).
+  std::mutex m_changeAddressMutex;
+  std::atomic<uint32_t> m_receivesInFlight{0};
 
   void receiveCallback(const PacketInfo &packet);
   GuidPrefix_t generateGuidPrefix(ParticipantId_t id) const;
