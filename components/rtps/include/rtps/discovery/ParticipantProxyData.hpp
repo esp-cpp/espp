@@ -79,6 +79,10 @@ public:
   /// header and configured the reader's endianness accordingly).
   bool readFromBuffer(CdrReader &buffer, Participant *participant);
 
+  /// Whether `other` lists the same metatraffic and default unicast locators
+  /// (in any order). Multicast locators are not compared.
+  bool hasSameUnicastLocators(const ParticipantProxyData &other) const;
+
   inline bool hasParticipantWriter() const;
   inline bool hasParticipantReader() const;
   inline bool hasPublicationWriter() const;

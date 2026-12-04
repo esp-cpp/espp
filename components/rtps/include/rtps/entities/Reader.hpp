@@ -29,6 +29,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #include "base_component.hpp"
 #include "rtps/common/types.hpp"
 #include "rtps/config.hpp"
+#include "rtps/discovery/LocatorRelocation.hpp"
 #include "rtps/discovery/TopicData.hpp"
 #include "rtps/entities/WriterProxy.hpp"
 #include "rtps/rpc/sample_identity.hpp"
@@ -131,6 +132,13 @@ public:
   virtual bool addNewMatchedWriter(const WriterProxy &newProxy) = 0;
   virtual bool removeProxy(const Guid_t &guid);
   virtual void removeAllProxiesOfParticipant(const GuidPrefix_t &guidPrefix);
+  /// Points the matched writers of the remote participant `guidPrefix` at the
+  /// locators it now announces (see LocatorRelocation). Returns how many moved.
+  int relocateProxiesOfParticipant(const GuidPrefix_t &guidPrefix,
+                                   const LocatorRelocation &relocation);
+  /// Points the matched remote writer `guid` at `locator` (its SEDP
+  /// re-announcement named another one). Returns true when it moved.
+  bool relocateProxy(const Guid_t &guid, const LocatorIPv4 &locator);
   /// Whether a matched remote writer belongs to the participant with this prefix.
   bool hasProxyOfParticipant(const GuidPrefix_t &guidPrefix);
   /// Whether this is one of the builtin discovery readers (not a user reader).

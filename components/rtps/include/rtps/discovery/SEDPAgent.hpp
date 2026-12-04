@@ -29,6 +29,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #include "base_component.hpp"
 #include "rtps/config.hpp"
 #include "rtps/discovery/BuiltInEndpoints.hpp"
+#include "rtps/discovery/LocatorRelocation.hpp"
 #include "rtps/discovery/TopicData.hpp"
 
 #include <cstdint>
@@ -64,6 +65,11 @@ public:
   /// called after proxies were freed (a remote participant left), so an
   /// endpoint that found no room in a proxy pool takes the slot.
   void retryKnownRemoteEndpoints();
+  /// Points the registry's records of the remote participant `guidPrefix`'s
+  /// endpoints at the locators it now announces (Participant::
+  /// relocateRemoteParticipant). Returns how many moved.
+  int relocateKnownRemoteEndpointsOfParticipant(const GuidPrefix_t &guidPrefix,
+                                                const LocatorRelocation &relocation);
 
   /// The agent's discovery mutex (recursive). Exposed so an endpoint deletion
   /// can be made ATOMIC with the participant's slot removal under the global
@@ -118,6 +124,10 @@ private:
   /// The same for a remote reader on a local writer.
   bool matchRemoteReader(Writer &writer, const ReaderProxy &proxy);
   template <typename Pool> static bool isKnown(Pool &pool, const Guid_t &guid);
+  /// A known endpoint's record takes the locator its re-announcement names.
+  template <typename Pool>
+  static void relocateKnown(Pool &pool, const TopicDataCompressed &announced);
+  void logRelocatedEndpoint(const Guid_t &guid, const LocatorIPv4 &locator, const TopicData &local);
   /// The same told by a status-info parameter inside the payload.
   void handleRemoteEndpointDeletion(const TopicData &topic, const ReaderCacheChange &change,
                                     bool writers);

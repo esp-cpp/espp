@@ -556,9 +556,8 @@ const rtps::ParticipantProxyData *Participant::findRemoteParticipant(const GuidP
   return m_remoteParticipants.find(thunk, &isElementToFind);
 }
 
-Participant::AnnouncementVerdict
-Participant::noteRemoteParticipantAnnouncement(const GuidPrefix_t &prefix,
-                                               const SequenceNumber_t &sn) {
+Participant::AnnouncementVerdict Participant::noteRemoteParticipantAnnouncement(
+    const GuidPrefix_t &prefix, const SequenceNumber_t &sn, const ParticipantProxyData *announced) {
   std::lock_guard<std::recursive_mutex> lock(m_mutex);
   auto isElementToFind = [&](const ParticipantProxyData &proxy) {
     return proxy.m_guid.prefix == prefix;
@@ -573,11 +572,148 @@ Participant::noteRemoteParticipantAnnouncement(const GuidPrefix_t &prefix,
   if (SPDPAgent::isRestart(sn, remoteParticipant->m_lastSpdpSn)) {
     return AnnouncementVerdict::Restart;
   }
+  // Only a newer announcement may move it: one delayed in the network, from
+  // before the move, must not take it back. And only to somewhere reachable.
+  if (announced != nullptr && remoteParticipant->m_lastSpdpSn < sn &&
+      !remoteParticipant->hasSameUnicastLocators(*announced) &&
+      std::any_of(announced->m_metatrafficUnicastLocatorList.begin(),
+                  announced->m_metatrafficUnicastLocatorList.end(),
+                  [](const LocatorIPv4 &l) { return l.isValid(); })) {
+    return AnnouncementVerdict::Moved;
+  }
   remoteParticipant->onAliveSignal();
   if (remoteParticipant->m_lastSpdpSn < sn) {
     remoteParticipant->m_lastSpdpSn = sn;
   }
   return AnnouncementVerdict::Known;
+}
+
+namespace {
+// The locator of `list` traffic goes to, chosen as on discovery
+// (SPDPAgent::addProxiesForBuiltInEndpoints, endpointUnicastLocator): one on
+// our subnet first, else any valid one; nullptr when there is none.
+const rtps::LocatorIPv4 *
+chooseUnicastLocator(const std::array<rtps::LocatorIPv4, rtps::Config::SPDP_MAX_NUM_LOCATORS> &list,
+                     const rtps::Ip4AddressBytes &localIp, uint8_t localPrefixLength) {
+  for (const auto &l : list) {
+    if (l.isValid() && l.isSameSubnet(localIp, localPrefixLength)) {
+      return &l;
+    }
+  }
+  for (const auto &l : list) {
+    if (l.isValid()) {
+      return &l;
+    }
+  }
+  return nullptr;
+}
+
+// Every valid address of `list` that `announced` lists in neither unicast list.
+void collectGoneAddresses(
+    const std::array<rtps::LocatorIPv4, rtps::Config::SPDP_MAX_NUM_LOCATORS> &list,
+    const rtps::ParticipantProxyData &announced, rtps::LocatorRelocation &relocation) {
+  const auto lists = std::array{&announced.m_metatrafficUnicastLocatorList,
+                                &announced.m_defaultUnicastLocatorList};
+  for (const auto &old : list) {
+    if (!old.isValid() || relocation.isGone(old.address) ||
+        relocation.numGone >= relocation.gone.size()) {
+      continue;
+    }
+    const bool still = std::any_of(lists.begin(), lists.end(), [&old](const auto *l) {
+      return std::any_of(l->begin(), l->end(), [&old](const rtps::LocatorIPv4 &n) {
+        return n.isValid() && n.address == old.address;
+      });
+    });
+    if (!still) {
+      relocation.gone[relocation.numGone++] = old.address;
+    }
+  }
+}
+} // namespace
+
+bool Participant::relocateRemoteParticipant(const ParticipantProxyData &announced,
+                                            const SequenceNumber_t &sn) {
+  // Lock order as removeRemoteParticipant(): the SEDP agent's mutex first
+  // (the registry of known remote endpoints is relocated below), then ours.
+  std::lock_guard<std::recursive_mutex> sedp_lock(m_sedpAgent.getMutex());
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  const GuidPrefix_t &prefix = announced.m_guid.prefix;
+  auto isElementToFind = [&](const ParticipantProxyData &proxy) {
+    return proxy.m_guid.prefix == prefix;
+  };
+  auto thunk = [](void *arg, const ParticipantProxyData &value) {
+    return (*static_cast<decltype(isElementToFind) *>(arg))(value);
+  };
+  ParticipantProxyData *remote = m_remoteParticipants.find(thunk, &isElementToFind);
+  if (remote == nullptr) {
+    return false; // forgotten meanwhile (lease sweep, dispose)
+  }
+
+  LocatorRelocation relocation;
+  collectGoneAddresses(remote->m_metatrafficUnicastLocatorList, announced, relocation);
+  collectGoneAddresses(remote->m_defaultUnicastLocatorList, announced, relocation);
+  if (const LocatorIPv4 *meta = chooseUnicastLocator(announced.m_metatrafficUnicastLocatorList,
+                                                     m_localIpAddress, m_localPrefixLength)) {
+    relocation.metatraffic = *meta;
+  }
+  if (const LocatorIPv4 *user = chooseUnicastLocator(announced.m_defaultUnicastLocatorList,
+                                                     m_localIpAddress, m_localPrefixLength)) {
+    relocation.userAddress = user->address;
+    relocation.hasUserAddress = true;
+  } else if (relocation.metatraffic.isValid()) {
+    // No default locator announced: its user traffic goes where its metatraffic does.
+    relocation.userAddress = relocation.metatraffic.address;
+    relocation.hasUserAddress = true;
+  }
+
+  const LocatorIPv4 *before = chooseUnicastLocator(remote->m_metatrafficUnicastLocatorList,
+                                                   m_localIpAddress, m_localPrefixLength);
+  const LocatorIPv4 from = before != nullptr ? *before : LocatorIPv4{};
+  remote->m_metatrafficUnicastLocatorList = announced.m_metatrafficUnicastLocatorList;
+  remote->m_metatrafficMulticastLocatorList = announced.m_metatrafficMulticastLocatorList;
+  remote->m_defaultUnicastLocatorList = announced.m_defaultUnicastLocatorList;
+  remote->m_defaultMulticastLocatorList = announced.m_defaultMulticastLocatorList;
+  remote->onAliveSignal();
+  if (remote->m_lastSpdpSn < sn) {
+    remote->m_lastSpdpSn = sn;
+  }
+
+  int moved = 0;
+  for (auto *reader : m_readers) {
+    if (reader != nullptr) {
+      moved += reader->relocateProxiesOfParticipant(prefix, relocation);
+    }
+  }
+  for (auto *writer : m_writers) {
+    if (writer != nullptr) {
+      moved += writer->relocateProxiesOfParticipant(prefix, relocation);
+    }
+  }
+  const int records = m_sedpAgent.relocateKnownRemoteEndpointsOfParticipant(prefix, relocation);
+  const auto &to = relocation.metatraffic;
+  logger_.warn("Remote participant {:02x}{:02x}{:02x}{:02x}... announced other unicast locators "
+               "(metatraffic {}.{}.{}.{}:{} -> {}.{}.{}.{}:{}): {} of its proxies and {} of its "
+               "endpoint records follow it",
+               prefix.id[0], prefix.id[1], prefix.id[2], prefix.id[3], from.address[0],
+               from.address[1], from.address[2], from.address[3], from.port, to.address[0],
+               to.address[1], to.address[2], to.address[3], to.port, moved, records);
+  return true;
+}
+
+int Participant::relocateRemoteEndpoint(const Guid_t &guid, const LocatorIPv4 &locator) {
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  int moved = 0;
+  for (auto *reader : m_readers) {
+    if (reader != nullptr && reader->relocateProxy(guid, locator)) {
+      ++moved;
+    }
+  }
+  for (auto *writer : m_writers) {
+    if (writer != nullptr && writer->relocateProxy(guid, locator)) {
+      ++moved;
+    }
+  }
+  return moved;
 }
 
 void Participant::refreshRemoteParticipantLiveliness(const GuidPrefix_t &prefix) {

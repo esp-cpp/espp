@@ -113,6 +113,40 @@ void rtps::Writer::removeAllProxiesOfParticipant(const GuidPrefix_t &guidPrefix)
   resetSendOptions();
 }
 
+int rtps::Writer::relocateProxiesOfParticipant(const GuidPrefix_t &guidPrefix,
+                                               const LocatorRelocation &relocation) {
+  if (!isInitialized()) {
+    return 0;
+  }
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  int moved = 0;
+  for (auto &proxy : m_proxies) {
+    if (proxy.remoteReaderGuid.prefix == guidPrefix &&
+        relocation.apply(proxy.remoteLocator, proxy.remoteReaderGuid.entityId)) {
+      ++moved;
+    }
+  }
+  if (moved > 0) {
+    resetSendOptions(); // the multicast grouping compares unicast addresses
+  }
+  return moved;
+}
+
+bool rtps::Writer::relocateProxy(const Guid_t &guid, const LocatorIPv4 &locator) {
+  if (!isInitialized() || !locator.isValid()) {
+    return false;
+  }
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  for (auto &proxy : m_proxies) {
+    if (proxy.remoteReaderGuid == guid && !isSameLocator(proxy.remoteLocator, locator)) {
+      proxy.remoteLocator = locator;
+      resetSendOptions();
+      return true;
+    }
+  }
+  return false;
+}
+
 bool rtps::Writer::hasProxy(const Guid_t &guid) {
   if (!isInitialized()) {
     return false;

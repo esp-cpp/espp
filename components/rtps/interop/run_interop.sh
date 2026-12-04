@@ -122,7 +122,8 @@ cmake -S lib -B lib/build -DCMAKE_BUILD_TYPE=Release -DESPP_INSTALL=ON -DCMAKE_I
   && cmake --build lib/build -j"$(nproc)" --target install > /tmp/build_lib.log 2>&1 \
   && cmake -S pc -B pc/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/tmp/espp/install > /tmp/cmake.log 2>&1 \
   && cmake --build pc/build -j"$(nproc)" --target \
-       rtps_pubsub rtps_golden rtps_locator_subnet rtps_facade_pubsub rtps_typed_pubsub \
+       rtps_pubsub rtps_golden rtps_locator_subnet rtps_peer_locator_change rtps_facade_pubsub \
+       rtps_typed_pubsub \
        rtps_facade_frag rtps_facade_backlog rtps_facade_frag_sizes rtps_service_loopback \
        rtps_service_naming rtps_action_naming rtps_action_types rtps_native_protocol \
        rtps_cyclonedds_rpc_header rtps_preemptive_acknack_count \
@@ -156,6 +157,9 @@ note "Golden wire-format tests"
 
 note "Unicast locator selection for a peer on several networks (host)"
 "$BIN"/rtps_locator_subnet; result "locator_subnet" $?
+
+note "A known peer that announces other unicast locators (its address changed) is followed in place (host)"
+"$BIN"/rtps_peer_locator_change; result "peer_locator_change" $?
 
 note "SEDP/SPDP disposes from the inline QoS unmatch the endpoint / forget the participant (host)"
 "$BIN"/rtps_sedp_inline_qos_dispose; result "sedp_inline_qos_dispose" $?

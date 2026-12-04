@@ -158,7 +158,10 @@ void SEDPAgent::rememberRemoteReader(const TopicData &readerData) {
 
 void SEDPAgent::rememberRemoteWriter(const TopicDataCompressed &writerData) {
   if (isKnown(m_knownRemoteWriters, writerData.endpointGuid)) {
-    return; // a re-announcement
+    // A re-announcement; it may name another locator (the peer's address
+    // changed), which the record takes. Its proxies take it in matchRemoteWriter.
+    relocateKnown(m_knownRemoteWriters, writerData);
+    return;
   }
 #ifndef RTPS_STORAGE_DYNAMIC
   // Static storage only: with dynamic storage add() grows the pool instead.
@@ -180,6 +183,7 @@ void SEDPAgent::rememberRemoteWriter(const TopicDataCompressed &writerData) {
 
 void SEDPAgent::rememberRemoteReader(const TopicDataCompressed &readerData) {
   if (isKnown(m_knownRemoteReaders, readerData.endpointGuid)) {
+    relocateKnown(m_knownRemoteReaders, readerData); // see rememberRemoteWriter
     return;
   }
 #ifndef RTPS_STORAGE_DYNAMIC
@@ -290,7 +294,12 @@ void SEDPAgent::handlePublisherReaderMessage(const TopicData &writerData,
 
 bool SEDPAgent::matchRemoteWriter(Reader &reader, const WriterProxy &proxy) {
   if (reader.isProxy(proxy.remoteWriterGuid)) {
-    return true; // a re-announcement, or a retry from the registry
+    // A re-announcement, or a retry from the registry: already matched. A
+    // re-announcement naming another locator moves the proxy there.
+    if (reader.relocateProxy(proxy.remoteWriterGuid, proxy.remoteLocator)) {
+      logRelocatedEndpoint(proxy.remoteWriterGuid, proxy.remoteLocator, reader.m_attributes);
+    }
+    return true;
   }
   if (!reader.addNewMatchedWriter(proxy)) {
     logger_.warn(
@@ -313,6 +322,9 @@ bool SEDPAgent::matchRemoteWriter(Reader &reader, const WriterProxy &proxy) {
 
 bool SEDPAgent::matchRemoteReader(Writer &writer, const ReaderProxy &proxy) {
   if (writer.isProxy(proxy.remoteReaderGuid)) {
+    if (writer.relocateProxy(proxy.remoteReaderGuid, proxy.remoteLocator)) { // see above
+      logRelocatedEndpoint(proxy.remoteReaderGuid, proxy.remoteLocator, writer.m_attributes);
+    }
     return true;
   }
   if (!writer.addNewMatchedReader(proxy)) {
@@ -323,6 +335,47 @@ bool SEDPAgent::matchRemoteReader(Writer &writer, const ReaderProxy &proxy) {
     return false;
   }
   return true;
+}
+
+template <typename Pool>
+void SEDPAgent::relocateKnown(Pool &pool, const TopicDataCompressed &announced) {
+  if (!announced.unicastLocator.isValid()) {
+    return;
+  }
+  for (auto &entry : pool) {
+    if (entry.endpointGuid == announced.endpointGuid) {
+      entry.unicastLocator = announced.unicastLocator;
+      return;
+    }
+  }
+}
+
+int SEDPAgent::relocateKnownRemoteEndpointsOfParticipant(const GuidPrefix_t &guidPrefix,
+                                                         const LocatorRelocation &relocation) {
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  int moved = 0;
+  for (auto &entry : m_knownRemoteWriters) {
+    if (entry.endpointGuid.prefix == guidPrefix &&
+        relocation.apply(entry.unicastLocator, entry.endpointGuid.entityId)) {
+      ++moved;
+    }
+  }
+  for (auto &entry : m_knownRemoteReaders) {
+    if (entry.endpointGuid.prefix == guidPrefix &&
+        relocation.apply(entry.unicastLocator, entry.endpointGuid.entityId)) {
+      ++moved;
+    }
+  }
+  return moved;
+}
+
+void SEDPAgent::logRelocatedEndpoint(const Guid_t &guid, const LocatorIPv4 &locator,
+                                     const TopicData &local) {
+  logger_.info("Remote endpoint {:02x}{:02x}{:02x}{:02x}... matched to '{}' moved to "
+               "{}.{}.{}.{}:{}",
+               guid.prefix.id[0], guid.prefix.id[1], guid.prefix.id[2], guid.prefix.id[3],
+               local.topicName, locator.address[0], locator.address[1], locator.address[2],
+               locator.address[3], locator.port);
 }
 
 template <typename Pool> bool SEDPAgent::isKnown(Pool &pool, const rtps::Guid_t &guid) {

@@ -222,6 +222,36 @@ a stack that derives its prefix from stable hardware identifiers would - is
 recognised by the sequence number of its announcements falling far below what
 it had reached, and rediscovered on the spot.
 
+### When an IP address changes
+
+A **peer** whose address changes while it keeps its participant (a DHCP client
+given another address at renewal) replaces its announcement in place: the same
+GUID prefix, its SPDP sequence numbers going on, other unicast locators. The
+participant follows it without forgetting it: the peer's locators, the proxies
+of its builtin and user endpoints at ours (including endpoints that announce no
+locator of their own and use the participant's default, as Cyclone DDS does),
+and the records of endpoints we have not matched yet all move to the new
+address, and nothing is unmatched. Only an announcement numbered above the
+newest one moves it, so one delayed in the network cannot move it back. An
+endpoint re-announced in SEDP with another locator is followed the same way.
+
+**This participant's** own address is fixed when it starts:
+`interface_address` is read by `start()`, and the participant announces it and
+gives it to every endpoint for its lifetime. When the interface's address
+changes (`IP_EVENT_*_GOT_IP` with `ip_changed` set), recreate the participant
+and its endpoints. Its peers then see a new incarnation and drop the old one at
+once (see above). A way to give a running participant its new address is being
+worked on (issue #973).
+
+So that addresses change as rarely as possible, give RTPS / ROS 2 nodes stable
+addresses where you control the network: a static address or a DHCP
+reservation, or at least a long lease. An ESP-IDF DHCP server (for example a
+SoftAP) hands out 120-minute leases by default and keeps them in RAM, so after
+it restarts it can give a renewing client another address. Raise the lease
+with `esp_netif_dhcps_option(netif, ESP_NETIF_OP_SET,
+ESP_NETIF_IP_ADDRESS_LEASE_TIME, &lease, sizeof(lease))` (in units of
+`CONFIG_LWIP_DHCPS_LEASE_UNIT`, 60 s by default) before starting the server.
+
 ### Internal RAM on a busy domain
 
 On an ESP32 with PSRAM, the first thing to run out is the byte-addressable
