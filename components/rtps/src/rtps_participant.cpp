@@ -336,11 +336,29 @@ bool RtpsParticipant::start() {
   started_ = true;
 #if defined(ESP_PLATFORM)
   if (config_.follow_interface_address_changes) {
+    // The netif that has our address now is the one followed: a GOT_IP event
+    // cannot say what the address was (ESP-IDF updates the netif's "old"
+    // address to the new one before it posts the event).
+    uint32_t ours = ESP_IP4TOADDR(ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
+    followed_netif_ = esp_netif_find_if(
+        [](esp_netif_t *netif, void *ctx) {
+          esp_netif_ip_info_t info{};
+          return esp_netif_get_ip_info(netif, &info) == ESP_OK &&
+                 info.ip.addr == *static_cast<const uint32_t *>(ctx);
+        },
+        &ours);
     esp_event_handler_instance_t instance = nullptr;
-    const esp_err_t err = esp_event_handler_instance_register(
-        IP_EVENT, ESP_EVENT_ANY_ID, &RtpsParticipant::ip_event_handler, this, &instance);
+    const esp_err_t err =
+        followed_netif_ == nullptr
+            ? ESP_ERR_NOT_FOUND
+            : esp_event_handler_instance_register(
+                  IP_EVENT, ESP_EVENT_ANY_ID, &RtpsParticipant::ip_event_handler, this, &instance);
     if (err == ESP_OK) {
       ip_event_handler_instance_ = instance;
+    } else if (followed_netif_ == nullptr) {
+      logger_.error("follow_interface_address_changes: no network interface has address "
+                    "{}.{}.{}.{}; call set_interface_address() on an address change",
+                    ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
     } else {
       logger_.error("follow_interface_address_changes: could not register for IP events ({}); "
                     "call set_interface_address() on an address change",
@@ -405,15 +423,9 @@ void RtpsParticipant::ip_event_handler(void *arg, const char *base, int32_t id, 
   }
   auto *self = static_cast<RtpsParticipant *>(arg);
   const auto *event = static_cast<const ip_event_got_ip_t *>(data);
-  if (!event->ip_changed) {
+  if (!event->ip_changed || event->esp_netif == nullptr) {
     return;
   }
-  esp_netif_ip_info_t old_info{};
-  if (event->esp_netif == nullptr ||
-      esp_netif_get_old_ip_info(event->esp_netif, &old_info) != ESP_OK) {
-    return;
-  }
-  const std::string was = fmt::format("{}.{}.{}.{}", IP2STR(&old_info.ip));
   const std::string address = fmt::format("{}.{}.{}.{}", IP2STR(&event->ip_info.ip));
   const std::string netmask = fmt::format("{}.{}.{}.{}", IP2STR(&event->ip_info.netmask));
   // Only mutex_ (no engine lock: the engine calls the facade's matched
@@ -422,9 +434,9 @@ void RtpsParticipant::ip_event_handler(void *arg, const char *base, int32_t id, 
   if (!self->started_ || self->stopping_ || self->domain_ == nullptr) {
     return;
   }
-  // This netif's address before the change must be the one we use (another
-  // interface's change is not ours), and the new one must differ.
-  if (was != self->config_.interface_address || address == was) {
+  // Only the netif that had our address at start() (another interface's
+  // change is not ours), and only to an address we do not use already.
+  if (event->esp_netif != self->followed_netif_ || address == self->config_.interface_address) {
     return;
   }
   self->logger_.info("Interface address changed to {} (netmask {}): following it", address,
@@ -4031,6 +4043,7 @@ void RtpsParticipant::stop() {
         static_cast<esp_event_handler_instance_t>(ip_event_handler_instance_));
     ip_event_handler_instance_ = nullptr;
   }
+  followed_netif_ = nullptr;
 #endif
   // Phase 1.5: wait for in-flight engine operations to finish. Removals
   // deliberately dereference domain_/participant_ OUTSIDE mutex_ (their

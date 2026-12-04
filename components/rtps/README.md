@@ -238,8 +238,8 @@ endpoint re-announced in SEDP with another locator is followed the same way.
 **This participant** moves to a new address with
 `RtpsParticipant::set_interface_address(address, netmask)`, or by itself on ESP
 targets with `Config::follow_interface_address_changes = true` (it follows
-`IP_EVENT_STA/ETH/PPP_GOT_IP` with `ip_changed` set for the netif whose previous
-address it uses). The participant is not rebuilt: its sockets are bound to
+`IP_EVENT_STA/ETH/PPP_GOT_IP` with `ip_changed` set for the netif that had its
+address when it started). The participant is not rebuilt: its sockets are bound to
 `INADDR_ANY` and stay as they are, nothing is allocated or freed, and every
 writer, reader, service and action stays valid. It does take a **new identity**
 (new incarnation bytes in its GUID prefix) and disposes the old one, as a board

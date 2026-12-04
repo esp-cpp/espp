@@ -174,9 +174,9 @@ public:
     std::string interface_netmask{};
     /// ESP targets: follow the interface's address when it changes (a DHCP
     /// client given another lease). On IP_EVENT_STA/ETH/PPP_GOT_IP with
-    /// ip_changed set, for the netif whose previous address is the one this
-    /// participant uses, set_interface_address() is run with the new address
-    /// and netmask on the RTPS worker pool. Off by default: the application
+    /// ip_changed set, for the netif that had interface_address when start()
+    /// ran, set_interface_address() is run with the new address and netmask
+    /// on the RTPS worker pool. Off by default: the application
     /// may call set_interface_address() itself. No effect on the host.
     bool follow_interface_address_changes{false};
     matched_callback_t on_publisher_matched{nullptr};     ///< A writer gained a remote reader.
@@ -956,6 +956,9 @@ protected:
   /// registered by start() and unregistered by stop().
   static void ip_event_handler(void *arg, const char *base, int32_t id, void *data);
   void *ip_event_handler_instance_{nullptr};
+  /// The esp_netif_t that had interface_address at start(): the one whose
+  /// GOT_IP events are followed.
+  void *followed_netif_{nullptr};
 #endif
 
   /// Rollback helpers for partially-built composite endpoints (services /
