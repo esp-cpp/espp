@@ -728,7 +728,12 @@ void Participant::changeIdentity(const GuidPrefix_t &prefix, const Ip4AddressByt
   while (m_remoteParticipants.begin() != m_remoteParticipants.end()) {
     const GuidPrefix_t remote = (*m_remoteParticipants.begin()).m_guid.prefix;
     if (!removeRemoteParticipant(remote)) {
-      break; // never expected: it was just found
+      // Never expected (it was just found); stop rather than spin, and say so.
+      logger_.error("changeIdentity: could not remove remote participant "
+                    "{:02x}{:02x}{:02x}{:02x}...; {} remote participants left behind",
+                    remote.id[0], remote.id[1], remote.id[2], remote.id[3],
+                    m_remoteParticipants.getNumElements());
+      break;
     }
   }
 

@@ -240,7 +240,7 @@ void Domain::stop() {
   m_transport->stop();
 }
 
-rtps::Ip4AddressBytes Domain::localAddress() {
+rtps::Ip4AddressBytes Domain::localAddress() const {
   std::lock_guard<std::recursive_mutex> lock(m_mutex);
   return m_localIpAddress;
 }
@@ -413,9 +413,15 @@ void Domain::datagramJumppad(void *arg, const uint8_t *data, std::size_t size, I
 }
 
 void Domain::receiveCallback(const PacketInfo &packet) {
-  // The receive gate (see m_receiveGateClosed): counted in first, then the
-  // gate is checked, so changeLocalAddress() either sees this handler in
-  // flight or this handler sees the gate closed.
+  // The receive gate (see m_receiveGateClosed). Dropped before counting in
+  // while it is closed, so under steady traffic the count changeLocalAddress()
+  // waits on drains: only handlers that passed this check before the gate
+  // closed (at most one per transport worker) are still counted in.
+  if (m_receiveGateClosed.load()) {
+    return;
+  }
+  // Counted in first, then the gate is checked again, so changeLocalAddress()
+  // either sees this handler in flight or this handler sees the gate closed.
   ++m_receivesInFlight;
   struct InFlight {
     std::atomic<uint32_t> &count;

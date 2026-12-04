@@ -158,7 +158,7 @@ public:
                           const std::function<void()> &afterMove = nullptr);
   /// The address this Domain announces (the constructor's, or the last
   /// changeLocalAddress()).
-  Ip4AddressBytes localAddress();
+  Ip4AddressBytes localAddress() const;
   Writer *createWriter(Participant &part, const char *topicName, const char *typeName,
                        bool reliable, bool enforceUnicast = false,
                        const EndpointOptions &options = {});
@@ -299,7 +299,7 @@ private:
   std::atomic<uint16_t> m_incarnation{0};
   std::atomic<int32_t> m_previousIncarnation{-1}; // -1: none
   void drawGuidIncarnation();
-  std::recursive_mutex m_mutex;
+  mutable std::recursive_mutex m_mutex;
 
   // --- changeLocalAddress() ---------------------------------------------------
   /// Held by the protocol loop while it works (announcements, heartbeat
@@ -308,8 +308,10 @@ private:
   /// participants' mutexes -> the endpoints' mutexes (the protocol loop takes
   /// only this and the endpoints' mutexes).
   std::mutex m_protocolWorkMutex;
-  /// The receive gate: receiveCallback() counts itself in m_receivesInFlight
-  /// and returns at once while m_receiveGateClosed is set; changeLocalAddress()
+  /// The receive gate: receiveCallback() returns at once while
+  /// m_receiveGateClosed is set (checked before and again after it counts
+  /// itself in m_receivesInFlight, so dropped datagrams do not keep the count
+  /// up under steady traffic); changeLocalAddress()
   /// closes the gate and waits for the count to drain before it changes
   /// anything a receive handler reads (participants' and endpoints' GUIDs and
   /// locators). Both sequentially consistent, so a handler either sees the

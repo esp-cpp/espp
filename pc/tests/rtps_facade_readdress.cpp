@@ -18,6 +18,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>

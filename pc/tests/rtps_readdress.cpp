@@ -98,7 +98,9 @@ void on_sample_try_change(void *arg, const rtps::ReaderCacheChange &change) {
 
 bool parse_ip(const std::string &text, rtps::Ip4AddressBytes &ip) {
   unsigned a = 0, b = 0, c = 0, d = 0;
-  if (std::sscanf(text.c_str(), "%u.%u.%u.%u", &a, &b, &c, &d) != 4) {
+  char trailing = 0;
+  if (std::sscanf(text.c_str(), "%u.%u.%u.%u%c", &a, &b, &c, &d, &trailing) != 4 || a > 255 ||
+      b > 255 || c > 255 || d > 255) {
     return false;
   }
   ip = {static_cast<uint8_t>(a), static_cast<uint8_t>(b), static_cast<uint8_t>(c),
