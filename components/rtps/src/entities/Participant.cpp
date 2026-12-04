@@ -722,16 +722,14 @@ void Participant::changeIdentity(const GuidPrefix_t &prefix, const Ip4AddressByt
 
   // Every remote participant knows us by the old identity: forget them all
   // (their proxies at our endpoints and the registry's records go with them);
-  // they are rediscovered under the new one.
-  std::array<GuidPrefix_t, Config::SPDP_MAX_NUMBER_FOUND_PARTICIPANTS> remotes{};
-  std::size_t count = 0;
-  for (const auto &remote : m_remoteParticipants) {
-    if (count < remotes.size()) {
-      remotes[count++] = remote.m_guid.prefix;
+  // they are rediscovered under the new one. The whole pool is drained, one at
+  // a time: with RTPS_STORAGE_DYNAMIC it can hold more than its initial
+  // capacity.
+  while (m_remoteParticipants.begin() != m_remoteParticipants.end()) {
+    const GuidPrefix_t remote = (*m_remoteParticipants.begin()).m_guid.prefix;
+    if (!removeRemoteParticipant(remote)) {
+      break; // never expected: it was just found
     }
-  }
-  for (std::size_t i = 0; i < count; ++i) {
-    removeRemoteParticipant(remotes[i]);
   }
 
   m_previousIncarnationPrefix = m_guidPrefix;

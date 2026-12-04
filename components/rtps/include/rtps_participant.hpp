@@ -942,9 +942,15 @@ protected:
   /// address and the prefix length of its network (auto-detecting on the host).
   bool resolve_interface(const std::string &address, const std::string &netmask,
                          std::array<uint8_t, 4> &ip_bytes, uint8_t &prefix_length) const;
-  /// set_interface_address(): the RPC clients correlate with the new
-  /// identity from now on, and their calls in flight are given up.
-  void on_identity_changed();
+  /// set_interface_address(), run by Domain::changeLocalAddress() right after
+  /// the move (so no other move interleaves) and under its engine operation
+  /// (so stop() cannot free the clients' endpoints meanwhile): every RPC
+  /// client correlates with the new identity from now on, and its calls in
+  /// flight are detached in the same hold of its mutex, so a concurrent send
+  /// either precedes the move (and is given up) or carries the new identity.
+  /// Returns what finishes the detached calls (on_abandon, a woken call()),
+  /// which the caller runs once nothing is held: it may run user code.
+  std::function<void()> adopt_new_identity();
 #if defined(ESP_PLATFORM)
   /// Config::follow_interface_address_changes: the IP event handler
   /// registered by start() and unregistered by stop().

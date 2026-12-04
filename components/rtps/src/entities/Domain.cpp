@@ -245,7 +245,8 @@ rtps::Ip4AddressBytes Domain::localAddress() {
   return m_localIpAddress;
 }
 
-bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLength) {
+bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLength,
+                                const std::function<void()> &afterMove) {
   if (t_inReceiveHandler) {
     // It waits for the receive handlers to finish: this one never would.
     logger_.error("changeLocalAddress() called from an RTPS receive callback: refused");
@@ -308,6 +309,9 @@ bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLe
     m_receiveGateClosed = false;
   }
   nudgeProtocol();
+  if (afterMove) {
+    afterMove(); // still one move at a time: m_changeAddressMutex is held
+  }
   const auto took = std::chrono::duration_cast<std::chrono::microseconds>(
       std::chrono::steady_clock::now() - started);
   logger_.info("New address {}.{}.{}.{}/{} and identity (incarnation {:04x}, was {:04x}) in {} us",

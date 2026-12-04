@@ -26,6 +26,8 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #ifndef RTPS_DOMAIN_H
 #define RTPS_DOMAIN_H
 
+#include <functional>
+
 #include "base_component.hpp"
 #include "rtps/common/types.hpp"
 #include "rtps/communication/EsppTransport.hpp"
@@ -37,6 +39,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #include "rtps/entities/StatelessWriter.hpp"
 #include "task.hpp"
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <rtps/common/Locator.hpp>
@@ -148,7 +151,13 @@ public:
   /// (they are bound to INADDR_ANY). Datagrams that arrive while it runs are
   /// dropped. Blocks until done; must not be called from an RTPS receive
   /// callback (returns false). Also false before completeInit() or after stop().
-  bool changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLength);
+  /// `afterMove`, if given, runs once the move is done and before another
+  /// one can start (the participants' prefixes are the new ones throughout),
+  /// with none of the Domain's locks held and receive handlers running again:
+  /// the place to update state derived from the identity. It must not call
+  /// changeLocalAddress().
+  bool changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLength,
+                          const std::function<void()> &afterMove = nullptr);
   /// The address this Domain announces (the constructor's, or the last
   /// changeLocalAddress()).
   Ip4AddressBytes localAddress();
