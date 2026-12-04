@@ -339,6 +339,9 @@ bool RtpsParticipant::start() {
     // The netif that has our address now is the one followed: a GOT_IP event
     // cannot say what the address was (ESP-IDF updates the netif's "old"
     // address to the new one before it posts the event).
+    follow_address_.clear(); // nothing from a previous run (its worker pool is gone)
+    follow_netmask_.clear();
+    follow_scheduled_ = false;
     uint32_t ours = ESP_IP4TOADDR(ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
     followed_netif_ = esp_netif_find_if(
         [](esp_netif_t *netif, void *ctx) {
@@ -393,16 +396,20 @@ bool RtpsParticipant::set_interface_address(const std::string &address,
       std::lock_guard<std::mutex> lock(mutex_);
       domain = domain_.get();
     }
-    if (!domain->changeLocalAddress(ip_bytes, prefix_length,
-                                    [&] { finish_abandoned = adopt_new_identity(); })) {
+    // Run by the Domain right after the move, before another one can start:
+    // concurrent moves commit their address in the order they moved.
+    const auto after_move = [&] {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        config_.interface_address =
+            fmt::format("{}.{}.{}.{}", ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
+        config_.interface_netmask = netmask;
+      }
+      finish_abandoned = adopt_new_identity();
+    };
+    if (!domain->changeLocalAddress(ip_bytes, prefix_length, after_move)) {
       return false;
     }
-  }
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    config_.interface_address =
-        fmt::format("{}.{}.{}.{}", ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
-    config_.interface_netmask = netmask;
   }
   if (finish_abandoned) {
     finish_abandoned(); // nothing held: on_abandon may run user code, even stop()
@@ -435,15 +442,47 @@ void RtpsParticipant::ip_event_handler(void *arg, const char *base, int32_t id, 
     return;
   }
   // Only the netif that had our address at start() (another interface's
-  // change is not ours), and only to an address we do not use already.
-  if (event->esp_netif != self->followed_netif_ || address == self->config_.interface_address) {
+  // change is not ours).
+  if (event->esp_netif != self->followed_netif_) {
     return;
   }
   self->logger_.info("Interface address changed to {} (netmask {}): following it", address,
                      netmask);
-  if (!self->domain_->getTransport().submit(
-          [self, address, netmask]() { (void)self->set_interface_address(address, netmask); })) {
+  // The netif's latest address is what the participant moves to: changes that
+  // come while a move is queued or running are folded into one more move to
+  // the latest, so the participant always ends where the netif is.
+  self->follow_address_ = address;
+  self->follow_netmask_ = netmask;
+  if (self->follow_scheduled_) {
+    return;
+  }
+  self->follow_scheduled_ = true;
+  if (!self->domain_->getTransport().submit([self]() { self->follow_interface(); })) {
+    self->follow_scheduled_ = false;
     self->logger_.error("Could not schedule the move to {}: call set_interface_address()", address);
+  }
+}
+
+void RtpsParticipant::follow_interface() {
+  // On the RTPS worker pool: move to the netif's latest address until the
+  // participant is there (or a move fails, or the participant stops).
+  while (true) {
+    std::string address;
+    std::string netmask;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!started_ || stopping_ || follow_address_ == config_.interface_address) {
+        follow_scheduled_ = false;
+        return;
+      }
+      address = follow_address_;
+      netmask = follow_netmask_;
+    }
+    if (!set_interface_address(address, netmask)) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      follow_scheduled_ = false;
+      return;
+    }
   }
 }
 #endif
@@ -3862,7 +3901,8 @@ bool RtpsParticipant::NativeActionClient::send_goal(std::span<const uint8_t> goa
                                                     accepted_callback_t on_accepted) {
   auto *impl = impl_.get();
   return impl->goal_client->call_async(
-      goal, [impl, on_feedback, on_result, on_accepted](std::span<const uint8_t> reply) {
+      goal,
+      [impl, on_feedback, on_result, on_accepted](std::span<const uint8_t> reply) {
         bool accepted = false;
         uint32_t handle = 0;
         if (!rtps::rpc::native_parse_goal_reply(reply, accepted, handle) || !accepted) {
@@ -3888,6 +3928,13 @@ bool RtpsParticipant::NativeActionClient::send_goal(std::span<const uint8_t> goa
         }
         for (auto &m : replay) {
           Impl::deliver(impl, handle, m.status, m.payload);
+        }
+      },
+      // The goal request was given up before an answer (its timeout, stop(), or
+      // a move to a new identity): the goal ends ABORTED, as a rejection does.
+      [on_result]() {
+        if (on_result) {
+          on_result(static_cast<uint8_t>(rtps::rpc::NativeGoalStatus::ABORTED), {});
         }
       });
 }

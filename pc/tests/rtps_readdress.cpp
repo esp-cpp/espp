@@ -10,8 +10,10 @@
 //    (10-11), the same Writer / Reader objects carrying on;
 //  - is no longer known to B by its old prefix within a second (A disposed
 //    its old identity) and is known by the new one, at the new address;
-//  - B and A hold exactly one remote participant and one proxy per endpoint
-//    afterwards: nothing leaks across the changes;
+//  - B holds none of A's earlier identities, A still holds B, and each
+//    endpoint holds one proxy afterwards: nothing leaks across the changes
+//    (other participants on the network, a ROS 2 node on the developer's
+//    LAN, are not counted);
 //  - traffic resumes both ways within a few seconds (the gap is printed);
 //  - B never receives a sample twice: A's writers dropped their histories
 //    (VOLATILE: what was written for the old identity is not sent again).
@@ -27,6 +29,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "rtps/entities/Domain.hpp"
 
@@ -156,6 +159,7 @@ bool run_checks() {
   std::printf("discovered and flowing after %lld ms\n", static_cast<long long>(gap.count()));
   CHECK(g_refused_in_callback.load() == 1, "changeLocalAddress() refused in a receive callback");
 
+  std::vector<rtps::GuidPrefix_t> earlier; // A's identities before this one
   for (int round = 1; round <= kRounds; ++round) {
     const rtps::Ip4AddressBytes to = (round % 2 == 1) ? other : host;
     const rtps::GuidPrefix_t old = a->m_guidPrefix;
@@ -185,8 +189,11 @@ bool run_checks() {
       at_new_address = at_new_address || (l.isValid() && l.address == to);
     }
     CHECK(at_new_address, "B holds A at its new address");
-    CHECK(b->getRemoteParticipantCount() == 1, "B holds one remote participant");
-    CHECK(a->getRemoteParticipantCount() == 1, "A holds one remote participant");
+    earlier.push_back(old);
+    for (const auto &e : earlier) {
+      CHECK(b->findRemoteParticipant(e) == nullptr, "B holds none of A's earlier identities");
+    }
+    CHECK(a->findRemoteParticipant(b->m_guidPrefix) != nullptr, "A holds B again");
     CHECK(a_out->getProxiesCount() == 1 && a_in->getProxiesCount() == 1,
           "A's endpoints hold one proxy each");
     CHECK(b_out->getProxiesCount() == 1 && b_in->getProxiesCount() == 1,

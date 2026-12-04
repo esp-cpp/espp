@@ -959,6 +959,14 @@ protected:
   /// The esp_netif_t that had interface_address at start(): the one whose
   /// GOT_IP events are followed.
   void *followed_netif_{nullptr};
+  /// The followed netif's latest address (under mutex_), and whether a
+  /// follow_interface() run is queued or running.
+  std::string follow_address_;
+  std::string follow_netmask_;
+  bool follow_scheduled_{false};
+  /// On the RTPS worker pool: moves to follow_address_ until the participant
+  /// is there.
+  void follow_interface();
 #endif
 
   /// Rollback helpers for partially-built composite endpoints (services /
