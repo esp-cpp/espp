@@ -234,8 +234,7 @@ bool RtpsParticipant::resolve_interface(const std::string &address, const std::s
   prefix_length = rtps::DEFAULT_SUBNET_PREFIX_LENGTH;
   if (!netmask.empty()) {
     if (!parse_netmask(netmask, prefix_length)) {
-      logger_.error("Invalid interface_netmask '{}' (want e.g. \"255.255.128.0\" or \"17\")",
-                    netmask);
+      logger_.error("Invalid netmask '{}' (want e.g. \"255.255.128.0\" or \"17\")", netmask);
       return false;
     }
   } else if (detected_prefix) {

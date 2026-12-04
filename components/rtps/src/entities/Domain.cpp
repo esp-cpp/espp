@@ -259,9 +259,17 @@ bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLe
   // it runs) may be waiting for one of them (creating an endpoint takes
   // m_mutex).
   m_receiveGateClosed = true;
+  // Sleep, not yield: on FreeRTOS a yield only lets tasks of this task's
+  // priority or higher run, and a receive handler may be running below it.
   while (m_receivesInFlight.load() != 0) {
-    std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
+#if !defined(ESP_PLATFORM)
+  // The new incarnation's random bits, drawn before any lock is taken
+  // (std::random_device may be slow); made to differ from the current one
+  // under the lock.
+  const auto drawn = static_cast<uint16_t>(std::random_device{}());
+#endif
   uint16_t was = 0;
   uint16_t incarnation = 0;
   {
@@ -282,11 +290,7 @@ bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLe
     drawGuidIncarnation();
 #else
     {
-      std::random_device rd;
-      uint16_t next = was;
-      while (next == was) {
-        next = static_cast<uint16_t>(rd());
-      }
+      const uint16_t next = drawn != was ? drawn : static_cast<uint16_t>(drawn ^ 0x0001);
       m_incarnation = next;
       m_previousIncarnation = was;
     }

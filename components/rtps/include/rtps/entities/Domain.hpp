@@ -26,8 +26,6 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #ifndef RTPS_DOMAIN_H
 #define RTPS_DOMAIN_H
 
-#include <functional>
-
 #include "base_component.hpp"
 #include "rtps/common/types.hpp"
 #include "rtps/communication/EsppTransport.hpp"
