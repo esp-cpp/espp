@@ -83,7 +83,14 @@ struct LocatorRelocation {
       if (isSameLocator(locator, newDefault)) {
         return false;
       }
-      locator = newDefault; // it was using the participant's default
+      // It was using the participant's default: an endpoint that announced no
+      // locator (Cyclone DDS), or one that announced the default itself (Fast
+      // DDS, and this engine: the endpoint's locator IS the participant's
+      // default socket). Either way it follows the default, port included.
+      // Not told apart on purpose: an announced locator equal to the default
+      // is the same socket, so keeping its old port would leave a Fast DDS
+      // endpoint behind when its participant's default port changed.
+      locator = newDefault;
       return true;
     }
     if (!hasUserAddress || !isGone(locator.address) || locator.address == userAddress) {

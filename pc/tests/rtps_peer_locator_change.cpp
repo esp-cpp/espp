@@ -353,15 +353,20 @@ bool run_checks() {
         "the remembered writer moved to the new address with its own port");
 
   std::printf("2. a stale announcement and a duplicate do not move it back\n");
+  // announce() numbers the datagram spdp_sn + 1. Each is checked on its own,
+  // and both carry the old address, so a wrong move back would show.
   const uint32_t newest = fx.spdp_sn;
-  fx.spdp_sn = newest - 1; // numbered below the newest, as one delayed in the network
+  fx.spdp_sn = newest - 2; // numbered below the newest, as one delayed in the network
   fx.announce({loopback(9)});
-  fx.spdp_sn = newest - 1; // the newest again, a duplicate
-  fx.announce({loopback(33)});
-  fx.spdp_sn = newest;
   if (!fx.holds(loopback(33), kUserPort)) {
     return false;
   }
+  fx.spdp_sn = newest - 1; // numbered as the newest: a duplicate
+  fx.announce({loopback(9)});
+  if (!fx.holds(loopback(33), kUserPort)) {
+    return false;
+  }
+  fx.spdp_sn = newest;
 
   std::printf("3. its reader is re-announced in SEDP with another port\n");
   fx.announce_reader(loopback(33), 7499);
