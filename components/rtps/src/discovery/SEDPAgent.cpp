@@ -342,11 +342,11 @@ void SEDPAgent::relocateKnown(Pool &pool, const TopicDataCompressed &announced) 
   if (!announced.unicastLocator.isValid()) {
     return;
   }
-  for (auto &entry : pool) {
-    if (entry.endpointGuid == announced.endpointGuid) {
-      entry.unicastLocator = announced.unicastLocator;
-      return;
-    }
+  auto entry = std::find_if(pool.begin(), pool.end(), [&announced](const auto &e) {
+    return e.endpointGuid == announced.endpointGuid;
+  });
+  if (entry != pool.end()) {
+    entry->unicastLocator = announced.unicastLocator;
   }
 }
 

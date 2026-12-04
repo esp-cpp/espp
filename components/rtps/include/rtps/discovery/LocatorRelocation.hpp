@@ -25,6 +25,7 @@ THE SOFTWARE.
 #include "rtps/common/types.hpp"
 #include "rtps/config.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -58,12 +59,8 @@ struct LocatorRelocation {
   bool hasUserAddress = false;
 
   bool isGone(const Ip4AddressBytes &address) const {
-    for (uint8_t i = 0; i < numGone; ++i) {
-      if (gone[i] == address) {
-        return true;
-      }
-    }
-    return false;
+    return std::any_of(gone.begin(), gone.begin() + numGone,
+                       [&address](const Ip4AddressBytes &g) { return g == address; });
   }
 
   /// Moves `locator`, the one a proxy of the participant's endpoint

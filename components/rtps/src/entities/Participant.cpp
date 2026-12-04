@@ -595,17 +595,14 @@ namespace {
 const rtps::LocatorIPv4 *
 chooseUnicastLocator(const std::array<rtps::LocatorIPv4, rtps::Config::SPDP_MAX_NUM_LOCATORS> &list,
                      const rtps::Ip4AddressBytes &localIp, uint8_t localPrefixLength) {
-  for (const auto &l : list) {
-    if (l.isValid() && l.isSameSubnet(localIp, localPrefixLength)) {
-      return &l;
-    }
+  auto found = std::find_if(list.begin(), list.end(), [&](const rtps::LocatorIPv4 &l) {
+    return l.isValid() && l.isSameSubnet(localIp, localPrefixLength);
+  });
+  if (found == list.end()) {
+    found = std::find_if(list.begin(), list.end(),
+                         [](const rtps::LocatorIPv4 &l) { return l.isValid(); });
   }
-  for (const auto &l : list) {
-    if (l.isValid()) {
-      return &l;
-    }
-  }
-  return nullptr;
+  return found != list.end() ? &*found : nullptr;
 }
 
 // Every valid address of `list` that `announced` lists in neither unicast list.

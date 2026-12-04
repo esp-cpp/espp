@@ -253,7 +253,7 @@ int main() {
         server,
         {.port = port,
          .buffer_size = kMaxDatagram,
-         .on_receive_callback = [&](ByteVector &data,
+         .on_receive_callback = [&](const ByteVector &data,
                                     const espp::Socket::Info &) -> std::optional<ByteVector> {
            const int seq = received.load();
            if (!matches(data.data(), data.size(), seq)) {
@@ -303,16 +303,17 @@ int main() {
     std::atomic<bool> all_ok{true};
     espp::Task::BaseConfig task_config{.name = "udp_rx_test", .stack_size_bytes = 6 * 1024};
     check(server.start_receiving(
-              task_config, {.port = port,
-                            .buffer_size = kMaxDatagram,
-                            .on_receive_callback = [&](ByteVector &data, const espp::Socket::Info &)
-                                -> std::optional<ByteVector> {
-                              if (!matches(data.data(), data.size(), received.load())) {
-                                all_ok = false;
-                              }
-                              ++received;
-                              return std::nullopt;
-                            }}),
+              task_config,
+              {.port = port,
+               .buffer_size = kMaxDatagram,
+               .on_receive_callback = [&](const ByteVector &data,
+                                          const espp::Socket::Info &) -> std::optional<ByteVector> {
+                 if (!matches(data.data(), data.size(), received.load())) {
+                   all_ok = false;
+                 }
+                 ++received;
+                 return std::nullopt;
+               }}),
           "start_receiving");
     espp::UdpSocket client({.log_level = WARN});
     auto send_and_wait = [&](int seq) {
@@ -368,13 +369,12 @@ int main() {
       std::atomic<bool> all_ok{true};
       auto id = reactor.add_tcp_stream(
           *connection,
-          [&](espp::TcpSocket &, ByteVector &data) {
+          [&](espp::TcpSocket &, const ByteVector &data) {
             // the stream carries 0, 1, 2, ... (mod 251): check it in place
             size_t at = bytes.load();
-            for (uint8_t b : data) {
-              if (b != static_cast<uint8_t>(at++ % 251)) {
-                all_ok = false;
-              }
+            if (!std::all_of(data.begin(), data.end(),
+                             [&at](uint8_t b) { return b == static_cast<uint8_t>(at++ % 251); })) {
+              all_ok = false;
             }
             bytes += data.size();
           },
@@ -385,9 +385,8 @@ int main() {
       auto send_and_wait = [&]() {
         {
           alloc_count::Exempt sending;
-          for (auto &b : chunk) {
-            b = static_cast<uint8_t>(sent++ % 251);
-          }
+          std::generate(chunk.begin(), chunk.end(),
+                        [&sent]() { return static_cast<uint8_t>(sent++ % 251); });
           client.transmit(chunk);
         }
         return wait_until([&] { return bytes.load() == sent; }, 2s);

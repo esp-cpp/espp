@@ -276,7 +276,8 @@ struct Fixture {
 
     struct BuiltinWriter {
       rtps::EntityId_t local, remote;
-    } writers[] = {
+    };
+    const BuiltinWriter writers[] = {
         {rtps::ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER,
          rtps::ENTITYID_SEDP_BUILTIN_PUBLICATIONS_READER},
         {rtps::ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_WRITER,
@@ -290,7 +291,8 @@ struct Fixture {
     }
     struct BuiltinReader {
       rtps::EntityId_t local, remote;
-    } readers[] = {
+    };
+    const BuiltinReader readers[] = {
         {rtps::ENTITYID_SEDP_BUILTIN_PUBLICATIONS_READER,
          rtps::ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER},
         {rtps::ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_READER,
