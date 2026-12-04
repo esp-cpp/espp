@@ -240,8 +240,10 @@ endpoint re-announced in SEDP with another locator is followed the same way.
 targets with `Config::follow_interface_address_changes = true` (it follows
 `IP_EVENT_STA/ETH/PPP_GOT_IP` with `ip_changed` set for the netif that had its
 address when it started). The participant is not rebuilt: its sockets are bound to
-`INADDR_ANY` and stay as they are, nothing is allocated or freed, and every
-writer, reader, service and action stays valid. It does take a **new identity**
+`INADDR_ANY` and stay as they are, no task, pool or endpoint is created or
+destroyed (a move can be repeated without the heap growing; only short-lived
+bookkeeping, such as the list of calls it gives up on, is allocated meanwhile),
+and every writer, reader, service and action stays valid. It does take a **new identity**
 (new incarnation bytes in its GUID prefix) and disposes the old one, as a board
 does after a reboot: a peer that only saw new locators under the old identity
 would keep its discovery traffic on the old address (Cyclone DDS, and Fast DDS

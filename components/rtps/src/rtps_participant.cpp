@@ -281,6 +281,7 @@ bool RtpsParticipant::start() {
                          prefix_length)) {
     return false;
   }
+  interface_prefix_length_ = prefix_length;
 
   // Channel/endpoint scheduling: metatraffic (SPDP/SEDP) dispatches at
   // metatraffic_band (High by default), user traffic at user_traffic_band;
@@ -340,6 +341,7 @@ bool RtpsParticipant::start() {
     // address to the new one before it posts the event).
     follow_address_.clear(); // nothing from a previous run (its worker pool is gone)
     follow_netmask_.clear();
+    follow_prefix_length_ = 0;
     follow_scheduled_ = false;
     uint32_t ours = ESP_IP4TOADDR(ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
     followed_netif_ = esp_netif_find_if(
@@ -403,6 +405,7 @@ bool RtpsParticipant::set_interface_address(const std::string &address,
         config_.interface_address =
             fmt::format("{}.{}.{}.{}", ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
         config_.interface_netmask = netmask;
+        interface_prefix_length_ = prefix_length;
       }
       finish_abandoned = adopt_new_identity();
     };
@@ -411,7 +414,10 @@ bool RtpsParticipant::set_interface_address(const std::string &address,
     }
   }
   if (finish_abandoned) {
-    finish_abandoned(); // nothing held: on_abandon may run user code, even stop()
+    // Nothing held: on_abandon runs user code. It may call stop() when this is
+    // the application's own task - not on the worker pool (follow_interface()),
+    // see stop().
+    finish_abandoned();
   }
   logger_.info("Moved to {}.{}.{}.{}/{} with a new identity", ip_bytes[0], ip_bytes[1], ip_bytes[2],
                ip_bytes[3], prefix_length);
@@ -452,6 +458,9 @@ void RtpsParticipant::ip_event_handler(void *arg, const char *base, int32_t id, 
   // the latest, so the participant always ends where the netif is.
   self->follow_address_ = address;
   self->follow_netmask_ = netmask;
+  self->follow_prefix_length_ = rtps::prefixLengthFromNetmask(
+      {esp_ip4_addr1(&event->ip_info.netmask), esp_ip4_addr2(&event->ip_info.netmask),
+       esp_ip4_addr3(&event->ip_info.netmask), esp_ip4_addr4(&event->ip_info.netmask)});
   if (self->follow_scheduled_) {
     return;
   }
@@ -470,7 +479,13 @@ void RtpsParticipant::follow_interface() {
     std::string netmask;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      if (!started_ || stopping_ || follow_address_ == config_.interface_address) {
+      // There when both the address and the network match: a GOT_IP that
+      // changed only the netmask moves too (ESP-IDF sets ip_changed for any
+      // change of the netif's ip_info), one that changed only the gateway
+      // does not.
+      if (!started_ || stopping_ ||
+          (follow_address_ == config_.interface_address &&
+           follow_prefix_length_ == interface_prefix_length_)) {
         follow_scheduled_ = false;
         return;
       }
@@ -1687,6 +1702,33 @@ struct RtpsParticipant::ServiceClient::Impl
   std::optional<uint64_t> send(std::span<const uint8_t> request, reply_callback_t on_reply,
                                std::shared_ptr<SyncSlot> sync,
                                std::function<void()> on_abandon = nullptr) {
+    std::vector<Pending> displaced;
+    const auto key = send_pinned(request, std::move(on_reply), std::move(sync),
+                                 std::move(on_abandon), displaced);
+    // Outside `mutex` and the engine pin: on_abandon is user code (it may even
+    // stop() the participant, which waits for the pin).
+    finish_abandoned(displaced);
+    return key;
+  }
+
+  // register_locked(): a request registered under a key another pending call
+  // still holds takes its place, and the call it displaces is given up on
+  // (into `displaced`) instead of being lost. Only a move to a new identity
+  // makes that possible: the request writer numbers its changes from 1 again,
+  // and a request sent between the writer's reset and adopt_identity() can
+  // reuse an old call's number (adopt_identity() then detaches both).
+  void register_locked(uint64_t key, Pending entry, std::vector<Pending> &displaced) {
+    auto [it, inserted] = pending.try_emplace(key, std::move(entry));
+    if (!inserted) {
+      displaced.push_back(std::move(it->second));
+      it->second = std::move(entry);
+    }
+  }
+
+  std::optional<uint64_t> send_pinned(std::span<const uint8_t> request, reply_callback_t on_reply,
+                                      std::shared_ptr<SyncSlot> sync,
+                                      std::function<void()> on_abandon,
+                                      std::vector<Pending> &displaced) {
     // Room in the pending table: drop what has expired first, then refuse at
     // the cap (a server that stopped answering must not take the client down
     // with it, see max_pending_requests). Done BEFORE the engine pin below:
@@ -1769,7 +1811,7 @@ struct RtpsParticipant::ServiceClient::Impl
         return std::nullopt;
       }
       const uint64_t key = CYCLONEDDS_KEY_BIT | static_cast<uint64_t>(header.seq);
-      pending[key] = std::move(entry);
+      register_locked(key, std::move(entry), displaced);
       return key;
     }
     const rtps::rpc::SampleIdentity related{reply_reader_guid, rtps::SequenceNumber_t{-1, 0}};
@@ -1781,7 +1823,7 @@ struct RtpsParticipant::ServiceClient::Impl
       return std::nullopt;
     }
     const uint64_t key = seq_key(change->sequenceNumber);
-    pending[key] = std::move(entry);
+    register_locked(key, std::move(entry), displaced);
     return key;
   }
 };
@@ -4044,21 +4086,25 @@ std::function<void()> RtpsParticipant::adopt_new_identity() {
     }
     prefix = participant_->m_guidPrefix;
   }
-  auto gone = std::make_shared<std::vector<ServiceClient::Impl::Pending>>();
-  auto native_gone = std::make_shared<std::vector<NativeServiceClient::Impl::Pending>>();
+  // Allocated only for calls that were in flight (none, usually).
+  std::vector<ServiceClient::Impl::Pending> detached;
+  std::vector<NativeServiceClient::Impl::Pending> native_detached;
   for (const auto &cli : service_clients) {
     if (cli && cli->impl_) {
-      cli->impl_->adopt_identity(prefix, *gone);
+      cli->impl_->adopt_identity(prefix, detached);
     }
   }
   for (const auto &cli : native_service_clients) {
     if (cli && cli->impl_) {
-      cli->impl_->adopt_identity(prefix, *native_gone);
+      cli->impl_->adopt_identity(prefix, native_detached);
     }
   }
-  if (gone->empty() && native_gone->empty()) {
+  if (detached.empty() && native_detached.empty()) {
     return nullptr;
   }
+  auto gone = std::make_shared<std::vector<ServiceClient::Impl::Pending>>(std::move(detached));
+  auto native_gone =
+      std::make_shared<std::vector<NativeServiceClient::Impl::Pending>>(std::move(native_detached));
   return [gone, native_gone]() {
     ServiceClient::Impl::finish_abandoned(*gone);
     NativeServiceClient::Impl::finish_abandoned(*native_gone);

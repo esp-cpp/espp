@@ -73,6 +73,12 @@ public:
   /// address. Rebuilds the announcement and disposes the previous identity
   /// (Participant::m_previousIncarnationPrefix) on the next announce cycles.
   void onIdentityChanged();
+  /// Send now the disposes of the previous identity still owed to the next
+  /// announce cycles. Participant::changeIdentity() calls it before that
+  /// identity is replaced: after two moves before an announcement (A -> B ->
+  /// C), A would otherwise never be disposed and peers would keep it until
+  /// its lease ran out.
+  void flushPreviousIncarnationDispose();
   /// `announced` is the sequence number of the announcement just received from
   /// a known participant whose highest so far is `last`. A number far below
   /// the highest (at most half of it, once the peer has announced at least

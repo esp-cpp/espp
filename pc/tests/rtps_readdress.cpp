@@ -17,6 +17,7 @@
 //  - traffic resumes both ways within a few seconds (the gap is printed);
 //  - B never receives a sample twice: A's writers dropped their histories
 //    (VOLATILE: what was written for the old identity is not sent again).
+// Then two moves back to back: B drops both old identities, not by lease.
 // Also: refused from inside a receive callback, and before completeInit().
 //
 // Exits 0 on success, 1 on the first failed check.
@@ -204,6 +205,34 @@ bool run_checks() {
                 "ms, traffic both ways after %lld ms\n",
                 round, to[0], to[1], to[2], to[3], now.id[10], now.id[11],
                 static_cast<long long>(dropped.count()), static_cast<long long>(gap.count()));
+  }
+  // Two moves back to back, before A's protocol loop announces: the first
+  // identity's dispose must not be lost to the second move (B would keep it
+  // until its lease ran out).
+  {
+    const rtps::GuidPrefix_t first = a->m_guidPrefix;
+    const rtps::Ip4AddressBytes here = domain_a.localAddress();
+    const rtps::Ip4AddressBytes there = here == host ? other : host;
+    const uint32_t before_ab = g_ab.count.load();
+    const uint32_t before_ba = g_ba.count.load();
+    CHECK(domain_a.changeLocalAddress(there, there[0] == 127 ? 8 : 24), "first of two moves");
+    const rtps::GuidPrefix_t middle = a->m_guidPrefix;
+    CHECK(domain_a.changeLocalAddress(here, here[0] == 127 ? 8 : 24), "second of two moves");
+    const auto changed = std::chrono::steady_clock::now();
+    while ((b->findRemoteParticipant(first) != nullptr ||
+            b->findRemoteParticipant(middle) != nullptr) &&
+           std::chrono::steady_clock::now() - changed < 3s) {
+      std::this_thread::sleep_for(10ms);
+    }
+    CHECK(b->findRemoteParticipant(first) == nullptr,
+          "B dropped the identity before two back-to-back moves");
+    CHECK(b->findRemoteParticipant(middle) == nullptr,
+          "B dropped the identity between two back-to-back moves");
+    CHECK(flow(before_ab, before_ba, gap), "traffic resumes both ways after two moves");
+    CHECK(b->findRemoteParticipant(a->m_guidPrefix) != nullptr, "B knows A's latest identity");
+    std::printf("two moves back to back: both old identities dropped by B, traffic both ways "
+                "after %lld ms\n",
+                static_cast<long long>(gap.count()));
   }
   CHECK(g_ab.repeats.load() == 0, "B never received a sample of A twice (histories dropped)");
   std::printf("A -> B: %u samples, B -> A: %u samples, repeats %u / %u\n", g_ab.count.load(),

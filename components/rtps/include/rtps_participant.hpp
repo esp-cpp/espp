@@ -258,7 +258,12 @@ public:
   bool start();
 
   /// Stop the participant and its discovery/transport threads. Registered
-  /// callbacks will not be invoked after stop() returns.
+  /// callbacks will not be invoked after stop() returns. Call it from a task
+  /// of your own, not from an RTPS callback: subscriber and reply callbacks
+  /// run on the engine's worker threads, which stop() tears down (a thread
+  /// cannot join itself), and so can on_abandon callbacks - a request pruned
+  /// by a send from a callback, or given up on by a move that
+  /// Config::follow_interface_address_changes made.
   void stop();
 
   /// The interface's IPv4 address changed (a DHCP client given another
@@ -280,7 +285,9 @@ public:
   ///    ABORTED): their replies would be addressed to the old identity;
   ///  - requests in flight to this participant's servers may be lost with the
   ///    old identity, as with any network outage.
-  /// Nothing is allocated or freed, so it can be repeated. `netmask` as
+  /// Nothing is rebuilt (no task, pool or endpoint is created or destroyed),
+  /// so it can be repeated without the heap growing. The calls given up on
+  /// finish on the calling thread once the move is done. `netmask` as
   /// Config::interface_netmask (empty: a /24 on ESP targets, the interface's
   /// own on the host). Must not be called from an RTPS callback that runs on
   /// the receive path (a subscriber or reply callback); call it from another
@@ -963,11 +970,16 @@ protected:
   /// follow_interface() run is queued or running.
   std::string follow_address_;
   std::string follow_netmask_;
+  uint8_t follow_prefix_length_{0};
   bool follow_scheduled_{false};
   /// On the RTPS worker pool: moves to follow_address_ until the participant
-  /// is there.
+  /// is there, on a network of follow_prefix_length_.
   void follow_interface();
 #endif
+  /// The prefix length the participant's network has now (from start(), then
+  /// each move; under mutex_): with interface_address, what a followed
+  /// address change is compared with.
+  uint8_t interface_prefix_length_{24}; // rtps::DEFAULT_SUBNET_PREFIX_LENGTH until start()
 
   /// Rollback helpers for partially-built composite endpoints (services /
   /// actions): remove a previously added writer/reader so a failed composite

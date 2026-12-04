@@ -737,6 +737,9 @@ void Participant::changeIdentity(const GuidPrefix_t &prefix, const Ip4AddressByt
     }
   }
 
+  // The identity before this one may not be disposed yet (two moves before
+  // an announcement): dispose it now, while it is still the previous one.
+  m_spdpAgent.flushPreviousIncarnationDispose();
   m_previousIncarnationPrefix = m_guidPrefix;
   m_hasPreviousIncarnation = true;
   m_guidPrefix = prefix;

@@ -144,9 +144,9 @@ public:
   /// A peer that only replaced the old participant's locators would keep its
   /// discovery traffic on the old address (Cyclone DDS and Fast DDS with
   /// simple discovery never re-point a known participant's builtin
-  /// endpoints), hence the new identity. Nothing is allocated or freed (the
-  /// pools and tasks are kept), so it can be repeated; sockets stay bound
-  /// (they are bound to INADDR_ANY). Datagrams that arrive while it runs are
+  /// endpoints), hence the new identity. Nothing is rebuilt (the pools, tasks
+  /// and endpoints are kept), so it can be repeated without the heap growing;
+  /// sockets stay bound (they are bound to INADDR_ANY). Datagrams that arrive while it runs are
   /// dropped. Blocks until done; must not be called from an RTPS receive
   /// callback (returns false). Also false before completeInit() or after stop().
   /// `afterMove`, if given, runs once the move is done and before another
