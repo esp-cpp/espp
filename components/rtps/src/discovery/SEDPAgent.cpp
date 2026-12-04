@@ -103,7 +103,8 @@ void SEDPAgent::handlePublisherReaderMessage(const ReaderCacheChange &change) {
 
   TopicData topicData;
   if (topicData.readFromBuffer(std::span<const uint8_t>(m_buffer, change.getDataSize()),
-                               m_part->m_localIpAddress, m_part->m_localPrefixLength)) {
+                               m_part->m_localIpAddress, m_part->m_localPrefixLength) &&
+      isAnnouncedByOwner(topicData, change)) {
     handlePublisherReaderMessage(topicData, change);
   }
 }
@@ -407,7 +408,8 @@ void SEDPAgent::handleSubscriptionReaderMessage(const ReaderCacheChange &change)
 
   TopicData topicData;
   if (topicData.readFromBuffer(std::span<const uint8_t>(m_buffer, change.getDataSize()),
-                               m_part->m_localIpAddress, m_part->m_localPrefixLength)) {
+                               m_part->m_localIpAddress, m_part->m_localPrefixLength) &&
+      isAnnouncedByOwner(topicData, change)) {
     handleSubscriptionReaderMessage(topicData, change);
   }
 }
@@ -451,6 +453,20 @@ void SEDPAgent::handleRemoteEndpointDeletion(const TopicData &topic,
     return;
   }
   removeRemoteEndpoint(guid);
+}
+
+bool SEDPAgent::isAnnouncedByOwner(const TopicData &topic, const ReaderCacheChange &change) {
+  if (topic.endpointGuid.prefix == change.writerGuid.prefix) {
+    return true;
+  }
+  // Without this, any participant could re-announce another's endpoint with
+  // a locator of its choosing and redirect that endpoint's traffic (a known
+  // endpoint's announcement moves its proxies, see relocateKnown()).
+  logger_.warn("Endpoint announcement from participant {:02x}{:02x}{:02x}{:02x} names an endpoint "
+               "it does not own, ignored",
+               change.writerGuid.prefix.id[0], change.writerGuid.prefix.id[1],
+               change.writerGuid.prefix.id[2], change.writerGuid.prefix.id[3]);
+  return false;
 }
 
 bool SEDPAgent::isDisposableBy(const rtps::Guid_t &guid, const ReaderCacheChange &change,

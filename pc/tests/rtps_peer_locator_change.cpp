@@ -32,6 +32,8 @@
 //  6. It keeps its address and announces another default port: the proxy of
 //     the endpoint that uses the participant's default follows it, port
 //     included; an endpoint's own port is kept.
+//  7. Another participant re-announces the peer's reader at an address of
+//     its own: ignored (a participant announces only its own endpoints).
 //
 // Exits 0 on success, 1 on the first failed check.
 
@@ -92,11 +94,15 @@ void param(Bytes &p, ParameterId pid, const Bytes &value) {
   u16(p, static_cast<uint16_t>(value.size()));
   p.insert(p.end(), value.begin(), value.end());
 }
-Bytes guid(const rtps::EntityId_t &id) {
-  Bytes v(kPeer.id.begin(), kPeer.id.end());
+// The participant feed() sends as, and whose GUID spdp() announces: the peer,
+// but for step 7.
+rtps::GuidPrefix_t g_sender = kPeer;
+Bytes guid_of(const rtps::GuidPrefix_t &prefix, const rtps::EntityId_t &id) {
+  Bytes v(prefix.id.begin(), prefix.id.end());
   entity(v, id);
   return v;
 }
+Bytes guid(const rtps::EntityId_t &id) { return guid_of(kPeer, id); } // one of the peer's
 Bytes locator(const rtps::Ip4AddressBytes &ip, uint32_t port) {
   Bytes v;
   u32(v, static_cast<uint32_t>(rtps::LocatorKind_t::LOCATOR_KIND_UDPv4));
@@ -123,7 +129,8 @@ Bytes spdp(const std::vector<rtps::Ip4AddressBytes> &ips, uint32_t default_port 
   param(p, ParameterId::PID_VENDORID, {kVendor[0], kVendor[1], 0, 0});
   // The GUID before the locators, as Fast DDS and Cyclone DDS write it (the
   // parser used to stop at the GUID of a participant it knew).
-  param(p, ParameterId::PID_PARTICIPANT_GUID, guid(rtps::ENTITYID_BUILD_IN_PARTICIPANT));
+  param(p, ParameterId::PID_PARTICIPANT_GUID,
+        guid_of(g_sender, rtps::ENTITYID_BUILD_IN_PARTICIPANT));
   for (const auto &ip : ips) {
     param(p, ParameterId::PID_DEFAULT_UNICAST_LOCATOR, locator(ip, default_port));
   }
@@ -165,7 +172,7 @@ void feed(rtps::Participant *part, const rtps::EntityId_t &writer, const rtps::E
           uint32_t sn, const Bytes &payload) {
   Bytes m{'R',        'T',       'P', 'S', rtps::PROTOCOLVERSION.major, rtps::PROTOCOLVERSION.minor,
           kVendor[0], kVendor[1]};
-  m.insert(m.end(), kPeer.id.begin(), kPeer.id.end());
+  m.insert(m.end(), g_sender.id.begin(), g_sender.id.end());
   m.push_back(static_cast<uint8_t>(rtps::SubmessageKind::DATA));
   m.push_back(rtps::FLAG_LITTLE_ENDIAN | rtps::FLAG_DATA_PAYLOAD);
   u16(m, static_cast<uint16_t>(20 + payload.size()));
@@ -393,6 +400,27 @@ bool run_checks() {
   fx.announce({loopback(44), other}, 7421);
   // The writer that announced no locator of its own moves to :7421; the
   // reader that announced its own port (7499) keeps it.
+  if (!fx.holds(loopback(44), 7499, 7421)) {
+    return false;
+  }
+
+  std::printf("7. another participant re-announces the peer's reader elsewhere: ignored\n");
+  // A participant may announce (and so move) only its own endpoints, as it
+  // may dispose only its own: otherwise anyone could redirect the peer's
+  // traffic to an address of its choosing.
+  const rtps::GuidPrefix_t other_prefix{
+      {0x24, 0x6f, 0x28, 0xcc, 0xdd, 2, 0, kVendor[0], kVendor[1], 0, 0x33, 0x44}};
+  g_sender = other_prefix;
+  for (uint32_t sn = 1; sn <= 3; ++sn) {
+    feed(part, rtps::ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,
+         rtps::ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER, sn, spdp({loopback(77)}));
+  }
+  CHECK(part->findRemoteParticipant(other_prefix) != nullptr, "the other participant is known");
+  const rtps::Ip4AddressBytes elsewhere = loopback(77);
+  feed(part, rtps::ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_WRITER,
+       rtps::ENTITYID_SEDP_BUILTIN_SUBSCRIPTIONS_READER, 1,
+       sedp(kPeerReader, kOutTopic, &elsewhere, 7777));
+  g_sender = kPeer;
   if (!fx.holds(loopback(44), 7499, 7421)) {
     return false;
   }

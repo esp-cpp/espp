@@ -136,6 +136,10 @@ private:
   /// Whether the sender of `change` may dispose `guid`: its own user endpoint,
   /// of the kind the leg announces.
   bool isDisposableBy(const Guid_t &guid, const ReaderCacheChange &change, bool writers);
+  /// Whether `topic`, announced by the sender of `change`, is that
+  /// participant's own endpoint: an announcement may match, and move, only
+  /// the announcer's own endpoints (as isDisposableBy() for a dispose).
+  bool isAnnouncedByOwner(const TopicData &topic, const ReaderCacheChange &change);
   void removeRemoteEndpoint(const Guid_t &guid);
 
   void (*mfp_onNewPublisherCallback)(void *arg) = nullptr;
