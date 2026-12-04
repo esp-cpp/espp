@@ -367,9 +367,9 @@ bool RtpsParticipant::set_interface_address(const std::string &address,
     logger_.error("set_interface_address(): not started");
     return false;
   }
-  rtps::Domain *domain = nullptr;
   {
     EngineOpGuard op_guard(*this);
+    rtps::Domain *domain = nullptr;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       domain = domain_.get();
