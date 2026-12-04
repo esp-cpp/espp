@@ -338,7 +338,7 @@ bool SEDPAgent::matchRemoteReader(Writer &writer, const ReaderProxy &proxy) {
 }
 
 template <typename Pool>
-void SEDPAgent::relocateKnown(Pool &pool, const TopicDataCompressed &announced) {
+void SEDPAgent::relocateKnown(Pool &pool, const rtps::TopicDataCompressed &announced) {
   if (!announced.unicastLocator.isValid()) {
     return;
   }
