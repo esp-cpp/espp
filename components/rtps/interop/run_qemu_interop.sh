@@ -315,7 +315,9 @@ device_restart_case() { # (args unused; runs once, watching both stacks)
 #  - the device answers a ping at the new address, and the next move's
 #    service call (an RPC to the new identity) is answered.
 # Then the heap: free heap after the last move within 4 KB of after the
-# second one (the move allocates nothing; a leak per move would show).
+# second one (a move creates no task, pool or endpoint; a leak per move would
+# show). The FastDDS side sets RMW_IMPLEMENTATION itself, as the CycloneDDS
+# side does, so the case tests both stacks whatever the pass exported.
 # Results: readdress_{fastdds,cyclone}_sub_follows, readdress_device_sub_receives,
 # readdress_{fastdds,cyclone}_old_identity_dropped, readdress_ping_new_address,
 # readdress_service_after_move, readdress_heap_flat.
@@ -326,12 +328,14 @@ device_readdress_case() {
   local efd=/tmp/fastdds_readdress_echo.log ecy=/tmp/cyclone_readdress_echo.log
   local window=$((kReaddressRounds * 45 + 60))
   RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CYCLONEDDS_URI="$cyc" ros2 daemon start > /dev/null 2>&1
-  timeout "$window" ros2 topic echo /qemu_tx std_msgs/msg/String > "$efd" 2>&1 &
+  RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
+    timeout "$window" ros2 topic echo /qemu_tx std_msgs/msg/String > "$efd" 2>&1 &
   local echo_fd=$!
   RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CYCLONEDDS_URI="$cyc" \
     timeout "$window" ros2 topic echo /qemu_tx std_msgs/msg/String > "$ecy" 2>&1 &
   local echo_cy=$!
-  timeout "$window" ros2 topic pub -r 5 /qemu_rx std_msgs/msg/String "data: 'across move fastdds'" > /dev/null 2>&1 &
+  RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
+    timeout "$window" ros2 topic pub -r 5 /qemu_rx std_msgs/msg/String "data: 'across move fastdds'" > /dev/null 2>&1 &
   local pub_fd=$!
   RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CYCLONEDDS_URI="$cyc" \
     timeout "$window" ros2 topic pub -r 5 /qemu_rx std_msgs/msg/String "data: 'across move cyclone'" > /dev/null 2>&1 &
@@ -342,8 +346,8 @@ device_readdress_case() {
   for r in $(seq 1 "$kReaddressRounds"); do
     if [ $((r % 2)) -eq 1 ]; then to=$DEV_ALT_IP; else to=$DEV_IP; fi
     m=$(mark); lfd=$(wc -l < "$efd"); lcy=$(wc -l < "$ecy")
-    timeout 20 ros2 service call /qemu_add_two_ints example_interfaces/srv/AddTwoInts \
-      "{a: 434343, b: 0}" > "/tmp/readdress_call_$r.log" 2>&1
+    RMW_IMPLEMENTATION=rmw_fastrtps_cpp timeout 20 ros2 service call /qemu_add_two_ints \
+      example_interfaces/srv/AddTwoInts "{a: 434343, b: 0}" > "/tmp/readdress_call_$r.log" 2>&1
     # from the second move on, the call reached the identity the previous move made
     if [ "$r" -gt 1 ] && grep -q "sum=434343" "/tmp/readdress_call_$r.log"; then ok_srv=$((ok_srv + 1)); fi
     if ! wait_for_marker_since "$m" "RTPSTEST readdressed ip=$to " 20; then
@@ -367,7 +371,8 @@ device_readdress_case() {
     # each daemon: one publisher on /qemu_tx once the old identity is disposed
     pfd=2; pcy=2
     for i in $(seq 1 10); do
-      pfd=$(timeout 6 ros2 topic info -v /qemu_tx 2>/dev/null | grep -c 'Endpoint type: PUBLISHER')
+      pfd=$(RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
+        timeout 6 ros2 topic info -v /qemu_tx 2>/dev/null | grep -c 'Endpoint type: PUBLISHER')
       pcy=$(RMW_IMPLEMENTATION=rmw_cyclonedds_cpp CYCLONEDDS_URI="$cyc" \
         timeout 6 ros2 topic info -v /qemu_tx 2>/dev/null | grep -c 'Endpoint type: PUBLISHER')
       [ "${pfd:-2}" -eq 1 ] && [ "${pcy:-2}" -eq 1 ] && break
