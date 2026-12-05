@@ -231,8 +231,20 @@ extern "C" void app_main(void) {
 static void run_participant(espp::Logger &logger, const std::string &interface_address,
                             const std::string &interface_netmask) {
   const auto boot_time = std::chrono::steady_clock::now();
-  std::atomic<bool> restart_requested{false};
-  std::atomic<bool> readdress_requested{false};
+  // The service's magic requests are carried out this long after the request,
+  // by the status loop: the reply goes out first (it may be held up to
+  // Config::service_reply_match_timeout, 1 s, for a fresh client's reply
+  // reader), and a move drops the reply writer's history and a restart tears
+  // the participant down - either one before the reply left would lose it.
+  constexpr auto kAfterReply = std::chrono::milliseconds(2000);
+  const auto now_ms = [&boot_time]() -> int64_t {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                 boot_time)
+        .count();
+  };
+  // When to restart / readdress, in now_ms() terms; -1 = not requested
+  std::atomic<int64_t> restart_due_ms{-1};
+  std::atomic<int64_t> readdress_due_ms{-1};
   // Counters for the status line (the callbacks run on the engine's threads)
   std::atomic<uint32_t> tx_count{0};
   std::atomic<uint32_t> rx_count{0};
@@ -339,24 +351,24 @@ static void run_participant(espp::Logger &logger, const std::string &interface_a
                              // sample to a freshly-matched reliable reader is
                              // not reliably delivered on every RMW). The magic
                              // request restarts the participant AFTER the reply
-                             // goes out (the status loop tears down ~2 s later);
-                             // ignored in the participant's first 5 s so an
-                             // in-flight retry does not restart the new one.
+                             // goes out (the status loop tears down kAfterReply
+                             // later); ignored in the participant's first 5 s so
+                             // an in-flight retry does not restart the new one.
                              if (r.a == kRestartMagicA && r.b == kRestartMagicB) {
-                               const auto up_s = std::chrono::duration_cast<std::chrono::seconds>(
-                                                     std::chrono::steady_clock::now() - boot_time)
-                                                     .count();
+                               const auto up_s = now_ms() / 1000;
+                               int64_t none = -1;
                                if (up_s < 5) {
                                  logger.info("RTPSTEST restart ignored (participant {} s old)",
                                              up_s);
-                               } else if (!restart_requested.exchange(true)) {
+                               } else if (restart_due_ms.compare_exchange_strong(
+                                              none, now_ms() + kAfterReply.count())) {
                                  logger.info("RTPSTEST restart");
                                }
                              }
                              // The readdress case: done by the status loop,
-                             // after the reply went out.
+                             // kAfterReply later.
                              if (r.a == kReaddressMagicA && r.b == kReaddressMagicB) {
-                               readdress_requested = true;
+                               readdress_due_ms = now_ms() + kAfterReply.count();
                              }
                              return AddResp{r.a + r.b};
                            },
@@ -468,12 +480,16 @@ static void run_participant(espp::Logger &logger, const std::string &interface_a
   };
 
   // Status line every 2 s: the soak and leak checks read heap and min_heap.
-  // Woken every 100 ms for a readdress request.
+  // Woken every 100 ms for a due readdress or restart.
   const auto t0 = std::chrono::steady_clock::now();
   auto next_status = t0 + 2s;
-  while (!restart_requested) {
+  while (true) {
     std::this_thread::sleep_for(100ms);
-    if (readdress_requested.exchange(false)) {
+    if (const auto due = restart_due_ms.load(); due >= 0 && now_ms() >= due) {
+      break;
+    }
+    if (auto due = readdress_due_ms.load();
+        due >= 0 && now_ms() >= due && readdress_due_ms.compare_exchange_strong(due, -1)) {
       readdress(logger);
     }
     if (std::chrono::steady_clock::now() < next_status) {

@@ -249,7 +249,12 @@ device_restart_case() { # (args unused; runs once, watching both stacks)
   if ! wait_for_marker_since "$m" "RTPSTEST restart" 20; then
     echo "  the device did not take the restart"; rc=1
   fi
-  local boot; boot=$(mark)
+  # everything after the restart marker's own line belongs to the new
+  # participant - measured from that line rather than from when the poll above
+  # noticed it, so a quick restart's "ready" cannot fall before the boundary
+  local boot=$m off
+  off=$(since "$m" | grep -a -n "RTPSTEST restart" | grep -v ignored | head -1 | cut -d: -f1)
+  [ -n "$off" ] && boot=$((m + off))
   if [ $rc -eq 0 ] && ! wait_for_marker_since "$boot" "RTPSTEST ready" 60; then
     echo "  the device's new participant did not come up"; rc=1
   fi
@@ -667,10 +672,15 @@ settle
 # new address. ros_side_new_address_case plays that for one rmw: a publisher
 # to the device and a subscriber of the device's publisher, both bound to
 # $HOST_IP, are killed (-9: no dispose, as when the address vanished) and
-# started again bound to $HOST_ALT_IP. The device must talk to the new ones
-# at once (its pool still holds the dead ones until their capped 8 s lease).
+# started again bound to $HOST_ALT_IP. Both directions must work at the old
+# address first (the baseline), then with the new ones while the device still
+# holds the dead ones: their lease is capped at 8 s
+# (CONFIG_RTPS_SPDP_MAX_REMOTE_LEASE_DURATION_S) and refreshed by every message
+# they sent up to the kill, so delivery credited within kNewPeerDeadline s of
+# the kill happened before the device could have forgotten them.
 # Results: ros_side_new_address_<tag>_device_sub_receives,
 # ros_side_new_address_<tag>_sub_receives.
+kNewPeerDeadline=7
 HOST_ALT_IP=192.168.100.5
 ros_bound_env() { # rmw address: the environment that binds a ROS 2 process to `address`
   if [ "$1" = rmw_cyclonedds_cpp ]; then
@@ -704,32 +714,46 @@ kill_hard() { # pids (timeout wrappers): no TERM, so nothing is disposed
   wait "$@" 2>/dev/null || true
 }
 ros_side_new_address_case() { # rmw tag
-  local rmw="$1" tag="$2" m old new i n=0 got=0 pub sub
+  local rmw="$1" tag="$2" m old=0 old_got=0 i n=0 got=0 pub sub killed
   local old_env new_env; old_env=$(ros_bound_env "$rmw" $HOST_IP); new_env=$(ros_bound_env "$rmw" $HOST_ALT_IP)
+  local olog="/tmp/${tag}_old_addr_echo.log" nlog="/tmp/${tag}_new_addr_echo.log"
   env RMW_IMPLEMENTATION="$rmw" "$old_env" timeout 60 ros2 topic pub -r 5 /qemu_rx std_msgs/msg/String "data: 'from the old address'" > /dev/null 2>&1 &
   pub=$!
-  env RMW_IMPLEMENTATION="$rmw" "$old_env" timeout 60 ros2 topic echo /qemu_tx std_msgs/msg/String > "/tmp/${tag}_old_addr_echo.log" 2>&1 &
+  env RMW_IMPLEMENTATION="$rmw" "$old_env" timeout 60 ros2 topic echo /qemu_tx std_msgs/msg/String > "$olog" 2>&1 &
   sub=$!
   m=$(mark)
-  for i in $(seq 1 25); do [ "$(count_since "$m" "RTPSTEST rx from the old address")" -ge 3 ] && break; sleep 1; done
-  old=$(count_since "$m" "RTPSTEST rx from the old address")
-  echo "  at $HOST_IP: the device received $old, the subscriber $(grep -c '^data: qemu' "/tmp/${tag}_old_addr_echo.log")"
+  # the baseline: both directions at the old address
+  for i in $(seq 1 25); do
+    old=$(count_since "$m" "RTPSTEST rx from the old address")
+    old_got=$(grep -c '^data: qemu' "$olog")
+    [ "$old" -ge 3 ] && [ "$old_got" -ge 3 ] && break
+    sleep 1
+  done
+  echo "  at $HOST_IP: the device received $old, the subscriber $old_got"
+  killed=$(now_s)
   kill_hard $pub $sub
   m=$(mark)
   env RMW_IMPLEMENTATION="$rmw" "$new_env" timeout 60 ros2 topic pub -r 5 /qemu_rx std_msgs/msg/String "data: 'from the new address'" > /dev/null 2>&1 &
   pub=$!
-  env RMW_IMPLEMENTATION="$rmw" "$new_env" timeout 60 ros2 topic echo /qemu_tx std_msgs/msg/String > "/tmp/${tag}_new_addr_echo.log" 2>&1 &
+  env RMW_IMPLEMENTATION="$rmw" "$new_env" timeout 60 ros2 topic echo /qemu_tx std_msgs/msg/String > "$nlog" 2>&1 &
   sub=$!
-  for i in $(seq 1 30); do
+  # polled finely: each direction is credited with the time it first worked,
+  # counted from the kill
+  local took_rx="" took_tx=""
+  since_kill() { awk -v n="$(now_s)" -v k="$killed" 'BEGIN { printf "%.1f", n - k }'; }
+  for i in $(seq 1 120); do
     n=$(count_since "$m" "RTPSTEST rx from the new address")
-    got=$(grep -c '^data: qemu' "/tmp/${tag}_new_addr_echo.log")
-    [ "$n" -ge 3 ] && [ "$got" -ge 3 ] && break
-    sleep 1
+    got=$(grep -c '^data: qemu' "$nlog")
+    [ -z "$took_rx" ] && [ "$n" -ge 3 ] && took_rx=$(since_kill)
+    [ -z "$took_tx" ] && [ "$got" -ge 3 ] && took_tx=$(since_kill)
+    [ -n "$took_rx" ] && [ -n "$took_tx" ] && break
+    sleep 0.25
   done
-  echo "  restarted at $HOST_ALT_IP: after ${i} s the device received $n, the subscriber $got"
+  echo "  restarted at $HOST_ALT_IP, s from the kill until 3 samples (credited within ${kNewPeerDeadline} s): the device ${took_rx:-never} (received $n), the subscriber ${took_tx:-never} (received $got)"
   stop_pids $pub $sub
-  [ "$old" -ge 3 ] && [ "$n" -ge 3 ]; result "ros_side_new_address_${tag}_device_sub_receives" $?
-  [ "$got" -ge 3 ]; result "ros_side_new_address_${tag}_sub_receives" $?
+  in_deadline() { [ -n "$1" ] && awk -v t="$1" -v d="$kNewPeerDeadline" 'BEGIN { exit !(t <= d) }'; }
+  [ "$old" -ge 3 ] && in_deadline "$took_rx"; result "ros_side_new_address_${tag}_device_sub_receives" $?
+  [ "$old_got" -ge 3 ] && in_deadline "$took_tx"; result "ros_side_new_address_${tag}_sub_receives" $?
 }
 
 note "the ROS 2 side moves to $HOST_ALT_IP: its nodes are restarted there as new participants, the device talks to them at once"
