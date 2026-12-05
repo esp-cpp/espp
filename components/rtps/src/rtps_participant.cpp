@@ -1344,10 +1344,10 @@ bool RtpsParticipant::start_held_reply_timer_locked() {
       .auto_start = true,
       // ERROR, not WARN: on a loaded CPU this 100 ms poll runs late, and the
       // timer's own "callback took longer than period" / "skipping periods"
-      // warnings (float formatting) were this task's deepest stack - 956 bytes
-      // left of 4096 in the QEMU interop run (the stack_margin gate wants
-      // 1024). A late poll is harmless here; the sweep's own warnings (a reply
-      // written without its reader, or dropped) still go through logger_.
+      // warnings (float formatting) are this task's deepest stack use - deep
+      // enough to cut into the QEMU interop suite's stack-margin gate. A late
+      // poll is harmless here; the sweep's own warnings (a reply written
+      // without its reader, or dropped) still go through logger_.
       .log_level = espp::Logger::Verbosity::ERROR,
   };
   if (config_.tasks.reply_hold) {
