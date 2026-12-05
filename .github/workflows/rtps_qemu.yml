@@ -27,6 +27,7 @@ on:
       - "components/cdr/**"
       - "lib/espp.cmake"
       - "pc/tests/rtps_interop_*"
+      - "pc/tests/rtps_crafted.hpp"
       - ".github/workflows/rtps_qemu.yml"
   # On main as well, for the same paths: a main run's memory numbers are the
   # baseline the next pull requests' reports show their deltas against (the
@@ -44,6 +45,7 @@ on:
       - "components/cdr/**"
       - "lib/espp.cmake"
       - "pc/tests/rtps_interop_*"
+      - "pc/tests/rtps_crafted.hpp"
       - ".github/workflows/rtps_qemu.yml"
   workflow_dispatch:
 

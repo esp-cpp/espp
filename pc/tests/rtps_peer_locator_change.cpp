@@ -8,8 +8,8 @@
 // user endpoints at our user endpoints, the SEDP registry's records - kept
 // the address it had left, and nothing went to it again until it was rebuilt.
 //
-// Hand-crafted datagrams fed to a real participant with newMessage(), as
-// rtps_participant_restart.cpp does (the scenario follows the reproducer in
+// Hand-crafted datagrams (rtps_crafted.hpp) fed to a real participant with
+// newMessage(), as rtps_participant_restart.cpp does (the scenario follows the reproducer in
 // the issue). A peer is discovered at 127.0.0.9 with
 //   - a user reader that announces its own unicast locator (as Fast DDS and
 //     this engine do), matched to our writer,
@@ -48,10 +48,9 @@
 #include "rtps/entities/Writer.hpp"
 #include "rtps/messages/MessageTypes.hpp"
 
-namespace {
+#include "rtps_crafted.hpp"
 
-using Bytes = std::vector<uint8_t>;
-using rtps::SMElement::ParameterId;
+namespace {
 
 #define CHECK(cond, msg)                                                                           \
   do {                                                                                             \
@@ -76,113 +75,30 @@ constexpr uint32_t kMetaPort = 7410;
 constexpr uint32_t kUserPort = 7411;
 constexpr uint32_t kLatePort = 7415; // the late writer's own port
 
-void u16(Bytes &p, uint16_t v) {
-  p.push_back(v & 0xFF);
-  p.push_back(v >> 8);
-}
-void u32(Bytes &p, uint32_t v) {
-  for (int i = 0; i < 4; ++i) {
-    p.push_back((v >> (8 * i)) & 0xFF);
-  }
-}
-void entity(Bytes &p, const rtps::EntityId_t &id) {
-  p.insert(p.end(), id.entityKey.begin(), id.entityKey.end());
-  p.push_back(static_cast<uint8_t>(id.entityKind));
-}
-void param(Bytes &p, ParameterId pid, const Bytes &value) {
-  u16(p, static_cast<uint16_t>(pid));
-  u16(p, static_cast<uint16_t>(value.size()));
-  p.insert(p.end(), value.begin(), value.end());
-}
+using rtps_crafted::Bytes;
+
+rtps::Ip4AddressBytes loopback(uint8_t host) { return {127, 0, 0, host}; }
+
 // The participant feed() sends as, and whose GUID spdp() announces: the peer,
 // but for step 7.
 rtps::GuidPrefix_t g_sender = kPeer;
-Bytes guid_of(const rtps::GuidPrefix_t &prefix, const rtps::EntityId_t &id) {
-  Bytes v(prefix.id.begin(), prefix.id.end());
-  entity(v, id);
-  return v;
-}
-Bytes guid(const rtps::EntityId_t &id) { return guid_of(kPeer, id); } // one of the peer's
-Bytes locator(const rtps::Ip4AddressBytes &ip, uint32_t port) {
-  Bytes v;
-  u32(v, static_cast<uint32_t>(rtps::LocatorKind_t::LOCATOR_KIND_UDPv4));
-  u32(v, port);
-  v.insert(v.end(), 12, 0);
-  v.insert(v.end(), ip.begin(), ip.end());
-  return v;
-}
-Bytes string(const char *s) {
-  Bytes v;
-  u32(v, static_cast<uint32_t>(std::strlen(s) + 1));
-  v.insert(v.end(), s, s + std::strlen(s) + 1);
-  v.resize((v.size() + 3) & ~size_t{3});
-  return v;
-}
-rtps::Ip4AddressBytes loopback(uint8_t host) { return {127, 0, 0, host}; }
 
-// The peer's participant announcement, with its unicast locators (metatraffic
-// and default) on each of `ips`, in that order.
+// The sender's participant announcement, with its unicast locators
+// (metatraffic and default) on each of `ips`, in that order.
 Bytes spdp(const std::vector<rtps::Ip4AddressBytes> &ips, uint32_t default_port = kUserPort) {
-  Bytes p{0x00, 0x03, 0x00, 0x00}; // PL_CDR_LE
-  param(p, ParameterId::PID_PROTOCOL_VERSION,
-        {rtps::PROTOCOLVERSION.major, rtps::PROTOCOLVERSION.minor, 0, 0});
-  param(p, ParameterId::PID_VENDORID, {kVendor[0], kVendor[1], 0, 0});
-  // The GUID before the locators, as Fast DDS and Cyclone DDS write it (the
-  // parser used to stop at the GUID of a participant it knew).
-  param(p, ParameterId::PID_PARTICIPANT_GUID,
-        guid_of(g_sender, rtps::ENTITYID_BUILD_IN_PARTICIPANT));
-  for (const auto &ip : ips) {
-    param(p, ParameterId::PID_DEFAULT_UNICAST_LOCATOR, locator(ip, default_port));
-  }
-  for (const auto &ip : ips) {
-    param(p, ParameterId::PID_METATRAFFIC_UNICAST_LOCATOR, locator(ip, kMetaPort));
-  }
-  Bytes lease;
-  u32(lease, 100);
-  u32(lease, 0);
-  param(p, ParameterId::PID_PARTICIPANT_LEASE_DURATION, lease);
-  Bytes endpoints;
-  u32(endpoints, 0x3F); // SPDP + SEDP announcers and detectors
-  param(p, ParameterId::PID_BUILTIN_ENDPOINT_SET, endpoints);
-  param(p, ParameterId::PID_SENTINEL, {});
-  return p;
+  return rtps_crafted::spdp(g_sender, ips, kMetaPort, default_port);
 }
 
 // One of the peer's endpoints; with `ip` it announces its own unicast
 // locator, without it none (Cyclone DDS).
 Bytes sedp(const rtps::EntityId_t &id, const char *topic, const rtps::Ip4AddressBytes *ip,
            uint32_t port) {
-  Bytes p{0x00, 0x03, 0x00, 0x00};
-  param(p, ParameterId::PID_ENDPOINT_GUID, guid(id));
-  param(p, ParameterId::PID_TOPIC_NAME, string(topic));
-  param(p, ParameterId::PID_TYPE_NAME, string(kType));
-  Bytes reliability;
-  u32(reliability, static_cast<uint32_t>(rtps::ReliabilityKind_t::BEST_EFFORT));
-  u32(reliability, 0);
-  u32(reliability, 0);
-  param(p, ParameterId::PID_RELIABILITY, reliability);
-  if (ip != nullptr) {
-    param(p, ParameterId::PID_UNICAST_LOCATOR, locator(*ip, port));
-  }
-  param(p, ParameterId::PID_SENTINEL, {});
-  return p;
+  return rtps_crafted::sedp(kPeer, id, topic, kType, ip, port);
 }
 
 void feed(rtps::Participant *part, const rtps::EntityId_t &writer, const rtps::EntityId_t &reader,
           uint32_t sn, const Bytes &payload) {
-  Bytes m{'R',        'T',       'P', 'S', rtps::PROTOCOLVERSION.major, rtps::PROTOCOLVERSION.minor,
-          kVendor[0], kVendor[1]};
-  m.insert(m.end(), g_sender.id.begin(), g_sender.id.end());
-  m.push_back(static_cast<uint8_t>(rtps::SubmessageKind::DATA));
-  m.push_back(rtps::FLAG_LITTLE_ENDIAN | rtps::FLAG_DATA_PAYLOAD);
-  u16(m, static_cast<uint16_t>(20 + payload.size()));
-  u16(m, 0);  // extraFlags
-  u16(m, 16); // octetsToInlineQos
-  entity(m, reader);
-  entity(m, writer);
-  u32(m, 0);
-  u32(m, sn);
-  m.insert(m.end(), payload.begin(), payload.end());
+  const Bytes m = rtps_crafted::message(g_sender, writer, reader, sn, payload);
   part->newMessage(m.data(), static_cast<rtps::DataSize_t>(m.size()));
 }
 

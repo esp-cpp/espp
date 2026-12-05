@@ -17,6 +17,16 @@
 //                                    esp_restart: QEMU's emulated chip panics in
 //                                    ESP-IDF startup after a software reset. Ignored in
 //                                    the first 5 s of a participant.
+//   RTPSTEST readdress to=<ip>       the readdress case called /qemu_add_two_ints with
+//                                    its magic request: the firmware moves the netif to
+//                                    the other of RTPS_QEMU_IP / RTPS_QEMU_ALT_IP with
+//                                    esp_netif_set_ip_info(), and the participant
+//                                    follows the GOT_IP event by itself
+//                                    (Config::follow_interface_address_changes): a new
+//                                    identity in place, nothing rebuilt
+//   RTPSTEST readdressed ip=<ip> incarnation cur=<hex> prev=<hex> took_ms=<n>
+//                                    the participant took its new identity
+//   RTPSTEST readdress_failed <why>  it did not (or the build has no static address)
 
 #include <atomic>
 #include <chrono>
@@ -84,6 +94,10 @@ void log_dram(espp::Logger &logger, const char *point) {
 // device to recreate its participant (see the service handler in run_participant).
 constexpr int64_t kRestartMagicA = 424242;
 constexpr int64_t kRestartMagicB = 0;
+// ... and with this one to move the device to its other address (the readdress
+// case, see readdress()).
+constexpr int64_t kReaddressMagicA = 434343;
+constexpr int64_t kReaddressMagicB = 0;
 } // namespace
 
 using namespace std::chrono_literals;
@@ -117,6 +131,48 @@ static std::string ip4_to_string(esp_ip4_addr_t ip) {
   char buf[16] = {};
   esp_ip4addr_ntoa(&ip, buf, sizeof(buf));
   return buf;
+}
+
+// The readdress case: move the Ethernet netif to the other of the two static
+// addresses, as a DHCP client given another lease does, and wait for the
+// participant to follow (it does so by itself, on the RTPS worker pool, from
+// the GOT_IP event esp_netif_set_ip_info() posts). A new GUID incarnation is
+// the sign it did.
+static void readdress(espp::Logger &logger) {
+#if CONFIG_RTPS_QEMU_STATIC_IP
+  esp_netif_t *netif = esp_netif_get_handle_from_ifkey("ETH_DEF");
+  esp_netif_ip_info_t info{};
+  if (netif == nullptr || esp_netif_get_ip_info(netif, &info) != ESP_OK) {
+    logger.error("RTPSTEST readdress_failed no netif");
+    return;
+  }
+  const uint32_t first = esp_ip4addr_aton(CONFIG_RTPS_QEMU_IP);
+  const uint32_t second = esp_ip4addr_aton(CONFIG_RTPS_QEMU_ALT_IP);
+  info.ip.addr = info.ip.addr == first ? second : first;
+  const uint16_t was = rtps::Domain::currentGuidIncarnation();
+  logger.info("RTPSTEST readdress to={}", ip4_to_string(info.ip));
+  const auto start = std::chrono::steady_clock::now();
+  const esp_err_t err = esp_netif_set_ip_info(netif, &info);
+  if (err != ESP_OK) {
+    logger.error("RTPSTEST readdress_failed esp_netif_set_ip_info: {}", esp_err_to_name(err));
+    return;
+  }
+  for (int i = 0; i < 250 && rtps::Domain::currentGuidIncarnation() == was; ++i) {
+    std::this_thread::sleep_for(20ms);
+  }
+  const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+  const uint16_t now = rtps::Domain::currentGuidIncarnation();
+  if (now == was) {
+    logger.error("RTPSTEST readdress_failed the participant did not follow in {} ms", took);
+    return;
+  }
+  logger.info("RTPSTEST readdressed ip={} incarnation cur={:04x} prev={:04x} took_ms={}",
+              ip4_to_string(info.ip), now, was, took);
+#else
+  logger.error("RTPSTEST readdress_failed this build uses DHCP (CONFIG_RTPS_QEMU_STATIC_IP)");
+#endif
 }
 
 // One participant lifetime: endpoints, timers, the status loop. Returns when a
@@ -163,13 +219,11 @@ extern "C" void app_main(void) {
     logger.error("RTPSTEST fatal no_ip");
     return;
   }
-  const std::string interface_address = ip4_to_string(qemu.ethernet_ip());
-  esp_netif_ip_info_t ip_info{};
-  esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("ETH_DEF"), &ip_info);
-  const std::string interface_netmask = ip4_to_string(ip_info.netmask);
-
   while (true) {
-    run_participant(logger, interface_address, interface_netmask);
+    // The netif's address now: the readdress case may have moved it.
+    esp_netif_ip_info_t ip_info{};
+    esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("ETH_DEF"), &ip_info);
+    run_participant(logger, ip4_to_string(ip_info.ip), ip4_to_string(ip_info.netmask));
     logger.info("RTPSTEST participant torn down, starting a new one");
   }
 }
@@ -177,7 +231,20 @@ extern "C" void app_main(void) {
 static void run_participant(espp::Logger &logger, const std::string &interface_address,
                             const std::string &interface_netmask) {
   const auto boot_time = std::chrono::steady_clock::now();
-  std::atomic<bool> restart_requested{false};
+  // The service's magic requests are carried out this long after the request,
+  // by the status loop: the reply goes out first (it may be held up to
+  // Config::service_reply_match_timeout, 1 s, for a fresh client's reply
+  // reader), and a move drops the reply writer's history and a restart tears
+  // the participant down - either one before the reply left would lose it.
+  constexpr auto kAfterReply = std::chrono::milliseconds(2000);
+  const auto now_ms = [&boot_time]() -> int64_t {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                 boot_time)
+        .count();
+  };
+  // When to restart / readdress, in now_ms() terms; -1 = not requested
+  std::atomic<int64_t> restart_due_ms{-1};
+  std::atomic<int64_t> readdress_due_ms{-1};
   // Counters for the status line (the callbacks run on the engine's threads)
   std::atomic<uint32_t> tx_count{0};
   std::atomic<uint32_t> rx_count{0};
@@ -191,6 +258,8 @@ static void run_participant(espp::Logger &logger, const std::string &interface_a
   espp::RtpsParticipant participant({
       .interface_address = interface_address,
       .interface_netmask = interface_netmask,
+      // The readdress case moves the netif; the participant follows it.
+      .follow_interface_address_changes = true,
       .on_publisher_matched =
           [&]() {
             pub_matches++;
@@ -282,19 +351,24 @@ static void run_participant(espp::Logger &logger, const std::string &interface_a
                              // sample to a freshly-matched reliable reader is
                              // not reliably delivered on every RMW). The magic
                              // request restarts the participant AFTER the reply
-                             // goes out (the status loop tears down ~2 s later);
-                             // ignored in the participant's first 5 s so an
-                             // in-flight retry does not restart the new one.
+                             // goes out (the status loop tears down kAfterReply
+                             // later); ignored in the participant's first 5 s so
+                             // an in-flight retry does not restart the new one.
                              if (r.a == kRestartMagicA && r.b == kRestartMagicB) {
-                               const auto up_s = std::chrono::duration_cast<std::chrono::seconds>(
-                                                     std::chrono::steady_clock::now() - boot_time)
-                                                     .count();
+                               const auto up_s = now_ms() / 1000;
+                               int64_t none = -1;
                                if (up_s < 5) {
                                  logger.info("RTPSTEST restart ignored (participant {} s old)",
                                              up_s);
-                               } else if (!restart_requested.exchange(true)) {
+                               } else if (restart_due_ms.compare_exchange_strong(
+                                              none, now_ms() + kAfterReply.count())) {
                                  logger.info("RTPSTEST restart");
                                }
+                             }
+                             // The readdress case: done by the status loop,
+                             // kAfterReply later.
+                             if (r.a == kReaddressMagicA && r.b == kReaddressMagicB) {
+                               readdress_due_ms = now_ms() + kAfterReply.count();
                              }
                              return AddResp{r.a + r.b};
                            },
@@ -405,10 +479,23 @@ static void run_participant(espp::Logger &logger, const std::string &interface_a
     }
   };
 
-  // Status line every 2 s: the soak and leak checks read heap and min_heap
+  // Status line every 2 s: the soak and leak checks read heap and min_heap.
+  // Woken every 100 ms for a due readdress or restart.
   const auto t0 = std::chrono::steady_clock::now();
-  while (!restart_requested) {
-    std::this_thread::sleep_for(2s);
+  auto next_status = t0 + 2s;
+  while (true) {
+    std::this_thread::sleep_for(100ms);
+    if (const auto due = restart_due_ms.load(); due >= 0 && now_ms() >= due) {
+      break;
+    }
+    if (auto due = readdress_due_ms.load();
+        due >= 0 && now_ms() >= due && readdress_due_ms.compare_exchange_strong(due, -1)) {
+      readdress(logger);
+    }
+    if (std::chrono::steady_clock::now() < next_status) {
+      continue;
+    }
+    next_status += 2s;
     const auto up =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0)
             .count();
