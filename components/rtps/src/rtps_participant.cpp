@@ -38,6 +38,10 @@
 // iphlpapi.h (GetAdaptersAddresses) must follow winsock2.h; the blank line keeps
 // clang-format's alphabetical include sort from reordering it ahead of winsock2.
 #include <iphlpapi.h>
+
+// <windows.h> (through winsock2.h) defines ERROR again after logger.hpp
+// undefined it; espp::Logger::Verbosity::ERROR is used below.
+#undef ERROR
 #else
 #include <arpa/inet.h>
 #include <ifaddrs.h>
