@@ -97,6 +97,10 @@ void StatelessWriter::reset() {
   ++m_generation_;
 }
 
+void StatelessWriter::dropHistory() {
+  m_history.clear(); // under m_mutex (Writer::changeIdentity)
+}
+
 const CacheChange *StatelessWriter::newChange(rtps::ChangeKind_t kind, const uint8_t *data,
                                               DataSize_t size, bool inLineQoS,
                                               bool markDisposedAfterWrite,

@@ -172,6 +172,13 @@ public:
     /// (host), or a /24 on ESP targets - set it from the netif's ip_info
     /// netmask there when the network is not a /24.
     std::string interface_netmask{};
+    /// ESP targets: follow the interface's address when it changes (a DHCP
+    /// client given another lease). On IP_EVENT_STA/ETH/PPP_GOT_IP with
+    /// ip_changed set, for the netif that had interface_address when start()
+    /// ran, set_interface_address() is run with the new address and netmask
+    /// on the RTPS worker pool. Off by default: the application
+    /// may call set_interface_address() itself. No effect on the host.
+    bool follow_interface_address_changes{false};
     matched_callback_t on_publisher_matched{nullptr};     ///< A writer gained a remote reader.
     matched_callback_t on_subscriber_matched{nullptr};    ///< A reader gained a remote writer.
     Logger::Verbosity log_level{Logger::Verbosity::WARN}; ///< Facade log verbosity.
@@ -251,8 +258,47 @@ public:
   bool start();
 
   /// Stop the participant and its discovery/transport threads. Registered
-  /// callbacks will not be invoked after stop() returns.
+  /// callbacks will not be invoked after stop() returns. Call it from a task
+  /// of your own, not from an RTPS callback: subscriber and reply callbacks
+  /// run on the engine's worker threads, which stop() tears down (a thread
+  /// cannot join itself), and so can on_abandon callbacks - a request pruned
+  /// by a send from a callback, or given up on by a move that
+  /// Config::follow_interface_address_changes made.
   void stop();
+
+  /// The interface's IPv4 address changed (a DHCP client given another
+  /// lease): move the running participant to `address`, in place. It takes a
+  /// new identity with it (new GUID-prefix incarnation bytes; the old identity
+  /// is disposed, so peers drop it at once and discover the new one within
+  /// moments) - a peer that only saw new locators under the old identity
+  /// would keep its discovery traffic on the old address (Cyclone DDS, and
+  /// Fast DDS with simple discovery, never re-point a known participant's
+  /// discovery endpoints). Every writer, reader, service and action stays
+  /// valid; the matches are made again, so matched counts drop to zero and
+  /// come back. What the application sees:
+  ///  - samples published while the peers rediscover it (a fraction of a
+  ///    second on a LAN) do not reach them, and the writers' histories are
+  ///    dropped (to the peers they are new writers: nothing written for the
+  ///    old identity is sent again, no duplicates);
+  ///  - service and action client calls in flight fail at once (call()
+  ///    returns nullopt, call_async()'s on_abandon runs, an action goal ends
+  ///    ABORTED): their replies would be addressed to the old identity;
+  ///  - requests in flight to this participant's servers may be lost with the
+  ///    old identity, as with any network outage.
+  /// Nothing is rebuilt (no task, pool or endpoint is created or destroyed),
+  /// so it can be repeated without the heap growing. The calls given up on
+  /// finish on the calling thread once the move is done. `netmask` as
+  /// Config::interface_netmask (empty: a /24 on ESP targets, the interface's
+  /// own on the host). Must not be called from an RTPS callback that runs on
+  /// the receive path (a subscriber or reply callback); call it from another
+  /// task, or set Config::follow_interface_address_changes on ESP targets.
+  /// \param address The new IPv4 address (dotted quad). On the host, empty
+  ///        auto-detects again, as start() does.
+  /// \param netmask The new network's netmask or prefix length.
+  /// \return True when the participant now uses the new address and identity;
+  ///         false when not started, the address is invalid, or it was called
+  ///         from a receive callback.
+  bool set_interface_address(const std::string &address, const std::string &netmask = "");
 
   /// \return True if the participant has been started and not stopped.
   bool is_started() const { return started_; }
@@ -901,7 +947,39 @@ protected:
 
   /// Resolve Config::interface_address / interface_netmask into the local
   /// address and the prefix length of its network (auto-detecting on the host).
-  bool resolve_interface(std::array<uint8_t, 4> &ip_bytes, uint8_t &prefix_length) const;
+  bool resolve_interface(const std::string &address, const std::string &netmask,
+                         std::array<uint8_t, 4> &ip_bytes, uint8_t &prefix_length) const;
+  /// set_interface_address(), run by Domain::changeLocalAddress() right after
+  /// the move (so no other move interleaves) and under its engine operation
+  /// (so stop() cannot free the clients' endpoints meanwhile): every RPC
+  /// client correlates with the new identity from now on, and its calls in
+  /// flight are detached in the same hold of its mutex, so a concurrent send
+  /// either precedes the move (and is given up) or carries the new identity.
+  /// Returns what finishes the detached calls (on_abandon, a woken call()),
+  /// which the caller runs once nothing is held: it may run user code.
+  std::function<void()> adopt_new_identity();
+#if defined(ESP_PLATFORM)
+  /// Config::follow_interface_address_changes: the IP event handler
+  /// registered by start() and unregistered by stop().
+  static void ip_event_handler(void *arg, const char *base, int32_t id, void *data);
+  void *ip_event_handler_instance_{nullptr};
+  /// The esp_netif_t that had interface_address at start(): the one whose
+  /// GOT_IP events are followed.
+  void *followed_netif_{nullptr};
+  /// The followed netif's latest address (under mutex_), and whether a
+  /// follow_interface() run is queued or running.
+  std::string follow_address_;
+  std::string follow_netmask_;
+  uint8_t follow_prefix_length_{0};
+  bool follow_scheduled_{false};
+  /// On the RTPS worker pool: moves to follow_address_ until the participant
+  /// is there, on a network of follow_prefix_length_.
+  void follow_interface();
+#endif
+  /// The prefix length the participant's network has now (from start(), then
+  /// each move; under mutex_): with interface_address, what a followed
+  /// address change is compared with.
+  uint8_t interface_prefix_length_{24}; // rtps::DEFAULT_SUBNET_PREFIX_LENGTH until start()
 
   /// Rollback helpers for partially-built composite endpoints (services /
   /// actions): remove a previously added writer/reader so a failed composite

@@ -31,6 +31,19 @@ THE SOFTWARE.
 
 namespace rtps {
 
+/// Domain::changeLocalAddress(): one of our endpoints' own unicast locator
+/// moves to the new address, keeping its port; a multicast or invalid one is
+/// left alone.
+inline void moveOwnLocator(FullLengthLocator &locator, const Ip4AddressBytes &address) {
+  if (locator.kind != LocatorKind_t::LOCATOR_KIND_UDPv4 ||
+      LocatorIPv4(locator).isMulticastAddress()) {
+    return;
+  }
+  for (std::size_t i = 0; i < address.size(); ++i) {
+    locator.address[12 + i] = address[i];
+  }
+}
+
 /// Where a known remote participant's traffic goes after it announced other
 /// unicast locators under the same GUID prefix (its address changed - a DHCP
 /// client given another lease - and it replaced its announcement in place,

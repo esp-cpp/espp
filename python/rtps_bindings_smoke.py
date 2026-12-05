@@ -17,6 +17,8 @@ p = espp.RtpsParticipant
 methods = [
     # pub/sub
     "add_writer", "add_reader", "publish",
+    # a new interface address (issue #973)
+    "set_interface_address",
     # services (RMI) - ROS 2 + native
     "add_service_server", "add_service_client",
     "add_native_service_server", "add_native_service_client",

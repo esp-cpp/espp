@@ -29,6 +29,8 @@
 // Host-side interface auto-detection uses platform-specific enumeration APIs.
 #if defined(ESP_PLATFORM)
 // No enumeration: ESP targets must pass interface_address explicitly.
+#include "esp_event.h"
+#include "esp_netif.h"
 #elif defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -115,9 +117,10 @@ bool parse_netmask(const std::string &text, uint8_t &prefix_length) {
 }
 } // namespace
 
-bool RtpsParticipant::resolve_interface(std::array<uint8_t, 4> &ip_bytes,
+bool RtpsParticipant::resolve_interface(const std::string &address, const std::string &netmask,
+                                        std::array<uint8_t, 4> &ip_bytes,
                                         uint8_t &prefix_length) const {
-  std::string addr = config_.interface_address;
+  std::string addr = address;
   // Only the host enumerates interfaces, so this is unused on ESP targets.
   [[maybe_unused]] const bool auto_detect = addr.empty();
   // Prefix length of the interface that owns `addr`, when the platform can
@@ -229,10 +232,9 @@ bool RtpsParticipant::resolve_interface(std::array<uint8_t, 4> &ip_bytes,
   // The network's prefix length: the configured netmask, else the interface's
   // own (host), else the historical /24 assumption.
   prefix_length = rtps::DEFAULT_SUBNET_PREFIX_LENGTH;
-  if (!config_.interface_netmask.empty()) {
-    if (!parse_netmask(config_.interface_netmask, prefix_length)) {
-      logger_.error("Invalid interface_netmask '{}' (want e.g. \"255.255.128.0\" or \"17\")",
-                    config_.interface_netmask);
+  if (!netmask.empty()) {
+    if (!parse_netmask(netmask, prefix_length)) {
+      logger_.error("Invalid netmask '{}' (want e.g. \"255.255.128.0\" or \"17\")", netmask);
       return false;
     }
   } else if (detected_prefix) {
@@ -275,9 +277,11 @@ bool RtpsParticipant::start() {
 
   std::array<uint8_t, 4> ip_bytes{};
   uint8_t prefix_length = rtps::DEFAULT_SUBNET_PREFIX_LENGTH;
-  if (!resolve_interface(ip_bytes, prefix_length)) {
+  if (!resolve_interface(config_.interface_address, config_.interface_netmask, ip_bytes,
+                         prefix_length)) {
     return false;
   }
+  interface_prefix_length_ = prefix_length;
 
   // Channel/endpoint scheduling: metatraffic (SPDP/SEDP) dispatches at
   // metatraffic_band (High by default), user traffic at user_traffic_band;
@@ -330,10 +334,172 @@ bool RtpsParticipant::start() {
 #endif
 
   started_ = true;
+#if defined(ESP_PLATFORM)
+  if (config_.follow_interface_address_changes) {
+    // The netif that has our address now is the one followed: a GOT_IP event
+    // cannot say what the address was (ESP-IDF updates the netif's "old"
+    // address to the new one before it posts the event).
+    follow_address_.clear(); // nothing from a previous run (its worker pool is gone)
+    follow_netmask_.clear();
+    follow_prefix_length_ = 0;
+    follow_scheduled_ = false;
+    uint32_t ours = ESP_IP4TOADDR(ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
+    followed_netif_ = esp_netif_find_if(
+        [](esp_netif_t *netif, void *ctx) {
+          esp_netif_ip_info_t info{};
+          return esp_netif_get_ip_info(netif, &info) == ESP_OK &&
+                 info.ip.addr == *static_cast<const uint32_t *>(ctx);
+        },
+        &ours);
+    esp_event_handler_instance_t instance = nullptr;
+    const esp_err_t err =
+        followed_netif_ == nullptr
+            ? ESP_ERR_NOT_FOUND
+            : esp_event_handler_instance_register(
+                  IP_EVENT, ESP_EVENT_ANY_ID, &RtpsParticipant::ip_event_handler, this, &instance);
+    if (err == ESP_OK) {
+      ip_event_handler_instance_ = instance;
+    } else if (followed_netif_ == nullptr) {
+      logger_.error("follow_interface_address_changes: no network interface has address "
+                    "{}.{}.{}.{}; call set_interface_address() on an address change",
+                    ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
+    } else {
+      logger_.error("follow_interface_address_changes: could not register for IP events ({}); "
+                    "call set_interface_address() on an address change",
+                    esp_err_to_name(err));
+    }
+  }
+#endif
   logger_.info("Started (interface {}.{}.{}.{})", ip_bytes[0], ip_bytes[1], ip_bytes[2],
                ip_bytes[3]);
   return true;
 }
+
+bool RtpsParticipant::set_interface_address(const std::string &address,
+                                            const std::string &netmask) {
+  std::array<uint8_t, 4> ip_bytes{};
+  uint8_t prefix_length = rtps::DEFAULT_SUBNET_PREFIX_LENGTH;
+  if (!resolve_interface(address, netmask, ip_bytes, prefix_length)) {
+    return false;
+  }
+  // An engine operation: stop() waits for it before it tears the Domain down.
+  // mutex_ is not held across the change, which waits for the receive
+  // handlers (and the callbacks they run may take mutex_).
+  if (!begin_engine_op()) {
+    logger_.error("set_interface_address(): not started");
+    return false;
+  }
+  std::function<void()> finish_abandoned;
+  {
+    EngineOpGuard op_guard(*this);
+    rtps::Domain *domain = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      domain = domain_.get();
+    }
+    // Run by the Domain right after the move, before another one can start:
+    // concurrent moves commit their address in the order they moved.
+    const auto after_move = [&] {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        config_.interface_address =
+            fmt::format("{}.{}.{}.{}", ip_bytes[0], ip_bytes[1], ip_bytes[2], ip_bytes[3]);
+        config_.interface_netmask = netmask;
+        interface_prefix_length_ = prefix_length;
+      }
+      finish_abandoned = adopt_new_identity();
+    };
+    if (!domain->changeLocalAddress(ip_bytes, prefix_length, after_move)) {
+      return false;
+    }
+  }
+  if (finish_abandoned) {
+    // Nothing held: on_abandon runs user code. It may call stop() when this is
+    // the application's own task - not on the worker pool (follow_interface()),
+    // see stop().
+    finish_abandoned();
+  }
+  logger_.info("Moved to {}.{}.{}.{}/{} with a new identity", ip_bytes[0], ip_bytes[1], ip_bytes[2],
+               ip_bytes[3], prefix_length);
+  return true;
+}
+
+#if defined(ESP_PLATFORM)
+void RtpsParticipant::ip_event_handler(void *arg, const char *base, int32_t id, void *data) {
+  // On the default event loop's task: only decide, and hand the change to
+  // the RTPS worker pool (it waits for the receive handlers, and the event
+  // task's stack is small).
+  if (base != IP_EVENT || data == nullptr ||
+      (id != IP_EVENT_STA_GOT_IP && id != IP_EVENT_ETH_GOT_IP && id != IP_EVENT_PPP_GOT_IP)) {
+    return;
+  }
+  auto *self = static_cast<RtpsParticipant *>(arg);
+  const auto *event = static_cast<const ip_event_got_ip_t *>(data);
+  if (!event->ip_changed || event->esp_netif == nullptr) {
+    return;
+  }
+  const std::string address = fmt::format("{}.{}.{}.{}", IP2STR(&event->ip_info.ip));
+  const std::string netmask = fmt::format("{}.{}.{}.{}", IP2STR(&event->ip_info.netmask));
+  // Only mutex_ (no engine lock: the engine calls the facade's matched
+  // callbacks, which take mutex_, with its own locks held).
+  std::lock_guard<std::mutex> lock(self->mutex_);
+  if (!self->started_ || self->stopping_ || self->domain_ == nullptr) {
+    return;
+  }
+  // Only the netif that had our address at start() (another interface's
+  // change is not ours).
+  if (event->esp_netif != self->followed_netif_) {
+    return;
+  }
+  self->logger_.info("Interface address changed to {} (netmask {}): following it", address,
+                     netmask);
+  // The netif's latest address is what the participant moves to: changes that
+  // come while a move is queued or running are folded into one more move to
+  // the latest, so the participant always ends where the netif is.
+  self->follow_address_ = address;
+  self->follow_netmask_ = netmask;
+  self->follow_prefix_length_ = rtps::prefixLengthFromNetmask(
+      {esp_ip4_addr1(&event->ip_info.netmask), esp_ip4_addr2(&event->ip_info.netmask),
+       esp_ip4_addr3(&event->ip_info.netmask), esp_ip4_addr4(&event->ip_info.netmask)});
+  if (self->follow_scheduled_) {
+    return;
+  }
+  self->follow_scheduled_ = true;
+  if (!self->domain_->getTransport().submit([self]() { self->follow_interface(); })) {
+    self->follow_scheduled_ = false;
+    self->logger_.error("Could not schedule the move to {}: call set_interface_address()", address);
+  }
+}
+
+void RtpsParticipant::follow_interface() {
+  // On the RTPS worker pool: move to the netif's latest address until the
+  // participant is there (or a move fails, or the participant stops).
+  while (true) {
+    std::string address;
+    std::string netmask;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      // There when both the address and the network match: a GOT_IP that
+      // changed only the netmask moves too (ESP-IDF sets ip_changed for any
+      // change of the netif's ip_info), one that changed only the gateway
+      // does not.
+      if (!started_ || stopping_ ||
+          (follow_address_ == config_.interface_address &&
+           follow_prefix_length_ == interface_prefix_length_)) {
+        follow_scheduled_ = false;
+        return;
+      }
+      address = follow_address_;
+      netmask = follow_netmask_;
+    }
+    if (!set_interface_address(address, netmask)) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      follow_scheduled_ = false;
+      return;
+    }
+  }
+}
+#endif
 
 bool RtpsParticipant::add_writer(const WriterConfig &config) {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -1292,6 +1458,7 @@ struct RtpsParticipant::ServiceClient::Impl
   rtps::Writer *request_writer{nullptr};
   rtps::Reader *reply_reader{nullptr}; ///< retained for composite (action) rollback
   rtps::Guid_t reply_reader_guid{};
+  rtps::Guid_t request_writer_guid{};           ///< the Cyclone client id's source
   std::chrono::milliseconds request_timeout{0}; ///< ServiceConfig::request_timeout
   std::size_t max_pending{0};                   ///< ServiceConfig::max_pending_requests
   // The participant run this client was created in (RtpsParticipant::live_ at
@@ -1401,6 +1568,22 @@ struct RtpsParticipant::ServiceClient::Impl
       }
     }
   }
+  /// RtpsParticipant::adopt_new_identity(): the endpoints took the GUID
+  /// prefix `prefix` (their entity ids are kept, so no endpoint is read).
+  /// Correlate with it from now on, and detach every call in flight into
+  /// `gone`, both under one hold of `mutex`: send() reads the identity and
+  /// registers its entry under the same lock, so a request is either
+  /// registered before (and detached here) or carries the new identity.
+  void adopt_identity(const rtps::GuidPrefix_t &prefix, std::vector<Pending> &gone) {
+    std::lock_guard<std::mutex> lock(mutex);
+    reply_reader_guid.prefix = prefix;
+    request_writer_guid.prefix = prefix;
+    cyclonedds_client_id = rtps::rpc::cycloneDdsClientId(request_writer_guid);
+    std::transform(pending.begin(), pending.end(), std::back_inserter(gone),
+                   [](auto &kv) { return std::move(kv.second); });
+    pending.clear();
+  }
+
   void abandon_all() {
     std::vector<Pending> gone;
     {
@@ -1519,6 +1702,34 @@ struct RtpsParticipant::ServiceClient::Impl
   std::optional<uint64_t> send(std::span<const uint8_t> request, reply_callback_t on_reply,
                                std::shared_ptr<SyncSlot> sync,
                                std::function<void()> on_abandon = nullptr) {
+    std::vector<Pending> displaced;
+    const auto key = send_pinned(request, std::move(on_reply), std::move(sync),
+                                 std::move(on_abandon), displaced);
+    // Outside `mutex` and the engine pin: on_abandon is user code (it may even
+    // stop() the participant, which waits for the pin).
+    finish_abandoned(displaced);
+    return key;
+  }
+
+  // register_locked(): a request registered under a key another pending call
+  // still holds takes its place, and the call it displaces is given up on
+  // (into `displaced`) instead of being lost. Only a move to a new identity
+  // makes that possible: the request writer numbers its changes from 1 again,
+  // and a request sent between the writer's reset and adopt_identity() can
+  // reuse an old call's number (adopt_identity() then detaches both).
+  void register_locked(uint64_t key, Pending entry, std::vector<Pending> &displaced) {
+    if (auto it = pending.find(key); it != pending.end()) {
+      displaced.push_back(std::move(it->second));
+      it->second = std::move(entry);
+      return;
+    }
+    pending.emplace(key, std::move(entry));
+  }
+
+  std::optional<uint64_t> send_pinned(std::span<const uint8_t> request, reply_callback_t on_reply,
+                                      std::shared_ptr<SyncSlot> sync,
+                                      std::function<void()> on_abandon,
+                                      std::vector<Pending> &displaced) {
     // Room in the pending table: drop what has expired first, then refuse at
     // the cap (a server that stopped answering must not take the client down
     // with it, see max_pending_requests). Done BEFORE the engine pin below:
@@ -1601,7 +1812,7 @@ struct RtpsParticipant::ServiceClient::Impl
         return std::nullopt;
       }
       const uint64_t key = CYCLONEDDS_KEY_BIT | static_cast<uint64_t>(header.seq);
-      pending[key] = std::move(entry);
+      register_locked(key, std::move(entry), displaced);
       return key;
     }
     const rtps::rpc::SampleIdentity related{reply_reader_guid, rtps::SequenceNumber_t{-1, 0}};
@@ -1613,7 +1824,7 @@ struct RtpsParticipant::ServiceClient::Impl
       return std::nullopt;
     }
     const uint64_t key = seq_key(change->sequenceNumber);
-    pending[key] = std::move(entry);
+    register_locked(key, std::move(entry), displaced);
     return key;
   }
 };
@@ -1700,8 +1911,16 @@ void RtpsParticipant::service_reply_trampoline(void *arg, const rtps::ReaderCach
   // check needs no payload; the Cyclone header is read after the copy below.
   uint64_t key = 0;
   bool cyclonedds = false;
+  rtps::Guid_t reply_reader_guid{};
+  uint64_t cyclonedds_client_id = 0;
+  {
+    // The client's identity changes with set_interface_address() (adopt_identity).
+    std::lock_guard<std::mutex> lock(impl->mutex);
+    reply_reader_guid = impl->reply_reader_guid;
+    cyclonedds_client_id = impl->cyclonedds_client_id;
+  }
   if (change.hasRelatedSampleIdentity) {
-    if (!(change.relatedSampleIdentity.writer_guid == impl->reply_reader_guid)) {
+    if (!(change.relatedSampleIdentity.writer_guid == reply_reader_guid)) {
       return;
     }
     key = seq_key(change.relatedSampleIdentity.sequence_number);
@@ -1719,7 +1938,7 @@ void RtpsParticipant::service_reply_trampoline(void *arg, const rtps::ReaderCach
   if (cyclonedds) {
     rtps::rpc::CycloneDdsRequestHeader header{};
     if (!rtps::rpc::parseCycloneDdsRequestHeader(*reply, header) ||
-        header.guid != impl->cyclonedds_client_id) {
+        header.guid != cyclonedds_client_id) {
       return; // malformed, or another client's reply
     }
     key = ServiceClient::Impl::CYCLONEDDS_KEY_BIT | static_cast<uint64_t>(header.seq);
@@ -1729,6 +1948,13 @@ void RtpsParticipant::service_reply_trampoline(void *arg, const rtps::ReaderCach
   ServiceClient::Impl::Pending pending;
   {
     std::lock_guard<std::mutex> lock(impl->mutex);
+    // The identity checked above, again under the hold that finds the call: a
+    // move (adopt_identity()) since then detached the calls it was for, and a
+    // call sent after it may reuse this reply's key.
+    if (!(impl->reply_reader_guid == reply_reader_guid) ||
+        impl->cyclonedds_client_id != cyclonedds_client_id) {
+      return;
+    }
     auto it = impl->pending.find(key);
     if (it == impl->pending.end()) {
       return; // unknown/duplicate/late reply
@@ -2951,9 +3177,15 @@ RtpsParticipant::add_service_client(const ServiceConfig &config) {
   impl->max_pending = config.max_pending_requests;
   impl->request_writer = request_writer;
   impl->reply_reader = reply_reader;
-  impl->reply_reader_guid = reply_reader->m_attributes.endpointGuid;
-  impl->cyclonedds_client_id =
-      rtps::rpc::cycloneDdsClientId(request_writer->m_attributes.endpointGuid);
+  // The prefix under the engine's lock (a move rewrites it; the entity ids are
+  // kept). mutex_ is held until the client is registered, so the snapshot of a
+  // move that lands after this read (adopt_new_identity()) includes it.
+  const rtps::GuidPrefix_t prefix = domain_->guidPrefixOf(*participant_);
+  impl->reply_reader_guid.prefix = prefix;
+  impl->reply_reader_guid.entityId = reply_reader->m_attributes.endpointGuid.entityId;
+  impl->request_writer_guid.prefix = prefix;
+  impl->request_writer_guid.entityId = request_writer->m_attributes.endpointGuid.entityId;
+  impl->cyclonedds_client_id = rtps::rpc::cycloneDdsClientId(impl->request_writer_guid);
   if (config.band != espp::QosBand::Normal && !reply_reader->m_attributes.hasDedicatedPort) {
     // Banded reply reader on the shared port: deliver replies deferred at the
     // service's band instead of inline on the receive worker.
@@ -3061,6 +3293,18 @@ struct RtpsParticipant::NativeServiceClient::Impl {
       }
     }
   }
+  /// RtpsParticipant::adopt_new_identity(): the participant took the GUID
+  /// prefix `prefix`; requests carry it and replies are matched on it from now
+  /// on. As ServiceClient::Impl::adopt_identity(), the calls in flight are
+  /// detached into `gone` under the same hold of `mutex`.
+  void adopt_identity(const rtps::GuidPrefix_t &prefix, std::vector<Pending> &gone) {
+    std::lock_guard<std::mutex> lock(mutex);
+    my_prefix = prefix.id;
+    std::transform(pending.begin(), pending.end(), std::back_inserter(gone),
+                   [](auto &kv) { return std::move(kv.second); });
+    pending.clear();
+  }
+
   void abandon_all() {
     std::vector<Pending> gone;
     {
@@ -3109,14 +3353,18 @@ struct RtpsParticipant::NativeServiceClient::Impl {
                          request_topic);
       return std::nullopt;
     }
-    rtps::rpc::NativeHeader h;
-    h.client_prefix = my_prefix;
-    h.op = rtps::rpc::NativeOp::REQUEST;
     const uint32_t id = next_id.fetch_add(1);
-    h.request_id = id;
-    auto frame = rtps::rpc::native_encode(h, request);
+    std::vector<uint8_t> frame;
     {
       std::lock_guard<std::mutex> lock(mutex);
+      // The prefix is read under the same hold as the insert (see
+      // adopt_identity()): a request registered before a move is given up by
+      // it, one registered after carries the new prefix.
+      rtps::rpc::NativeHeader h;
+      h.client_prefix = my_prefix;
+      h.op = rtps::rpc::NativeOp::REQUEST;
+      h.request_id = id;
+      frame = rtps::rpc::native_encode(h, request);
       // Re-checked under the lock of the insert (see ServiceClient::Impl::send).
       if (max_pending != 0 && pending.size() >= max_pending) {
         if (self != nullptr) {
@@ -3362,7 +3610,10 @@ RtpsParticipant::add_native_service_client(const ServiceConfig &config) {
   impl->max_pending = config.max_pending_requests;
   impl->request_topic = rtps::rpc::native_request_topic(config.service);
   impl->reply_topic = rtps::rpc::native_reply_topic(config.service);
-  impl->my_prefix = participant_->m_guidPrefix.id;
+  // Under the engine's lock: a move rewrites the prefix. One that lands after
+  // this read is caught at the registration below.
+  const rtps::GuidPrefix_t prefix = domain_->guidPrefixOf(*participant_);
+  impl->my_prefix = prefix.id;
   const std::string &rep_topic = impl->reply_topic;
 
   if (!add_writer({.topic = impl->request_topic,
@@ -3379,12 +3630,18 @@ RtpsParticipant::add_native_service_client(const ServiceConfig &config) {
                      rtps::rpc::NativeHeader h;
                      std::span<const uint8_t> payload;
                      if (!rtps::rpc::native_decode(frame, h, payload) ||
-                         h.op != rtps::rpc::NativeOp::REPLY || h.client_prefix != raw->my_prefix) {
+                         h.op != rtps::rpc::NativeOp::REPLY) {
                        return;
                      }
                      NativeServiceClient::Impl::Pending p;
                      {
+                       // The prefix and the call under one hold: a move
+                       // (adopt_identity()) detaches the calls as it changes
+                       // the prefix, so an old reply never takes a newer call.
                        std::lock_guard<std::mutex> lock(raw->mutex);
+                       if (h.client_prefix != raw->my_prefix) {
+                         return;
+                       }
                        auto it = raw->pending.find(h.request_id);
                        if (it == raw->pending.end()) {
                          return;
@@ -3411,6 +3668,14 @@ RtpsParticipant::add_native_service_client(const ServiceConfig &config) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     native_service_clients_.push_back(client);
+    // adopt_new_identity() takes its snapshot of the clients under mutex_ too:
+    // a move it ran for before this registration did not see this client, but
+    // its new prefix is visible here, so the client adopts it itself (no call
+    // is in flight yet). Otherwise the move's snapshot includes the client.
+    if (const auto now = domain_->guidPrefixOf(*participant_); !(now == prefix)) {
+      std::vector<NativeServiceClient::Impl::Pending> none;
+      client->impl_->adopt_identity(now, none);
+    }
   }
   logger_.info("Added native service client: '{}'", config.service);
   return client;
@@ -3702,7 +3967,8 @@ bool RtpsParticipant::NativeActionClient::send_goal(std::span<const uint8_t> goa
                                                     accepted_callback_t on_accepted) {
   auto *impl = impl_.get();
   return impl->goal_client->call_async(
-      goal, [impl, on_feedback, on_result, on_accepted](std::span<const uint8_t> reply) {
+      goal,
+      [impl, on_feedback, on_result, on_accepted](std::span<const uint8_t> reply) {
         bool accepted = false;
         uint32_t handle = 0;
         if (!rtps::rpc::native_parse_goal_reply(reply, accepted, handle) || !accepted) {
@@ -3728,6 +3994,13 @@ bool RtpsParticipant::NativeActionClient::send_goal(std::span<const uint8_t> goa
         }
         for (auto &m : replay) {
           Impl::deliver(impl, handle, m.status, m.payload);
+        }
+      },
+      // The goal request was given up before an answer (its timeout, stop(), or
+      // a move to a new identity): the goal ends ABORTED, as a rejection does.
+      [on_result]() {
+        if (on_result) {
+          on_result(static_cast<uint8_t>(rtps::rpc::NativeGoalStatus::ABORTED), {});
         }
       });
 }
@@ -3817,6 +4090,63 @@ RtpsParticipant::add_native_action_client(const ActionConfig &config) {
 // stop() and ~RtpsParticipant are defined here (end of file) so every RPC
 // context type the member containers point to is complete when their
 // unique_ptr/shared_ptr elements are destroyed - see the note by the constructor.
+std::function<void()> RtpsParticipant::adopt_new_identity() {
+#ifdef RTPS_WITH_RPC
+  // The clients' correlation identity (their reply reader's GUID, the Cyclone
+  // header's client id, the native header's prefix) is the new one from now
+  // on, and the calls in flight are detached: their replies would be
+  // addressed to the old identity. Run from Domain::changeLocalAddress()
+  // after the move, so the prefix read here is the move's and stays it. As
+  // in stop() phase 2.5, mutex_ only orders the snapshot and is not held
+  // while a client's mutex is taken.
+  std::vector<std::shared_ptr<ServiceClient>> service_clients;
+  std::vector<std::shared_ptr<NativeServiceClient>> native_service_clients;
+  // A ROS action client's goal callbacks (on_abandon included) use its Impl:
+  // held until the detached calls are finished, so a stop() or a removal
+  // meanwhile cannot destroy it under them.
+  std::vector<std::shared_ptr<ActionClient>> action_clients;
+  rtps::GuidPrefix_t prefix{};
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    service_clients = service_clients_;
+    native_service_clients = native_service_clients_;
+    action_clients = action_clients_;
+    if (participant_ == nullptr) {
+      return nullptr;
+    }
+    prefix = domain_->guidPrefixOf(*participant_);
+  }
+  // Allocated only for calls that were in flight (none, usually).
+  std::vector<ServiceClient::Impl::Pending> detached;
+  std::vector<NativeServiceClient::Impl::Pending> native_detached;
+  for (const auto &cli : service_clients) {
+    if (cli && cli->impl_) {
+      cli->impl_->adopt_identity(prefix, detached);
+    }
+  }
+  for (const auto &cli : native_service_clients) {
+    if (cli && cli->impl_) {
+      cli->impl_->adopt_identity(prefix, native_detached);
+    }
+  }
+  if (detached.empty() && native_detached.empty()) {
+    return nullptr;
+  }
+  auto gone = std::make_shared<std::vector<ServiceClient::Impl::Pending>>(std::move(detached));
+  auto native_gone =
+      std::make_shared<std::vector<NativeServiceClient::Impl::Pending>>(std::move(native_detached));
+  auto keep =
+      std::make_shared<std::vector<std::shared_ptr<ActionClient>>>(std::move(action_clients));
+  return [gone, native_gone, keep]() {
+    ServiceClient::Impl::finish_abandoned(*gone);
+    NativeServiceClient::Impl::finish_abandoned(*native_gone);
+    keep->clear(); // after the callbacks that use them
+  };
+#else
+  return nullptr;
+#endif // RTPS_WITH_RPC
+}
+
 void RtpsParticipant::stop() {
   // Phase 1: flip started_ under mutex_ so no further publish()/add_*()/reply
   // proceeds past its started_ check, and stopping_ so no NEW engine operation
@@ -3829,6 +4159,17 @@ void RtpsParticipant::stop() {
     started_ = false;
     stopping_ = true;
   }
+#if defined(ESP_PLATFORM)
+  // No more address-change events (outside mutex_: the handler takes it, and
+  // unregistering waits for a handler that is running).
+  if (ip_event_handler_instance_ != nullptr) {
+    (void)esp_event_handler_instance_unregister(
+        IP_EVENT, ESP_EVENT_ANY_ID,
+        static_cast<esp_event_handler_instance_t>(ip_event_handler_instance_));
+    ip_event_handler_instance_ = nullptr;
+  }
+  followed_netif_ = nullptr;
+#endif
   // Phase 1.5: wait for in-flight engine operations to finish. Removals
   // deliberately dereference domain_/participant_ OUTSIDE mutex_ (their
   // deferred close() waits for user callbacks that may take mutex_), so the

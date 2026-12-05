@@ -365,6 +365,13 @@ void py_init_rtps(py::module &m) {
       .def("stop", &Rtps::stop, py::call_guard<py::gil_scoped_release>(),
            "Stop the participant and its discovery/transport threads.")
       .def("is_started", &Rtps::is_started)
+      .def("set_interface_address", &Rtps::set_interface_address, py::arg("address"),
+           py::arg("netmask") = "", py::call_guard<py::gil_scoped_release>(),
+           "Move the running participant to a new IPv4 address (a DHCP client given "
+           "another\nlease), in place and with a new identity: peers drop the old one at once "
+           "and\ndiscover the new one. Writers, readers, services and actions stay valid; "
+           "client\ncalls in flight fail at once. netmask as Config.interface_netmask. False when "
+           "not\nstarted, the address is invalid, or called from a receive callback.")
       .def(
           "add_writer",
           [](Rtps &self, const std::string &topic, const std::string &type_name, bool reliable,

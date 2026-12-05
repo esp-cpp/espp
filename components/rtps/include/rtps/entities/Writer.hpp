@@ -82,6 +82,15 @@ public:
   /// this prefix.
   bool hasAcknowledgedProxyOfParticipant(const GuidPrefix_t &guidPrefix);
   virtual void reset() = 0;
+  /// Domain::changeLocalAddress(): this writer's participant takes the GUID
+  /// prefix `prefix` and the address `address`. The writer keeps its entity
+  /// id, its port and its proxies of our own participant's endpoints (the
+  /// SPDP writer's proxy of our SPDP reader) under the new prefix, takes the
+  /// address into its unicast locator, and drops its history: its changes
+  /// were written for the old identity, and to the peers it is a new writer
+  /// (numbered from 1 again). Its proxies of remote endpoints were removed
+  /// with their participants before.
+  void changeIdentity(const GuidPrefix_t &prefix, const Ip4AddressBytes &address);
   virtual const CacheChange *newChange(ChangeKind_t kind, const uint8_t *data, DataSize_t size);
 
   //! Add a change that will be sent as a DATA carrying relatedSampleIdentity as
@@ -144,6 +153,9 @@ public:
 protected:
   Writer();
   SequenceNumber_t m_sedp_sequence_number;
+  /// changeIdentity(): empty the history and start numbering from 1 again
+  /// (called under m_mutex).
+  virtual void dropHistory() = 0;
 
   //! Nominal per-fragment payload size for DATA_FRAG (default 63000).
   uint16_t m_fragmentSize = 63000;

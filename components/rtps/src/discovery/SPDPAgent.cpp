@@ -63,6 +63,22 @@ void SPDPAgent::init(Participant &participant, BuiltInEndpoints &endpoints) {
   initialized = true;
 }
 
+void SPDPAgent::onIdentityChanged() {
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  addParticipantParameters();
+  if (mp_participant != nullptr && mp_participant->m_hasPreviousIncarnation) {
+    m_previousIncarnationDisposesLeft = PREVIOUS_INCARNATION_DISPOSES;
+  }
+}
+
+void SPDPAgent::flushPreviousIncarnationDispose() {
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  while (m_previousIncarnationDisposesLeft > 0) {
+    --m_previousIncarnationDisposesLeft;
+    sendPreviousIncarnationDispose();
+  }
+}
+
 void SPDPAgent::sendPreviousIncarnationDispose() {
   if (mp_participant == nullptr || !mp_participant->m_hasPreviousIncarnation) {
     return;

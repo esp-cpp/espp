@@ -132,6 +132,11 @@ public:
   virtual bool addNewMatchedWriter(const WriterProxy &newProxy) = 0;
   virtual bool removeProxy(const Guid_t &guid);
   virtual void removeAllProxiesOfParticipant(const GuidPrefix_t &guidPrefix);
+  /// Domain::changeLocalAddress(): this reader's participant takes the GUID
+  /// prefix `prefix` and the address `address` (into the reader's unicast
+  /// locator, keeping its port). Its proxies of remote writers were removed
+  /// with their participants before.
+  void changeIdentity(const GuidPrefix_t &prefix, const Ip4AddressBytes &address);
   /// Points the matched writers of the remote participant `guidPrefix` at the
   /// locators it now announces (see LocatorRelocation). Returns how many moved.
   int relocateProxiesOfParticipant(const GuidPrefix_t &guidPrefix,

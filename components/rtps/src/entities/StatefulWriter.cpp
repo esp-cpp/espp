@@ -105,6 +105,14 @@ void StatefulWriter::reset() {
   // TODO
 }
 
+void StatefulWriter::dropHistory() {
+  // Under m_mutex (Writer::changeIdentity). The disposes kept for
+  // retransmission belong to the old identity too.
+  m_history.clear();
+  m_disposeWithDelay.clear();
+  m_hbCount = Count_t{1};
+}
+
 const rtps::CacheChange *
 StatefulWriter::newChange(ChangeKind_t kind, const uint8_t *data, DataSize_t size, bool inLineQoS,
                           bool markDisposedAfterWrite, bool hasRelatedSampleIdentity,
