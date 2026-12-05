@@ -270,10 +270,10 @@ timeout 30 "$BIN"/rtps_acknack_bitmap; result "acknack_bitmap" $?
 
 # The same saturation test against a STATIC-storage build of the engine with a
 # 2-slot best-effort history: this exercises the KEEP_LAST overwrite path (the
-# test requires overflow drops to be counted) and the progress() cursor clamp
-# (the test requires overflow drops to be COUNTED, delivered+dropped to
-# conserve the burst, and delivery above the total-collapse level - the
-# pre-fix cursor bug delivered only the final ring contents).
+# test requires overflow drops to be counted) and the send cursor's handling
+# of overwritten samples (the test requires overflow drops to be COUNTED,
+# delivered+dropped to conserve the burst, and the burst's last sample to be
+# delivered - a send cursor left on an overwritten sample sends nothing more).
 # Built as a separate lib/test pair because the storage model and the history
 # depth are baked into the library at compile time.
 note "static-storage saturation gate (KEEP_LAST drop-oldest, cursor clamp)"

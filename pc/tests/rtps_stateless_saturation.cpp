@@ -9,10 +9,12 @@
 //    rate-limited warning and Diagnostics::Writer::history_overwrite_drops.
 //    The interop harness ALSO builds and runs this test in a static-storage
 //    variant (RTPS_STORAGE_STATIC + HISTORY_SIZE_STATELESS=2), where it
-//    requires overflow drops to have occurred AND delivery to stay well above
-//    the collapse level (~10% pre-fix vs ~60-70% post-fix measured).
+//    requires overflow drops to have occurred, every sample to be delivered or
+//    counted as dropped, and the burst's last sample to go out (the send path
+//    did not stall).
 //
 // Exits 0 on success.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -53,13 +55,25 @@ int main() {
   espp::RtpsParticipant pub({.interface_address = ip, .log_level = espp::Logger::Verbosity::WARN});
   espp::RtpsParticipant sub({.interface_address = ip, .log_level = espp::Logger::Verbosity::WARN});
   std::atomic<int> received{0};
+  // The burst's last sample (its CDR string "s<kBurst-1>") arrived.
+  constexpr int kBurst = 500;
+  const std::string last_text = "s" + std::to_string(kBurst - 1);
+  std::atomic<bool> last_received{false};
   if (!pub.start() || !sub.start() ||
       !pub.add_writer(
           {.topic = topic, .type_name = type, .reliability = Reliability::BEST_EFFORT}) ||
       !sub.add_reader({.topic = topic,
                        .type_name = type,
                        .reliability = Reliability::BEST_EFFORT,
-                       .on_sample = [&](std::span<const uint8_t>) { received.fetch_add(1); }})) {
+                       .on_sample = [&](std::span<const uint8_t> sample) {
+                         received.fetch_add(1);
+                         // a CDR string: length, the characters, then NUL
+                         const std::string needle = last_text + '\0';
+                         if (std::search(sample.begin(), sample.end(), needle.begin(),
+                                         needle.end()) != sample.end()) {
+                           last_received = true;
+                         }
+                       }})) {
     std::printf("setup failed\n");
     return 1;
   }
@@ -90,7 +104,6 @@ int main() {
   // back-to-back at pool speed, so a receiver draining concurrently in a slow
   // container can still shed a few percent - hence the dynamic floor's slack
   // below.)
-  constexpr int kBurst = 500;
   int published_ok = 0;
   const auto t0 = std::chrono::steady_clock::now();
   for (int i = 0; i < kBurst; ++i) {
@@ -114,8 +127,9 @@ int main() {
     got = now;
   }
   got = received.load();
-  std::printf("published_ok=%d/%d in %lld ms; received=%d (%.1f%%)\n", published_ok, kBurst,
-              (long long)burst_ms, got, 100.0 * got / kBurst);
+  std::printf("published_ok=%d/%d in %lld ms; received=%d (%.1f%%), the last one (%s): %s\n",
+              published_ok, kBurst, (long long)burst_ms, got, 100.0 * got / kBurst,
+              last_text.c_str(), last_received ? "yes" : "no");
   pub.stop();
   sub.stop();
   if (published_ok != kBurst) {
@@ -132,15 +146,17 @@ int main() {
   //  2. accounting conserves: every sample is either delivered or counted as
   //     dropped (received + drops == burst on the loss-free loopback; a small
   //     slack tolerates scheduling stragglers);
-  //  3. delivery does not TOTALLY collapse: with the pre-fix cursor bug an
-  //     executed progress() almost always found its change overwritten and
-  //     sent NOTHING - total delivery was just the final ring contents (a few
-  //     samples). With the fix every executed poke delivers a live sample.
-  // The delivered FRACTION is deliberately not asserted tightly: it equals the
-  // number of pokes the pool manages to execute during/after the storm, which
-  // is scheduler-timing dependent (observed 6%-36% across host/container
-  // runs); the collapse floor below is a few times the bug's ceiling while
-  // staying under every observed fixed run.
+  //  3. the send path does not stall: once the burst stops, the ring's live
+  //     samples go out, the burst's LAST sample among them. A send cursor left
+  //     on an overwritten sequence number (the pre-fix bug, now prevented by
+  //     newChange()'s cursor advance and progress()'s clamp) sends nothing
+  //     from then on.
+  // The delivered COUNT is not asserted: it is the number of send jobs the
+  // pool manages to run while the burst overwrites the ring, which is pure
+  // scheduling (1.6%-74% observed with the fix in place - and the same range
+  // without progress()'s clamp, newChange() keeping the cursor valid), so a
+  // floor on it flaked on CI without telling a working engine from a broken
+  // one.
   if (drops == 0) {
     std::printf("FAIL: static ring never overflowed - the KEEP_LAST path was not exercised\n");
     return 1;
@@ -149,8 +165,8 @@ int main() {
     std::printf("FAIL: accounting leak (received %d + drops %u < burst %d)\n", got, drops, kBurst);
     return 1;
   }
-  if (got < kBurst / 50) {
-    std::printf("FAIL: saturation collapse (%d/%d delivered)\n", got, kBurst);
+  if (!last_received) {
+    std::printf("FAIL: the burst's last sample never went out - the send path stalled\n");
     return 1;
   }
 #else
