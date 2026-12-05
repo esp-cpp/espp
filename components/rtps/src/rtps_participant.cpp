@@ -1948,6 +1948,13 @@ void RtpsParticipant::service_reply_trampoline(void *arg, const rtps::ReaderCach
   ServiceClient::Impl::Pending pending;
   {
     std::lock_guard<std::mutex> lock(impl->mutex);
+    // The identity checked above, again under the hold that finds the call: a
+    // move (adopt_identity()) since then detached the calls it was for, and a
+    // call sent after it may reuse this reply's key.
+    if (!(impl->reply_reader_guid == reply_reader_guid) ||
+        impl->cyclonedds_client_id != cyclonedds_client_id) {
+      return;
+    }
     auto it = impl->pending.find(key);
     if (it == impl->pending.end()) {
       return; // unknown/duplicate/late reply
@@ -3170,8 +3177,14 @@ RtpsParticipant::add_service_client(const ServiceConfig &config) {
   impl->max_pending = config.max_pending_requests;
   impl->request_writer = request_writer;
   impl->reply_reader = reply_reader;
-  impl->reply_reader_guid = reply_reader->m_attributes.endpointGuid;
-  impl->request_writer_guid = request_writer->m_attributes.endpointGuid;
+  // The prefix under the engine's lock (a move rewrites it; the entity ids are
+  // kept). mutex_ is held until the client is registered, so the snapshot of a
+  // move that lands after this read (adopt_new_identity()) includes it.
+  const rtps::GuidPrefix_t prefix = domain_->guidPrefixOf(*participant_);
+  impl->reply_reader_guid.prefix = prefix;
+  impl->reply_reader_guid.entityId = reply_reader->m_attributes.endpointGuid.entityId;
+  impl->request_writer_guid.prefix = prefix;
+  impl->request_writer_guid.entityId = request_writer->m_attributes.endpointGuid.entityId;
   impl->cyclonedds_client_id = rtps::rpc::cycloneDdsClientId(impl->request_writer_guid);
   if (config.band != espp::QosBand::Normal && !reply_reader->m_attributes.hasDedicatedPort) {
     // Banded reply reader on the shared port: deliver replies deferred at the
@@ -3597,7 +3610,10 @@ RtpsParticipant::add_native_service_client(const ServiceConfig &config) {
   impl->max_pending = config.max_pending_requests;
   impl->request_topic = rtps::rpc::native_request_topic(config.service);
   impl->reply_topic = rtps::rpc::native_reply_topic(config.service);
-  impl->my_prefix = participant_->m_guidPrefix.id;
+  // Under the engine's lock: a move rewrites the prefix. One that lands after
+  // this read is caught at the registration below.
+  const rtps::GuidPrefix_t prefix = domain_->guidPrefixOf(*participant_);
+  impl->my_prefix = prefix.id;
   const std::string &rep_topic = impl->reply_topic;
 
   if (!add_writer({.topic = impl->request_topic,
@@ -3617,15 +3633,15 @@ RtpsParticipant::add_native_service_client(const ServiceConfig &config) {
                          h.op != rtps::rpc::NativeOp::REPLY) {
                        return;
                      }
+                     NativeServiceClient::Impl::Pending p;
                      {
-                       std::lock_guard<std::mutex> lock(raw->mutex); // see adopt_identity()
+                       // The prefix and the call under one hold: a move
+                       // (adopt_identity()) detaches the calls as it changes
+                       // the prefix, so an old reply never takes a newer call.
+                       std::lock_guard<std::mutex> lock(raw->mutex);
                        if (h.client_prefix != raw->my_prefix) {
                          return;
                        }
-                     }
-                     NativeServiceClient::Impl::Pending p;
-                     {
-                       std::lock_guard<std::mutex> lock(raw->mutex);
                        auto it = raw->pending.find(h.request_id);
                        if (it == raw->pending.end()) {
                          return;
@@ -3652,6 +3668,14 @@ RtpsParticipant::add_native_service_client(const ServiceConfig &config) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     native_service_clients_.push_back(client);
+    // adopt_new_identity() takes its snapshot of the clients under mutex_ too:
+    // a move it ran for before this registration did not see this client, but
+    // its new prefix is visible here, so the client adopts it itself (no call
+    // is in flight yet). Otherwise the move's snapshot includes the client.
+    if (const auto now = domain_->guidPrefixOf(*participant_); !(now == prefix)) {
+      std::vector<NativeServiceClient::Impl::Pending> none;
+      client->impl_->adopt_identity(now, none);
+    }
   }
   logger_.info("Added native service client: '{}'", config.service);
   return client;
@@ -4077,15 +4101,20 @@ std::function<void()> RtpsParticipant::adopt_new_identity() {
   // while a client's mutex is taken.
   std::vector<std::shared_ptr<ServiceClient>> service_clients;
   std::vector<std::shared_ptr<NativeServiceClient>> native_service_clients;
+  // A ROS action client's goal callbacks (on_abandon included) use its Impl:
+  // held until the detached calls are finished, so a stop() or a removal
+  // meanwhile cannot destroy it under them.
+  std::vector<std::shared_ptr<ActionClient>> action_clients;
   rtps::GuidPrefix_t prefix{};
   {
     std::lock_guard<std::mutex> lock(mutex_);
     service_clients = service_clients_;
     native_service_clients = native_service_clients_;
+    action_clients = action_clients_;
     if (participant_ == nullptr) {
       return nullptr;
     }
-    prefix = participant_->m_guidPrefix;
+    prefix = domain_->guidPrefixOf(*participant_);
   }
   // Allocated only for calls that were in flight (none, usually).
   std::vector<ServiceClient::Impl::Pending> detached;
@@ -4106,9 +4135,12 @@ std::function<void()> RtpsParticipant::adopt_new_identity() {
   auto gone = std::make_shared<std::vector<ServiceClient::Impl::Pending>>(std::move(detached));
   auto native_gone =
       std::make_shared<std::vector<NativeServiceClient::Impl::Pending>>(std::move(native_detached));
-  return [gone, native_gone]() {
+  auto keep =
+      std::make_shared<std::vector<std::shared_ptr<ActionClient>>>(std::move(action_clients));
+  return [gone, native_gone, keep]() {
     ServiceClient::Impl::finish_abandoned(*gone);
     NativeServiceClient::Impl::finish_abandoned(*native_gone);
+    keep->clear(); // after the callbacks that use them
   };
 #else
   return nullptr;

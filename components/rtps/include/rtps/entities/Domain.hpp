@@ -159,6 +159,9 @@ public:
   /// The address this Domain announces (the constructor's, or the last
   /// changeLocalAddress()).
   Ip4AddressBytes localAddress() const;
+  /// `participant`'s GUID prefix, read under the lock changeLocalAddress()
+  /// rewrites it under (a read from another thread races a move otherwise).
+  GuidPrefix_t guidPrefixOf(const Participant &participant) const;
   Writer *createWriter(Participant &part, const char *topicName, const char *typeName,
                        bool reliable, bool enforceUnicast = false,
                        const EndpointOptions &options = {});

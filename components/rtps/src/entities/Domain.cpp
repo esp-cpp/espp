@@ -245,6 +245,11 @@ rtps::Ip4AddressBytes Domain::localAddress() const {
   return m_localIpAddress;
 }
 
+rtps::GuidPrefix_t Domain::guidPrefixOf(const Participant &participant) const {
+  std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  return participant.m_guidPrefix;
+}
+
 bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLength,
                                 const std::function<void()> &afterMove) {
   if (t_inReceiveHandler) {
