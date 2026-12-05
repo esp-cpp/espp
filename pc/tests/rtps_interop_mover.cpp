@@ -15,10 +15,15 @@
 //      every second; nothing in SEDP). Everything the target sends to it must
 //      go to B from then on - user DATA to B's default locator, discovery
 //      traffic to B's metatraffic locator - and nothing to A any more.
-// A and B use different ports as well as addresses, so they are told apart by
-// the port a datagram arrives on, and A == B (both 127.0.0.1) works for a
-// local run against a host participant. Our datagrams are sent from the
-// address announced at the time.
+// A and B use different ports as well as addresses, and each receive socket is
+// bound to its own address and port: a datagram counts as "to B" only if it
+// was sent to B's address (a target that changed the port but kept A's
+// address would reach no socket), and A == B (both 127.0.0.1) still works for
+// a local run against a host participant. Delivery is proven by user DATA
+// (a DATA or DATA_FRAG submessage from a user-defined writer) at the default
+// locator - a reliable writer's HEARTBEATs flow without any sample - while
+// "nothing to A any more" counts every RTPS datagram. Our datagrams are sent
+// from the address announced at the time.
 //
 // Usage: rtps_interop_mover <target_ip> <addr_a> <addr_b> [topic] [type] [phase_s]
 //                           [target_meta_port] [target_spdp_port]
@@ -87,10 +92,36 @@ int bound_socket(const rtps::Ip4AddressBytes &ip, uint16_t port) {
   return fd;
 }
 
-// Datagrams from the target, per port we listen on.
+// Datagrams from the target, per socket we listen on, and of those at the
+// default (user) locators the ones carrying user DATA.
 struct Counts {
   int meta_a = 0, user_a = 0, meta_b = 0, user_b = 0;
+  int data_a = 0, data_b = 0;
 };
+
+// Whether an RTPS message carries a DATA or DATA_FRAG submessage from a
+// user-defined writer (entity kind top bits 00; the builtin ones are 11).
+bool has_user_data(const uint8_t *m, size_t n) {
+  size_t p = 20; // the RTPS header
+  while (p + 4 <= n) {
+    const uint8_t id = m[p];
+    const bool little = (m[p + 1] & 0x01) != 0;
+    size_t len = little ? (m[p + 2] | (m[p + 3] << 8)) : ((m[p + 2] << 8) | m[p + 3]);
+    if (len == 0 && id != static_cast<uint8_t>(rtps::SubmessageKind::PAD) &&
+        id != static_cast<uint8_t>(rtps::SubmessageKind::INFO_TS)) {
+      len = n - p - 4; // the last submessage runs to the end of the message
+    }
+    const bool data = id == static_cast<uint8_t>(rtps::SubmessageKind::DATA) ||
+                      id == static_cast<uint8_t>(rtps::SubmessageKind::DATA_FRAG);
+    // extraFlags (2), octetsToInlineQos (2), readerId (4), writerId (4): the
+    // writer's entity kind is the last byte of writerId
+    if (data && len >= 12 && p + 4 + 12 <= n && (m[p + 4 + 11] & 0xC0) == 0) {
+      return true;
+    }
+    p += 4 + len;
+  }
+  return false;
+}
 
 struct Mover {
   rtps::Ip4AddressBytes target{}, a{}, b{};
@@ -151,6 +182,9 @@ struct Mover {
         }
         int *counters[] = {&c.meta_a, &c.user_a, &c.meta_b, &c.user_b};
         ++*counters[i];
+        if ((i == 1 || i == 3) && has_user_data(buf.data(), static_cast<size_t>(n))) {
+          ++(i == 1 ? c.data_a : c.data_b);
+        }
       }
     }
   }
@@ -168,8 +202,9 @@ struct Mover {
 };
 
 void print(const char *what, const Counts &c) {
-  std::printf("MOVER %s: from the target to A meta %d user %d, to B meta %d user %d\n", what,
-              c.meta_a, c.user_a, c.meta_b, c.user_b);
+  std::printf("MOVER %s: from the target to A meta %d user %d (user DATA %d), to B meta %d user "
+              "%d (user DATA %d)\n",
+              what, c.meta_a, c.user_a, c.data_a, c.meta_b, c.user_b, c.data_b);
 }
 
 } // namespace
@@ -197,12 +232,12 @@ int main(int argc, char **argv) {
   if (argc > 8) {
     m.target_spdp = static_cast<uint16_t>(std::atoi(argv[8]));
   }
-  const rtps::Ip4AddressBytes any{0, 0, 0, 0};
-  m.rx = {bound_socket(any, kMetaA), bound_socket(any, kUserA), bound_socket(any, kMetaB),
-          bound_socket(any, kUserB)};
+  // each bound to its own address: "to B" means to B's address, not any of ours
+  m.rx = {bound_socket(m.a, kMetaA), bound_socket(m.a, kUserA), bound_socket(m.b, kMetaB),
+          bound_socket(m.b, kUserB)};
   if (std::any_of(m.rx.begin(), m.rx.end(), [](int fd) { return fd < 0; })) {
-    std::printf("MOVER cannot bind the receive ports %u-%u / %u-%u\n", kMetaA, kUserA, kMetaB,
-                kUserB);
+    std::printf("MOVER cannot bind the receive ports %s:%u-%u / %s:%u-%u\n", argv[2], kMetaA,
+                kUserA, argv[3], kMetaB, kUserB);
     return 2;
   }
 
@@ -219,8 +254,9 @@ int main(int argc, char **argv) {
     std::printf("MOVER %s: %s\n", cond ? "PASS" : "FAIL", what);
     ok = ok && cond;
   };
-  check(at_a.user_a >= 5, "the target's writer sent to the reader at A");
-  check(at_b.user_b >= 5, "after the move it sends to B (the default locator, port included)");
+  check(at_a.data_a >= 5, "the target's writer sent user DATA to the reader at A");
+  check(at_b.data_b >= 5,
+        "after the move it sends user DATA to B (the default locator, address and port)");
   check(at_b.meta_b >= 1, "its discovery traffic goes to B's metatraffic locator");
   check(at_b.user_a == 0 && at_b.meta_a == 0, "nothing goes to A any more");
   for (const int fd : m.rx) {
