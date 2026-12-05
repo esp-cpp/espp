@@ -33,6 +33,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -199,12 +200,10 @@ int main(int argc, char **argv) {
   const rtps::Ip4AddressBytes any{0, 0, 0, 0};
   m.rx = {bound_socket(any, kMetaA), bound_socket(any, kUserA), bound_socket(any, kMetaB),
           bound_socket(any, kUserB)};
-  for (const int fd : m.rx) {
-    if (fd < 0) {
-      std::printf("MOVER cannot bind the receive ports %u-%u / %u-%u\n", kMetaA, kUserA, kMetaB,
-                  kUserB);
-      return 2;
-    }
+  if (std::any_of(m.rx.begin(), m.rx.end(), [](int fd) { return fd < 0; })) {
+    std::printf("MOVER cannot bind the receive ports %u-%u / %u-%u\n", kMetaA, kUserA, kMetaB,
+                kUserB);
+    return 2;
   }
 
   // 1. at A, with the reader: the target matches it and sends to A
