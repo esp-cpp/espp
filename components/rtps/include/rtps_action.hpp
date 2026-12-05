@@ -311,7 +311,9 @@ public:
 
   /// Send a typed goal to the server.
   /// \param goal The typed goal.
-  /// \param on_feedback Invoked for each feedback message during execution.
+  /// \param on_feedback Invoked for each feedback message during execution
+  ///        (one handled after the goal's result is dropped, as
+  ///        rclcpp_action does: see RtpsParticipant::ActionClient::send_goal).
   /// \param on_result Invoked once with the terminal status + result (an empty
   ///        Result and non-SUCCEEDED status if the goal was rejected).
   /// \return True if the goal was queued.

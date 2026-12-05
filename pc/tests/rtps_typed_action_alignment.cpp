@@ -111,15 +111,41 @@ bool end_to_end() {
   espp::RtpsParticipant client({.log_level = espp::Logger::Verbosity::WARN});
   CHECK(server.start() && client.start(), "start");
 
+  // The feedback and the result travel on different endpoints, which DDS does
+  // not order, and the client handles received samples on several workers: a
+  // feedback sample handled after the goal's result is dropped, the goal being
+  // finished (rclcpp_action drops it too). A goal that terminated the moment
+  // it published its feedback could lose it - the first goal did on CI, most
+  // likely because its execute worker started late enough for the client's
+  // get_result request to be waiting already, so the result went out
+  // microseconds after the feedback. This test checks what the samples
+  // carry, not that race, so each
+  // goal waits (in-process) for the client to have its feedback before it
+  // terminates; the cancelled one is cancelled after its feedback anyway.
+  std::atomic<int64_t> feedback_seen{INT64_MIN}; // the last feedback's `a` at the client
+  const auto wait_feedback_seen = [&feedback_seen](int64_t x) {
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (feedback_seen.load() != x && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(5ms);
+    }
+    if (feedback_seen.load() != x) {
+      // Not the ordering race: the reliable feedback sample never reached the
+      // client (it would have been retransmitted by now).
+      std::printf("server: goal %lld's feedback had not reached the client after 10 s\n",
+                  static_cast<long long>(x));
+    }
+  };
+
   // x > 0: succeed; x < 0: abort; x == 0: wait for the cancel, then canceled.
   espp::ActionServer<AlignGoal, AlignResult, AlignFeedback> act(
       server, {.action = "/align",
                .type_name = "espp_test::action::dds_::Align",
                .on_goal = [](const AlignGoal &) { return true; },
                .execute =
-                   [](auto &h) {
+                   [&wait_feedback_seen](auto &h) {
                      const int64_t x = h.goal().x;
                      h.publish_feedback(AlignFeedback{static_cast<int32_t>(x), x * 0.5});
+                     wait_feedback_seen(x);
                      if (x > 0) {
                        h.succeed(AlignResult{1.5, 7, 2.5});
                      } else if (x < 0) {
@@ -158,9 +184,12 @@ bool end_to_end() {
     auto out = std::make_shared<Outcome>();
     const bool sent = cli.send_goal(
         AlignGoal{x},
-        [out](const AlignFeedback &fb) {
-          std::lock_guard<std::mutex> lock(out->m);
-          out->feedback = fb;
+        [out, &feedback_seen](const AlignFeedback &fb) {
+          {
+            std::lock_guard<std::mutex> lock(out->m);
+            out->feedback = fb;
+          }
+          feedback_seen = fb.a;
         },
         [out](espp::GoalStatus st, const AlignResult &r) {
           std::lock_guard<std::mutex> lock(out->m);
@@ -184,15 +213,7 @@ bool end_to_end() {
     }
     std::unique_lock<std::mutex> lock(out->m);
     CHECK(out->cv.wait_for(lock, 15s, [&] { return out->done; }), "result arrived");
-    // The feedback (published the moment the goal starts) and the result
-    // travel on different endpoints, so the result can arrive first: give the
-    // feedback a moment.
-    const auto fb_deadline = std::chrono::steady_clock::now() + 5s;
-    while (!out->feedback && std::chrono::steady_clock::now() < fb_deadline) {
-      lock.unlock();
-      std::this_thread::sleep_for(20ms);
-      lock.lock();
-    }
+    // The server terminated only once the feedback was here (see above).
     std::printf("%s: status %d, result {%g, %d, %g}, feedback {%d, %g}\n", what,
                 static_cast<int>(out->status), out->result.first, out->result.n, out->result.last,
                 out->feedback ? out->feedback->a : -1, out->feedback ? out->feedback->b : -1.0);
