@@ -259,6 +259,12 @@ bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLe
   }
   std::lock_guard<std::mutex> one_at_a_time(m_changeAddressMutex);
   const auto started = std::chrono::steady_clock::now();
+#if !defined(ESP_PLATFORM)
+  // The new incarnation's random bits, drawn before receiving pauses and any
+  // lock is taken (std::random_device may be slow); made to differ from the
+  // current one under the lock.
+  const auto drawn = static_cast<uint16_t>(std::random_device{}());
+#endif
   // No receive handler runs meanwhile: close the gate and wait for the ones in
   // flight to finish - before taking any lock, since a handler (or a callback
   // it runs) may be waiting for one of them (creating an endpoint takes
@@ -269,12 +275,6 @@ bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLe
   while (m_receivesInFlight.load() != 0) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-#if !defined(ESP_PLATFORM)
-  // The new incarnation's random bits, drawn before any lock is taken
-  // (std::random_device may be slow); made to differ from the current one
-  // under the lock.
-  const auto drawn = static_cast<uint16_t>(std::random_device{}());
-#endif
   uint16_t was = 0;
   uint16_t incarnation = 0;
   {

@@ -70,8 +70,9 @@ void on_sample(void *arg, const rtps::ReaderCacheChange &change) {
   if (!change.copyInto(buf, sizeof(buf))) {
     return;
   }
-  uint32_t value = 0;
-  std::memcpy(&value, buf + 4, sizeof(value));
+  const uint32_t value = static_cast<uint32_t>(buf[4]) | (static_cast<uint32_t>(buf[5]) << 8) |
+                         (static_cast<uint32_t>(buf[6]) << 16) |
+                         (static_cast<uint32_t>(buf[7]) << 24); // little-endian, as published
   if (value <= received->newest.load()) {
     ++received->repeats;
   } else {
@@ -81,8 +82,15 @@ void on_sample(void *arg, const rtps::ReaderCacheChange &change) {
 }
 
 bool publish(rtps::Writer *writer, uint32_t value) {
-  uint8_t payload[8] = {0x00, 0x01, 0x00, 0x00}; // CDR_LE + a uint32
-  std::memcpy(payload + 4, &value, sizeof(value));
+  // CDR_LE + a little-endian uint32, whatever the host's byte order
+  const uint8_t payload[8] = {0x00,
+                              0x01,
+                              0x00,
+                              0x00,
+                              static_cast<uint8_t>(value),
+                              static_cast<uint8_t>(value >> 8),
+                              static_cast<uint8_t>(value >> 16),
+                              static_cast<uint8_t>(value >> 24)};
   return writer->newChange(rtps::ChangeKind_t::ALIVE, payload, sizeof(payload)) != nullptr;
 }
 
