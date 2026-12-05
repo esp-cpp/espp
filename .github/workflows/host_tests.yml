@@ -3,10 +3,11 @@ name: Component host tests
 # Builds and runs every component host test (components/**/test/*.cpp,
 # through the CMake + ctest project in test/), every web-tool node test
 # (components/*/web/test/*_test.js) and the python package host tests with
-# run_host_tests.sh, on Linux (g++), macOS (Apple clang) and Windows (MSVC). Also runs the
-# desktop web app's headless-Chrome smoke test, and the web apps against the
-# virtual devices (device firmware compiled to WebAssembly). Run the same thing
-# locally with ./run_host_tests.sh.
+# run_host_tests.sh, on Linux (g++), macOS (Apple clang) and Windows (MSVC),
+# and the C++ ones again under AddressSanitizer + UndefinedBehaviorSanitizer.
+# Also runs the desktop web app's headless-Chrome smoke test, and the web apps
+# against the virtual devices (device firmware compiled to WebAssembly). Run
+# the same thing locally with ./run_host_tests.sh.
 
 # Minimal token scope: build + run tests, never writes.
 permissions:
@@ -74,6 +75,40 @@ jobs:
         run: |
           [ -n "$CXX" ] || unset CXX
           ./run_host_tests.sh
+
+  # The same C++ host tests under ASan + UBSan: they parse untrusted bytes
+  # (HID report descriptors and reports, persisted records through alpaca,
+  # protocol frames), where an out-of-bounds read or a misaligned access
+  # passes silently in a plain build - as it did until hid-rp's packed
+  # structs (#968) and alpaca's deserializer bounds (upstream #58) were fixed.
+  # -fno-sanitize-recover=undefined turns each UBSan report into a failing
+  # test (by default UBSan only prints and carries on). LeakSanitizer is off:
+  # function-local statics and the like would be noise, as in
+  # host_sanitizers.yml. The web and python tests are not affected by the
+  # flags, so they are skipped here.
+  host-tests-sanitized:
+    name: Host tests (ASan + UBSan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out the submodules the tests use
+        run: |
+          git submodule update --init --depth 1 \
+            components/format/detail/fmt \
+            components/serialization/detail/alpaca \
+            components/hid-rp/detail/hid-rp \
+            components/state_machine/detail/magic_enum \
+            external/doctest
+      - name: Build and run the C++ host tests under ASan + UBSan
+        env:
+          CXX: g++
+          CXXFLAGS: "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          LDFLAGS: "-fsanitize=address,undefined"
+          ASAN_OPTIONS: "detect_leaks=0"
+          UBSAN_OPTIONS: "print_stacktrace=1"
+          BUILD_DIR: build/host_tests_sanitized
+        run: ./run_host_tests.sh --no-web --no-python
 
   desktop-smoke:
     name: Headless-Chrome smoke test (desktop.html)
