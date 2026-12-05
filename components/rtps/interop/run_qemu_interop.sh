@@ -249,14 +249,20 @@ device_restart_case() { # (args unused; runs once, watching both stacks)
   if ! wait_for_marker_since "$m" "RTPSTEST restart" 20; then
     echo "  the device did not take the restart"; rc=1
   fi
-  # everything after the restart marker's own line belongs to the new
-  # participant - measured from that line rather than from when the poll above
-  # noticed it, so a quick restart's "ready" cannot fall before the boundary
+  # The new participant's "ready" is looked for from the restart marker's own
+  # line (not from when the poll above noticed it, which a quick restart could
+  # beat), and what it receives is counted from that "ready" line on: the old
+  # participant keeps receiving until the firmware's deferred teardown, and
+  # none of that may count for the new one.
   local boot=$m off
   off=$(since "$m" | grep -a -n "RTPSTEST restart" | grep -v ignored | head -1 | cut -d: -f1)
   [ -n "$off" ] && boot=$((m + off))
   if [ $rc -eq 0 ] && ! wait_for_marker_since "$boot" "RTPSTEST ready" 60; then
     echo "  the device's new participant did not come up"; rc=1
+  fi
+  if [ $rc -eq 0 ]; then
+    off=$(since "$boot" | grep -a -n "RTPSTEST ready" | head -1 | cut -d: -f1)
+    boot=$((boot + off))
   fi
   local n_fd=0 n_cy=0 drop_fd="" drop_cy=""
   if [ $rc -eq 0 ]; then
