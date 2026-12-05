@@ -683,6 +683,10 @@ public:
 
     /// Send a goal. on_feedback is invoked for each feedback message; on_result
     /// once when the goal terminates (or is rejected, with an empty result).
+    /// Feedback and result travel on different endpoints, which are not
+    /// ordered with each other: a feedback message handled after the goal's
+    /// result is dropped (as rclcpp_action drops it), so feedback published
+    /// just before the server terminates the goal may not be seen.
     /// Refused while no server is matched (see ServiceClient::call_async): use
     /// wait_for_server() first.
     /// \return The generated goal id, or std::nullopt on failure.
