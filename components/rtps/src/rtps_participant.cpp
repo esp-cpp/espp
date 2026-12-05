@@ -38,6 +38,10 @@
 // iphlpapi.h (GetAdaptersAddresses) must follow winsock2.h; the blank line keeps
 // clang-format's alphabetical include sort from reordering it ahead of winsock2.
 #include <iphlpapi.h>
+
+// <windows.h> (through winsock2.h) defines ERROR again after logger.hpp
+// undefined it; espp::Logger::Verbosity::ERROR is used below.
+#undef ERROR
 #else
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -1338,7 +1342,13 @@ bool RtpsParticipant::start_held_reply_timer_locked() {
         return false; // never self-cancel (a cancelled espp::Timer cannot restart)
       },
       .auto_start = true,
-      .log_level = espp::Logger::Verbosity::WARN,
+      // ERROR, not WARN: on a loaded CPU this 100 ms poll runs late, and the
+      // timer's own "callback took longer than period" / "skipping periods"
+      // warnings (float formatting) are this task's deepest stack use - deep
+      // enough to cut into the QEMU interop suite's stack-margin gate. A late
+      // poll is harmless here; the sweep's own warnings (a reply written
+      // without its reader, or dropped) still go through logger_.
+      .log_level = espp::Logger::Verbosity::ERROR,
   };
   if (config_.tasks.reply_hold) {
     // Timer::Config carries the task's stack, priority and core directly.
