@@ -55,11 +55,13 @@ Participant::Participant(const GuidPrefix_t &guidPrefix, ParticipantId_t partici
 Participant::~Participant() { m_spdpAgent.stop(); }
 
 void Participant::reuse(const GuidPrefix_t &guidPrefix, ParticipantId_t participantId,
-                        const Ip4AddressBytes &localIpAddress, uint8_t localPrefixLength) {
+                        DomainId_t domainId, const Ip4AddressBytes &localIpAddress,
+                        uint8_t localPrefixLength) {
   m_hasPreviousIncarnation = false;
   m_previousIncarnationPrefix = GuidPrefix_t{};
   m_guidPrefix = guidPrefix;
   m_participantId = participantId;
+  m_domainId = domainId;
   m_localIpAddress = localIpAddress;
   m_localPrefixLength = localPrefixLength;
 }

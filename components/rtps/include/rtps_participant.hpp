@@ -164,17 +164,13 @@ public:
     std::optional<espp::Dscp> dscp{};
   };
 
-  /// The highest DDS domain id: with UDPv4, 7400 + 250 * id must leave room
-  /// for the domain's ports below 65536 (RTPS 2.5 9.6.1.1).
-  static constexpr uint8_t kMaxDomainId = 232;
-
   /// Configuration for the participant.
   struct Config {
-    /// DDS domain id (the ROS_DOMAIN_ID equivalent, 0..kMaxDomainId): only
-    /// participants on the same id discover each other, ROS 2 nodes included.
-    /// It picks the participant's port block (7400 + 250 * id) and GUID prefix
-    /// byte 9. Unset, the build's default (default_domain_id()). start()
-    /// refuses an id over kMaxDomainId.
+    /// DDS domain id (the ROS_DOMAIN_ID equivalent, 0..max_domain_id(), which
+    /// is 232): only participants on the same id discover each other, ROS 2
+    /// nodes included. It picks the participant's port block (7400 + 250 * id)
+    /// and GUID prefix byte 9. Unset, the build's default
+    /// (default_domain_id()). start() refuses an id over max_domain_id().
     std::optional<uint8_t> domain_id{};
     /// IPv4 address of the network interface to use. On the host, leave empty
     /// to auto-detect the first non-loopback IPv4 interface. On ESP targets it
@@ -326,6 +322,11 @@ public:
   ///         the host build's RTPS_LIMIT_OVERRIDES DOMAIN_ID; 0 unless
   ///         changed), used when Config::domain_id is unset.
   static uint8_t default_domain_id();
+
+  /// \return The highest DDS domain id, 232: with UDPv4 the domain's port
+  ///         block (7400 + 250 * id) must stay below 65536 (RTPS 2.5
+  ///         9.6.1.1). The engine's limit (rtps::MAX_DOMAIN_ID).
+  static uint8_t max_domain_id();
 
   /// Add a publishing endpoint.
   /// \param config The writer configuration.

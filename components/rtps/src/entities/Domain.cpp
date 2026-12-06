@@ -131,8 +131,7 @@ Domain::Domain(const rtps::Ip4AddressBytes &localIpAddress, const DomainConfig &
     , m_transport(&m_defaultTransport)
     , m_localIpAddress(localIpAddress)
     , m_config(config) {
-  drawGuidIncarnation();
-  m_transportSetupOk = initializeTransport();
+  setUp();
 }
 
 Domain::Domain(rtps::EsppTransport &transport, const rtps::Ip4AddressBytes &localIpAddress,
@@ -142,19 +141,28 @@ Domain::Domain(rtps::EsppTransport &transport, const rtps::Ip4AddressBytes &loca
     , m_transport(&transport)
     , m_localIpAddress(localIpAddress)
     , m_config(config) {
+  setUp();
+}
+
+void Domain::setUp() {
+  // An out-of-range id is refused before drawGuidIncarnation(): on ESP that
+  // overwrites the RTC record the next boot's Domain reads its previous
+  // incarnation from, and a Domain that never runs must leave it alone.
+  // createParticipant() and completeInit() then refuse to proceed.
+  if (m_config.domain_id > MAX_DOMAIN_ID) {
+    logger_.error("Domain id {} is out of range (0..{}): its ports would leave the UDP port "
+                  "range. The domain cannot run",
+                  static_cast<unsigned int>(m_config.domain_id),
+                  static_cast<unsigned int>(MAX_DOMAIN_ID));
+    m_transportSetupOk = false;
+    return;
+  }
   drawGuidIncarnation();
   m_transportSetupOk = initializeTransport();
 }
 
 bool Domain::initializeTransport() {
   assert(m_transport != nullptr);
-  if (m_config.domain_id > MAX_DOMAIN_ID) {
-    logger_.error("Domain id {} is out of range (0..{}): its ports would leave the UDP port "
-                  "range. The domain cannot run",
-                  static_cast<unsigned int>(m_config.domain_id),
-                  static_cast<unsigned int>(MAX_DOMAIN_ID));
-    return false;
-  }
   if (!m_transport->tasksRunning()) {
     logger_.error("The transport's tasks did not all start (a core id or stack size the "
                   "platform refuses?): the domain cannot run");
@@ -508,6 +516,13 @@ rtps::Participant *Domain::createParticipant() {
   if (m_initComplete || m_participants.size() <= m_numParticipants) {
     return nullptr;
   }
+  if (!m_transportSetupOk) {
+    // Setup failed (an out-of-range domain id, the transport's tasks, or an
+    // earlier participant's port probe): binding unicast ports now would put
+    // them outside this domain's block, and completeInit() refuses anyway.
+    DOMAIN_LOG("Domain: transport setup failed, not creating a participant.");
+    return nullptr;
+  }
 
   // Probe for a participant id whose unicast ports are free on this host.
   // Unicast channels bind with reuse disabled, so an id already used by
@@ -573,9 +588,8 @@ rtps::Participant *Domain::createParticipant() {
   // participant. Discovery traffic repeats, nothing is lost.
   const uint8_t slot = m_numParticipants.load(std::memory_order_acquire);
   auto &entry = m_participants[slot];
-  entry.reuse(generateGuidPrefix(candidate), candidate, m_localIpAddress,
+  entry.reuse(generateGuidPrefix(candidate), candidate, m_config.domain_id, m_localIpAddress,
               m_config.local_prefix_length);
-  entry.m_domainId = m_config.domain_id;
   if (const auto previous = previousGuidIncarnation(); previous.has_value()) {
     // The same board, participant id, vendor and domain with the previous
     // boot's incarnation bytes: what peers still hold if we came back within
@@ -778,6 +792,12 @@ rtps::Ip4Port_t Domain::allocateDedicatedEndpointPort(Participant &part, espp::Q
     const uint16_t offset = first_offset + probe;
     if (DEDICATED_PORT_OFFSET + offset > 249) {
       break; // stay inside this domain's 250-port block
+    }
+    if (static_cast<uint32_t>(base) + offset > 65535) {
+      // The last domain's block (232: 65400..65535) ends at the top of the
+      // port range: past it a 16-bit port would wrap to 0 (the "no dedicated
+      // port" value) and then to other services' ports.
+      break;
     }
     ++probed;
     const Ip4Port_t port = base + offset;

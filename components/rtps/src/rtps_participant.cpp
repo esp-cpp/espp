@@ -272,10 +272,9 @@ rtps::EsppTransport::TaskConfig transport_config(const RtpsParticipant::Config &
 }
 } // namespace
 
-static_assert(RtpsParticipant::kMaxDomainId == rtps::MAX_DOMAIN_ID,
-              "the facade's domain id limit must match the engine's");
-
 uint8_t RtpsParticipant::default_domain_id() { return rtps::Config::DOMAIN_ID; }
+
+uint8_t RtpsParticipant::max_domain_id() { return rtps::MAX_DOMAIN_ID; }
 
 uint8_t RtpsParticipant::domain_id() const {
   return config_.domain_id.value_or(default_domain_id());
@@ -288,10 +287,14 @@ bool RtpsParticipant::start() {
     return false;
   }
 
+  // Refused here, before the Domain is built (its pools allocated, its
+  // transport's tasks started), as well as by the engine itself for engine
+  // users; both read rtps::MAX_DOMAIN_ID.
   const uint8_t domain = domain_id();
-  if (domain > kMaxDomainId) {
+  if (domain > rtps::MAX_DOMAIN_ID) {
     logger_.error("Domain id {} is out of range (0..{}): its ports would leave the UDP port range",
-                  static_cast<unsigned int>(domain), static_cast<unsigned int>(kMaxDomainId));
+                  static_cast<unsigned int>(domain),
+                  static_cast<unsigned int>(rtps::MAX_DOMAIN_ID));
     return false;
   }
 

@@ -302,9 +302,6 @@ void py_init_rtps(py::module &m) {
            py::arg("receive_worker_task") = py::none(), py::arg("reactor_task") = py::none(),
            py::arg("job_retry_task") = py::none(), py::arg("protocol_task") = py::none(),
            py::arg("reply_hold_task") = py::none(), py::arg("domain_id") = py::none(),
-           "domain_id: DDS domain id (the ROS_DOMAIN_ID equivalent, 0..232); only participants "
-           "on the same id discover each other. None: the build's default "
-           "(RtpsParticipant.default_domain_id(), 0 in the wheels).\n"
            "interface_address: IPv4 address of the interface to use (empty: auto-detect).\n"
            "interface_netmask: its netmask (\"255.255.128.0\") or prefix length (\"17\"), "
            "which decides which of a multi-homed peer's locators is on our network; empty: "
@@ -319,7 +316,11 @@ void py_init_rtps(py::module &m) {
            "below 4096 B is raised to 4096 with a warning there); priority applies on host only "
            "with host_realtime=True. reply_hold_task's name and host_realtime are ignored (the "
            "timer names its task and runs it at the OS default scheduling). The task configs "
-           "are read back by value: to change one field, assign a whole espp.Task.BaseConfig.")
+           "are read back by value: to change one field, assign a whole espp.Task.BaseConfig.\n"
+           "domain_id: DDS domain id (the ROS_DOMAIN_ID equivalent, "
+           "0..RtpsParticipant.max_domain_id(), which is 232); only participants on the same id "
+           "discover each other. None: the build's default (RtpsParticipant.default_domain_id(), "
+           "0 in the wheels).")
       // By value, like the optional task configs below.
       .def_property(
           "domain_id", [](const PyRtpsConfig &c) { return c.domain_id; },
@@ -382,6 +383,8 @@ void py_init_rtps(py::module &m) {
       .def_static("default_domain_id", &Rtps::default_domain_id,
                   "The build's default domain id (0 in the wheels), used when Config.domain_id "
                   "is None.")
+      .def_static("max_domain_id", &Rtps::max_domain_id,
+                  "The highest DDS domain id (232): start() refuses a Config.domain_id above it.")
       .def("set_interface_address", &Rtps::set_interface_address, py::arg("address"),
            py::arg("netmask") = "", py::call_guard<py::gil_scoped_release>(),
            "Move the running participant to a new IPv4 address (a DHCP client given "

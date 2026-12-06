@@ -6,22 +6,34 @@
 // participant in a build shared Config::DOMAIN_ID, so these four would have
 // been one domain and each reader would have seen both writers.
 //
-// Also checks the edges: an unset domain_id runs on the build's default, and
-// start() refuses an id above kMaxDomainId (its ports would leave the UDP port
-// range).
+// Also checks the edges:
+// - an unset domain_id runs on the build's default;
+// - start() refuses an id above max_domain_id() (its ports would leave the UDP
+//   port range), and so does the engine: such a Domain creates no participant
+//   (no unicast ports bound on a wrapped port block);
+// - on the last domain, 232, whose block ends at port 65535, dedicated endpoint
+//   ports never wrap below the domain's own block, however many come and go.
 //
-// Exits 0 when both readers got kRequired samples of their own domain and none
-// of the other's within the deadline.
+// Exits 0 when all of these hold and both readers got kRequired samples of
+// their own domain and none of the other's within the deadline.
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <span>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "cdr.hpp"
 #include "rtps/config.hpp"
+#include "rtps/entities/Domain.hpp"
+#include "rtps/utils/udpUtils.hpp"
 #include "rtps_participant.hpp"
+
+#include "rtps_common.hpp"
 
 struct StringMsg {
   std::string data;
@@ -86,18 +98,93 @@ int main() {
     }
   }
 
-  // 2. An id above kMaxDomainId is refused.
+  // 2. An id above max_domain_id() is refused, by the facade and by the engine.
+  if (Rtps::max_domain_id() != rtps::MAX_DOMAIN_ID) {
+    std::printf("FAIL: max_domain_id() is %u, the engine's limit %u\n",
+                static_cast<unsigned>(Rtps::max_domain_id()),
+                static_cast<unsigned>(rtps::MAX_DOMAIN_ID));
+    return 1;
+  }
   {
-    Rtps too_high({.domain_id = static_cast<uint8_t>(Rtps::kMaxDomainId + 1)});
+    Rtps too_high({.domain_id = static_cast<uint8_t>(Rtps::max_domain_id() + 1)});
     if (too_high.start()) {
       std::printf("FAIL: start() accepted domain id %u\n",
-                  static_cast<unsigned>(Rtps::kMaxDomainId + 1));
+                  static_cast<unsigned>(Rtps::max_domain_id() + 1));
       too_high.stop();
       return 1;
     }
   }
+  // The engine checks below only bind ports; any local address will do.
+  rtps::Ip4AddressBytes ip_bytes{127, 0, 0, 1};
+  {
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    if (std::sscanf(rtps_test::guess_local_ipv4().c_str(), "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+      ip_bytes = {static_cast<uint8_t>(a), static_cast<uint8_t>(b), static_cast<uint8_t>(c),
+                  static_cast<uint8_t>(d)};
+    }
+  }
+  {
+    // 255: its block would start at 7400 + 250 * 255, which wraps to 5614.
+    rtps::Domain engine_too_high(ip_bytes, {.domain_id = 255});
+    if (engine_too_high.createParticipant() != nullptr) {
+      std::printf("FAIL: the engine created a participant on domain 255\n");
+      return 1;
+    }
+  }
 
-  // 3. Two domains, same topic: no cross-talk.
+  // 3. Domain 232's dedicated endpoint ports stay inside its block. The block
+  // starts at 65400; dedicated ports start at offset 100, so only 65500..65535
+  // exist. Creating and deleting banded readers walks the allocator through
+  // them and past their end, which must fall back to the shared port rather
+  // than wrap to 0 and then to ports 1..113.
+  {
+    constexpr int kChurn = 60;
+    const rtps::Ip4Port_t first_dedicated = rtps::getDomainPortBase(rtps::MAX_DOMAIN_ID) + 100;
+    rtps::Domain last(ip_bytes, {.domain_id = rtps::MAX_DOMAIN_ID});
+    rtps::Participant *part = last.createParticipant();
+    if (part == nullptr || !last.completeInit()) {
+      std::printf("FAIL: no participant on domain %u\n",
+                  static_cast<unsigned>(rtps::MAX_DOMAIN_ID));
+      return 1;
+    }
+    int dedicated = 0;
+    for (int i = 0; i < kChurn; ++i) {
+      rtps::Reader *reader = last.createReader(*part, "domain_232_churn", "Churn", true,
+                                               {0, 0, 0, 0}, {.band = espp::QosBand::High});
+      if (reader == nullptr) {
+        std::printf("FAIL: createReader %d on domain %u\n", i,
+                    static_cast<unsigned>(rtps::MAX_DOMAIN_ID));
+        return 1;
+      }
+      if (reader->m_attributes.hasDedicatedPort) {
+        const auto port = reader->m_attributes.unicastLocator.port;
+        if (port < first_dedicated) {
+          std::printf("FAIL: dedicated port %u on domain %u is below its block (%u..65535)\n",
+                      static_cast<unsigned>(port), static_cast<unsigned>(rtps::MAX_DOMAIN_ID),
+                      static_cast<unsigned>(first_dedicated));
+          return 1;
+        }
+        ++dedicated;
+      }
+      if (!last.deleteReader(*part, reader)) {
+        std::printf("FAIL: deleteReader %d\n", i);
+        return 1;
+      }
+      // Let the released socket close: retired sockets count against the
+      // dedicated-port ration until their fd is gone.
+      std::this_thread::sleep_for(10ms);
+    }
+    std::printf("domain %u: %d of %d banded readers got a dedicated port\n",
+                static_cast<unsigned>(rtps::MAX_DOMAIN_ID), dedicated, kChurn);
+    if (dedicated == 0 || dedicated > 65535 - first_dedicated + 1) {
+      std::printf("FAIL: %d dedicated ports on domain %u (expected 1..%u)\n", dedicated,
+                  static_cast<unsigned>(rtps::MAX_DOMAIN_ID),
+                  static_cast<unsigned>(65535 - first_dedicated + 1));
+      return 1;
+    }
+  }
+
+  // 4. Two domains, same topic: no cross-talk.
   Rtps pub_a({.domain_id = kDomainA});
   Rtps sub_a({.domain_id = kDomainA});
   Rtps pub_b({.domain_id = kDomainB});

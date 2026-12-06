@@ -59,8 +59,8 @@ public:
   GuidPrefix_t m_previousIncarnationPrefix{};
   Ip4AddressBytes m_localIpAddress{{0, 0, 0, 0}};
   /// The DDS domain id of the Domain that owns this participant (set by
-  /// Domain::createParticipant); every locator it announces is on this
-  /// domain's ports.
+  /// reuse(), with the prefix, id and address); every locator it announces is
+  /// on this domain's ports.
   DomainId_t m_domainId{Config::DOMAIN_ID};
   /// Prefix length (CIDR bits) of the local network, used to tell which of a
   /// peer's announced unicast locators is reachable (see
@@ -80,7 +80,7 @@ public:
   ~Participant();
   bool isValid();
 
-  void reuse(const GuidPrefix_t &guidPrefix, ParticipantId_t participantId,
+  void reuse(const GuidPrefix_t &guidPrefix, ParticipantId_t participantId, DomainId_t domainId,
              const Ip4AddressBytes &localIpAddress,
              uint8_t localPrefixLength = DEFAULT_SUBNET_PREFIX_LENGTH);
 

@@ -74,12 +74,6 @@ constexpr bool isUserPort(Ip4Port_t port) {
   return (port & 1) == 1;
 } // really useful? There may be other user ports than just odd ones?
 
-inline bool isMultiCastPort(DomainId_t domainId, Ip4Port_t port) {
-  const auto idWithoutBase = port - getDomainPortBase(domainId);
-  return idWithoutBase == D0 ||
-         (idWithoutBase >= D2 && idWithoutBase < D3); // There are several UserMulticastPorts!
-}
-
 inline bool isMetaMultiCastPort(DomainId_t domainId, Ip4Port_t port) {
   const auto idWithoutBase = port - getDomainPortBase(domainId);
   return idWithoutBase == D0;
@@ -88,6 +82,13 @@ inline bool isMetaMultiCastPort(DomainId_t domainId, Ip4Port_t port) {
 inline bool isUserMultiCastPort(DomainId_t domainId, Ip4Port_t port) {
   const auto idWithoutBase = port - getDomainPortBase(domainId);
   return (idWithoutBase >= D2 && idWithoutBase < D1);
+}
+
+/// Either multicast port of the domain. Defined by the two above, so it cannot
+/// overlap the unicast ports: offset D1 (10) is participant 0's builtin
+/// unicast port.
+inline bool isMultiCastPort(DomainId_t domainId, Ip4Port_t port) {
+  return isMetaMultiCastPort(domainId, port) || isUserMultiCastPort(domainId, port);
 }
 
 inline bool isZeroAddress(const std::array<uint8_t, 4> &address) {

@@ -7772,12 +7772,12 @@ class RtpsParticipant:
         user_traffic_band: QosBand
         def __init__(self, interface_address: str = '', on_publisher_matched: typing.Any | None = None, on_subscriber_matched: typing.Any | None = None, log_level: Logger.Verbosity = Logger.Verbosity.warn, metatraffic_band: QosBand = QosBand.high, user_traffic_band: QosBand = QosBand.normal, enable_dedicated_endpoint_ports: bool = True, max_prioritized_endpoint_ports: typing.SupportsInt | typing.SupportsIndex = 4, interface_netmask: str = '', service_reply_match_timeout_ms: typing.SupportsInt | typing.SupportsIndex = 1000, receive_workers: typing.SupportsInt | typing.SupportsIndex = 0, receive_worker_task: Task.BaseConfig | None = None, reactor_task: Task.BaseConfig | None = None, job_retry_task: Task.BaseConfig | None = None, protocol_task: Task.BaseConfig | None = None, reply_hold_task: Task.BaseConfig | None = None, domain_id: typing.SupportsInt | typing.SupportsIndex | None = None) -> None:
             """
-            domain_id: DDS domain id (the ROS_DOMAIN_ID equivalent, 0..232); only participants on the same id discover each other. None: the build's default (RtpsParticipant.default_domain_id(), 0 in the wheels).
             interface_address: IPv4 address of the interface to use (empty: auto-detect).
             interface_netmask: its netmask ("255.255.128.0") or prefix length ("17"), which decides which of a multi-homed peer's locators is on our network; empty: the netmask of the interface that owns interface_address.
             service_reply_match_timeout_ms: how long a service reply is held for the requester's reply reader to be matched before it is written anyway (0: never held).
             receive_workers: the transport's receive worker tasks (0: the default, 2).
             receive_worker_task / reactor_task / job_retry_task / protocol_task / reply_hold_task: an espp.Task.BaseConfig for that task; None keeps the compile-time default (menuconfig RTPS -> Tasks). Stack size and core id take effect on ESP targets (the wheels run every task on the OS default stack, unpinned; a protocol_task stack below 4096 B is raised to 4096 with a warning there); priority applies on host only with host_realtime=True. reply_hold_task's name and host_realtime are ignored (the timer names its task and runs it at the OS default scheduling). The task configs are read back by value: to change one field, assign a whole espp.Task.BaseConfig.
+            domain_id: DDS domain id (the ROS_DOMAIN_ID equivalent, 0..RtpsParticipant.max_domain_id(), which is 232); only participants on the same id discover each other. None: the build's default (RtpsParticipant.default_domain_id(), 0 in the wheels).
             """
         @property
         def domain_id(self) -> int | None:
@@ -7925,6 +7925,11 @@ class RtpsParticipant:
     def default_domain_id() -> int:
         """
         The build's default domain id (0 in the wheels), used when Config.domain_id is None.
+        """
+    @staticmethod
+    def max_domain_id() -> int:
+        """
+        The highest DDS domain id (232): start() refuses a Config.domain_id above it.
         """
     def __init__(self, config: RtpsParticipant.Config = ...) -> None:
         ...
