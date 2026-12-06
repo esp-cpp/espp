@@ -49,6 +49,14 @@ namespace rtps {
 /// discovery - is dispatched at QosBand::High so discovery stays responsive
 /// under user-traffic load).
 struct DomainConfig {
+  /// DDS domain id (the ROS_DOMAIN_ID equivalent, 0..MAX_DOMAIN_ID). It picks
+  /// the domain's port block (7400 + 250 * id) and GUID prefix byte 9, so only
+  /// participants on the same id discover each other. Defaults to the build's
+  /// Config::DOMAIN_ID (menuconfig RTPS -> Domain id, or the host build's
+  /// RTPS_LIMIT_OVERRIDES DOMAIN_ID). An id over MAX_DOMAIN_ID fails the
+  /// Domain's setup (completeInit() returns false) rather than land on another
+  /// domain's ports.
+  DomainId_t domain_id{Config::DOMAIN_ID};
   /// Band for the metatraffic (SPDP multicast + SEDP unicast) channels.
   espp::QosBand metatraffic_band{espp::QosBand::High};
   /// Band for the shared user-traffic (user unicast + user multicast) channels.
@@ -100,6 +108,9 @@ public:
   void stop();
 
   Participant *createParticipant();
+
+  /// This Domain's DDS domain id (DomainConfig::domain_id).
+  DomainId_t domainId() const { return m_config.domain_id; }
 
   /// Bytes 10-11 of every GUID prefix this Domain generates. On ESP targets
   /// a nonce drawn when the Domain is constructed, so a board that reboots -

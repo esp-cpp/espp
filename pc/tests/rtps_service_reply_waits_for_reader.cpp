@@ -301,8 +301,9 @@ void send_to_ports(int sock, const rtps::Ip4AddressBytes &ip, bool metatraffic,
     sockaddr_in to{};
     to.sin_family = AF_INET;
     std::memcpy(&to.sin_addr, ip.data(), 4);
-    to.sin_port =
-        htons(metatraffic ? rtps::getBuiltInUnicastPort(pid) : rtps::getUserUnicastPort(pid));
+    // The participants under test run on the build's default domain id.
+    to.sin_port = htons(metatraffic ? rtps::getBuiltInUnicastPort(rtps::Config::DOMAIN_ID, pid)
+                                    : rtps::getUserUnicastPort(rtps::Config::DOMAIN_ID, pid));
     ::sendto(sock, message.data(), message.size(), 0, reinterpret_cast<sockaddr *>(&to),
              sizeof(to));
   }

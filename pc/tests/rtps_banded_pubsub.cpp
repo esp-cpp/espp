@@ -91,20 +91,22 @@ int main() {
     return 1;
   }
   const auto dedicated_port = reader->m_attributes.unicastLocator.port;
-  const rtps::Ip4Port_t dedicated_base = 7400 + 250 * rtps::Config::DOMAIN_ID + 100;
+  const rtps::Ip4Port_t domain_base = rtps::getDomainPortBase(part->m_domainId);
+  const rtps::Ip4Port_t dedicated_base = domain_base + 100;
   if (dedicated_port < dedicated_base ||
-      dedicated_port > static_cast<uint32_t>(7400 + 250 * rtps::Config::DOMAIN_ID + 249)) {
+      dedicated_port > static_cast<uint32_t>(domain_base + 249)) {
     std::printf("FAIL: dedicated port %u outside the documented range\n",
                 static_cast<unsigned>(dedicated_port));
     return 1;
   }
-  if (dedicated_port == rtps::getUserUnicastPort(part->m_participantId)) {
+  const rtps::Ip4Port_t shared_port =
+      rtps::getUserUnicastPort(part->m_domainId, part->m_participantId);
+  if (dedicated_port == shared_port) {
     std::printf("FAIL: dedicated port equals the shared user port\n");
     return 1;
   }
   std::printf("subscriber dedicated port: %u (shared would be %u)\n",
-              static_cast<unsigned>(dedicated_port),
-              static_cast<unsigned>(rtps::getUserUnicastPort(part->m_participantId)));
+              static_cast<unsigned>(dedicated_port), static_cast<unsigned>(shared_port));
 
   static std::atomic<int> received{0};
   reader->registerCallback(

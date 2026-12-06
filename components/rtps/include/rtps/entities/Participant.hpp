@@ -58,6 +58,10 @@ public:
   bool m_hasPreviousIncarnation = false;
   GuidPrefix_t m_previousIncarnationPrefix{};
   Ip4AddressBytes m_localIpAddress{{0, 0, 0, 0}};
+  /// The DDS domain id of the Domain that owns this participant (set by
+  /// Domain::createParticipant); every locator it announces is on this
+  /// domain's ports.
+  DomainId_t m_domainId{Config::DOMAIN_ID};
   /// Prefix length (CIDR bits) of the local network, used to tell which of a
   /// peer's announced unicast locators is reachable (see
   /// Locator.hpp isSameSubnetAddress()).

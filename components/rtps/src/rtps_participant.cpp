@@ -272,10 +272,26 @@ rtps::EsppTransport::TaskConfig transport_config(const RtpsParticipant::Config &
 }
 } // namespace
 
+static_assert(RtpsParticipant::kMaxDomainId == rtps::MAX_DOMAIN_ID,
+              "the facade's domain id limit must match the engine's");
+
+uint8_t RtpsParticipant::default_domain_id() { return rtps::Config::DOMAIN_ID; }
+
+uint8_t RtpsParticipant::domain_id() const {
+  return config_.domain_id.value_or(default_domain_id());
+}
+
 bool RtpsParticipant::start() {
   std::lock_guard<std::mutex> lock(mutex_);
   if (started_) {
     logger_.warn("Already started");
+    return false;
+  }
+
+  const uint8_t domain = domain_id();
+  if (domain > kMaxDomainId) {
+    logger_.error("Domain id {} is out of range (0..{}): its ports would leave the UDP port range",
+                  static_cast<unsigned int>(domain), static_cast<unsigned int>(kMaxDomainId));
     return false;
   }
 
@@ -292,6 +308,7 @@ bool RtpsParticipant::start() {
   // banded endpoints may get dedicated ports, rationed by the configured cap.
   const rtps::DomainConfig engine_defaults{}; // the engine's own task defaults
   const rtps::DomainConfig domain_config{
+      .domain_id = domain,
       .metatraffic_band = config_.metatraffic_band,
       .user_traffic_band = config_.user_traffic_band,
       .enable_dedicated_endpoint_ports = config_.enable_dedicated_endpoint_ports,

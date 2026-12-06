@@ -164,6 +164,7 @@ Rtps::ServiceClient::reply_callback_t wrap_reply_callback(const py::function &fn
 
 // Python-facing Config: like Rtps::Config but with py::function callbacks.
 struct PyRtpsConfig {
+  std::optional<uint8_t> domain_id{};
   std::string interface_address{};
   std::string interface_netmask{};
   py::function on_publisher_matched{};
@@ -186,6 +187,7 @@ struct PyRtpsConfig {
 
 Rtps::Config to_config(const PyRtpsConfig &pc) {
   return Rtps::Config{
+      .domain_id = pc.domain_id,
       .interface_address = pc.interface_address,
       .interface_netmask = pc.interface_netmask,
       .on_publisher_matched = wrap_matched_callback(pc.on_publisher_matched),
@@ -265,8 +267,10 @@ void py_init_rtps(py::module &m) {
                        std::optional<espp::Task::BaseConfig> reactor_task,
                        std::optional<espp::Task::BaseConfig> job_retry_task,
                        std::optional<espp::Task::BaseConfig> protocol_task,
-                       std::optional<espp::Task::BaseConfig> reply_hold_task) {
+                       std::optional<espp::Task::BaseConfig> reply_hold_task,
+                       std::optional<uint8_t> domain_id) {
              PyRtpsConfig c;
+             c.domain_id = domain_id;
              c.interface_address = std::move(interface_address);
              c.interface_netmask = std::move(interface_netmask);
              c.on_publisher_matched = as_function(on_publisher_matched);
@@ -297,7 +301,10 @@ void py_init_rtps(py::module &m) {
            py::arg("service_reply_match_timeout_ms") = 1000, py::arg("receive_workers") = 0,
            py::arg("receive_worker_task") = py::none(), py::arg("reactor_task") = py::none(),
            py::arg("job_retry_task") = py::none(), py::arg("protocol_task") = py::none(),
-           py::arg("reply_hold_task") = py::none(),
+           py::arg("reply_hold_task") = py::none(), py::arg("domain_id") = py::none(),
+           "domain_id: DDS domain id (the ROS_DOMAIN_ID equivalent, 0..232); only participants "
+           "on the same id discover each other. None: the build's default "
+           "(RtpsParticipant.default_domain_id(), 0 in the wheels).\n"
            "interface_address: IPv4 address of the interface to use (empty: auto-detect).\n"
            "interface_netmask: its netmask (\"255.255.128.0\") or prefix length (\"17\"), "
            "which decides which of a multi-homed peer's locators is on our network; empty: "
@@ -313,6 +320,10 @@ void py_init_rtps(py::module &m) {
            "with host_realtime=True. reply_hold_task's name and host_realtime are ignored (the "
            "timer names its task and runs it at the OS default scheduling). The task configs "
            "are read back by value: to change one field, assign a whole espp.Task.BaseConfig.")
+      // By value, like the optional task configs below.
+      .def_property(
+          "domain_id", [](const PyRtpsConfig &c) { return c.domain_id; },
+          [](PyRtpsConfig &c, std::optional<uint8_t> v) { c.domain_id = v; })
       .def_readwrite("interface_address", &PyRtpsConfig::interface_address)
       .def_readwrite("interface_netmask", &PyRtpsConfig::interface_netmask)
       .def_readwrite("on_publisher_matched", &PyRtpsConfig::on_publisher_matched)
@@ -365,6 +376,12 @@ void py_init_rtps(py::module &m) {
       .def("stop", &Rtps::stop, py::call_guard<py::gil_scoped_release>(),
            "Stop the participant and its discovery/transport threads.")
       .def("is_started", &Rtps::is_started)
+      .def("domain_id", &Rtps::domain_id,
+           "The DDS domain id this participant runs on: Config.domain_id, or the build's "
+           "default when that is None.")
+      .def_static("default_domain_id", &Rtps::default_domain_id,
+                  "The build's default domain id (0 in the wheels), used when Config.domain_id "
+                  "is None.")
       .def("set_interface_address", &Rtps::set_interface_address, py::arg("address"),
            py::arg("netmask") = "", py::call_guard<py::gil_scoped_release>(),
            "Move the running participant to a new IPv4 address (a DHCP client given "
