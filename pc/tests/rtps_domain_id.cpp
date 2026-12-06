@@ -105,14 +105,28 @@ int main() {
                 static_cast<unsigned>(rtps::MAX_DOMAIN_ID));
     return 1;
   }
-  {
-    Rtps too_high({.domain_id = static_cast<uint8_t>(Rtps::max_domain_id() + 1)});
+  // Refused as given, not narrowed first: 300 would otherwise run as 44, and 256
+  // on the robots' domain 0.
+  for (const int bad : {Rtps::max_domain_id() + 1, 256, 300, -1}) {
+    Rtps too_high({.domain_id = bad});
+    if (too_high.domain_id() != bad) {
+      std::printf("FAIL: domain_id() reports %d for a configured %d\n", too_high.domain_id(), bad);
+      return 1;
+    }
     if (too_high.start()) {
-      std::printf("FAIL: start() accepted domain id %u\n",
-                  static_cast<unsigned>(Rtps::max_domain_id() + 1));
+      std::printf("FAIL: start() accepted domain id %d\n", bad);
       too_high.stop();
       return 1;
     }
+  }
+  // Participant ids whose unicast ports would leave the domain's block, or pass
+  // 65535 on the last domain (and wrap onto ports 0, 1, ...), are never probed.
+  if (!rtps::participantPortsFit(rtps::MAX_DOMAIN_ID, 62) ||
+      rtps::participantPortsFit(rtps::MAX_DOMAIN_ID, 63) || !rtps::participantPortsFit(0, 119) ||
+      rtps::participantPortsFit(0, 120)) {
+    std::printf("FAIL: participantPortsFit: domain 232 must fit ids up to 62 (port 65535), any "
+                "domain ids up to 119 (offset 249)\n");
+    return 1;
   }
   // The engine checks below only bind ports; any local address will do.
   rtps::Ip4AddressBytes ip_bytes{127, 0, 0, 1};
@@ -189,7 +203,7 @@ int main() {
   Rtps sub_a({.domain_id = kDomainA});
   Rtps pub_b({.domain_id = kDomainB});
   Rtps sub_b({.domain_id = kDomainB});
-  if (pub_a.domain_id() != kDomainA || sub_b.domain_id() != kDomainB) {
+  if (pub_a.domain_id() != int{kDomainA} || sub_b.domain_id() != int{kDomainB}) {
     std::printf("FAIL: domain_id() does not report the configured id\n");
     return 1;
   }

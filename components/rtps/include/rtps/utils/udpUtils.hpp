@@ -70,6 +70,17 @@ constexpr Ip4Port_t getUserMulticastPort(DomainId_t domainId) {
   return getDomainPortBase(domainId) + D2;
 }
 
+/// Whether participant `participantId`'s unicast ports stay inside its domain's
+/// 250-port block and below 65536. The user-unicast port (D3 + PG * id) is the
+/// larger of the two, so it decides; the sum is taken wide, as 16-bit ports
+/// would wrap (domain 232's block starts at 65400: participant 63 would get
+/// 65536 and 65537, i.e. ports 0 and 1).
+constexpr bool participantPortsFit(DomainId_t domainId, ParticipantId_t participantId) {
+  const uint32_t offset = uint32_t{D3} + uint32_t{PG} * participantId;
+  const uint32_t base = uint32_t{PB} + uint32_t{DG} * domainId;
+  return offset < DG && base + offset <= 65535u;
+}
+
 constexpr bool isUserPort(Ip4Port_t port) {
   return (port & 1) == 1;
 } // really useful? There may be other user ports than just odd ones?

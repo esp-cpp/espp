@@ -276,8 +276,8 @@ uint8_t RtpsParticipant::default_domain_id() { return rtps::Config::DOMAIN_ID; }
 
 uint8_t RtpsParticipant::max_domain_id() { return rtps::MAX_DOMAIN_ID; }
 
-uint8_t RtpsParticipant::domain_id() const {
-  return config_.domain_id.value_or(default_domain_id());
+int RtpsParticipant::domain_id() const {
+  return config_.domain_id.value_or(static_cast<int>(default_domain_id()));
 }
 
 bool RtpsParticipant::start() {
@@ -289,14 +289,15 @@ bool RtpsParticipant::start() {
 
   // Refused here, before the Domain is built (its pools allocated, its
   // transport's tasks started), as well as by the engine itself for engine
-  // users; both read rtps::MAX_DOMAIN_ID.
-  const uint8_t domain = domain_id();
-  if (domain > rtps::MAX_DOMAIN_ID) {
+  // users; both read rtps::MAX_DOMAIN_ID. Checked as the int it was given:
+  // narrowed first, 300 would pass as 44 and 256 as the robots' domain 0.
+  const int requested_domain = domain_id();
+  if (requested_domain < 0 || requested_domain > static_cast<int>(rtps::MAX_DOMAIN_ID)) {
     logger_.error("Domain id {} is out of range (0..{}): its ports would leave the UDP port range",
-                  static_cast<unsigned int>(domain),
-                  static_cast<unsigned int>(rtps::MAX_DOMAIN_ID));
+                  requested_domain, static_cast<unsigned int>(rtps::MAX_DOMAIN_ID));
     return false;
   }
+  const auto domain = static_cast<rtps::DomainId_t>(requested_domain);
 
   std::array<uint8_t, 4> ip_bytes{};
   uint8_t prefix_length = rtps::DEFAULT_SUBNET_PREFIX_LENGTH;

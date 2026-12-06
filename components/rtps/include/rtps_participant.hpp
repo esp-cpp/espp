@@ -170,8 +170,10 @@ public:
     /// is 232): only participants on the same id discover each other, ROS 2
     /// nodes included. It picks the participant's port block (7400 + 250 * id)
     /// and GUID prefix byte 9. Unset, the build's default
-    /// (default_domain_id()). start() refuses an id over max_domain_id().
-    std::optional<uint8_t> domain_id{};
+    /// (default_domain_id()). start() refuses an id outside 0..max_domain_id().
+    /// An int, so a value out of range is refused rather than narrowed onto
+    /// another domain (300 would otherwise be 44, and 256 the robots' 0).
+    std::optional<int> domain_id{};
     /// IPv4 address of the network interface to use. On the host, leave empty
     /// to auto-detect the first non-loopback IPv4 interface. On ESP targets it
     /// must be set explicitly (e.g. from the WiFi/Ethernet netif IP).
@@ -315,8 +317,9 @@ public:
   bool is_started() const { return started_; }
 
   /// \return The DDS domain id this participant runs on: Config::domain_id,
-  ///         or default_domain_id() when that is unset.
-  uint8_t domain_id() const;
+  ///         or default_domain_id() when that is unset. An int, as configured:
+  ///         start() refuses one outside 0..max_domain_id().
+  int domain_id() const;
 
   /// \return The build's default domain id (menuconfig RTPS -> Domain id, or
   ///         the host build's RTPS_LIMIT_OVERRIDES DOMAIN_ID; 0 unless

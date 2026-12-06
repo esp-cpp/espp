@@ -559,6 +559,13 @@ rtps::Participant *Domain::createParticipant() {
   }
   bool ports_ok = false;
   for (; candidate < last_candidate; ++candidate) {
+    if (!participantPortsFit(m_config.domain_id, candidate)) {
+      // Past the domain's block, or past 65535 on the last domain (where a
+      // 16-bit port would wrap onto ports 0, 1, ...): no further id can fit.
+      DOMAIN_LOG("Participant id {} would put its unicast ports outside domain {}'s port block",
+                 candidate, static_cast<unsigned int>(m_config.domain_id));
+      break;
+    }
     if (!m_transport->ensureReceivePort(getUserUnicastPort(m_config.domain_id, candidate),
                                         /*is_multicast=*/false,
                                         {.band = m_config.user_traffic_band})) {

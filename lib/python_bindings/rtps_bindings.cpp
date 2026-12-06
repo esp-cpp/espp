@@ -187,7 +187,8 @@ struct PyRtpsConfig {
 
 Rtps::Config to_config(const PyRtpsConfig &pc) {
   return Rtps::Config{
-      .domain_id = pc.domain_id,
+      // Python's 0..255 check (uint8_t) has already refused anything wider.
+      .domain_id = pc.domain_id ? std::optional<int>(*pc.domain_id) : std::nullopt,
       .interface_address = pc.interface_address,
       .interface_netmask = pc.interface_netmask,
       .on_publisher_matched = wrap_matched_callback(pc.on_publisher_matched),
