@@ -214,8 +214,10 @@ or an application that recreates its Domain - is a new participant to its
 peers: what RTPS requires, since every writer of the restarted board numbers
 its samples from 1 again and a peer still holding the old incarnation would
 ignore them until its lease ran out. The previous incarnation is kept in RTC
-memory (`.noinit` RAM on chips without it), which survives a software reset,
-and is disposed, as that incarnation, on the first announce cycles, so such
+memory (`.noinit` RAM on chips without it), which survives a software reset -
+one per domain id and participant id, so participants on several domains each
+dispose their own - and is disposed, as that incarnation, on the first
+announce cycles, so such
 peers forget it at once (after a power-on there is nothing to dispose; the
 old incarnation then expires with its lease). A peer
 that does reuse a prefix across a restart - this engine's boards never do, but
