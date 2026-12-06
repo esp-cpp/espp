@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 #include "rtps/common/Locator.hpp"
@@ -60,14 +61,21 @@ inline Bytes string(const char *s) {
 }
 
 /// A participant announcement: its unicast locators (metatraffic and default)
-/// on each of `ips`, in that order, and the SPDP and SEDP builtin endpoints.
+/// on each of `ips`, in that order, and the SPDP and SEDP builtin endpoints;
+/// with `domain`, its PID_DOMAIN_ID (left out otherwise, as by older peers).
 inline Bytes spdp(const rtps::GuidPrefix_t &prefix, const std::vector<rtps::Ip4AddressBytes> &ips,
-                  uint32_t meta_port, uint32_t default_port, uint32_t lease_s = 100) {
+                  uint32_t meta_port, uint32_t default_port, uint32_t lease_s = 100,
+                  std::optional<uint32_t> domain = std::nullopt) {
   const auto vendor = rtps::Config::VENDOR_ID.vendorId;
   Bytes p{0x00, 0x03, 0x00, 0x00}; // PL_CDR_LE
   param(p, ParameterId::PID_PROTOCOL_VERSION,
         {rtps::PROTOCOLVERSION.major, rtps::PROTOCOLVERSION.minor, 0, 0});
   param(p, ParameterId::PID_VENDORID, {vendor[0], vendor[1], 0, 0});
+  if (domain.has_value()) {
+    Bytes id;
+    u32(id, *domain);
+    param(p, ParameterId::PID_DOMAIN_ID, id);
+  }
   // The GUID before the locators, as Fast DDS and Cyclone DDS write it.
   param(p, ParameterId::PID_PARTICIPANT_GUID, guid(prefix, rtps::ENTITYID_BUILD_IN_PARTICIPANT));
   for (const auto &ip : ips) {

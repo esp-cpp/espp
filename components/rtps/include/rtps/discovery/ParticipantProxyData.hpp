@@ -34,6 +34,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <rtps/common/Locator.hpp>
 
 namespace rtps {
@@ -55,6 +56,10 @@ public:
   ProtocolVersion_t m_protocolVersion = PROTOCOLVERSION;
   Guid_t m_guid = Guid_t{GUIDPREFIX_UNKNOWN, ENTITYID_UNKNOWN};
   VendorId_t m_vendorId = VENDOR_UNKNOWN;
+  /// The domain the participant announced (PID_DOMAIN_ID), when it did; one
+  /// that leaves it out is taken to be on the receiver's domain (RTPS 2.5
+  /// 9.6.2.2, and what Cyclone DDS and Fast DDS assume).
+  std::optional<uint32_t> m_domainId;
   bool m_expectsInlineQos = false;
   BuiltinEndpointSet_t m_availableBuiltInEndpoints{0};
   std::array<LocatorIPv4, Config::SPDP_MAX_NUM_LOCATORS> m_metatrafficUnicastLocatorList;

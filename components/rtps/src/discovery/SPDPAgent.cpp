@@ -217,6 +217,15 @@ void SPDPAgent::handleSPDPPackage(const ReaderCacheChange &cacheChange) {
       return;
     }
     if (parseAnnouncement()) {
+      if (m_proxyDataBuffer.m_domainId.has_value() &&
+          *m_proxyDataBuffer.m_domainId != mp_participant->m_domainId) {
+        // Delivered to this domain's port anyway (a static peer list, a
+        // relay): a participant of another domain, never matched.
+        SPDP_LOG("Announcement for domain {} on domain {}, ignored",
+                 static_cast<unsigned long>(*m_proxyDataBuffer.m_domainId),
+                 static_cast<unsigned int>(mp_participant->m_domainId));
+        return;
+      }
       // TODO In case we store the history we can free the history mutex here
       processProxyData(cacheChange.sn);
     } else {
@@ -588,6 +597,13 @@ void SPDPAgent::addParticipantParameters() {
   writer.write<uint16_t>(vendorIdSize + 2);
   writeBytes(writer, Config::VENDOR_ID.vendorId.data(), vendorIdSize);
   writer.align(4); // 2 bytes of padding to 4 byte boundary
+
+  // The domain is otherwise only implied by the port the announcement
+  // arrives on: with it, a receiver reached on another domain's port (a
+  // static peer list, a relay) can tell and ignore us, as we do it.
+  writer.write<uint16_t>(ParameterId::PID_DOMAIN_ID);
+  writer.write<uint16_t>(sizeof(uint32_t));
+  writer.write<uint32_t>(domainId);
 
   writer.write<uint16_t>(ParameterId::PID_DEFAULT_UNICAST_LOCATOR);
   writer.write<uint16_t>(locatorSize);

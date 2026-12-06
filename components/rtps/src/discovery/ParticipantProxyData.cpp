@@ -49,6 +49,7 @@ ParticipantProxyData::ParticipantProxyData(Guid_t guid)
 void ParticipantProxyData::reset() {
   m_guid = Guid_t{GUIDPREFIX_UNKNOWN, ENTITYID_UNKNOWN};
   m_manualLivelinessCount = Count_t{1};
+  m_domainId.reset();
   m_expectsInlineQos = false;
   m_lastSpdpSn = SequenceNumber_t{0, 0};
   onAliveSignal();
@@ -112,6 +113,15 @@ bool ParticipantProxyData::readFromBuffer(CdrReader &buffer, Participant *partic
       }
       PPD_LOG("vendor id struct size: {}", m_vendorId.vendorId.size());
       PPD_LOG("Vendor ID: {} {}", m_vendorId.vendorId[0], m_vendorId.vendorId[1]);
+      break;
+    }
+
+    case ParameterId::PID_DOMAIN_ID: {
+      const auto domain = buffer.read<uint32_t>();
+      if (!domain) {
+        return false;
+      }
+      m_domainId = *domain;
       break;
     }
 
