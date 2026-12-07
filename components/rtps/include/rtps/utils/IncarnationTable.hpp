@@ -30,25 +30,26 @@ struct IncarnationTable {
     uint8_t domain;
     uint8_t participant;
     uint16_t incarnation;
-    uint16_t check; // checkFor(domain, participant, incarnation) when in use
-    uint16_t reserved;
+    uint16_t check;   // checkFor(domain, participant, incarnation) when in use
+    uint16_t written; // `clock` when last stored: a full table replaces the oldest
   };
 
   uint32_t magic;
-  uint8_t next; // the slot a store() overwrites when every slot is in use
-  uint8_t reserved[3];
+  uint16_t clock; // counts store()s (wrapping); see Slot::written
+  uint16_t reserved;
   Slot slots[kSlots];
 
   /// Clears the table unless it holds what a previous boot stored.
   void validate() {
-    if (magic != kMagic || next >= kSlots) {
+    if (magic != kMagic) {
       clear();
     }
   }
 
   void clear() {
     magic = kMagic;
-    next = 0;
+    clock = 0;
+    reserved = 0;
     for (auto &slot : slots) {
       slot = Slot{0, 0, 0, 0, 0};
     }
@@ -76,7 +77,10 @@ struct IncarnationTable {
   }
 
   /// Records `incarnation` for this domain and participant id: in its own
-  /// slot, else a free one, else the oldest-written one in turn.
+  /// slot, else a free one, else the one least recently stored to (an update
+  /// counts as a store, so a participant that just recorded a new identity
+  /// keeps it over one not heard of since). Ages are taken modulo the 16-bit
+  /// clock, so its wrap does not matter.
   void store(DomainId_t domain, ParticipantId_t participant, uint16_t incarnation) {
     const auto id = static_cast<uint8_t>(participant);
     Slot *target = nullptr;
@@ -95,13 +99,19 @@ struct IncarnationTable {
       }
     }
     if (target == nullptr) {
-      target = &slots[next];
-      next = static_cast<uint8_t>((next + 1) % kSlots);
+      target = &slots[0];
+      for (auto &slot : slots) {
+        if (age(slot) > age(*target)) {
+          target = &slot;
+        }
+      }
     }
-    *target = Slot{domain, id, incarnation, checkFor(domain, id, incarnation), 0};
+    ++clock;
+    *target = Slot{domain, id, incarnation, checkFor(domain, id, incarnation), clock};
   }
 
 private:
+  uint16_t age(const Slot &slot) const { return static_cast<uint16_t>(clock - slot.written); }
   // A cleared slot (all zero) passes only for a key of 0xFFFF, i.e. domain
   // 255, which no Domain runs on (MAX_DOMAIN_ID).
   static uint16_t checkFor(uint8_t domain, uint8_t participant, uint16_t incarnation) {

@@ -83,7 +83,7 @@ bool run_checks() {
   }
   CHECK(!table.lookup(43, 0).has_value(), "the damaged slot is ignored");
 
-  std::printf("full: the oldest-written slot goes, in turn\n");
+  std::printf("full: the least recently stored slot goes, in turn\n");
   table.clear();
   for (uint8_t n = 0; n < IncarnationTable::kSlots; ++n) {
     table.store(10, static_cast<rtps::ParticipantId_t>(n), static_cast<uint16_t>(0x100 + n));
@@ -98,6 +98,24 @@ bool run_checks() {
   table.store(11, 1, 0x0bbb);
   CHECK(!table.lookup(10, 1).has_value(), "then the second made room");
   CHECK(is(table.lookup(11, 0), 0x0aaa) && is(table.lookup(11, 1), 0x0bbb), "both new keys kept");
+
+  std::printf("an update counts as a store: the least recently stored key goes\n");
+  for (const uint16_t start : {uint16_t{0}, uint16_t{0xfffc}}) { // the second wraps the clock
+    table.clear();
+    table.clock = start;
+    for (uint8_t n = 0; n < IncarnationTable::kSlots; ++n) {
+      table.store(10, static_cast<rtps::ParticipantId_t>(n), static_cast<uint16_t>(0x100 + n));
+    }
+    table.store(10, 0, 0x0ccc); // key 0 takes a new identity: now the newest
+    table.store(11, 0, 0x0ddd);
+    CHECK(is(table.lookup(10, 0), 0x0ccc), "the just-updated key is kept");
+    CHECK(!table.lookup(10, 1).has_value(), "the least recently stored key made room");
+    for (uint8_t n = 2; n < IncarnationTable::kSlots; ++n) {
+      CHECK(is(table.lookup(10, static_cast<rtps::ParticipantId_t>(n)), 0x100 + n),
+            "the others are kept");
+    }
+    CHECK(is(table.lookup(11, 0), 0x0ddd), "the new key was stored");
+  }
   return true;
 }
 
