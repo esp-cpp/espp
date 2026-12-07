@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -50,30 +51,25 @@ struct IncarnationTable {
     magic = kMagic;
     clock = 0;
     reserved = 0;
-    for (auto &slot : slots) {
-      slot = Slot{0, 0, 0, 0, 0};
-    }
+    std::fill(std::begin(slots), std::end(slots), Slot{0, 0, 0, 0, 0});
   }
 
   /// The incarnation last stored for this domain and participant id.
   std::optional<uint16_t> lookup(DomainId_t domain, ParticipantId_t participant) const {
     const auto id = static_cast<uint8_t>(participant);
-    for (const auto &slot : slots) {
-      if (isFor(slot, domain, id)) {
-        return slot.incarnation;
-      }
+    const auto *slot = std::find_if(std::begin(slots), std::end(slots),
+                                    [&](const Slot &s) { return isFor(s, domain, id); });
+    if (slot == std::end(slots)) {
+      return std::nullopt;
     }
-    return std::nullopt;
+    return slot->incarnation;
   }
 
   /// Whether any participant id of this domain last used `incarnation`.
   bool holds(DomainId_t domain, uint16_t incarnation) const {
-    for (const auto &slot : slots) {
-      if (slot.domain == domain && slot.incarnation == incarnation && inUse(slot)) {
-        return true;
-      }
-    }
-    return false;
+    return std::any_of(std::begin(slots), std::end(slots), [&](const Slot &slot) {
+      return slot.domain == domain && slot.incarnation == incarnation && inUse(slot);
+    });
   }
 
   /// Records `incarnation` for this domain and participant id: in its own
@@ -83,28 +79,16 @@ struct IncarnationTable {
   /// clock, so its wrap does not matter.
   void store(DomainId_t domain, ParticipantId_t participant, uint16_t incarnation) {
     const auto id = static_cast<uint8_t>(participant);
-    Slot *target = nullptr;
-    for (auto &slot : slots) {
-      if (isFor(slot, domain, id)) {
-        target = &slot;
-        break;
-      }
+    auto *target = std::find_if(std::begin(slots), std::end(slots),
+                                [&](const Slot &s) { return isFor(s, domain, id); });
+    if (target == std::end(slots)) {
+      target = std::find_if(std::begin(slots), std::end(slots),
+                            [](const Slot &slot) { return !inUse(slot); });
     }
-    if (target == nullptr) {
-      for (auto &slot : slots) {
-        if (!inUse(slot)) {
-          target = &slot;
-          break;
-        }
-      }
-    }
-    if (target == nullptr) {
-      target = &slots[0];
-      for (auto &slot : slots) {
-        if (age(slot) > age(*target)) {
-          target = &slot;
-        }
-      }
+    if (target == std::end(slots)) {
+      // The oldest; on a tie, the first.
+      target = std::max_element(std::begin(slots), std::end(slots),
+                                [this](const Slot &a, const Slot &b) { return age(a) < age(b); });
     }
     ++clock;
     *target = Slot{domain, id, incarnation, checkFor(domain, id, incarnation), clock};
