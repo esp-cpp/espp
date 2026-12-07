@@ -96,6 +96,12 @@ for back-compatibility.
   USB-OTG 1.1 on GPIO 26 / 27, and the USB-C (shared with the USB-Serial-JTAG
   console) is GPIO 24 / 25 — the default here, so a full-speed device shows up
   on the connector.
+- **Device task** (`Config::task_config`, an `espp::Task::BaseConfig`): the
+  TinyUSB task runs the stack and every function's callbacks. The defaults are
+  esp_tinyusb's (4 KB, priority 5, core 1 on dual-core targets); raise the
+  priority when other tasks on its core can stay busy for long, since a host
+  resets or drops a device whose requests go unanswered (a mass storage host
+  polls the medium).
 - **Idiomatic espp**: no exceptions; `initialize()` reports failures via
   `std::error_code`.
 - **Safe marshaling**: the TinyUSB RX callbacks (TinyUSB task context) are drained

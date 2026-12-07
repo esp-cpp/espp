@@ -346,6 +346,13 @@ Notes
   (the TinyUSB stack and the BOS / vendor control callbacks are global).
 - The receive callbacks run in the TinyUSB device task; keep them short and
   non-blocking. It is safe to call the matching ``write_*()`` from within them.
+- That task's stack size, priority and core come from ``Config::task_config``
+  (an ``espp::Task::BaseConfig``), by default esp_tinyusb's: 4 KB, priority 5,
+  core 1 on dual-core targets. Raise the priority when other tasks on its core
+  can stay busy for long: a host resets or drops a device whose requests go
+  unanswered (a mass storage host polls the medium). esp_tinyusb creates the
+  task itself, so its name is always ``TinyUSB``, ``core_id`` -1 means its
+  default core, and ``stack_alloc_caps`` must be 0.
 - The TinyUSB device lifecycle callbacks (``tud_mount_cb`` / ``tud_umount_cb`` /
   ``tud_suspend_cb`` / ``tud_resume_cb``) are owned by ``esp_tinyusb``. Register
   mount / unmount handlers via ``set_mount_callback()`` / ``set_unmount_callback()``
