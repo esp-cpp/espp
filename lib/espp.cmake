@@ -55,7 +55,9 @@ message(STATUS "RTPS limits profile: ${RTPS_LIMITS_PROFILE}")
 # None of them changes the wire format: the capacity caps only size pools, the
 # timing knobs only change WHEN discovery/reliability messages are sent, the
 # task knobs how the engine's tasks are scheduled, and the domain id selects
-# the UDP port base (7400 + 250 * id) and GUID prefix byte 9.
+# the UDP port base (7400 + 250 * id) and GUID prefix byte 9 of every
+# participant that leaves RtpsParticipant::Config::domain_id unset (a
+# participant can choose its own domain at runtime).
 # ---------------------------------------------------------------------------
 set(RTPS_LIMIT_OVERRIDES "" CACHE STRING
     "Semicolon list of RTPS config overrides, e.g. NUM_STATELESS_WRITERS=16;HISTORY_SIZE_STATEFUL=20;DOMAIN_ID=3")

@@ -49,6 +49,14 @@ namespace rtps {
 /// discovery - is dispatched at QosBand::High so discovery stays responsive
 /// under user-traffic load).
 struct DomainConfig {
+  /// DDS domain id (the ROS_DOMAIN_ID equivalent, 0..MAX_DOMAIN_ID). It picks
+  /// the domain's port block (7400 + 250 * id) and GUID prefix byte 9, so only
+  /// participants on the same id discover each other. Defaults to the build's
+  /// Config::DOMAIN_ID (menuconfig RTPS -> Domain id, or the host build's
+  /// RTPS_LIMIT_OVERRIDES DOMAIN_ID). An id over MAX_DOMAIN_ID fails the
+  /// Domain's setup (createParticipant() returns nullptr and completeInit()
+  /// false) rather than land on another domain's ports.
+  DomainId_t domain_id{Config::DOMAIN_ID};
   /// Band for the metatraffic (SPDP multicast + SEDP unicast) channels.
   espp::QosBand metatraffic_band{espp::QosBand::High};
   /// Band for the shared user-traffic (user unicast + user multicast) channels.
@@ -100,6 +108,9 @@ public:
   void stop();
 
   Participant *createParticipant();
+
+  /// This Domain's DDS domain id (DomainConfig::domain_id).
+  DomainId_t domainId() const { return m_config.domain_id; }
 
   /// Bytes 10-11 of every GUID prefix this Domain generates. On ESP targets
   /// a nonce drawn when the Domain is constructed, so a board that reboots -
@@ -216,7 +227,8 @@ private:
   // --- Dedicated endpoint ports (per-endpoint priority) ---------------------
   // Deterministic allocation strategy: dedicated ports live in this domain's
   // RTPS port block at offset DEDICATED_PORT_OFFSET, i.e.
-  //   port = 7400 + 250*DOMAIN_ID + DEDICATED_PORT_OFFSET + n
+  //   port = getDomainPortBase(m_config.domain_id) + DEDICATED_PORT_OFFSET + n
+  //        = 7400 + 250*domain_id + 100 + n
   // with n probed linearly (reuse-disabled bind, so a port taken by another
   // process on this host fails loudly and the next one is tried). The standard
   // RTPS offsets (builtin/user, multicast/unicast) stay below 100 for
@@ -226,7 +238,8 @@ private:
   // probe would mistake the existing channel for a fresh allocation and
   // misroute that participant's traffic. The whole range stays inside this
   // domain's 250-port block (offsets 100..249 -> up to 150 candidate ports;
-  // allocation is additionally rationed by
+  // the last domain, 232, has only 36 of them, 65500..65535, because its block
+  // ends at the top of the port range; allocation is additionally rationed by
   // DomainConfig::max_prioritized_endpoint_ports).
   static constexpr uint16_t DEDICATED_PORT_OFFSET = 100;
   static constexpr uint16_t DEDICATED_PORT_PROBE_LIMIT = 16;
@@ -333,6 +346,9 @@ private:
   //! limits (or too many participants) must fail participant creation cleanly
   //! instead of dereferencing a null builtin.
   bool createBuiltinWritersAndReaders(Participant &part);
+  //! The constructors' shared setup: check the domain id, draw the GUID
+  //! incarnation, register the multicast ports. Sets m_transportSetupOk.
+  void setUp();
   bool initializeTransport();
   void registerMulticastPort(FullLengthLocator mcastLocator);
   static void receiveJumppad(void *callee, const PacketInfo &packet);

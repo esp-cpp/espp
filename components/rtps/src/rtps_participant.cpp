@@ -272,12 +272,32 @@ rtps::EsppTransport::TaskConfig transport_config(const RtpsParticipant::Config &
 }
 } // namespace
 
+uint8_t RtpsParticipant::default_domain_id() { return rtps::Config::DOMAIN_ID; }
+
+uint8_t RtpsParticipant::max_domain_id() { return rtps::MAX_DOMAIN_ID; }
+
+int RtpsParticipant::domain_id() const {
+  return config_.domain_id.value_or(static_cast<int>(default_domain_id()));
+}
+
 bool RtpsParticipant::start() {
   std::lock_guard<std::mutex> lock(mutex_);
   if (started_) {
     logger_.warn("Already started");
     return false;
   }
+
+  // Refused here, before the Domain is built (its pools allocated, its
+  // transport's tasks started), as well as by the engine itself for engine
+  // users; both read rtps::MAX_DOMAIN_ID. Checked as the int it was given:
+  // narrowed first, 300 would pass as 44 and 256 as the robots' domain 0.
+  const int requested_domain = domain_id();
+  if (requested_domain < 0 || requested_domain > static_cast<int>(rtps::MAX_DOMAIN_ID)) {
+    logger_.error("Domain id {} is out of range (0..{}): its ports would leave the UDP port range",
+                  requested_domain, static_cast<unsigned int>(rtps::MAX_DOMAIN_ID));
+    return false;
+  }
+  const auto domain = static_cast<rtps::DomainId_t>(requested_domain);
 
   std::array<uint8_t, 4> ip_bytes{};
   uint8_t prefix_length = rtps::DEFAULT_SUBNET_PREFIX_LENGTH;
@@ -292,6 +312,7 @@ bool RtpsParticipant::start() {
   // banded endpoints may get dedicated ports, rationed by the configured cap.
   const rtps::DomainConfig engine_defaults{}; // the engine's own task defaults
   const rtps::DomainConfig domain_config{
+      .domain_id = domain,
       .metatraffic_band = config_.metatraffic_band,
       .user_traffic_band = config_.user_traffic_band,
       .enable_dedicated_endpoint_ports = config_.enable_dedicated_endpoint_ports,

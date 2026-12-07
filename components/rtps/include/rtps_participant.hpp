@@ -60,13 +60,18 @@ namespace espp {
 /// "std_msgs::msg::dds_::String_" matches a ROS 2 std_msgs/String subscriber
 /// on /chatter).
 ///
+/// The DDS domain id is per participant (Config::domain_id); unset, it is the
+/// build's default (menuconfig RTPS -> Domain id, or the host build's
+/// RTPS_LIMIT_OVERRIDES DOMAIN_ID; 0 unless changed). Participants on
+/// different domains in one process do not see each other.
+///
 /// Engine limitations that still apply (see components/rtps/REFACTOR_PLAN.md):
-/// the domain id (Config::DOMAIN_ID, default 0) and the announcement/heartbeat
-/// periods are compile-time constants - settable per build through menuconfig
-/// (RTPS -> Domain id, Discovery and reliability timing) or the host build's
-/// RTPS_LIMIT_OVERRIDES, never per participant - and endpoint counts are
-/// bounded by the engine's pools. Multiple RtpsParticipants per process/host
-/// work - each probes forward to free unicast ports.
+/// the announcement/heartbeat periods are compile-time constants - settable
+/// per build through menuconfig (RTPS -> Discovery and reliability timing) or
+/// the host build's RTPS_LIMIT_OVERRIDES, never per participant - and
+/// endpoint counts are bounded by the engine's pools. Multiple
+/// RtpsParticipants per process/host work - each probes forward to free
+/// unicast ports.
 ///
 /// Priority scheduling: transport channels dispatch at espp::QosBand bands
 /// (metatraffic High by default - Config::metatraffic_band; user traffic
@@ -161,6 +166,14 @@ public:
 
   /// Configuration for the participant.
   struct Config {
+    /// DDS domain id (the ROS_DOMAIN_ID equivalent, 0..max_domain_id(), which
+    /// is 232): only participants on the same id discover each other, ROS 2
+    /// nodes included. It picks the participant's port block (7400 + 250 * id)
+    /// and GUID prefix byte 9. Unset, the build's default
+    /// (default_domain_id()). start() refuses an id outside 0..max_domain_id().
+    /// An int, so a value out of range is refused rather than narrowed onto
+    /// another domain (300 would otherwise be 44, and 256 the robots' 0).
+    std::optional<int> domain_id{};
     /// IPv4 address of the network interface to use. On the host, leave empty
     /// to auto-detect the first non-loopback IPv4 interface. On ESP targets it
     /// must be set explicitly (e.g. from the WiFi/Ethernet netif IP).
@@ -302,6 +315,21 @@ public:
 
   /// \return True if the participant has been started and not stopped.
   bool is_started() const { return started_; }
+
+  /// \return The DDS domain id this participant runs on: Config::domain_id,
+  ///         or default_domain_id() when that is unset. An int, as configured:
+  ///         start() refuses one outside 0..max_domain_id().
+  int domain_id() const;
+
+  /// \return The build's default domain id (menuconfig RTPS -> Domain id, or
+  ///         the host build's RTPS_LIMIT_OVERRIDES DOMAIN_ID; 0 unless
+  ///         changed), used when Config::domain_id is unset.
+  static uint8_t default_domain_id();
+
+  /// \return The highest DDS domain id, 232: with UDPv4 the domain's port
+  ///         block (7400 + 250 * id) must stay below 65536 (RTPS 2.5
+  ///         9.6.1.1). The engine's limit (rtps::MAX_DOMAIN_ID).
+  static uint8_t max_domain_id();
 
   /// Add a publishing endpoint.
   /// \param config The writer configuration.

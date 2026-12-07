@@ -47,36 +47,59 @@ constexpr std::array<uint8_t, 4> transformIP4ToU32(uint8_t MSB, uint8_t p2, uint
   return {MSB, p2, p1, LSB};
 }
 
-constexpr Ip4Port_t getBuiltInUnicastPort(ParticipantId_t participantId) {
-  return PB + DG * Config::DOMAIN_ID + D1 + PG * participantId;
+// Every port helper takes the domain id: each Domain carries its own
+// (DomainConfig::domain_id, Config::DOMAIN_ID unless set), so one process can
+// run participants on several domains.
+
+/// The first port of a domain's 250-port block (RTPS 2.5 9.6.1.1).
+constexpr Ip4Port_t getDomainPortBase(DomainId_t domainId) { return PB + DG * domainId; }
+
+constexpr Ip4Port_t getBuiltInUnicastPort(DomainId_t domainId, ParticipantId_t participantId) {
+  return getDomainPortBase(domainId) + D1 + PG * participantId;
 }
 
-constexpr Ip4Port_t getBuiltInMulticastPort() { return PB + DG * Config::DOMAIN_ID + D0; }
-
-constexpr Ip4Port_t getUserUnicastPort(ParticipantId_t participantId) {
-  return PB + DG * Config::DOMAIN_ID + D3 + PG * participantId;
+constexpr Ip4Port_t getBuiltInMulticastPort(DomainId_t domainId) {
+  return getDomainPortBase(domainId) + D0;
 }
 
-constexpr Ip4Port_t getUserMulticastPort() { return PB + DG * Config::DOMAIN_ID + D2; }
+constexpr Ip4Port_t getUserUnicastPort(DomainId_t domainId, ParticipantId_t participantId) {
+  return getDomainPortBase(domainId) + D3 + PG * participantId;
+}
+
+constexpr Ip4Port_t getUserMulticastPort(DomainId_t domainId) {
+  return getDomainPortBase(domainId) + D2;
+}
+
+/// Whether participant `participantId`'s unicast ports stay inside its domain's
+/// 250-port block and below 65536. The user-unicast port (D3 + PG * id) is the
+/// larger of the two, so it decides; the sum is taken wide, as 16-bit ports
+/// would wrap (domain 232's block starts at 65400: participant 63 would get
+/// 65536 and 65537, i.e. ports 0 and 1).
+constexpr bool participantPortsFit(DomainId_t domainId, ParticipantId_t participantId) {
+  const uint32_t offset = uint32_t{D3} + uint32_t{PG} * participantId;
+  const uint32_t base = uint32_t{PB} + uint32_t{DG} * domainId;
+  return offset < DG && base + offset <= 65535u;
+}
 
 constexpr bool isUserPort(Ip4Port_t port) {
   return (port & 1) == 1;
 } // really useful? There may be other user ports than just odd ones?
 
-inline bool isMultiCastPort(Ip4Port_t port) {
-  const auto idWithoutBase = port - PB - DG * Config::DOMAIN_ID;
-  return idWithoutBase == D0 ||
-         (idWithoutBase >= D2 && idWithoutBase < D3); // There are several UserMulticastPorts!
-}
-
-inline bool isMetaMultiCastPort(Ip4Port_t port) {
-  const auto idWithoutBase = port - PB - DG * Config::DOMAIN_ID;
+inline bool isMetaMultiCastPort(DomainId_t domainId, Ip4Port_t port) {
+  const auto idWithoutBase = port - getDomainPortBase(domainId);
   return idWithoutBase == D0;
 }
 
-inline bool isUserMultiCastPort(Ip4Port_t port) {
-  const auto idWithoutBase = port - PB - DG * Config::DOMAIN_ID;
+inline bool isUserMultiCastPort(DomainId_t domainId, Ip4Port_t port) {
+  const auto idWithoutBase = port - getDomainPortBase(domainId);
   return (idWithoutBase >= D2 && idWithoutBase < D1);
+}
+
+/// Either multicast port of the domain. Defined by the two above, so it cannot
+/// overlap the unicast ports: offset D1 (10) is participant 0's builtin
+/// unicast port.
+inline bool isMultiCastPort(DomainId_t domainId, Ip4Port_t port) {
+  return isMetaMultiCastPort(domainId, port) || isUserMultiCastPort(domainId, port);
 }
 
 inline bool isZeroAddress(const std::array<uint8_t, 4> &address) {
@@ -87,9 +110,10 @@ inline bool isMulticastAddress(const std::array<uint8_t, 4> &address) {
   return address[0] >= 224 && address[0] <= 239;
 }
 
-inline ParticipantId_t getParticipantIdFromUnicastPort(Ip4Port_t port, bool isUserPort) {
+inline ParticipantId_t getParticipantIdFromUnicastPort(DomainId_t domainId, Ip4Port_t port,
+                                                       bool isUserPort) {
 
-  const auto basePart = PB + DG * Config::DOMAIN_ID;
+  const auto basePart = getDomainPortBase(domainId);
   ParticipantId_t participantPart = port - basePart;
 
   uint16_t offset = 0;

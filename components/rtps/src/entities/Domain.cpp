@@ -131,8 +131,7 @@ Domain::Domain(const rtps::Ip4AddressBytes &localIpAddress, const DomainConfig &
     , m_transport(&m_defaultTransport)
     , m_localIpAddress(localIpAddress)
     , m_config(config) {
-  drawGuidIncarnation();
-  m_transportSetupOk = initializeTransport();
+  setUp();
 }
 
 Domain::Domain(rtps::EsppTransport &transport, const rtps::Ip4AddressBytes &localIpAddress,
@@ -142,6 +141,22 @@ Domain::Domain(rtps::EsppTransport &transport, const rtps::Ip4AddressBytes &loca
     , m_transport(&transport)
     , m_localIpAddress(localIpAddress)
     , m_config(config) {
+  setUp();
+}
+
+void Domain::setUp() {
+  // An out-of-range id is refused before drawGuidIncarnation(): on ESP that
+  // overwrites the RTC record the next boot's Domain reads its previous
+  // incarnation from, and a Domain that never runs must leave it alone.
+  // createParticipant() and completeInit() then refuse to proceed.
+  if (m_config.domain_id > MAX_DOMAIN_ID) {
+    logger_.error("Domain id {} is out of range (0..{}): its ports would leave the UDP port "
+                  "range. The domain cannot run",
+                  static_cast<unsigned int>(m_config.domain_id),
+                  static_cast<unsigned int>(MAX_DOMAIN_ID));
+    m_transportSetupOk = false;
+    return;
+  }
   drawGuidIncarnation();
   m_transportSetupOk = initializeTransport();
 }
@@ -156,11 +171,13 @@ bool Domain::initializeTransport() {
   // Metatraffic (SPDP discovery multicast) is registered at the configured
   // metatraffic band (High by default) so discovery dispatch overtakes queued
   // user-traffic handling; user multicast runs at the user-traffic band.
-  bool success = m_transport->ensureReceivePort(getUserMulticastPort(), /*is_multicast=*/true,
-                                                {.band = m_config.user_traffic_band});
-  success = m_transport->ensureReceivePort(getBuiltInMulticastPort(), /*is_multicast=*/true,
-                                           {.band = m_config.metatraffic_band}) &&
-            success;
+  bool success =
+      m_transport->ensureReceivePort(getUserMulticastPort(m_config.domain_id),
+                                     /*is_multicast=*/true, {.band = m_config.user_traffic_band});
+  success =
+      m_transport->ensureReceivePort(getBuiltInMulticastPort(m_config.domain_id),
+                                     /*is_multicast=*/true, {.band = m_config.metatraffic_band}) &&
+      success;
   success = m_transport->joinMultiCastGroup({239, 255, 0, 1}) && success;
   return success;
 }
@@ -448,14 +465,14 @@ void Domain::receiveCallback(const PacketInfo &packet) {
   const uint8_t *payload = packet.payload.data();
   DataSize_t payload_size = static_cast<DataSize_t>(packet.payload.size());
 
-  if (isMetaMultiCastPort(packet.destPort)) {
+  if (isMetaMultiCastPort(m_config.domain_id, packet.destPort)) {
     // Pass to all
     DOMAIN_LOG("Domain: Multicast to port {}", packet.destPort);
     for (uint8_t slot = 0; slot < m_numParticipants; ++slot) {
       m_participants[slot].newMessage(payload, payload_size);
     }
     // First Check if UserTraffic Multicast
-  } else if (isUserMultiCastPort(packet.destPort)) {
+  } else if (isUserMultiCastPort(m_config.domain_id, packet.destPort)) {
     // Pass to Participant with assigned Multicast Adress (Port ist everytime
     // the same)
     DOMAIN_LOG("Domain: Got user multicast message on port {}", packet.destPort);
@@ -474,8 +491,8 @@ void Domain::receiveCallback(const PacketInfo &packet) {
     dedicated->newMessage(payload, payload_size);
   } else {
     // Pass to addressed one only (Unicast, by Port)
-    ParticipantId_t id =
-        getParticipantIdFromUnicastPort(packet.destPort, isUserPort(packet.destPort));
+    ParticipantId_t id = getParticipantIdFromUnicastPort(m_config.domain_id, packet.destPort,
+                                                         isUserPort(packet.destPort));
     if (id != PARTICIPANT_ID_INVALID) {
       DOMAIN_LOG("Domain: Got unicast message on port {}", packet.destPort);
       // Ids may be non-contiguous after port probing, so look the participant
@@ -497,6 +514,13 @@ rtps::Participant *Domain::createParticipant() {
   DOMAIN_LOG("Domain: Creating new participant.");
 
   if (m_initComplete || m_participants.size() <= m_numParticipants) {
+    return nullptr;
+  }
+  if (!m_transportSetupOk) {
+    // Setup failed (an out-of-range domain id, the transport's tasks, or an
+    // earlier participant's port probe): binding unicast ports now would put
+    // them outside this domain's block, and completeInit() refuses anyway.
+    DOMAIN_LOG("Domain: transport setup failed, not creating a participant.");
     return nullptr;
   }
 
@@ -535,18 +559,27 @@ rtps::Participant *Domain::createParticipant() {
   }
   bool ports_ok = false;
   for (; candidate < last_candidate; ++candidate) {
-    if (!m_transport->ensureReceivePort(getUserUnicastPort(candidate), /*is_multicast=*/false,
+    if (!participantPortsFit(m_config.domain_id, candidate)) {
+      // Past the domain's block, or past 65535 on the last domain (where a
+      // 16-bit port would wrap onto ports 0, 1, ...): no further id can fit.
+      DOMAIN_LOG("Participant id {} would put its unicast ports outside domain {}'s port block",
+                 candidate, static_cast<unsigned int>(m_config.domain_id));
+      break;
+    }
+    if (!m_transport->ensureReceivePort(getUserUnicastPort(m_config.domain_id, candidate),
+                                        /*is_multicast=*/false,
                                         {.band = m_config.user_traffic_band})) {
       continue;
     }
     // SEDP unicast is metatraffic: keep discovery dispatch above user traffic.
-    if (m_transport->ensureReceivePort(getBuiltInUnicastPort(candidate), /*is_multicast=*/false,
+    if (m_transport->ensureReceivePort(getBuiltInUnicastPort(m_config.domain_id, candidate),
+                                       /*is_multicast=*/false,
                                        {.band = m_config.metatraffic_band})) {
       ports_ok = true;
       break;
     }
     // unwind the half-registered probe before trying the next id
-    m_transport->releaseReceivePort(getUserUnicastPort(candidate));
+    m_transport->releaseReceivePort(getUserUnicastPort(m_config.domain_id, candidate));
   }
   if (!ports_ok) {
     DOMAIN_LOG("No free unicast ports for a new participant (probed {} ids from {})",
@@ -562,7 +595,7 @@ rtps::Participant *Domain::createParticipant() {
   // participant. Discovery traffic repeats, nothing is lost.
   const uint8_t slot = m_numParticipants.load(std::memory_order_acquire);
   auto &entry = m_participants[slot];
-  entry.reuse(generateGuidPrefix(candidate), candidate, m_localIpAddress,
+  entry.reuse(generateGuidPrefix(candidate), candidate, m_config.domain_id, m_localIpAddress,
               m_config.local_prefix_length);
   if (const auto previous = previousGuidIncarnation(); previous.has_value()) {
     // The same board, participant id, vendor and domain with the previous
@@ -578,8 +611,8 @@ rtps::Participant *Domain::createParticipant() {
     // published, so only the probed ports need unwinding for a clean failure
     // and a truthful nullptr instead of a participant missing its discovery
     // endpoints (or a crash).
-    m_transport->releaseReceivePort(getUserUnicastPort(candidate));
-    m_transport->releaseReceivePort(getBuiltInUnicastPort(candidate));
+    m_transport->releaseReceivePort(getUserUnicastPort(m_config.domain_id, candidate));
+    m_transport->releaseReceivePort(getBuiltInUnicastPort(m_config.domain_id, candidate));
     return nullptr;
   }
   m_numParticipants.store(static_cast<uint8_t>(slot + 1), std::memory_order_release);
@@ -645,12 +678,12 @@ bool Domain::createBuiltinWritersAndReaders(Participant &part) {
   spdpWriterAttributes.durabilityKind = DurabilityKind_t::TRANSIENT_LOCAL;
   spdpWriterAttributes.endpointGuid.prefix = part.m_guidPrefix;
   spdpWriterAttributes.endpointGuid.entityId = ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER;
-  spdpWriterAttributes.unicastLocator = getBuiltInMulticastLocator();
+  spdpWriterAttributes.unicastLocator = getBuiltInMulticastLocator(m_config.domain_id);
 
   spdpWriter->init(spdpWriterAttributes, TopicKind_t::WITH_KEY, *m_transport);
   spdpWriter->addNewMatchedReader(
       ReaderProxy{{part.m_guidPrefix, ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER},
-                  LocatorIPv4(getBuiltInMulticastLocator()),
+                  LocatorIPv4(getBuiltInMulticastLocator(m_config.domain_id)),
                   false});
 
   TopicData spdpReaderAttributes;
@@ -666,7 +699,8 @@ bool Domain::createBuiltinWritersAndReaders(Participant &part) {
   sedpAttributes.reliabilityKind = ReliabilityKind_t::RELIABLE;
   sedpAttributes.durabilityKind = DurabilityKind_t::TRANSIENT_LOCAL;
   sedpAttributes.endpointGuid.prefix = part.m_guidPrefix;
-  sedpAttributes.unicastLocator = getBuiltInUnicastLocator(part.m_participantId, m_localIpAddress);
+  sedpAttributes.unicastLocator =
+      getBuiltInUnicastLocator(m_config.domain_id, part.m_participantId, m_localIpAddress);
 
   // READER
   sedpPubReader =
@@ -758,13 +792,19 @@ rtps::Ip4Port_t Domain::allocateDedicatedEndpointPort(Participant &part, espp::Q
                  static_cast<unsigned int>(m_config.max_prioritized_endpoint_ports));
     return 0;
   }
-  const Ip4Port_t base = 7400 + 250 * Config::DOMAIN_ID + DEDICATED_PORT_OFFSET;
+  const Ip4Port_t base = getDomainPortBase(m_config.domain_id) + DEDICATED_PORT_OFFSET;
   const uint16_t first_offset = m_nextDedicatedPortOffset;
   uint16_t probed = 0;
   for (uint16_t probe = 0; probe < DEDICATED_PORT_PROBE_LIMIT; ++probe) {
     const uint16_t offset = first_offset + probe;
     if (DEDICATED_PORT_OFFSET + offset > 249) {
       break; // stay inside this domain's 250-port block
+    }
+    if (static_cast<uint32_t>(base) + offset > 65535) {
+      // The last domain's block (232: 65400..65535) ends at the top of the
+      // port range: past it a 16-bit port would wrap to 0 (the "no dedicated
+      // port" value) and then to other services' ports.
+      break;
     }
     ++probed;
     const Ip4Port_t port = base + offset;
@@ -976,7 +1016,8 @@ rtps::Writer *Domain::createWriter(Participant &part, const char *topicName, con
   attributes.endpointGuid.prefix = part.m_guidPrefix;
   attributes.endpointGuid.entityId = {part.getNextUserEntityKey(),
                                       EntityKind_t::USER_DEFINED_WRITER_WITHOUT_KEY};
-  attributes.unicastLocator = getUserUnicastLocator(part.m_participantId, m_localIpAddress);
+  attributes.unicastLocator =
+      getUserUnicastLocator(m_config.domain_id, part.m_participantId, m_localIpAddress);
   attributes.durabilityKind = DurabilityKind_t::TRANSIENT_LOCAL;
   applyEndpointOptions(part, attributes, options);
 
@@ -1065,12 +1106,13 @@ rtps::Reader *Domain::createReader(Participant &part, const char *topicName, con
   attributes.endpointGuid.prefix = part.m_guidPrefix;
   attributes.endpointGuid.entityId = {part.getNextUserEntityKey(),
                                       EntityKind_t::USER_DEFINED_READER_WITHOUT_KEY};
-  attributes.unicastLocator = getUserUnicastLocator(part.m_participantId, m_localIpAddress);
+  attributes.unicastLocator =
+      getUserUnicastLocator(m_config.domain_id, part.m_participantId, m_localIpAddress);
   if (!isZeroAddress(mcastaddress)) {
     if (isMulticastAddress(mcastaddress)) {
       attributes.multicastLocator = rtps::FullLengthLocator::createUDPv4Locator(
           mcastaddress[0], mcastaddress[1], mcastaddress[2], mcastaddress[3],
-          getUserMulticastPort());
+          getUserMulticastPort(m_config.domain_id));
       m_transportSetupOk =
           m_transport->joinMultiCastGroup(
               {attributes.multicastLocator.address[12], attributes.multicastLocator.address[13],
@@ -1219,7 +1261,7 @@ rtps::GuidPrefix_t Domain::generateGuidPrefix(ParticipantId_t id) const {
     prefix.id[6] = static_cast<uint8_t>(id);
     prefix.id[7] = Config::VENDOR_ID.vendorId[0];
     prefix.id[8] = Config::VENDOR_ID.vendorId[1];
-    prefix.id[9] = Config::DOMAIN_ID;
+    prefix.id[9] = m_config.domain_id;
     // Bytes 10-11: this boot's incarnation (see guidIncarnation()). Everything
     // before it is stable across boots, which is what lets the SPDP agent
     // dispose the previous incarnation and peers tell the two apart.
@@ -1249,6 +1291,6 @@ rtps::GuidPrefix_t Domain::generateGuidPrefix(ParticipantId_t id) const {
   prefix.id[6] = static_cast<uint8_t>(id);
   prefix.id[7] = Config::VENDOR_ID.vendorId[0];
   prefix.id[8] = Config::VENDOR_ID.vendorId[1];
-  prefix.id[9] = Config::DOMAIN_ID;
+  prefix.id[9] = m_config.domain_id;
   return prefix;
 }

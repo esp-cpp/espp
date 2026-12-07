@@ -173,31 +173,33 @@ struct FullLengthLocator {
 
 } RTPS_EMBEDDED_PACKED;
 
-inline FullLengthLocator getBuiltInUnicastLocator(ParticipantId_t participantId,
+inline FullLengthLocator getBuiltInUnicastLocator(DomainId_t domainId,
+                                                  ParticipantId_t participantId,
                                                   const std::array<uint8_t, 4> &localIp) {
   return FullLengthLocator::createUDPv4Locator(localIp[0], localIp[1], localIp[2], localIp[3],
-                                               getBuiltInUnicastPort(participantId));
+                                               getBuiltInUnicastPort(domainId, participantId));
 }
 
-inline FullLengthLocator getBuiltInMulticastLocator() {
-  return FullLengthLocator::createUDPv4Locator(239, 255, 0, 1, getBuiltInMulticastPort());
+inline FullLengthLocator getBuiltInMulticastLocator(DomainId_t domainId) {
+  return FullLengthLocator::createUDPv4Locator(239, 255, 0, 1, getBuiltInMulticastPort(domainId));
 }
 
-inline FullLengthLocator getUserUnicastLocator(ParticipantId_t participantId,
+inline FullLengthLocator getUserUnicastLocator(DomainId_t domainId, ParticipantId_t participantId,
                                                const std::array<uint8_t, 4> &localIp) {
   return FullLengthLocator::createUDPv4Locator(localIp[0], localIp[1], localIp[2], localIp[3],
-                                               getUserUnicastPort(participantId));
+                                               getUserUnicastPort(domainId, participantId));
 }
 
 inline FullLengthLocator
-getUserMulticastLocator(const std::array<uint8_t, 4> &localIp) { // this would be a unicastaddress,
+getUserMulticastLocator(DomainId_t domainId,
+                        const std::array<uint8_t, 4> &localIp) { // this would be a unicastaddress,
                                                                  // as defined in config
   return FullLengthLocator::createUDPv4Locator(localIp[0], localIp[1], localIp[2], localIp[3],
-                                               getUserMulticastPort());
+                                               getUserMulticastPort(domainId));
 }
 
-inline FullLengthLocator getDefaultSendMulticastLocator() {
-  return FullLengthLocator::createUDPv4Locator(239, 255, 0, 1, getBuiltInMulticastPort());
+inline FullLengthLocator getDefaultSendMulticastLocator(DomainId_t domainId) {
+  return FullLengthLocator::createUDPv4Locator(239, 255, 0, 1, getBuiltInMulticastPort(domainId));
 }
 
 /*

@@ -83,8 +83,8 @@ struct TopicData {
       , topicName{'\0'}
       , reliabilityKind(ReliabilityKind_t::BEST_EFFORT)
       , durabilityKind(DurabilityKind_t::VOLATILE) {
-    rtps::FullLengthLocator someLocator =
-        rtps::FullLengthLocator::createUDPv4Locator(192, 168, 0, 42, rtps::getUserUnicastPort(0));
+    rtps::FullLengthLocator someLocator = rtps::FullLengthLocator::createUDPv4Locator(
+        192, 168, 0, 42, rtps::getUserUnicastPort(Config::DOMAIN_ID, 0));
     unicastLocator = someLocator;
     multicastLocator = FullLengthLocator();
   };

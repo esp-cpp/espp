@@ -70,9 +70,11 @@ const VendorId_t VENDOR_ID = {13, 37};
 // memory and is disposed before the first announcement (SPDPAgent).
 const GuidPrefix_t BASE_GUID_PREFIX{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13};
 
-// DDS domain id (the ROS_DOMAIN_ID equivalent; 0..232 with UDP). The port base
-// (7400 + 250 * id) and GUID prefix byte 9 derive from it, so every participant
-// on a domain must use the same value. On ESP-IDF: menuconfig RTPS -> Domain id.
+// Default DDS domain id (the ROS_DOMAIN_ID equivalent; 0..232 with UDP): the id
+// of every participant that leaves RtpsParticipant::Config::domain_id unset.
+// The port base (7400 + 250 * id) and GUID prefix byte 9 derive from it, so
+// every participant on a domain must use the same value. On ESP-IDF:
+// menuconfig RTPS -> Domain id.
 #ifndef RTPS_CFG_DOMAIN_ID
 #define RTPS_CFG_DOMAIN_ID 0
 #endif

@@ -425,13 +425,14 @@ menu "RTPS"
         default 0
         range 0 232
         help
-            The DDS domain this device's participants join - the equivalent of
-            ROS_DOMAIN_ID on a ROS 2 host. The discovery and user-traffic port
-            base (7400 + 250 * id) and byte 9 of the participants' GUID prefix
-            derive from it, so every participant that should see each other
-            must use the same value. Compile-time: all participants in one
-            firmware share it. 0 is the DDS default and matches a ROS 2 host
-            with no ROS_DOMAIN_ID set.
+            The DDS domain this device's participants join by default - the
+            equivalent of ROS_DOMAIN_ID on a ROS 2 host. The discovery and
+            user-traffic port base (7400 + 250 * id) and byte 9 of the
+            participants' GUID prefix derive from it, so every participant
+            that should see each other must use the same value. A participant
+            can run on another domain with RtpsParticipant::Config::domain_id;
+            this is the id of those that leave it unset. 0 is the DDS default
+            and matches a ROS 2 host with no ROS_DOMAIN_ID set.
 
     config RTPS_STORAGE_DYNAMIC
         bool "Use dynamic (heap) history/queue storage"

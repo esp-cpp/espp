@@ -70,8 +70,8 @@ def _narrow_comparison(match: re.Match) -> str:
 # (description, pattern, replacement[, only in this stub file]). Each must match at least once.
 _FIXES = [
     # A default argument that is a bound object prints as its repr; the value is
-    # not part of the type.
-    ("object defaults", re.compile(r"= <espp\._espp\.[\w.]+ object at 0x[0-9a-f]+>"), "= ..."),
+    # not part of the type. (Windows prints the address in upper case.)
+    ("object defaults", re.compile(r"= <espp\._espp\.[\w.]+ object at 0x[0-9a-fA-F]+>"), "= ..."),
     # Rgb and Hsv convert to each other, so whichever is bound first names the
     # other by its C++ name.
     ("Rgb <-> Hsv", re.compile(r"\bespp::Hsv\b"), "Hsv"),
@@ -187,12 +187,13 @@ def generate() -> dict[str, str]:
         out_dir = pathlib.Path(tmp)
         _run_stubgen(out_dir)
         generated = out_dir / "espp"
-        found = sorted(str(p.relative_to(generated)) for p in generated.rglob("*.pyi"))
+        # as_posix(): STUB_FILES spells paths with '/', on Windows too.
+        found = sorted(p.relative_to(generated).as_posix() for p in generated.rglob("*.pyi"))
         unexpected = set(found) - set(STUB_FILES) - {"rtps.pyi", "persistent_data.pyi"}
         if unexpected:
             raise SystemExit(f"stubgen wrote stubs this script does not know: {sorted(unexpected)}"
                              " - add them to STUB_FILES")
-        texts = {name: (generated / name).read_text() for name in STUB_FILES}
+        texts = {name: (generated / name).read_text(encoding="utf-8") for name in STUB_FILES}
     return _apply_fixes(texts)
 
 
@@ -207,7 +208,7 @@ def main() -> int:
         stale = []
         for name, text in texts.items():
             path = PACKAGE_DIR / name
-            current = path.read_text() if path.exists() else ""
+            current = path.read_text(encoding="utf-8") if path.exists() else ""
             if current != text:
                 stale.append(name)
                 sys.stdout.writelines(difflib.unified_diff(
@@ -222,7 +223,8 @@ def main() -> int:
     for name, text in texts.items():
         path = PACKAGE_DIR / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        # UTF-8 with LF line endings on every platform, as committed.
+        path.write_text(text, encoding="utf-8", newline="\n")
         print(f"wrote {path.relative_to(REPO)}")
     return 0
 

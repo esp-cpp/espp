@@ -135,7 +135,7 @@ void SPDPAgent::sendPreviousIncarnationDispose() {
                                     ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER,
                                     ENTITYID_SPDP_BUILTIN_PARTICIPANT_READER);
 
-  const LocatorIPv4 multicast(getBuiltInMulticastLocator());
+  const LocatorIPv4 multicast(getBuiltInMulticastLocator(mp_participant->m_domainId));
   PacketInfo info;
   info.srcPort = writer->getSourcePort();
   info.destAddr = multicast.getIp4AddressBytes();
@@ -564,11 +564,12 @@ void SPDPAgent::addParticipantParameters() {
   const uint16_t entityIdSize = entityKeySize + entityKindSize;
   const uint16_t guidSize = sizeof(GuidPrefix_t::id) + entityIdSize;
 
-  const FullLengthLocator userUniCastLocator =
-      getUserUnicastLocator(mp_participant->m_participantId, mp_participant->m_localIpAddress);
-  const FullLengthLocator builtInUniCastLocator =
-      getBuiltInUnicastLocator(mp_participant->m_participantId, mp_participant->m_localIpAddress);
-  const FullLengthLocator builtInMultiCastLocator = getBuiltInMulticastLocator();
+  const DomainId_t domainId = mp_participant->m_domainId;
+  const FullLengthLocator userUniCastLocator = getUserUnicastLocator(
+      domainId, mp_participant->m_participantId, mp_participant->m_localIpAddress);
+  const FullLengthLocator builtInUniCastLocator = getBuiltInUnicastLocator(
+      domainId, mp_participant->m_participantId, mp_participant->m_localIpAddress);
+  const FullLengthLocator builtInMultiCastLocator = getBuiltInMulticastLocator(domainId);
 
   CdrSink sink{asWritableBytes(m_outputBuffer.data(), m_outputBuffer.size())};
   CdrWriter writer(sink);

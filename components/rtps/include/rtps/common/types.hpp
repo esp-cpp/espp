@@ -45,6 +45,10 @@ typedef uint16_t Ip4Port_t;
 // SubmessageHeader::octetsToNextHeader) stay 16-bit per the RTPS spec.
 typedef uint32_t DataSize_t;
 typedef int8_t ParticipantId_t; // With UDP only 120 possible
+/// DDS domain id (the ROS_DOMAIN_ID equivalent). With UDPv4 the port mapping
+/// (7400 + 250 * id, RTPS 2.5 9.6.1.1) leaves room for ids 0..MAX_DOMAIN_ID.
+typedef uint8_t DomainId_t;
+constexpr DomainId_t MAX_DOMAIN_ID = 232;
 
 enum class EntityKind_t : uint8_t {
   USER_DEFINED_UNKNOWN = 0x00,

@@ -120,8 +120,9 @@ bool contains(std::span<const uint8_t> haystack, std::span<const uint8_t> needle
 }
 
 bool run_checks() {
-  const rtps::Ip4Port_t dedicated_base = 7400 + 250 * rtps::Config::DOMAIN_ID + 100;
-  const rtps::Ip4Port_t dedicated_end = 7400 + 250 * rtps::Config::DOMAIN_ID + 249;
+  // Every Domain below runs on the build's default domain id.
+  const rtps::Ip4Port_t dedicated_base = rtps::getDomainPortBase(rtps::Config::DOMAIN_ID) + 100;
+  const rtps::Ip4Port_t dedicated_end = rtps::getDomainPortBase(rtps::Config::DOMAIN_ID) + 249;
 
   {
     rtps::DomainConfig cfg;
@@ -129,7 +130,8 @@ bool run_checks() {
     rtps::Domain domain(kIp, cfg);
     rtps::Participant *part = domain.createParticipant();
     CHECK(part != nullptr, "createParticipant");
-    const rtps::Ip4Port_t shared_port = rtps::getUserUnicastPort(part->m_participantId);
+    const rtps::Ip4Port_t shared_port =
+        rtps::getUserUnicastPort(part->m_domainId, part->m_participantId);
 
     // 1a. Banded reader -> dedicated port, announced via PID_UNICAST_LOCATOR.
     rtps::Reader *banded_reader =
@@ -326,7 +328,7 @@ bool run_checks() {
     CHECK(reader != nullptr, "reader created (disabled)");
     CHECK(!reader->m_attributes.hasDedicatedPort, "no dedicated port when disabled");
     CHECK(reader->m_attributes.unicastLocator.port ==
-              rtps::getUserUnicastPort(part->m_participantId),
+              rtps::getUserUnicastPort(part->m_domainId, part->m_participantId),
           "shared port when disabled");
   }
 
