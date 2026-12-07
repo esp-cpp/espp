@@ -30,6 +30,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #include "rtps/entities/Writer.hpp"
 #include "rtps/messages/MessageTypes.hpp"
 #include "rtps/utils/CdrBuffer.hpp"
+#include "rtps/utils/Diagnostics.hpp"
 #include "rtps/utils/Log.hpp"
 #include <algorithm>
 #include <array>
@@ -573,6 +574,7 @@ void SEDPAgent::matchKnownRemoteEndpoints() {
   // cheap to run on each local endpoint creation and each freed proxy. The
   // registry is not mutated here (records only leave it on dispose / the
   // participant's departure), so iterating the pool is safe.
+  ++Diagnostics::SEDP::known_endpoint_match_walks;
   for (auto &remote : m_knownRemoteReaders) {
     Participant::Writers writers;
     const std::size_t count = m_part->getMatchingWriters(remote, writers);
