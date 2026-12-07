@@ -501,13 +501,21 @@ rtps::Guid_t SEDPAgent::disposedEndpointGuid(const TopicData &topic) {
 
 void SEDPAgent::removeRemoteEndpoint(const Guid_t &guid) {
   // Remove entity ID from all proxies of local endpoints
-  m_part->removeProxyFromAllEndpoints(guid);
+  const bool proxyFreed = m_part->removeProxyFromAllEndpoints(guid);
 
   // Forget it: it is gone, nothing created later should match it.
   forgetRemoteEndpoint(guid);
 
-  // A proxy slot may have come free: an endpoint that waited for one takes it.
-  matchKnownRemoteEndpoints();
+  // A proxy slot came free: an endpoint that waited for one takes it. Only
+  // then. The retry walks every remembered remote endpoint against every local
+  // one, with this agent's mutex and the participant's held. A ROS 2 process
+  // that shuts down disposes every endpoint it has (parameter services, rosout,
+  // actions), nearly all of them never matched here, and resends the disposes
+  // it has no ACKNACK for: retrying on each one kept those mutexes busy for
+  // seconds, and the readers and writers that need them waited.
+  if (proxyFreed) {
+    matchKnownRemoteEndpoints();
+  }
 }
 
 void SEDPAgent::handleSubscriptionReaderMessage(const TopicData &readerData,

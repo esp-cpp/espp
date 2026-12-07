@@ -522,13 +522,15 @@ void Participant::removeAllProxiesOfParticipant(const GuidPrefix_t &prefix) {
   }
 }
 
-void Participant::removeProxyFromAllEndpoints(const Guid_t &guid) {
+bool Participant::removeProxyFromAllEndpoints(const Guid_t &guid) {
   std::lock_guard<std::recursive_mutex> lock(m_mutex);
+  bool removed = false;
   for (unsigned int i = 0; i < m_writers.size(); i++) {
     if (m_writers[i] == nullptr) {
       continue;
     }
     if (m_writers[i]->removeProxy(guid)) {
+      removed = true;
       PARTICIPANT_LOG("Removing proxy for writer [{}, {}], proxies left = {}",
                       m_writers[i]->m_attributes.topicName, m_writers[i]->m_attributes.typeName,
                       (int)m_writers[i]->getProxiesCount());
@@ -540,11 +542,13 @@ void Participant::removeProxyFromAllEndpoints(const Guid_t &guid) {
       continue;
     }
     if (m_readers[i]->removeProxy(guid)) {
+      removed = true;
       PARTICIPANT_LOG("Removing proxy for reader [{}, {}], proxies left = {}",
                       m_readers[i]->m_attributes.topicName, m_readers[i]->m_attributes.typeName,
                       (int)m_readers[i]->getProxiesCount());
     }
   }
+  return removed;
 }
 
 const rtps::ParticipantProxyData *Participant::findRemoteParticipant(const GuidPrefix_t &prefix) {
