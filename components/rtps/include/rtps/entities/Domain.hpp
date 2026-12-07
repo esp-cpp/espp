@@ -124,11 +124,13 @@ public:
   uint16_t guidIncarnation() const { return m_incarnation.load(); }
   static uint16_t currentGuidIncarnation();
   /// The incarnation before this Domain's, when known: ESP targets keep the
-  /// last one in RTC memory across a software reset (not a power cycle), so
-  /// it is the previous boot's after a reboot and the previous Domain's after
-  /// a recreation. The SPDP agent disposes that incarnation's participant on
-  /// its first announce cycles, so peers drop it at once. nullopt on host
-  /// builds and after a power-on.
+  /// last one per domain id and participant id in RTC memory across a
+  /// software reset (not a power cycle), so it is the previous boot's after a
+  /// reboot and the previous Domain's after a recreation - looked up when the
+  /// participant is created, for its own domain and id. The SPDP agent
+  /// disposes that incarnation's participant on its first announce cycles, so
+  /// peers drop it at once. nullopt on host builds, after a power-on, and
+  /// before the Domain's participant exists.
   std::optional<uint16_t> previousGuidIncarnation() const {
     const int32_t previous = m_previousIncarnation.load();
     return previous >= 0 ? std::optional<uint16_t>(static_cast<uint16_t>(previous)) : std::nullopt;
@@ -315,6 +317,15 @@ private:
   std::atomic<uint16_t> m_incarnation{0};
   std::atomic<int32_t> m_previousIncarnation{-1}; // -1: none
   void drawGuidIncarnation();
+  // The incarnation recorded for this domain and participant `id` by the
+  // previous boot or Domain (ESP: the reset-surviving table, see Domain.cpp)
+  // - the identity to dispose - if any; for the Domain's first participant,
+  // first redraws this Domain's incarnation until it differs from every one
+  // recorded for its domain. Records nothing: recordIncarnation() does, once
+  // the participant exists.
+  std::optional<uint16_t> claimIncarnation(ParticipantId_t id);
+  // Records this Domain's incarnation for participant `id`.
+  void recordIncarnation(ParticipantId_t id);
   mutable std::recursive_mutex m_mutex;
 
   // --- changeLocalAddress() ---------------------------------------------------

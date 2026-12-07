@@ -24,6 +24,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 */
 
 #include "rtps/entities/Domain.hpp"
+#include "rtps/utils/IncarnationTable.hpp"
 #include "rtps/utils/Log.hpp"
 #include "rtps/utils/udpUtils.hpp"
 #include <algorithm>
@@ -59,28 +60,27 @@ thread_local bool t_inReceiveHandler = false;
 
 namespace {
 #if defined(ESP_PLATFORM)
-// The last GUID prefix incarnation drawn (by this boot's Domains or the
-// previous boot's). The record lives in RTC memory (where the chip has it),
-// which a software reset (esp_restart, a panic reboot, deep sleep) preserves
-// and a power-on leaves with arbitrary contents: the magic + complement check
-// tells the two apart. Each Domain draws its incarnation from esp_random and
-// records it here (Domain::drawGuidIncarnation).
-struct IncarnationRecord {
-  uint32_t magic;
-  uint16_t incarnation;
-  uint16_t check; // ~incarnation
-};
+// The GUID prefix incarnation last used by each (domain id, participant id),
+// by this boot's Domains or the previous boot's. The table lives in RTC
+// memory (where the chip has it), which a software reset (esp_restart, a
+// panic reboot, deep sleep) preserves and a power-on leaves with arbitrary
+// contents: IncarnationTable::validate() tells the two apart. Keyed by both
+// ids because the rest of the prefix is (bytes 6 and 9): with one record for
+// every Domain, participants on two domains each disposed the other's
+// incarnation after a reboot - a GUID that never existed - and peers kept
+// the real ones until their lease ran out. Written by createParticipant()
+// and changeLocalAddress(), under s_incarnationsMutex.
 #if SOC_RTC_FAST_MEM_SUPPORTED || SOC_RTC_SLOW_MEM_SUPPORTED
-RTC_NOINIT_ATTR IncarnationRecord s_incarnationRecord;
+RTC_NOINIT_ATTR rtps::IncarnationTable s_incarnations;
 #else
 // No RTC memory on this chip: .noinit DRAM also survives a software reset
 // (esp_restart, a panic reboot), just not deep sleep.
-__NOINIT_ATTR IncarnationRecord s_incarnationRecord;
+__NOINIT_ATTR rtps::IncarnationTable s_incarnations;
 #endif
-constexpr uint32_t kIncarnationMagic = 0x52545049; // 'RTPI'
+std::mutex s_incarnationsMutex;
 
-// The most recently constructed Domain's incarnation and its predecessor, for
-// the static accessors (a firmware logs them without holding the Domain).
+// The most recent participant's incarnation and its predecessor, for the
+// static accessors (a firmware logs them without holding the Domain).
 std::atomic<uint16_t> s_currentIncarnation{0};
 std::atomic<int32_t> s_currentPrevious{-1}; // -1: none
 #endif
@@ -88,22 +88,57 @@ std::atomic<int32_t> s_currentPrevious{-1}; // -1: none
 
 void Domain::drawGuidIncarnation() {
 #if defined(ESP_PLATFORM)
-  const bool valid =
-      s_incarnationRecord.magic == kIncarnationMagic &&
-      s_incarnationRecord.check == static_cast<uint16_t>(~s_incarnationRecord.incarnation);
-  // After changeLocalAddress() the record holds this Domain's own current
-  // incarnation, which so becomes the previous one.
-  const int32_t previous = valid ? static_cast<int32_t>(s_incarnationRecord.incarnation) : -1;
-  uint16_t incarnation = 0;
-  do {
-    incarnation = static_cast<uint16_t>(esp_random());
-  } while (previous >= 0 && incarnation == static_cast<uint16_t>(previous));
-  m_previousIncarnation = previous;
+  // The previous incarnation depends on the participant id, which
+  // createParticipant() picks: it is looked up there (claimIncarnation()).
+  const auto incarnation = static_cast<uint16_t>(esp_random());
   m_incarnation = incarnation;
-  s_incarnationRecord =
-      IncarnationRecord{kIncarnationMagic, incarnation, static_cast<uint16_t>(~incarnation)};
+  m_previousIncarnation = -1;
   s_currentIncarnation = incarnation;
-  s_currentPrevious = previous;
+  s_currentPrevious = -1;
+#endif
+}
+
+std::optional<uint16_t> Domain::claimIncarnation(ParticipantId_t id) {
+#if defined(ESP_PLATFORM)
+  std::lock_guard<std::mutex> lock(s_incarnationsMutex);
+  s_incarnations.validate();
+  const auto previous = s_incarnations.lookup(m_config.domain_id, id);
+  if (m_numParticipants == 0) {
+    // No participant uses this Domain's incarnation yet, so it can still
+    // change: make it differ from every incarnation recorded for this domain
+    // (each 1 in 65536), not only this id's. Matching this id's would give
+    // the new participant the previous one's GUID; matching another id's
+    // would do the same to a later participant of this Domain on that id,
+    // when the incarnation can no longer change.
+    while (s_incarnations.holds(m_config.domain_id, m_incarnation.load())) {
+      const auto incarnation = static_cast<uint16_t>(esp_random());
+      m_incarnation = incarnation;
+      s_currentIncarnation = incarnation;
+    }
+  }
+  // Still the same (a later participant of this Domain on an id whose
+  // previous incarnation this Domain's matches): that previous identity IS
+  // this participant's GUID, which must not be disposed. Peers that still
+  // hold it see a restart instead (SPDPAgent::isRestart).
+  if (!previous.has_value() || *previous == m_incarnation.load()) {
+    return std::nullopt;
+  }
+  m_previousIncarnation = *previous;
+  s_currentPrevious = *previous;
+  return previous;
+#else
+  (void)id;
+  return std::nullopt;
+#endif
+}
+
+void Domain::recordIncarnation(ParticipantId_t id) {
+#if defined(ESP_PLATFORM)
+  std::lock_guard<std::mutex> lock(s_incarnationsMutex);
+  s_incarnations.validate();
+  s_incarnations.store(m_config.domain_id, id, m_incarnation.load());
+#else
+  (void)id;
 #endif
 }
 
@@ -145,10 +180,10 @@ Domain::Domain(rtps::EsppTransport &transport, const rtps::Ip4AddressBytes &loca
 }
 
 void Domain::setUp() {
-  // An out-of-range id is refused before drawGuidIncarnation(): on ESP that
-  // overwrites the RTC record the next boot's Domain reads its previous
-  // incarnation from, and a Domain that never runs must leave it alone.
-  // createParticipant() and completeInit() then refuse to proceed.
+  // An out-of-range id is refused before anything is set up.
+  // createParticipant() and completeInit() then refuse to proceed - so a
+  // Domain that never runs never claims a slot in the reset-surviving
+  // incarnation table either (claimIncarnation()).
   if (m_config.domain_id > MAX_DOMAIN_ID) {
     logger_.error("Domain id {} is out of range (0..{}): its ports would leave the UDP port "
                   "range. The domain cannot run",
@@ -276,10 +311,12 @@ bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLe
   }
   std::lock_guard<std::mutex> one_at_a_time(m_changeAddressMutex);
   const auto started = std::chrono::steady_clock::now();
-#if !defined(ESP_PLATFORM)
   // The new incarnation's random bits, drawn before receiving pauses and any
   // lock is taken (std::random_device may be slow); made to differ from the
   // current one under the lock.
+#if defined(ESP_PLATFORM)
+  const auto drawn = static_cast<uint16_t>(esp_random());
+#else
   const auto drawn = static_cast<uint16_t>(std::random_device{}());
 #endif
   // No receive handler runs meanwhile: close the gate and wait for the ones in
@@ -308,16 +345,13 @@ bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLe
     // A new incarnation for the new identity (the current one becomes the
     // previous one, as after a reboot).
     was = m_incarnation.load();
+    incarnation = drawn != was ? drawn : static_cast<uint16_t>(drawn ^ 0x0001);
+    m_incarnation = incarnation;
+    m_previousIncarnation = was;
 #if defined(ESP_PLATFORM)
-    drawGuidIncarnation();
-#else
-    {
-      const uint16_t next = drawn != was ? drawn : static_cast<uint16_t>(drawn ^ 0x0001);
-      m_incarnation = next;
-      m_previousIncarnation = was;
-    }
+    s_currentIncarnation = incarnation;
+    s_currentPrevious = was;
 #endif
-    incarnation = m_incarnation.load();
     m_localIpAddress = address;
     m_config.local_prefix_length = prefixLength;
     for (uint8_t slot = 0; slot < m_numParticipants; ++slot) {
@@ -329,6 +363,15 @@ bool Domain::changeLocalAddress(const Ip4AddressBytes &address, uint8_t prefixLe
         prefix.id[11] ^= 0x01; // a host prefix's random bytes matched: still a new one
       }
       part.changeIdentity(prefix, address, prefixLength);
+#if defined(ESP_PLATFORM)
+      {
+        // A reboot after the move disposes the new identity, not the old one.
+        std::lock_guard<std::mutex> record_lock(s_incarnationsMutex);
+        s_incarnations.validate();
+        s_incarnations.store(m_config.domain_id, part.m_participantId,
+                             static_cast<uint16_t>((prefix.id[10] << 8) | prefix.id[11]));
+      }
+#endif
     }
     // Dispose the old identity and announce the new one right away.
     m_nextSpdpAnnounce = std::chrono::steady_clock::now();
@@ -595,9 +638,11 @@ rtps::Participant *Domain::createParticipant() {
   // participant. Discovery traffic repeats, nothing is lost.
   const uint8_t slot = m_numParticipants.load(std::memory_order_acquire);
   auto &entry = m_participants[slot];
+  // Before the prefix is generated: it may take another incarnation.
+  const auto previous = claimIncarnation(candidate);
   entry.reuse(generateGuidPrefix(candidate), candidate, m_config.domain_id, m_localIpAddress,
               m_config.local_prefix_length);
-  if (const auto previous = previousGuidIncarnation(); previous.has_value()) {
+  if (previous.has_value()) {
     // The same board, participant id, vendor and domain with the previous
     // boot's incarnation bytes: what peers still hold if we came back within
     // our lease. Disposed by the SPDP agent before the first announcement.
@@ -615,6 +660,10 @@ rtps::Participant *Domain::createParticipant() {
     m_transport->releaseReceivePort(getBuiltInUnicastPort(m_config.domain_id, candidate));
     return nullptr;
   }
+  // Only now: a participant that failed above never announced this identity,
+  // and the record must keep naming the previous one a retry (or the next
+  // boot) still has to dispose.
+  recordIncarnation(candidate);
   m_numParticipants.store(static_cast<uint8_t>(slot + 1), std::memory_order_release);
   m_nextParticipantId = static_cast<ParticipantId_t>(candidate + 1);
   return &entry;

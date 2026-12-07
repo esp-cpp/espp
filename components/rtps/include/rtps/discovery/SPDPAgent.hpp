@@ -39,6 +39,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #if SPDP_VERBOSE && RTPS_GLOBAL_VERBOSE
 #include "rtps/utils/printutils.hpp"
@@ -97,6 +98,12 @@ public:
   /// down and re-add a healthy peer - no more than a spoofed dispose, which
   /// the protocol has always allowed from any multicast sender.
   static bool isRestart(const SequenceNumber_t &announced, const SequenceNumber_t &last);
+  /// A copy of the announcement this agent sends (the SPDP DATA's PL_CDR
+  /// payload, encapsulation header included), for tests and diagnostics.
+  std::vector<uint8_t> announcementPayload() {
+    std::lock_guard<std::recursive_mutex> lock(m_mutex);
+    return {m_outputBuffer.begin(), m_outputBuffer.begin() + m_outputSize};
+  }
   std::recursive_mutex m_mutex;
 
 private:
