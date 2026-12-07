@@ -65,6 +65,16 @@ struct IncarnationTable {
     return std::nullopt;
   }
 
+  /// Whether any participant id of this domain last used `incarnation`.
+  bool holds(DomainId_t domain, uint16_t incarnation) const {
+    for (const auto &slot : slots) {
+      if (slot.domain == domain && slot.incarnation == incarnation && inUse(slot)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Records `incarnation` for this domain and participant id: in its own
   /// slot, else a free one, else the oldest-written one in turn.
   void store(DomainId_t domain, ParticipantId_t participant, uint16_t incarnation) {

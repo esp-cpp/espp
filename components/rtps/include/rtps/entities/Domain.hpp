@@ -317,10 +317,15 @@ private:
   std::atomic<uint16_t> m_incarnation{0};
   std::atomic<int32_t> m_previousIncarnation{-1}; // -1: none
   void drawGuidIncarnation();
-  // Records this Domain's incarnation for participant `id` (ESP: in the
-  // reset-surviving table, see Domain.cpp) and returns the one recorded
-  // before it for this domain and id - the identity to dispose - if any.
+  // The incarnation recorded for this domain and participant `id` by the
+  // previous boot or Domain (ESP: the reset-surviving table, see Domain.cpp)
+  // - the identity to dispose - if any; for the Domain's first participant,
+  // first redraws this Domain's incarnation until it differs from every one
+  // recorded for its domain. Records nothing: recordIncarnation() does, once
+  // the participant exists.
   std::optional<uint16_t> claimIncarnation(ParticipantId_t id);
+  // Records this Domain's incarnation for participant `id`.
+  void recordIncarnation(ParticipantId_t id);
   mutable std::recursive_mutex m_mutex;
 
   // --- changeLocalAddress() ---------------------------------------------------

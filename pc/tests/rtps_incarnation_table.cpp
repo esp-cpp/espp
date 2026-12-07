@@ -57,6 +57,11 @@ bool run_checks() {
   CHECK(is(table.lookup(42, 0), 0x1234), "domain 42's incarnation");
   CHECK(is(table.lookup(43, 0), 0x5678), "domain 43's incarnation (the bug: 42's was overwritten)");
   CHECK(!table.lookup(42, 1).has_value(), "the same domain with another id is another key");
+  // What a Domain's first participant checks its fresh incarnation against:
+  // every id's on its domain, not only its own.
+  CHECK(table.holds(42, 0x1234) && table.holds(43, 0x5678), "holds() finds each domain's");
+  CHECK(!table.holds(42, 0x5678), "but not another domain's");
+  CHECK(!table.holds(0, 0), "nor a cleared slot's zeros");
 
   std::printf("a software reset keeps it\n");
   IncarnationTable after_reset;

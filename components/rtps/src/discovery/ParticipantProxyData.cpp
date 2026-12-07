@@ -117,11 +117,18 @@ bool ParticipantProxyData::readFromBuffer(CdrReader &buffer, Participant *partic
     }
 
     case ParameterId::PID_DOMAIN_ID: {
+      // A uint32: a shorter value would have the read consume the next
+      // parameter's header, so the announcement is malformed. Anything past
+      // the four bytes is skipped, as for an unknown parameter.
+      if (length < sizeof(uint32_t)) {
+        return false;
+      }
       const auto domain = buffer.read<uint32_t>();
       if (!domain) {
         return false;
       }
       m_domainId = *domain;
+      skipBytes(buffer, length - sizeof(uint32_t));
       break;
     }
 

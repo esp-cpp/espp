@@ -103,22 +103,23 @@ std::optional<uint16_t> Domain::claimIncarnation(ParticipantId_t id) {
   std::lock_guard<std::mutex> lock(s_incarnationsMutex);
   s_incarnations.validate();
   const auto previous = s_incarnations.lookup(m_config.domain_id, id);
-  if (previous.has_value() && *previous == m_incarnation.load() && m_numParticipants == 0) {
-    // Drawn the same as last time (1 in 65536): no participant uses this
-    // Domain's incarnation yet, so take another, or the new participant
-    // would have the previous one's GUID.
-    uint16_t incarnation = 0;
-    do {
-      incarnation = static_cast<uint16_t>(esp_random());
-    } while (incarnation == *previous);
-    m_incarnation = incarnation;
-    s_currentIncarnation = incarnation;
+  if (m_numParticipants == 0) {
+    // No participant uses this Domain's incarnation yet, so it can still
+    // change: make it differ from every incarnation recorded for this domain
+    // (each 1 in 65536), not only this id's. Matching this id's would give
+    // the new participant the previous one's GUID; matching another id's
+    // would do the same to a later participant of this Domain on that id,
+    // when the incarnation can no longer change.
+    while (s_incarnations.holds(m_config.domain_id, m_incarnation.load())) {
+      const auto incarnation = static_cast<uint16_t>(esp_random());
+      m_incarnation = incarnation;
+      s_currentIncarnation = incarnation;
+    }
   }
-  s_incarnations.store(m_config.domain_id, id, m_incarnation.load());
-  // Still the same (a later participant of this Domain, whose incarnation can
-  // no longer change): that previous identity IS this participant's GUID,
-  // which must not be disposed. Peers that still hold it see a restart
-  // instead (SPDPAgent::isRestart).
+  // Still the same (a later participant of this Domain on an id whose
+  // previous incarnation this Domain's matches): that previous identity IS
+  // this participant's GUID, which must not be disposed. Peers that still
+  // hold it see a restart instead (SPDPAgent::isRestart).
   if (!previous.has_value() || *previous == m_incarnation.load()) {
     return std::nullopt;
   }
@@ -128,6 +129,16 @@ std::optional<uint16_t> Domain::claimIncarnation(ParticipantId_t id) {
 #else
   (void)id;
   return std::nullopt;
+#endif
+}
+
+void Domain::recordIncarnation(ParticipantId_t id) {
+#if defined(ESP_PLATFORM)
+  std::lock_guard<std::mutex> lock(s_incarnationsMutex);
+  s_incarnations.validate();
+  s_incarnations.store(m_config.domain_id, id, m_incarnation.load());
+#else
+  (void)id;
 #endif
 }
 
@@ -649,6 +660,10 @@ rtps::Participant *Domain::createParticipant() {
     m_transport->releaseReceivePort(getBuiltInUnicastPort(m_config.domain_id, candidate));
     return nullptr;
   }
+  // Only now: a participant that failed above never announced this identity,
+  // and the record must keep naming the previous one a retry (or the next
+  // boot) still has to dispose.
+  recordIncarnation(candidate);
   m_numParticipants.store(static_cast<uint8_t>(slot + 1), std::memory_order_release);
   m_nextParticipantId = static_cast<ParticipantId_t>(candidate + 1);
   return &entry;
