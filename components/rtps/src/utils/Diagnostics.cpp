@@ -57,6 +57,8 @@ std::atomic<uint32_t> current_max_unmatched_reader_proxies{0};
 
 std::atomic<uint32_t> max_ever_unmatched_writer_proxies{0};
 std::atomic<uint32_t> current_max_unmatched_writer_proxies{0};
+
+std::atomic<uint32_t> known_endpoint_match_walks{0};
 } // namespace SEDP
 
 } // namespace Diagnostics

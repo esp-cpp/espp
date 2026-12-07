@@ -144,7 +144,10 @@ public:
   bool addNewRemoteParticipant(const ParticipantProxyData &remotePart);
   bool removeRemoteParticipant(const GuidPrefix_t &prefix);
   void removeAllProxiesOfParticipant(const GuidPrefix_t &prefix);
-  void removeProxyFromAllEndpoints(const Guid_t &guid);
+  /// Removes the remote endpoint `guid` from the proxies of every local
+  /// endpoint. Returns true if any local endpoint held a proxy for it, i.e. a
+  /// proxy slot came free.
+  bool removeProxyFromAllEndpoints(const Guid_t &guid);
 
   const ParticipantProxyData *findRemoteParticipant(const GuidPrefix_t &prefix);
   /// A copy of what we hold for the remote participant `prefix`, taken under

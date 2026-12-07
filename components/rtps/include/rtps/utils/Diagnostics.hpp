@@ -88,6 +88,12 @@ extern std::atomic<uint32_t> current_max_unmatched_reader_proxies;
 
 extern std::atomic<uint32_t> max_ever_unmatched_writer_proxies;
 extern std::atomic<uint32_t> current_max_unmatched_writer_proxies;
+
+/// Walks of the known remote endpoint registries against every local
+/// endpoint (SEDPAgent::matchKnownRemoteEndpoints): on each local endpoint
+/// creation and deletion, each departed participant, and each dispose that
+/// freed a proxy.
+extern std::atomic<uint32_t> known_endpoint_match_walks;
 } // namespace SEDP
 
 } // namespace Diagnostics

@@ -40,8 +40,13 @@ bool rtps::Writer::removeProxy(const Guid_t &guid) {
     return (*static_cast<decltype(isElementToRemove) *>(arg))(value);
   };
 
-  bool ret = m_proxies.remove(thunk, &isElementToRemove);
-  resetSendOptions();
+  const bool ret = m_proxies.remove(thunk, &isElementToRemove);
+  if (ret) {
+    // Only a removal changes the multicast grouping. A peer disposes every
+    // endpoint it has, nearly none matched to this writer, and the
+    // recomputation is quadratic in the writer's proxies.
+    resetSendOptions();
+  }
   return ret;
 }
 

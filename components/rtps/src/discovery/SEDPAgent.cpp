@@ -30,6 +30,7 @@ Author: i11 - Embedded Software, RWTH Aachen University
 #include "rtps/entities/Writer.hpp"
 #include "rtps/messages/MessageTypes.hpp"
 #include "rtps/utils/CdrBuffer.hpp"
+#include "rtps/utils/Diagnostics.hpp"
 #include "rtps/utils/Log.hpp"
 #include <algorithm>
 #include <array>
@@ -501,13 +502,21 @@ rtps::Guid_t SEDPAgent::disposedEndpointGuid(const TopicData &topic) {
 
 void SEDPAgent::removeRemoteEndpoint(const Guid_t &guid) {
   // Remove entity ID from all proxies of local endpoints
-  m_part->removeProxyFromAllEndpoints(guid);
+  const bool proxyFreed = m_part->removeProxyFromAllEndpoints(guid);
 
   // Forget it: it is gone, nothing created later should match it.
   forgetRemoteEndpoint(guid);
 
-  // A proxy slot may have come free: an endpoint that waited for one takes it.
-  matchKnownRemoteEndpoints();
+  // A proxy slot came free: an endpoint that waited for one takes it. Only
+  // then. The retry walks every remembered remote endpoint against every local
+  // one, holding this agent's mutex throughout and taking the participant's
+  // for each lookup. A ROS 2 process that shuts down disposes every endpoint
+  // it has (parameter services, rosout, actions), nearly all of them never
+  // matched here: retrying on each dispose kept those mutexes busy for
+  // seconds, and the readers and writers that need them waited.
+  if (proxyFreed) {
+    matchKnownRemoteEndpoints();
+  }
 }
 
 void SEDPAgent::handleSubscriptionReaderMessage(const TopicData &readerData,
@@ -565,6 +574,7 @@ void SEDPAgent::matchKnownRemoteEndpoints() {
   // cheap to run on each local endpoint creation and each freed proxy. The
   // registry is not mutated here (records only leave it on dispose / the
   // participant's departure), so iterating the pool is safe.
+  ++Diagnostics::SEDP::known_endpoint_match_walks;
   for (auto &remote : m_knownRemoteReaders) {
     Participant::Writers writers;
     const std::size_t count = m_part->getMatchingWriters(remote, writers);
