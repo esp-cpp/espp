@@ -9,6 +9,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/base_component"
   "../../../components/format"
   "../../../components/logger"
+  "../../../components/task"
   "../../../components/usb_device"
   "../../../components/xinput"
 )

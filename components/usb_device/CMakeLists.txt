@@ -16,7 +16,8 @@ idf_component_register(
   # esp_vfs_t) to redirect stdout to the CDC interface.
   # sdmmc: the public header names sdmmc_card_t (MscMedium::sd_card).
   # xinput: the X-Input wire format (xinput.hpp), used by the public header
-  REQUIRES base_component esp_tinyusb sdmmc vfs xinput
+  # task: espp::Task::BaseConfig (Config::task_config), in the public header
+  REQUIRES base_component esp_tinyusb sdmmc task vfs xinput
   PRIV_REQUIRES ${usb_device_priv_requires}
 )
 

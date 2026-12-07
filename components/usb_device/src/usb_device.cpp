@@ -1431,6 +1431,23 @@ bool UsbDevice::initialize(std::error_code &ec) {
                  config_.fs_phy == 0 ? "24/25" : "26/27");
   }
 #endif
+  // The device task (Config::task_config), checked here for a clear error
+  // rather than esp_tinyusb's. The priority is clamped as espp::Task clamps it.
+  const auto &task = config_.task_config;
+  const int task_core = task.core_id < 0 ? tusb_cfg.task.xCoreID : task.core_id;
+  if (task.stack_size_bytes == 0 || task.priority == 0 || task_core >= portNUM_PROCESSORS ||
+      task.stack_alloc_caps != 0) {
+    logger_.error("Invalid device task config: stack {} B, priority {} (min 1), core {} (-1 .. "
+                  "{}), stack_alloc_caps {:#x} (must be 0: esp_tinyusb allocates the stack)",
+                  task.stack_size_bytes, task.priority, task.core_id, portNUM_PROCESSORS - 1,
+                  task.stack_alloc_caps);
+    ec = std::make_error_code(std::errc::invalid_argument);
+    return false;
+  }
+  tusb_cfg.task.size = task.stack_size_bytes;
+  tusb_cfg.task.priority =
+      static_cast<uint8_t>(std::min<size_t>(task.priority, configMAX_PRIORITIES - 1));
+  tusb_cfg.task.xCoreID = task_core;
   tusb_cfg.descriptor.device = &impl_->device_desc;
   tusb_cfg.descriptor.string = impl_->strings.data();
   tusb_cfg.descriptor.string_count = static_cast<int>(impl_->strings.size());

@@ -14,8 +14,10 @@
 
 #include "base_component.hpp"
 #include "sd_protocol_types.h" // sdmmc_card_t, for MscMedium::sd_card
+#include "task.hpp"            // espp::Task::BaseConfig, for Config::task_config
 #include "tinyusb.h"           // for tinyusb_event_t (esp_tinyusb is already a REQUIRES dependency)
-#include "xinput.hpp"          // X-Input (Xbox 360) gamepad state + descriptor helpers
+#include "tinyusb_default_config.h" // TINYUSB_DEFAULT_TASK_*: Config::task_config's defaults
+#include "xinput.hpp"               // X-Input (Xbox 360) gamepad state + descriptor helpers
 
 namespace espp {
 
@@ -379,6 +381,22 @@ public:
      *  GPIO 26 / 27 (IDF's power-on mapping), -1 = leave the mapping alone.
      *  Ignored on other targets and for the high-speed port. */
     int fs_phy{0};
+
+    /** The TinyUSB device task, which runs the USB stack and every function's
+     *  callbacks (receive callbacks, events, MSC medium reads and writes). A
+     *  host expects its requests answered in time -- a mass storage host polls
+     *  the medium and resets or drops a device that stops answering -- so on a
+     *  core where other tasks can stay busy for long, give this task a
+     *  priority above theirs. The defaults are esp_tinyusb's
+     *  (TINYUSB_DEFAULT_TASK_*: 4 KB, priority 5, core 1 on dual-core targets).
+     *  esp_tinyusb creates the task itself, so: `name` is not used (it is
+     *  always "TinyUSB"); `priority` must be at least 1; `core_id` -1 means
+     *  esp_tinyusb's default core (it always pins the task);
+     *  `stack_alloc_caps` must be 0 (its stack comes from the default heap). */
+    espp::Task::BaseConfig task_config{.name = "TinyUSB",
+                                       .stack_size_bytes = TINYUSB_DEFAULT_TASK_SIZE,
+                                       .priority = TINYUSB_DEFAULT_TASK_PRIO,
+                                       .core_id = TINYUSB_DEFAULT_TASK_AFFINITY};
 
     std::optional<CdcFunction> cdc{};       /**< Enable a CDC-ACM function. */
     std::optional<VendorFunction> vendor{}; /**< Enable a vendor-specific / WebUSB function. */
