@@ -5,8 +5,10 @@ name: Host sanitizers (TSan / ASan + UBSan)
 # is heavily concurrent (transport worker pool, socket reactor, protocol
 # scheduler, deferred dispatchers), and most defects found in review have been
 # data races, deadlocks, and use-after-frees - exactly the classes these
-# sanitizers detect mechanically. Runs whenever RTPS or its concurrency
-# building blocks change. Every other pc/ unit test runs here too: the
+# sanitizers detect mechanically. ASan + UBSan run twice, the second time with
+# the RTPS engine built with static storage as on ESP targets (fixed pools that
+# fill up), so the tests' static forms run too. Runs whenever RTPS or its
+# concurrency building blocks change. Every other pc/ unit test runs here too: the
 # EventManager test (pc/tests/event_manager.cpp) for the same reasons, and
 # espp::Battery's (pc/tests/battery.cpp; deterministic, every reading carries
 # a simulated time) and the ODrive golden vectors under ASan + UBSan.
@@ -97,6 +99,14 @@ jobs:
           # -fno-sanitize-recover makes the first UB report abort the test.
           - sanitizer: address+undefined
             cflags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+            ldflags: "-fsanitize=address,undefined"
+          # The same with static storage (RTPS_STORAGE_STATIC), as every ESP
+          # build has it: fixed-capacity proxy pools, registries and histories
+          # that refuse when full, where a host build grows them. The tests
+          # that branch on the storage model (rtps_proxy_pool_full_match,
+          # rtps_sedp_history_overflow, ...) run their static form here only.
+          - sanitizer: address+undefined, static storage
+            cflags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -DRTPS_STORAGE_STATIC"
             ldflags: "-fsanitize=address,undefined"
     name: ${{ matrix.sanitizer }}
     steps:

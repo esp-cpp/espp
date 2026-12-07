@@ -21,13 +21,14 @@
 //  2. A creation the participant refuses gives the pooled endpoint back: with
 //     the participant's slots full, the refused writers do not exhaust the
 //     global stateful pool, so once a slot frees up a writer can be created.
-//  3. A refused ANNOUNCEMENT gives the pooled endpoint back too. On the host
-//     the dynamic ring never refuses until it hits its 16-bit index ceiling,
-//     so the SEDP publications writer's history is filled to exactly that
-//     (tens of thousands of changes), after which every creation is refused by
-//     the announcement, not by the participant cap: more refusals than the
-//     stateful pool has slots, and a second participant must still be able
-//     to create a writer (the refused ones leaked a pool slot each before).
+//  3. A refused ANNOUNCEMENT gives the pooled endpoint back too. The SEDP
+//     publications writer's history is filled until it refuses - with dynamic
+//     storage at the ring's 16-bit index ceiling (tens of thousands of
+//     changes), with static storage at HISTORY_SIZE_STATEFUL - after which
+//     every creation is refused by the announcement, not by the participant
+//     cap: more refusals than the stateful pool has slots, and a second
+//     participant must still be able to create a writer (the refused ones
+//     leaked a pool slot each before).
 //  4. The caps agree: with static storage the history covers the user
 //     endpoints of a participant (config.hpp's static_assert, restated here
 //     with the same arithmetic so a profile change shows up in this test).
@@ -110,16 +111,22 @@ bool refused_announcement_resets_pool() {
       a->getWriter(rtps::ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER));
   CHECK(sedp != nullptr, "SEDP publications writer");
 
-  // Fill the dynamic ring until it refuses: a builtin writer never
-  // overwrites, so the first nullptr is the ceiling (grow() stops doubling
-  // past what 16-bit ring indices can address).
+  // Fill the ring until it refuses: a builtin writer never overwrites, so the
+  // first nullptr is the ceiling - the static ring's capacity, or where the
+  // dynamic one stops growing (grow() stops doubling past what 16-bit ring
+  // indices can address).
   const uint8_t payload[4] = {0, 0, 0, 0};
   std::size_t added = 0;
   while (added < 200000 &&
          sedp->newChange(rtps::ChangeKind_t::ALIVE, payload, sizeof(payload)) != nullptr) {
     ++added;
   }
+#ifdef RTPS_STORAGE_DYNAMIC
   CHECK(added > 1000 && added < 200000, "the SEDP history reached its ceiling");
+#else
+  CHECK(added > 0 && added <= rtps::Config::HISTORY_SIZE_STATEFUL,
+        "the SEDP history refused at its static capacity");
+#endif
   std::printf("SEDP history refused after %zu changes\n", added);
 
   // Every creation is now refused by the announcement (the participant has

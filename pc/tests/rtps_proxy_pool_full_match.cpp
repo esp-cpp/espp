@@ -13,7 +13,8 @@
 //
 // Hand-crafted datagrams through Participant::newMessage; no network. The
 // pool can only fill under static storage (RTPS_STORAGE_STATIC, the embedded
-// profile; the interop QEMU firmware), so the checks are in two forms:
+// profile; the interop QEMU firmware; the host sanitizer job built with it),
+// so the checks are in two forms:
 //  - static storage: NUM_WRITER_PROXIES_PER_READER + 1 remote writers on one
 //    topic for one local reader match exactly NUM_WRITER_PROXIES_PER_READER,
 //    the overflow writer is not among them, and it IS once one matched writer
@@ -21,7 +22,7 @@
 //    1 remote readers on a local writer, freed by their participant leaving
 //    (SPDP dispose) - the overflow reader belongs to a second participant and
 //    must then be matched.
-//  - dynamic storage (every host build, so the matrix runs this form): the
+//  - dynamic storage (every other host build): the
 //    pools grow, every announced endpoint is matched at once, and a dispose /
 //    a departure removes exactly its proxies. The static form is what the
 //    device runs; this form pins that the same code path keeps the host

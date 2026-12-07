@@ -13,7 +13,9 @@
 //
 // Exits 0 on success, 1 on the first failed check.
 
+#ifndef RTPS_STORAGE_STATIC // the static-storage CI job defines it for every unit
 #define RTPS_STORAGE_STATIC
+#endif
 #include "rtps/storages/HistoryCacheWithDeletion.hpp"
 
 #include <chrono>
