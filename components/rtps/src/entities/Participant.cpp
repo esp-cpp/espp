@@ -217,6 +217,11 @@ bool Participant::deleteReader(Reader *reader) {
   for (unsigned int i = 0; i < m_readers.size(); i++) {
     if (m_readers[i] == reader) {
       m_readers[i] = nullptr;
+      // The remote writers it matched went back to the registry
+      // (SEDPAgent::deleteReader): another reader on the topic that found the
+      // registry full when one was announced takes it now. Only once the slot
+      // is clear - before, the walk would match them to this reader again.
+      m_sedpAgent.retryKnownRemoteEndpoints();
       return true;
     }
   }
@@ -249,6 +254,7 @@ bool Participant::deleteWriter(Writer *writer) {
   for (unsigned int i = 0; i < m_writers.size(); i++) {
     if (m_writers[i] == writer) {
       m_writers[i] = nullptr;
+      m_sedpAgent.retryKnownRemoteEndpoints(); // see deleteReader()
       return true;
     }
   }

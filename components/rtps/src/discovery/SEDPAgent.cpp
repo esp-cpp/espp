@@ -509,10 +509,10 @@ void SEDPAgent::removeRemoteEndpoint(const Guid_t &guid) {
 
   // A proxy slot came free: an endpoint that waited for one takes it. Only
   // then. The retry walks every remembered remote endpoint against every local
-  // one, with this agent's mutex and the participant's held. A ROS 2 process
-  // that shuts down disposes every endpoint it has (parameter services, rosout,
-  // actions), nearly all of them never matched here, and resends the disposes
-  // it has no ACKNACK for: retrying on each one kept those mutexes busy for
+  // one, holding this agent's mutex throughout and taking the participant's
+  // for each lookup. A ROS 2 process that shuts down disposes every endpoint
+  // it has (parameter services, rosout, actions), nearly all of them never
+  // matched here: retrying on each dispose kept those mutexes busy for
   // seconds, and the readers and writers that need them waited.
   if (proxyFreed) {
     matchKnownRemoteEndpoints();

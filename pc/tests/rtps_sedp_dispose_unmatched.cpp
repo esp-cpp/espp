@@ -21,6 +21,9 @@
 //  3. The dispose of a matched remote writer, then of a matched remote reader:
 //     one walk each, and each is unmatched.
 //
+// The counter is process-wide, so the test runs on a domain of its own: a
+// participant elsewhere on domain 0 that left mid-test would walk too.
+//
 // Exits 0 on success, 1 on the first failed check.
 
 #include <cstdint>
@@ -48,6 +51,7 @@ using namespace rtps_crafted;
   } while (0)
 
 constexpr rtps::Ip4AddressBytes kIp{127, 0, 0, 1};
+constexpr rtps::DomainId_t kDomain = 117; // no other test uses it
 constexpr const char *kShared = "shared_topic";
 constexpr const char *kType = "SharedType";
 constexpr int kUnmatched = 20; // remote writers and readers each
@@ -88,7 +92,9 @@ rtps::EntityId_t endpoint_id(int n, rtps::EntityKind_t kind) {
 uint32_t walks() { return rtps::Diagnostics::SEDP::known_endpoint_match_walks.load(); }
 
 bool run_checks() {
-  rtps::Domain domain(kIp);
+  rtps::DomainConfig config;
+  config.domain_id = kDomain;
+  rtps::Domain domain(kIp, config);
   rtps::Participant *part = domain.createParticipant();
   CHECK(part != nullptr, "createParticipant");
   // The local endpoints first: each creation walks the registry itself.

@@ -63,7 +63,9 @@ public:
   uint32_t getNumKnownRemoteWriters();
   /// Match every remembered remote endpoint against the local endpoints:
   /// called after proxies were freed (a remote participant left), so an
-  /// endpoint that found no room in a proxy pool takes the slot.
+  /// endpoint that found no room in a proxy pool takes the slot, and after a
+  /// local endpoint was deleted, whose remote endpoints went back to the
+  /// registry for another local endpoint on the topic.
   void retryKnownRemoteEndpoints();
   /// Points the registry's records of the remote participant `guidPrefix`'s
   /// endpoints at the locators it now announces. The caller holds getMutex()
