@@ -38,6 +38,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/task"
   "../../../components/telemetry"
   "../../../components/timer"
+  "../../../components/trajectory_planner"
   "../../../components/usb_device"
   "../../../components/xinput"
 )
@@ -56,7 +57,7 @@ endif()
 
 set(
   COMPONENTS
-  "main esptool_py adrc base_component cli control_loop dispatcher format logger pid plant serialization stream_frame task telemetry timer usb_device xinput esp_tinyusb coredump monitor ota system espcoredump esp_psram"
+  "main esptool_py adrc base_component cli control_loop dispatcher format logger pid plant serialization stream_frame task telemetry timer trajectory_planner usb_device xinput esp_tinyusb coredump monitor ota system espcoredump esp_psram"
   CACHE STRING
   "List of components to include"
   )
