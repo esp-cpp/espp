@@ -109,12 +109,14 @@ struct Reference {
            std::isfinite(delay) && delay >= 0.0f;
   }
 
-  /// The reference at loop time t (seconds).
-  float value_at(float t) const {
+  /// The reference at loop time t (seconds). The phase is computed in double so
+  /// that a periodic reference stays exact on long runs.
+  float value_at(double t) const {
     if (waveform == Waveform::Constant || t < delay)
       return offset;
-    const float tw = t - delay;
-    const float phase = tw / period - std::floor(tw / period); // [0, 1)
+    const double tw = t - delay;
+    const double cycles = tw / period;
+    const auto phase = static_cast<float>(cycles - std::floor(cycles)); // [0, 1)
     switch (waveform) {
     case Waveform::Step:
       return offset + amplitude;
