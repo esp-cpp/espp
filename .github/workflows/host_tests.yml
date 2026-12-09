@@ -151,6 +151,7 @@ jobs:
           components/canopen/can_bridge_example/virtual/build_wasm.sh
           components/gamepad_map/virtual/build_wasm.sh
           components/hid-rp/inspector/build_wasm.sh
+          components/control_loop/virtual/build_wasm.sh
       - name: The protocol, end to end (the apps' code over the virtual device)
         env:
           REQUIRE_VIRTUAL_DEVICES: "1"
@@ -172,3 +173,8 @@ jobs:
           REQUIRE_VIRTUAL_DEVICES: "1"
           CHROME: google-chrome
         run: node components/hid-rp/web/test/hid_inspector_ui_test.js
+      - name: The Control Lab in headless Chrome
+        env:
+          REQUIRE_VIRTUAL_DEVICES: "1"
+          CHROME: google-chrome
+        run: node components/control_loop/web/test/virtual_device_ui_test.js

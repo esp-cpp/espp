@@ -43,8 +43,12 @@ const BLOCKS = [
   { name: "app hand-back", file: "app_hand_back.js" },
   // the "virtual device" transport over a device compiled to WebAssembly: the
   // CAN bridge console and the DS402 panel (the virtual CAN bridge), and the
-  // Gamepad Map console (the virtual gamepad map device)
+  // Gamepad Map console (the virtual gamepad map device), and the Control Lab
+  // (the virtual control loop)
   { name: "virtual device", file: "virtual_device.js" },
+  // espp.plant/1 plant specs (parsePlantSpec, mirroring espp::Plant's model
+  // builders): the Control Lab, which loads a simulated plant into a control loop
+  { name: "plant spec", file: "plant_spec.js" },
 ];
 
 function beginLine(block) {
