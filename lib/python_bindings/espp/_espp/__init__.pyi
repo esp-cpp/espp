@@ -3431,6 +3431,29 @@ class Pid:
            *        operator() were called)
            * @return Most recent integrator value.
         """
+    @typing.overload
+    def update(self, error: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        Update the PID controller with the latest error measurement, timing the integral and derivative with the clock since the previous call.
+        """
+    @typing.overload
+    def update(self, error: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        *
+           * @brief Update the PID controller with the latest error measurement and
+           *        the time since the previous update, getting the output control
+           *        signal in return.
+           *
+           * Uses \\p dt instead of the clock, so a caller that owns the timing (a
+           * fixed-rate control loop, a simulation, a test) gets a deterministic
+           * result. Do not mix it with update(float) on one controller: that one
+           * measures the time since its own previous call.
+           *
+           * @param error Latest error signal.
+           * @param dt Time since the previous update, in seconds (0 on the first
+           *        update: no integral or derivative contribution).
+           * @return The output control signal based on the PID state and error.
+        """
 class QosBand:
     """
     *
@@ -5212,7 +5235,15 @@ class TrajectoryPlanner:
         *
            * @brief Configuration for the TrajectoryPlanner.
         """
-        def __init__(self, max_linear_velocity: typing.SupportsFloat | typing.SupportsIndex = 1.0, max_reverse_linear_velocity: typing.SupportsFloat | typing.SupportsIndex = 0.0, max_angular_velocity: typing.SupportsFloat | typing.SupportsIndex = 3.141590118408203, driving_profile: TrajectoryPlanner.MotionProfile = ..., stopping_profile: TrajectoryPlanner.MotionProfile = ..., enforce_motion_envelope: bool = False, max_centripetal_acceleration: typing.SupportsFloat | typing.SupportsIndex = 0.10000000149011612, output_callback: collections.abc.Callable[[TrajectoryPlanner.MotionCommand], None] | None = None, planning_period: datetime.timedelta = ..., planning_task_config: Task.BaseConfig = ..., callback_task_config: Task.BaseConfig = ..., log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+        def __init__(self, max_linear_velocity: typing.SupportsFloat | typing.SupportsIndex = 1.0, max_reverse_linear_velocity: typing.SupportsFloat | typing.SupportsIndex = 0.0, max_angular_velocity: typing.SupportsFloat | typing.SupportsIndex = 3.141590118408203, driving_profile: TrajectoryPlanner.MotionProfile = ..., stopping_profile: TrajectoryPlanner.MotionProfile = ..., enforce_motion_envelope: bool = False, max_centripetal_acceleration: typing.SupportsFloat | typing.SupportsIndex = 0.10000000149011612, output_callback: collections.abc.Callable[[TrajectoryPlanner.MotionCommand], None] | None = None, planning_period: datetime.timedelta = ..., planning_task_config: Task.BaseConfig = ..., callback_task_config: Task.BaseConfig = ..., auto_start: bool = True, log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+            ...
+        @property
+        def auto_start(self) -> bool:
+            """
+            *< Start the planning task in the constructor. False = manual mode: nothing runs until start_task(), or you call update(dt) yourself (a simulation, or your own control loop); the output_callback is only called by the task.
+            """
+        @auto_start.setter
+        def auto_start(self, arg0: bool) -> None:
             ...
         @property
         def callback_task_config(self) -> Task.BaseConfig:
@@ -5402,6 +5433,17 @@ class TrajectoryPlanner:
            * them itself.
            *
            * @return True if the task was stopped, False if it was not running.
+        """
+    def update(self, dt: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        *
+           * @brief Advance the planner by one time step.
+           *
+           * Called by the periodic task. Without the task (Config::auto_start False,
+           * or after stop_task()), call it yourself from your own control loop or a
+           * simulation, then read output(): a deterministic, clock-free step.
+           *
+           * @param dt Time step in seconds. Must be > 0; ignored otherwise.
         """
 class ThreadPool:
     """

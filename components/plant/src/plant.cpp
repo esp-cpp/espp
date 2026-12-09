@@ -50,15 +50,13 @@ Matrix expm(Matrix m, size_t n) {
   if (norm > 0.5)
     squarings = static_cast<int>(std::ceil(std::log2(norm / 0.5)));
   const double scale = std::ldexp(1.0, -squarings);
-  for (auto &v : m)
-    v *= scale;
+  std::transform(m.begin(), m.end(), m.begin(), [scale](double v) { return v * scale; });
   Matrix result(n * n, 0.0), term(n * n, 0.0);
   for (size_t i = 0; i < n; i++)
     result[i * n + i] = term[i * n + i] = 1.0;
   for (int k = 1; k <= 18; k++) {
     term = multiply(term, m, n);
-    for (auto &v : term)
-      v /= k;
+    std::transform(term.begin(), term.end(), term.begin(), [k](double v) { return v / k; });
     for (size_t i = 0; i < n * n; i++)
       result[i] += term[i];
   }
@@ -110,12 +108,11 @@ Plant::Model tf_double(std::vector<double> num, std::vector<double> den, std::st
       lead++;
     p.erase(p.begin(), p.begin() + lead);
   };
-  for (double v : num)
-    if (!std::isfinite(v))
-      return fail(error, "the numerator has a non-finite coefficient");
-  for (double v : den)
-    if (!std::isfinite(v))
-      return fail(error, "the denominator has a non-finite coefficient");
+  auto non_finite = [](double v) { return !std::isfinite(v); };
+  if (std::any_of(num.begin(), num.end(), non_finite))
+    return fail(error, "the numerator has a non-finite coefficient");
+  if (std::any_of(den.begin(), den.end(), non_finite))
+    return fail(error, "the denominator has a non-finite coefficient");
   strip(num);
   strip(den);
   if (den.empty())
@@ -127,8 +124,7 @@ Plant::Model tf_double(std::vector<double> num, std::vector<double> den, std::st
     return fail(error, "the model order is above Plant::kMaxOrder");
   // normalize to a monic denominator, pad the numerator to its length
   const double lead = den[0];
-  for (auto &v : den)
-    v /= lead;
+  std::transform(den.begin(), den.end(), den.begin(), [lead](double v) { return v / lead; });
   std::vector<double> b(den.size(), 0.0);
   for (size_t i = 0; i < num.size(); i++)
     b[den.size() - num.size() + i] = num[i] / lead;
@@ -179,8 +175,7 @@ Plant::Model Plant::Model::zeros_poles_gain(std::span<const std::complex<float>>
   if (!conjugates_paired(poles))
     return fail(error, "a complex pole is missing its conjugate");
   auto num = poly_from_roots(zeros);
-  for (auto &v : num)
-    v *= gain;
+  std::transform(num.begin(), num.end(), num.begin(), [gain](double v) { return v * gain; });
   return tf_double(std::move(num), poly_from_roots(poles), error);
 }
 
@@ -292,9 +287,8 @@ bool Plant::update_discretization(float dt) {
       ad_[i * n + j] = static_cast<float>(e[i * na + j]);
     bd_[i] = static_cast<float>(e[i * na + n]);
   }
-  for (float v : ad_)
-    if (!std::isfinite(v))
-      return false;
+  if (!std::all_of(ad_.begin(), ad_.end(), [](float v) { return std::isfinite(v); }))
+    return false;
   dt_ = dt;
   return true;
 }

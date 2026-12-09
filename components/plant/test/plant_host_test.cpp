@@ -258,9 +258,9 @@ TEST_CASE("a PID loop on a simulated plant settles on the setpoint") {
                  .output_max = 12.0f,
                  .log_level = espp::Logger::Verbosity::NONE});
   const float setpoint = 1.0f, dt = 0.001f;
-  float y = 0.0f, u = 0.0f;
+  float y = 0.0f;
   for (int i = 0; i < 5000; i++) {
-    u = pid.update(setpoint - y, i == 0 ? 0.0f : dt);
+    const float u = pid.update(setpoint - y, i == 0 ? 0.0f : dt);
     y = motor.step(u, dt);
   }
   CHECK(y == doctest::Approx(setpoint).epsilon(1e-3));
