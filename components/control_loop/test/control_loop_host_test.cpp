@@ -135,6 +135,34 @@ TEST_CASE("a PID loop tracks a step on a simulated first-order plant") {
   CHECK(s.output == doctest::Approx(0.5f).epsilon(1e-2));
 }
 
+TEST_CASE("a reference starts when it is set, so setting a step again steps again") {
+  const Reference step{.waveform = Waveform::Step, .offset = 0, .amplitude = 1, .delay = 0.1f};
+  ControlLoop loop(sim(Plant::Model::first_order(1.0f, 0.1f), {}, step));
+  CHECK(run(loop, 0.05f).reference == 0.0f);
+  CHECK(run(loop, 1.0f).reference == 1.0f);
+  // a constant in between, then the step again: offset for `delay`, then the step
+  REQUIRE(loop.set_reference({.waveform = Waveform::Constant, .offset = 0.5f}));
+  CHECK(run(loop, 0.5f).reference == 0.5f);
+  REQUIRE(loop.set_reference(step));
+  CHECK(run(loop, 0.05f).reference == 0.0f);
+  CHECK(run(loop, 0.1f).reference == 1.0f);
+  // the same step set again steps again
+  REQUIRE(loop.set_reference(step));
+  CHECK(run(loop, 0.05f).reference == 0.0f);
+  CHECK(run(loop, 0.1f).reference == 1.0f);
+  // a periodic reference starts at its first half-period: a square is high
+  // for half a period from `delay` after it is set, wherever the loop clock is
+  REQUIRE(loop.set_reference(
+      {.waveform = Waveform::Square, .offset = 0, .amplitude = 1, .period = 1, .delay = 0}));
+  CHECK(run(loop, 0.25f).reference == 1.0f);
+  CHECK(run(loop, 0.5f).reference == 0.0f);
+  // reset restarts the reference with the clock
+  REQUIRE(loop.set_reference(step));
+  run(loop, 1.0f);
+  loop.reset();
+  CHECK(run(loop, 0.05f).reference == 0.0f);
+}
+
 TEST_CASE("first- and second-order ADRC track the step too") {
   {
     ControlLoop loop(sim(Plant::Model::first_order(2.0f, 0.5f),
