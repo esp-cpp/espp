@@ -281,6 +281,8 @@ jobs:
           target: esp32
         - path: 'components/pid/example'
           target: esp32
+        - path: 'components/plant/example'
+          target: esp32s3
         - path: 'components/ping/example'
           target: esp32s3
         - path: 'components/provisioning/example'

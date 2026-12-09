@@ -102,6 +102,26 @@ public:
     float t = std::chrono::duration<float>(curr_ts - prev_ts_).count();
 #endif                                     // ESP_PLATFORM
     prev_ts_ = curr_ts;
+    return update(error, t);
+  }
+
+  /**
+   * @brief Update the PID controller with the latest error measurement and
+   *        the time since the previous update, getting the output control
+   *        signal in return.
+   *
+   * Uses \p dt instead of the clock, so a caller that owns the timing (a
+   * fixed-rate control loop, a simulation, a test) gets a deterministic
+   * result. Do not mix it with update(float) on one controller: that one
+   * measures the time since its own previous call.
+   *
+   * @param error Latest error signal.
+   * @param dt Time since the previous update, in seconds (0 on the first
+   *        update: no integral or derivative contribution).
+   * @return The output control signal based on the PID state and error.
+   */
+  float update(float error, float dt) {
+    const float t = dt > 0 ? dt : 0;
     std::lock_guard<std::recursive_mutex> lk(mutex_);
     error_ = error;
     float integrand = config_.ki * error_ * t;

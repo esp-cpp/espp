@@ -163,6 +163,7 @@ jobs:
             components/persistent_data
             components/pi4ioe5v
             components/pid
+            components/plant
             components/ping
             components/provisioning
             components/qemu

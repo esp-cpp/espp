@@ -473,8 +473,23 @@ def _fix_base_classes(code: str) -> str:
 # The srcML inner-struct bug (above) also swallows the declaration right after
 # such a class's constructor: Battery loses update(reading), leaving a bare
 # `&espp::Battery::update` for the remaining update(reading, now) that is
-# ambiguous between the two overloads. Bind both, by exact text (exactly once).
+# ambiguous between the two overloads. Pid loses update(error) the same way,
+# leaving update(error, dt). Bind both, by exact text (exactly once).
 _LOST_OVERLOAD_FIX = {
+    (
+        '.def("update",\n'
+        '          &espp::Pid::update,\n'
+        '          py::arg("error"), py::arg("dt"),'
+    ): (
+        '.def("update",\n'
+        '          py::overload_cast<float>(&espp::Pid::update),\n'
+        '          py::arg("error"),\n'
+        '          "Update the PID controller with the latest error measurement, timing '
+        'the integral and derivative with the clock since the previous call.")\n'
+        '      .def("update",\n'
+        '          py::overload_cast<float, float>(&espp::Pid::update),\n'
+        '          py::arg("error"), py::arg("dt"),'
+    ),
     (
         '.def("update",\n'
         '          &espp::Battery::update,\n'
