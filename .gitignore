@@ -80,4 +80,5 @@ components/rtps/interop/qemu/images/
 components/canopen/web/virtual_can_bridge.js
 components/gamepad_map/web/virtual_gamepad_map.js
 components/control_loop/web/virtual_control_loop.js
+components/control_loop/web/virtual_drive.js
 components/hid-rp/web/hid_inspector.js

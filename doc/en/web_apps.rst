@@ -100,6 +100,18 @@ device may serve a protocol on any dispatcher module id.
   (the loop around its simulated DC motor) compiled to WebAssembly and running
   in the page, so controllers can be tried and tuned without any hardware.
 
+- **Drive Lab** (``drive_lab.html``) — drive a :doc:`differential-drive base
+  <motor_control/control_loop>` from the browser with an on-screen joystick,
+  the keyboard or a gamepad, and watch it move top-down along its path while
+  the target, planned and measured velocities and both wheel loops plot live;
+  tune its trajectory planner (velocity, acceleration and jerk limits), its
+  wheel speed controllers, its wheel motors (``espp.plant/1`` specs) and its
+  geometry, and push a disturbance on either wheel.
+
+  It also offers a **virtual device**: the drive example's device side (the
+  planner and both wheel loops around simulated motors) compiled to
+  WebAssembly and running in the page.
+
 - **System Console** (``system_console.html``) — device info (chip, firmware,
   partitions, reset reason, uptime, memory), reboot and reboot-into-bootloader
   for the :doc:`system <system/system>` component, plus live heap gauges and a

@@ -72,6 +72,7 @@ Module id  Protocol                                                  Protocol id
 10         VL53L5CX ToF console (``espp::Vl53l5cxService``)          ``espp.vl53l5cx`` v1
 11         Gamepad map (``espp::GamepadMapService``)                 ``espp.gamepad_map`` v1
 12         Control Lab (``espp::ControlLoopService``)                ``espp.control_loop`` v1
+13         Drive Lab (``espp::DriveService``)                        ``espp.drive`` v1
 0xF0-0xFE  reserved for dispatcher / meta use
 0xFF       capability discovery
 =========  ========================================================  ==================================

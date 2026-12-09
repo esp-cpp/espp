@@ -20,11 +20,25 @@ reference and the plant, push a disturbance, and watch the response live. The
 Control Lab also runs the example's device side in the page as a virtual
 device (WebAssembly), so it works without hardware.
 
+Differential Drive
+------------------
+
+`espp::DifferentialDrive` builds a differential-drive base from the same
+pieces: a joystick-style target through a :doc:`trajectory_planner` (velocity,
+acceleration and jerk limits), a `ControlLoop` speed loop per wheel (each with
+its own simulated DC motor, or the real wheel through callbacks), and the
+measured wheel speeds back to the base's linear / angular velocity and pose.
+`espp::DriveService` serves it to the **Drive Lab** web app (`drive_lab.html`,
+module 13, `espp.drive`): drive it with an on-screen joystick, the keyboard or
+a gamepad, watch it move top-down, and tune the planner, the wheel loops, the
+wheel motors and the geometry -- also against its virtual device.
+
 .. ------------------------------- Example -------------------------------------
 
 .. toctree::
 
    control_loop_example
+   drive_example
 
 .. ---------------------------- API Reference ----------------------------------
 
@@ -34,3 +48,5 @@ API Reference
 .. include-build-file:: inc/control_loop.inc
 .. include-build-file:: inc/control_loop_service.inc
 .. include-build-file:: inc/control_loop_types.inc
+.. include-build-file:: inc/differential_drive.inc
+.. include-build-file:: inc/drive_service.inc
