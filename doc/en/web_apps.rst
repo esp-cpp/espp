@@ -87,6 +87,19 @@ device may serve a protocol on any dispatcher module id.
   (its buttons can be held, or follow a gamepad on the computer), so maps can
   be edited and previewed without a dongle.
 
+- **Control Lab** (``control_lab.html``) — tune a :doc:`control loop
+  <motor_control/control_loop>` from the browser: switch between PID, first-
+  and second-order ADRC and open loop and tune their parameters while the loop
+  runs, change the reference (step, square, sine, ...), replace the simulated
+  plant with any ``espp.plant/1`` spec (a transfer function, a state-space
+  model, a DC motor, ... with saturation, delay and noise) and push a
+  disturbance into it, and watch the reference, measurement, controller output
+  and internals live, with step-response metrics and pinned runs to compare.
+
+  It also offers a **virtual device**: the control loop example's device side
+  (the loop around its simulated DC motor) compiled to WebAssembly and running
+  in the page, so controllers can be tried and tuned without any hardware.
+
 - **System Console** (``system_console.html``) — device info (chip, firmware,
   partitions, reset reason, uptime, memory), reboot and reboot-into-bootloader
   for the :doc:`system <system/system>` component, plus live heap gauges and a

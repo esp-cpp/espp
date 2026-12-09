@@ -164,6 +164,7 @@ jobs:
             components/pi4ioe5v
             components/pid
             components/plant
+            components/control_loop
             components/ping
             components/provisioning
             components/qemu

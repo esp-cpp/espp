@@ -1,0 +1,17 @@
+menu "Example Configuration"
+
+    choice EXAMPLE_USB_PORT
+        prompt "USB port (ESP32-P4)"
+        default EXAMPLE_USB_PORT_HIGH_SPEED
+        depends on IDF_TARGET_ESP32P4
+        help
+            The ESP32-P4 has a full-speed and a high-speed USB-OTG port; pick the
+            one the board's USB connector is wired to.
+
+        config EXAMPLE_USB_PORT_FULL_SPEED
+            bool "Full-speed port"
+        config EXAMPLE_USB_PORT_HIGH_SPEED
+            bool "High-speed port"
+    endchoice
+
+endmenu

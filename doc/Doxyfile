@@ -176,6 +176,7 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/pcf85063/example/main/pcf85063_example.cpp \
   $(PROJECT_PATH)/components/pid/example/main/pid_example.cpp \
   $(PROJECT_PATH)/components/plant/example/main/plant_example.cpp \
+  $(PROJECT_PATH)/components/control_loop/example/main/control_loop_example.cpp \
   $(PROJECT_PATH)/components/provisioning/example/main/provisioning_example.cpp \
   $(PROJECT_PATH)/components/qtpy/example/main/qtpy_example.cpp \
   $(PROJECT_PATH)/components/qmi8658/example/main/qmi8658_example.cpp \
@@ -455,6 +456,9 @@ INPUT = \
   $(PROJECT_PATH)/components/pcf85063/include/pcf85063.hpp \
   $(PROJECT_PATH)/components/pid/include/pid.hpp \
   $(PROJECT_PATH)/components/plant/include/plant.hpp \
+  $(PROJECT_PATH)/components/control_loop/include/control_loop.hpp \
+  $(PROJECT_PATH)/components/control_loop/include/control_loop_service.hpp \
+  $(PROJECT_PATH)/components/control_loop/include/control_loop_types.hpp \
   $(PROJECT_PATH)/components/ping/include/ping.hpp \
   $(PROJECT_PATH)/components/provisioning/include/provisioning.hpp \
   $(PROJECT_PATH)/components/qmi8658/include/qmi8658.hpp \

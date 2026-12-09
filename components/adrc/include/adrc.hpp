@@ -48,7 +48,7 @@ inline float safe_nonzero(float value) {
   return value < 0.0f ? -adrc_epsilon : adrc_epsilon;
 }
 
-inline float sign(float value) { return (0.0f < value) - (value < 0.0f); }
+inline float sign(float value) { return static_cast<float>((0.0f < value) - (value < 0.0f)); }
 
 inline float fal(float error, float alpha, float delta) {
   auto safe_delta = std::max(delta, adrc_epsilon);

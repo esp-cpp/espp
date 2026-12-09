@@ -43,6 +43,7 @@ jobs:
           source ~/emsdk/emsdk_env.sh
           components/canopen/can_bridge_example/virtual/build_wasm.sh
           components/gamepad_map/virtual/build_wasm.sh
+          components/control_loop/virtual/build_wasm.sh
           components/hid-rp/inspector/build_wasm.sh
       - name: Build Documentation (HTML)
         run: |
