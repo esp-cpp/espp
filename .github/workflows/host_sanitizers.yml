@@ -105,8 +105,13 @@ jobs:
           # that refuse when full, where a host build grows them. The tests
           # that branch on the storage model (rtps_proxy_pool_full_match,
           # rtps_sedp_history_overflow, ...) run their static form here only.
+          # The best-effort history is the ESP32 profile's 2 samples (the
+          # desktop profile's 8 can absorb a burst when the send pool keeps up,
+          # so rtps_stateless_saturation's static form, which must see the
+          # KEEP_LAST ring overflow, flaked); the interop harness builds that
+          # test the same way.
           - sanitizer: address+undefined, static storage
-            cflags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -DRTPS_STORAGE_STATIC"
+            cflags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -DRTPS_STORAGE_STATIC -DRTPS_CFG_HISTORY_SIZE_STATELESS=2"
             ldflags: "-fsanitize=address,undefined"
     name: ${{ matrix.sanitizer }}
     steps:
