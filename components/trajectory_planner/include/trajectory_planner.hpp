@@ -140,13 +140,18 @@ Leave as nullptr to disable. */
         .name = "TP_cb",
         .stack_size_bytes = 8192,
         .priority = 0,
-        .core_id = -1}; /**< Underlying task config for the callback timer. */
+        .core_id = -1};     /**< Underlying task config for the callback timer. */
+    bool auto_start = true; /**< Start the planning task in the constructor. false = manual
+                                 mode: nothing runs until start_task(), or you call update(dt)
+                                 yourself (a simulation, or your own control loop); the
+                                 output_callback is only called by the task. */
     espp::Logger::Verbosity log_level = espp::Logger::Verbosity::WARN; /**< Logger verbosity. */
   };
 
   /**
    * @brief Construct the planner with the given configuration.
-   *        The periodic update task is started automatically.
+   *        The periodic update task is started automatically unless
+   *        Config::auto_start is false.
    * @param config Configuration parameters.
    */
   explicit TrajectoryPlanner(const Config &config);
@@ -247,6 +252,17 @@ Leave as nullptr to disable. */
    */
   bool stop_task();
 
+  /**
+   * @brief Advance the planner by one time step.
+   *
+   * Called by the periodic task. Without the task (Config::auto_start false,
+   * or after stop_task()), call it yourself from your own control loop or a
+   * simulation, then read output(): a deterministic, clock-free step.
+   *
+   * @param dt Time step in seconds. Must be > 0; ignored otherwise.
+   */
+  void update(float dt);
+
 protected:
   /// The reverse linear velocity limit in force (max_reverse_linear_velocity, or
   /// max_linear_velocity when it is 0). Call with mutex_ held.
@@ -262,16 +278,6 @@ protected:
                            profile mode (0 once a stop has completed). */
   };
   friend struct fmt::formatter<State>;
-
-  /**
-   * @brief Advance the planner by one time step.
-   *
-   * Called automatically by the periodic task. Can also be called manually
-   * when not using the task (e.g. in a user-managed control loop).
-   *
-   * @param dt Time step in seconds. Must be > 0; ignored otherwise.
-   */
-  void update(float dt);
 
   Config config_ = {}; /**< Active configuration. */
   State state_ = {};

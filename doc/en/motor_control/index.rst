@@ -10,6 +10,7 @@ Motor-control algorithms and controller interfaces. See also the
 
    pid
    adrc
+   plant
    motor_controller
    basicmicro
    mcp266

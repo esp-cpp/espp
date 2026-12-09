@@ -1815,6 +1815,20 @@ void py_init_module_espp(py::module &m) {
   } // end of inner classes & enums of Pid
 
   pyClassPid.def(py::init<const espp::Pid::Config &>())
+      .def("update", py::overload_cast<float>(&espp::Pid::update), py::arg("error"),
+           "Update the PID controller with the latest error measurement, timing the integral and "
+           "derivative with the clock since the previous call.")
+      .def("update", py::overload_cast<float, float>(&espp::Pid::update), py::arg("error"),
+           py::arg("dt"),
+           "*\n   * @brief Update the PID controller with the latest error measurement and\n   *   "
+           "     the time since the previous update, getting the output control\n   *        "
+           "signal in return.\n   *\n   * Uses \\p dt instead of the clock, so a caller that owns "
+           "the timing (a\n   * fixed-rate control loop, a simulation, a test) gets a "
+           "deterministic\n   * result. Do not mix it with update(float) on one controller: that "
+           "one\n   * measures the time since its own previous call.\n   *\n   * @param error "
+           "Latest error signal.\n   * @param dt Time since the previous update, in seconds (0 on "
+           "the first\n   *        update: no integral or derivative contribution).\n   * @return "
+           "The output control signal based on the PID state and error.\n")
       .def("__call__", &espp::Pid::operator(), py::arg("error"),
            "*\n   * @brief Update the PID controller with the latest error measurement,\n   *      "
            "  getting the output control signal in return.\n   *\n   * @note Tracks invocation "
@@ -3003,6 +3017,7 @@ void py_init_module_espp(py::module &m) {
                                                                       .stack_size_bytes = 8192,
                                                                       .priority = 0,
                                                                       .core_id = -1},
+                       bool auto_start = true,
                        espp::Logger::Verbosity log_level = espp::Logger::Verbosity::WARN) {
                       auto r_ctor_ = std::make_unique<espp::TrajectoryPlanner::Config>();
                       r_ctor_->max_linear_velocity = max_linear_velocity;
@@ -3016,6 +3031,7 @@ void py_init_module_espp(py::module &m) {
                       r_ctor_->planning_period = planning_period;
                       r_ctor_->planning_task_config = planning_task_config;
                       r_ctor_->callback_task_config = callback_task_config;
+                      r_ctor_->auto_start = auto_start;
                       r_ctor_->log_level = log_level;
                       return r_ctor_;
                     }),
@@ -3035,7 +3051,7 @@ void py_init_module_espp(py::module &m) {
                 py::arg("callback_task_config") =
                     espp::Task::BaseConfig{
                         .name = "TP_cb", .stack_size_bytes = 8192, .priority = 0, .core_id = -1},
-                py::arg("log_level") = espp::Logger::Verbosity::WARN)
+                py::arg("auto_start") = true, py::arg("log_level") = espp::Logger::Verbosity::WARN)
             .def_readwrite(
                 "max_linear_velocity", &espp::TrajectoryPlanner::Config::max_linear_velocity,
                 "*< Maximum forward linear velocity (m/s): the speed at full forward stick.")
@@ -3073,6 +3089,11 @@ void py_init_module_espp(py::module &m) {
             .def_readwrite("callback_task_config",
                            &espp::TrajectoryPlanner::Config::callback_task_config,
                            "*< Underlying task config for the callback timer.")
+            .def_readwrite(
+                "auto_start", &espp::TrajectoryPlanner::Config::auto_start,
+                "*< Start the planning task in the constructor. False = manual mode: nothing runs "
+                "until start_task(), or you call update(dt) yourself (a simulation, or your own "
+                "control loop); the output_callback is only called by the task.")
             .def_readwrite("log_level", &espp::TrajectoryPlanner::Config::log_level,
                            "*< Logger verbosity.");
   } // end of inner classes & enums of TrajectoryPlanner
@@ -3130,7 +3151,13 @@ void py_init_module_espp(py::module &m) {
            "*\n   * The planner can be started again with start_task(); the destructor stops\n   * "
            "them itself.\n   *\n   * @return True if the task was stopped, False if it was not "
            "running.\n",
-           py::call_guard<py::gil_scoped_release>());
+           py::call_guard<py::gil_scoped_release>())
+      .def("update", &espp::TrajectoryPlanner::update, py::arg("dt"),
+           "*\n   * @brief Advance the planner by one time step.\n   *\n   * Called by the "
+           "periodic task. Without the task (Config::auto_start False,\n   * or after "
+           "stop_task()), call it yourself from your own control loop or a\n   * simulation, then "
+           "read output(): a deterministic, clock-free step.\n   *\n   * @param dt Time step in "
+           "seconds. Must be > 0; ignored otherwise.\n");
   ////////////////////    </generated_from:trajectory_planner.hpp>    ////////////////////
 
   ////////////////////    <generated_from:thread_pool.hpp>    ////////////////////

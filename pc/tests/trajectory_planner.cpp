@@ -1,7 +1,8 @@
 // espp::TrajectoryPlanner end to end, through the installed library.
 //
-// Most checks step the planner by hand: a ManualPlanner stops the planner's
-// own timer and calls update(dt) at exactly the planning period, so the
+// Most checks step the planner by hand: a ManualPlanner runs the planner in
+// manual mode (Config::auto_start false, no timer) and calls update(dt) at
+// exactly the planning period, so the
 // velocity and acceleration bounds are measured with the real time step and
 // the results do not depend on how busy the machine is. (The previous
 // version timed the output callback with the wall clock, so a late or
@@ -30,14 +31,18 @@ namespace {
 
 constexpr float kDt = 0.020f; // the planning period, s
 
-// The planner, stepped by hand instead of by its timer.
+// The planner in manual mode, stepped by hand instead of by its timer.
 class ManualPlanner : public espp::TrajectoryPlanner {
 public:
   explicit ManualPlanner(const Config &config)
-      : espp::TrajectoryPlanner(config) {
-    stop_task(); // the constructor starts the timer; this test drives update() itself
-  }
+      : espp::TrajectoryPlanner(manual(config)) {}
   void step(float dt = kDt) { update(dt); }
+
+private:
+  static Config manual(Config config) {
+    config.auto_start = false; // no timer: this test drives update() itself
+    return config;
+  }
 };
 
 // Peak speeds and accelerations of a run, the accelerations split by phase.
@@ -91,6 +96,7 @@ void test_trapezoidal(espp::Logger &log) {
       .planning_period = std::chrono::milliseconds(20),
       .log_level = espp::Logger::Verbosity::WARN,
   });
+  check(log, !planner.is_running(), "manual mode (auto_start false) runs no task");
   Stats stats;
   planner.set_target(1.0f, 0.0f);
   stats.run(planner, 50); // 1 s

@@ -6,7 +6,7 @@ namespace espp {
 
 TrajectoryPlanner::TrajectoryPlanner(const Config &config)
     : BaseComponent("TrajectoryPlanner", config.log_level) {
-  if (set_config(config, /*reset_state=*/true)) {
+  if (set_config(config, /*reset_state=*/true) && config.auto_start) {
     start_task();
   }
 }
