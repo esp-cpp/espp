@@ -178,3 +178,8 @@ jobs:
           REQUIRE_VIRTUAL_DEVICES: "1"
           CHROME: google-chrome
         run: node components/control_loop/web/test/virtual_device_ui_test.js
+      - name: The Drive Lab in headless Chrome
+        env:
+          REQUIRE_VIRTUAL_DEVICES: "1"
+          CHROME: google-chrome
+        run: node components/control_loop/web/test/drive_lab_ui_test.js

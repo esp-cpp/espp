@@ -27,14 +27,14 @@ console.log("PASS " + carriers + " pages carry up-to-date copies of the shared b
 
 // Each block's carriers, so a page that silently lost its markers shows up here.
 const expected = {
-  "stream frame": 13, // every page that speaks stream_frame: 12 consoles and the hub
+  "stream frame": 14, // every page that speaks stream_frame: 13 consoles and the hub
   "can bridge": 2, // the CAN bridge console and the DS402 panel
-  "virtual device": 4, // the CAN bridge console and DS402 panel (virtual CAN bridge), the Gamepad Map console, the Control Lab
-  "module discovery": 12, // every dispatcher-module console
-  "connection helpers": 13, // ... and the hub
-  "app navigation": 21, // every web app
-  "app hand-back": 12, // every dispatcher-module console
-  "plant spec": 1, // the Control Lab
+  "virtual device": 5, // the CAN bridge console and DS402 panel (virtual CAN bridge), the Gamepad Map console, the Control Lab, the Drive Lab
+  "module discovery": 13, // every dispatcher-module console
+  "connection helpers": 14, // ... and the hub
+  "app navigation": 22, // every web app
+  "app hand-back": 13, // every dispatcher-module console
+  "plant spec": 2, // the Control Lab and the Drive Lab
 };
 for (const block of S.BLOCKS) {
   const n = pages.filter((f) => S.splice(fs.readFileSync(f, "utf8"), f).used.includes(block.name)).length;

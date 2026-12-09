@@ -1,6 +1,6 @@
 ## IDF Component Manager Manifest File
 license: "MIT"
-description: "Control loop (PID / ADRC against a simulated or real plant) + Control Lab web app service for ESP-IDF"
+description: "Control loop (PID / ADRC against a simulated or real plant) and differential drive, with Control Lab / Drive Lab web app services, for ESP-IDF"
 url: "https://github.com/esp-cpp/espp/tree/main/components/control_loop"
 repository: "git://github.com/esp-cpp/espp.git"
 maintainers:
@@ -8,6 +8,7 @@ maintainers:
 documentation: "https://esp-cpp.github.io/espp/motor_control/control_loop.html"
 examples:
   - path: example
+  - path: drive_example
 tags:
   - cpp
   - Component
@@ -25,3 +26,4 @@ dependencies:
   espp/plant: ">=1.0"
   espp/stream_frame: ">=1.0"
   espp/telemetry: ">=1.0"
+  espp/trajectory_planner: ">=1.0"

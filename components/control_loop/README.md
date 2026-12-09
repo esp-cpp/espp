@@ -46,6 +46,33 @@ dispatcher.register_module(service.telemetry()); // module 3: the loop's signals
 service.on_sample(loop.step());
 ```
 
+## Differential drive (Drive Lab)
+
+`espp::DifferentialDrive` builds a differential-drive base from the same
+pieces: a joystick-style target through an `espp::TrajectoryPlanner`, a
+`ControlLoop` speed loop per wheel (each with its own simulated DC motor, or the
+real wheel through `left_measure` / `left_actuate` / `right_measure` /
+`right_actuate`), and the measured wheel speeds back to the base's linear /
+angular velocity and pose (x, y, heading). `espp::DriveService` serves it to the
+**Drive Lab** web app
+([`drive_lab.html`](https://esp-cpp.github.io/espp/apps/drive_lab.html)) on
+module 13 (`espp.drive` v1, `drive_protocol.hpp`), with its signals on a
+telemetry module: drive it with an on-screen joystick, the keyboard or a
+gamepad, watch it move top-down, and tune the planner, the wheel loops, the
+wheel motors and the geometry.
+
+```cpp
+espp::DifferentialDrive drive({.geometry = {.wheel_radius = 0.05f, .track_width = 0.3f}});
+espp::DriveService service(drive, {.send = send});
+dispatcher.register_module(service);             // module 13: espp.drive
+dispatcher.register_module(service.telemetry()); // module 3: the base's signals
+// every period, from the loop task:
+service.on_sample(drive.step());
+```
+
+A device serving both the Control Lab and the Drive Lab gives one of their
+telemetry modules another id (`Config::telemetry_module`).
+
 ## Protocol
 
 `control_loop_protocol.hpp` (standard library only) documents and implements
@@ -57,14 +84,16 @@ the C++.
 
 ## Virtual device
 
-`virtual/` builds the example's device side (the loop around its simulated DC
-motor, the service, telemetry and capability discovery) into WebAssembly
-(`virtual/build_wasm.sh`, Emscripten 4.0.10), which the Control Lab offers as a
+`virtual/` builds each example's device side (the loop around its simulated DC
+motor; the base with its planner and wheel loops; with their service,
+telemetry and capability discovery) into WebAssembly (`virtual/build_wasm.sh`,
+Emscripten 4.0.10), which the Control Lab and the Drive Lab offer as a
 "virtual device": the whole thing runs in the page, no hardware needed. The docs
-build publishes it next to the app.
+build publishes them next to the apps.
 
-## Example
+## Examples
 
 The [example](./example) runs the loop at 1 kHz on an ESP32-S3 (or -P4) and
 serves it, with the standard system / monitor / OTA / core dump services, over
-USB (WebUSB and Web Serial).
+USB (WebUSB and Web Serial). The [drive example](./drive_example) does the same
+with a differential-drive base for the Drive Lab.
