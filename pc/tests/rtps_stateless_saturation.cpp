@@ -7,8 +7,9 @@
 //    (progress() clamps a cursor that fell behind the ring instead of sending
 //    nothing) and surfaces every overwritten sample via the facade's
 //    rate-limited warning and Diagnostics::Writer::history_overwrite_drops.
-//    The interop harness ALSO builds and runs this test in a static-storage
-//    variant (RTPS_STORAGE_STATIC + HISTORY_SIZE_STATELESS=2), where it
+//    The interop harness and the static-storage sanitizer job ALSO build and
+//    run this test in a static-storage variant (RTPS_STORAGE_STATIC +
+//    RTPS_CFG_HISTORY_SIZE_STATELESS=2, the ESP32 profile's ring), where it
 //    requires overflow drops to have occurred, every sample to be delivered or
 //    counted as dropped, and the burst's last sample to go out (the send path
 //    did not stall).
@@ -23,6 +24,7 @@
 #include <vector>
 
 #include "cdr.hpp"
+#include "rtps/config.hpp"
 #include "rtps/utils/Diagnostics.hpp"
 #include "rtps_participant.hpp"
 
@@ -158,7 +160,10 @@ int main() {
   // floor on it flaked on CI without telling a working engine from a broken
   // one.
   if (drops == 0) {
-    std::printf("FAIL: static ring never overflowed - the KEEP_LAST path was not exercised\n");
+    std::printf("FAIL: static ring never overflowed - the KEEP_LAST path was not exercised "
+                "(HISTORY_SIZE_STATELESS=%u; this variant expects 2, "
+                "-DRTPS_CFG_HISTORY_SIZE_STATELESS=2)\n",
+                static_cast<unsigned>(rtps::Config::HISTORY_SIZE_STATELESS));
     return 1;
   }
   if (got + static_cast<int>(drops) < (kBurst * 95) / 100) {
