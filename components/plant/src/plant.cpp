@@ -374,14 +374,14 @@ float Plant::step(float input, float dt, float disturbance) {
       logger_.error("the model cannot be discretized for dt = {} s", dt);
       return measurement_;
     }
-    std::vector<float> next(n, 0.0f);
+    next_.resize(n); // no allocation once sized: step() runs in control loops
     for (size_t i = 0; i < n; i++) {
       float v = bd_[i] * u;
       for (size_t j = 0; j < n; j++)
         v += ad_[i * n + j] * x_[j];
-      next[i] = v;
+      next_[i] = v;
     }
-    x_ = std::move(next);
+    x_.swap(next_);
   }
   time_ += dt;
   float y = m.d * u;

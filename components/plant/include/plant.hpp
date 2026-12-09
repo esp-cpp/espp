@@ -210,6 +210,7 @@ protected:
   // the exact discrete model for dt_ (Ad row-major, Bd)
   float dt_{-1.0f};
   std::vector<float> ad_, bd_;
+  std::vector<float> next_;  // step()'s scratch state
   double time_{0.0};         // double: a long run must not coarsen the delay line's timing
   float rate_limited_{0.0f}; // the rate limiter's output
   float applied_{0.0f};
