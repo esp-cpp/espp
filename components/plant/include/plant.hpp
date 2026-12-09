@@ -167,9 +167,9 @@ public:
   /**
    * @brief Set the state (e.g. an initial position); extra values are
    *        ignored, missing ones are 0.
-   * @param state The new state vector.
+   * @param values The new state vector.
    */
-  void set_state(std::span<const float> state);
+  void set_state(std::span<const float> values);
 
   /**
    * @brief Hold the input for dt and advance the plant.

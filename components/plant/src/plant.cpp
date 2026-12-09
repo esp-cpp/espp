@@ -256,10 +256,10 @@ void Plant::reset() {
   spare_valid_ = false;
 }
 
-void Plant::set_state(std::span<const float> state) {
+void Plant::set_state(std::span<const float> values) {
   std::lock_guard<std::mutex> lk(mutex_);
   for (size_t i = 0; i < x_.size(); i++)
-    x_[i] = i < state.size() ? state[i] : 0.0f;
+    x_[i] = i < values.size() ? values[i] : 0.0f;
   float y = config_.model.d * applied_;
   for (size_t i = 0; i < x_.size(); i++)
     y += config_.model.c[i] * x_[i];
