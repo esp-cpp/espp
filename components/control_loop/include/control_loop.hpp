@@ -149,7 +149,7 @@ public:
     if (!running_)
       return sample_;
     const float dt = period_;
-    const float r = reference_.value_at(time_);
+    const float r = reference_.value_at(time_ - reference_start_);
     const float y = plant_ ? measurement_ : measure_();
     const float e = r - y;
     float u = 0.0f;
@@ -242,12 +242,18 @@ public:
     return controller_;
   }
 
-  /// Change the reference; false (and no change) when it is invalid.
+  /**
+   * @brief Change the reference; false (and no change) when it is invalid.
+   * @note The reference starts now: its time (its `delay`, and the phase of a
+   *       periodic waveform) counts from this call, so setting a step again
+   *       steps again.
+   */
   bool set_reference(const Reference &reference) {
     if (!reference.is_valid())
       return false;
     std::lock_guard<std::recursive_mutex> lk(mutex_);
     reference_ = reference;
+    reference_start_ = time_;
     return true;
   }
 
@@ -311,11 +317,13 @@ public:
     return running_;
   }
 
-  /// Back to time 0: the controllers cleared, the simulated plant at rest
-  /// (the reference, controller and plant configurations are kept).
+  /// Back to time 0: the controllers cleared, the simulated plant at rest and
+  /// the reference restarted (the reference, controller and plant
+  /// configurations are kept).
   void reset() {
     std::lock_guard<std::recursive_mutex> lk(mutex_);
     time_ = 0.0;
+    reference_start_ = 0.0;
     previous_error_ = 0.0f;
     if (plant_)
       plant_->reset();
@@ -361,7 +369,8 @@ protected:
   LinearAdrcSecondOrder adrc2_;
   std::optional<Plant> plant_;
   double time_{0.0};
-  float measurement_{0.0f}; // simulated: the plant's last measurement
+  double reference_start_{0.0}; // the loop time the reference was set at
+  float measurement_{0.0f};     // simulated: the plant's last measurement
   float previous_error_{0.0f};
   float disturbance_{0.0f};
   Sample sample_{};

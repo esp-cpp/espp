@@ -15,7 +15,7 @@
 //
 //   GET_STATE       0x10  (no payload)                       -> STATE
 //   SET_CONTROLLER  0x11  ControllerConfig                   -> STATE
-//   SET_REFERENCE   0x12  Reference                          -> STATE
+//   SET_REFERENCE   0x12  Reference (it starts now)          -> STATE
 //   SET_PLANT       0x13  PlantModel + its signals (simulated plants only) -> STATE
 //   SET_DISTURBANCE 0x14  [value f32] (simulated plants only)-> STATE
 //   SET_RUNNING     0x15  [running u8]                       -> STATE

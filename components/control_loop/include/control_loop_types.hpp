@@ -94,13 +94,14 @@ enum class Waveform : uint8_t {
 /// The highest Waveform value.
 static constexpr uint8_t kMaxWaveform = 4;
 
-/// The reference generator: a waveform in loop time.
+/// The reference generator: a waveform in time since the reference was set
+/// (ControlLoop::set_reference restarts it).
 struct Reference {
   Waveform waveform{Waveform::Step}; ///< the shape
   float offset{0.0f};                ///< the value before `delay` (and the waveform's base)
   float amplitude{1.0f};             ///< the waveform's height
   float period{2.0f};                ///< seconds (Square, Sine, Triangle; > 0)
-  float delay{0.1f};                 ///< seconds before the waveform starts (>= 0)
+  float delay{0.1f};                 ///< seconds from being set to the waveform's start (>= 0)
 
   /// All finite, a known waveform, period > 0 and delay >= 0.
   bool is_valid() const {
@@ -109,7 +110,7 @@ struct Reference {
            std::isfinite(delay) && delay >= 0.0f;
   }
 
-  /// The reference at loop time t (seconds). The phase is computed in double so
+  /// The reference t seconds after it was set. The phase is computed in double so
   /// that a periodic reference stays exact on long runs.
   float value_at(double t) const {
     if (waveform == Waveform::Constant || t < delay)
