@@ -33,7 +33,8 @@ public:
 
   /// \brief Destructor
   /// \details Waits for any transmission still using the LED data to finish,
-  ///          then releases the RMT channel.
+  ///          then releases the RMT channel and the power pin (if one is
+  ///          configured: the strip is then no longer powered).
   ~Neopixel();
 
   // The RMT encoder calls back into this object (its `this`), so copying or

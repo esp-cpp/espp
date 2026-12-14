@@ -18,7 +18,7 @@ if [ $# -eq 0 ]; then
   exit 2
 fi
 : "${IDF_PATH:?run this from an ESP-IDF environment (source export.sh)}"
-: "${PORT:?set PORT to the board's serial port}"
+: "${PORT:?set PORT to the serial port of the board}"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET="${TARGET:-esp32s3}"

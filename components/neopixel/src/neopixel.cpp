@@ -41,6 +41,11 @@ Neopixel::~Neopixel() {
   // release the RMT channel (which waits for a pending transmission) while
   // the LED data and the encoder's callbacks into this object are still valid
   rmt_.reset();
+  // and the power pin, which configure_power_pin() reserved as an output (a
+  // new Neopixel on the same pin would otherwise find it still in use)
+  if (config_.power_gpio != -1) {
+    gpio_reset_pin(static_cast<gpio_num_t>(config_.power_gpio));
+  }
 }
 
 void Neopixel::configure_power_pin() {
