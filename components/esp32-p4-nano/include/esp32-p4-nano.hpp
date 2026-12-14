@@ -521,6 +521,15 @@ public:
                                                                       .core_id = 0});
 
   /// Stop the camera stream and release the camera pipeline.
+  /// \note Safe to call from any context, including from within the camera
+  ///       frame callback itself. The camera task cannot join itself, so in
+  ///       that case the stop is deferred: the frame's \c data stays valid
+  ///       until the callback returns, no further frames are delivered, and the
+  ///       task tears the pipeline down and exits right after the callback
+  ///       returns. The exited task object is cleaned up by the next
+  ///       stop_camera() or initialize_camera() call from another context (call
+  ///       initialize_camera() from another context, not from the callback, to
+  ///       restart the camera).
   void stop_camera();
 
   /// Get the width of the captured camera frames, in pixels
@@ -764,13 +773,25 @@ protected:
   // Camera (MIPI-CSI via esp_video / V4L2). Sensor SCCB shares internal_i2c_.
   /////////////////////////////////////////////////////////////////////////////
   bool camera_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified);
+  // Tear down the capture pipeline and reset the camera state. Idempotent; does
+  // NOT touch camera_task_, so it is safe to call from the camera task itself
+  // (Task::stop() there would self-join).
+  void teardown_camera_pipeline();
   std::atomic<bool> camera_initialized_{false};
   camera_frame_callback_t camera_callback_{nullptr};
   std::unique_ptr<espp::Task> camera_task_{nullptr};
+  // Set by stop_camera() when called from the camera task itself (i.e. from
+  // the frame callback, which cannot join its own task); the task callback
+  // observes it after the frame callback returns, tears down the pipeline,
+  // and exits the task.
+  std::atomic<bool> camera_stop_requested_{false};
   int camera_fd_{-1};               // MIPI-CSI capture device (/dev/video0)
   bool camera_video_inited_{false}; // esp_video_init() succeeded (needs deinit)
-  uint16_t camera_width_{0};
-  uint16_t camera_height_{0};
+  // atomic: read by camera_width()/camera_height() from other tasks while the
+  // camera task can concurrently reset them in teardown_camera_pipeline()
+  // after a deferred (in-callback) stop_camera()
+  std::atomic<uint16_t> camera_width_{0};
+  std::atomic<uint16_t> camera_height_{0};
   static constexpr int CAMERA_BUFFER_COUNT = 2;
   void *camera_buffers_[CAMERA_BUFFER_COUNT]{nullptr, nullptr};
   size_t camera_buffer_sizes_[CAMERA_BUFFER_COUNT]{0, 0};

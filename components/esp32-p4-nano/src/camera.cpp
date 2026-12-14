@@ -37,6 +37,14 @@ bool Esp32P4Nano::initialize_camera(const camera_frame_callback_t &callback,
     logger_.error("A callback is required to receive camera frames");
     return false;
   }
+  // Reap a task left over from an in-callback stop_camera() (deferred stop:
+  // the task tore the pipeline down and exited on its own, but could not join
+  // itself). stop() on the exited task just joins it.
+  if (camera_task_) {
+    camera_task_->stop();
+    camera_task_.reset();
+  }
+  camera_stop_requested_ = false;
   camera_callback_ = callback;
 
   // Bring up the CSI receiver + ISP + sensor. The OV5647's SCCB shares the
@@ -130,7 +138,7 @@ bool Esp32P4Nano::initialize_camera(const camera_frame_callback_t &callback,
   }
   camera_width_ = static_cast<uint16_t>(format.fmt.pix.width);
   camera_height_ = static_cast<uint16_t>(format.fmt.pix.height);
-  logger_.info("Camera format: {}x{} RGB565", camera_width_, camera_height_);
+  logger_.info("Camera format: {}x{} RGB565", camera_width_.load(), camera_height_.load());
 
   // Request and memory-map the capture buffers. REQBUFS may hand back fewer
   // buffers than requested; use the count it actually allocated (and require at
@@ -192,12 +200,17 @@ bool Esp32P4Nano::initialize_camera(const camera_frame_callback_t &callback,
       .callback = std::bind(&Esp32P4Nano::camera_task_callback, this, _1, _2, _3),
       .task_config = task_config,
   });
+  // Publish the initialized state BEFORE starting the task: Task::start()
+  // launches the worker immediately, and a stop_camera() from the very first
+  // frame callback tears the pipeline down on the camera task (clearing this
+  // flag) - an assignment after start() could overwrite that clear and report
+  // a released pipeline as initialized.
+  camera_initialized_ = true;
   if (!camera_task_->start()) {
     logger_.error("Could not start the camera task");
-    stop_camera();
+    stop_camera(); // also clears camera_initialized_
     return false;
   }
-  camera_initialized_ = true;
   return true;
 }
 
@@ -218,6 +231,15 @@ bool Esp32P4Nano::camera_task_callback(std::mutex &m, std::condition_variable &c
                                        : static_cast<size_t>(camera_width_) * camera_height_ * 2;
       camera_callback_(static_cast<const uint8_t *>(camera_buffers_[buf.index]), camera_width_,
                        camera_height_, len);
+    }
+    // Honor a stop_camera() issued from within the frame callback: it could
+    // not join this task from its own context, so it deferred by setting this
+    // flag. Tear the pipeline down and exit the task (skipping the requeue -
+    // the pipeline is going away). The Task object itself is joined/destroyed
+    // by the next stop_camera()/initialize_camera() from another context.
+    if (camera_stop_requested_.exchange(false)) {
+      teardown_camera_pipeline();
+      return true; // stop the task
     }
     // Requeue the buffer. If this fails the capture queue drains and the stream
     // stalls, so treat it as fatal to the task rather than spinning silently.
@@ -244,10 +266,31 @@ bool Esp32P4Nano::camera_task_callback(std::mutex &m, std::condition_variable &c
 }
 
 void Esp32P4Nano::stop_camera() {
+  // A stop from within the camera task itself (the frame callback runs in that
+  // context) must not stop()/reset() the task here: Task::stop() deliberately
+  // skips joining the current thread, so camera_task_.reset() would destroy a
+  // still-joinable std::thread and terminate the program, and tearing the
+  // pipeline down here would free the frame the callback is still reading.
+  // Defer instead: camera_task_callback() observes the flag right after the
+  // frame callback returns, tears the pipeline down and exits the task. The
+  // exited (but not yet joined) Task object is reaped by the next
+  // stop_camera() or initialize_camera() call from another context.
+  if (camera_task_ && espp::Task::get_current_id() == camera_task_->get_id()) {
+    camera_stop_requested_ = true;
+    return;
+  }
+  // Stop the task first so nothing is using the fd/buffers during teardown. If
+  // the task already exited on its own (a deferred in-callback stop, which
+  // tears the pipeline down itself), stop() just joins the exited task and the
+  // teardown below is a no-op.
   if (camera_task_) {
     camera_task_->stop();
     camera_task_.reset();
   }
+  teardown_camera_pipeline();
+}
+
+void Esp32P4Nano::teardown_camera_pipeline() {
   if (camera_fd_ >= 0) {
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     ioctl(camera_fd_, VIDIOC_STREAMOFF, &type);

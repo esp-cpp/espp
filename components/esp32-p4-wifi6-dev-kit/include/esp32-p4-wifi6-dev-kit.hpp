@@ -579,11 +579,14 @@ public:
 
   /// Stop the camera stream and release the camera pipeline.
   /// \note Safe to call from any context, including from within the camera
-  ///       frame callback itself. In that case the pipeline is torn down
-  ///       immediately - so the frame's \c data pointer must not be touched
-  ///       after this returns - and the camera task exits on its own right
-  ///       after the callback returns instead of being joined (a join from
-  ///       the task itself would deadlock).
+  ///       frame callback itself. The camera task cannot join itself, so in
+  ///       that case the stop is deferred: the frame's \c data stays valid
+  ///       until the callback returns, no further frames are delivered, and the
+  ///       task tears the pipeline down and exits right after the callback
+  ///       returns. The exited task object is cleaned up by the next
+  ///       stop_camera() or initialize_camera() call from another context (call
+  ///       initialize_camera() from another context, not from the callback, to
+  ///       restart the camera).
   void stop_camera();
 
   /// Get the width of the captured camera frames, in pixels
@@ -850,10 +853,10 @@ protected:
   std::atomic<bool> camera_initialized_{false};
   camera_frame_callback_t camera_callback_{nullptr};
   std::unique_ptr<espp::Task> camera_task_{nullptr};
-  // Set by stop_camera() when it is invoked from the camera task itself (from
-  // the frame callback): the task must then exit on its own (checked and
-  // cleared in camera_task_callback right after the callback returns) instead
-  // of being joined, which would self-join.
+  // Set by stop_camera() when called from the camera task itself (i.e. from
+  // the frame callback, which cannot join its own task); the task callback
+  // observes it after the frame callback returns, tears down the pipeline,
+  // and exits the task.
   std::atomic<bool> camera_stop_requested_{false};
   int camera_fd_{-1};               // MIPI-CSI capture device (/dev/video0)
   bool camera_video_inited_{false}; // esp_video_init() succeeded (needs deinit)

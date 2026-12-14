@@ -39,6 +39,14 @@ bool Esp32P4Wifi6DevKit::initialize_camera(const camera_frame_callback_t &callba
     logger_.error("A callback is required to receive camera frames");
     return false;
   }
+  // Reap a task left over from an in-callback stop_camera() (deferred stop:
+  // the task tore the pipeline down and exited on its own, but could not join
+  // itself). stop() on the exited task just joins it.
+  if (camera_task_) {
+    camera_task_->stop();
+    camera_task_.reset();
+  }
+  camera_stop_requested_ = false;
   camera_callback_ = callback;
 
   // Bring up the CSI receiver + ISP + sensor. The OV5647's SCCB shares the
@@ -264,13 +272,15 @@ bool Esp32P4Wifi6DevKit::camera_task_callback(std::mutex &m, std::condition_vari
         len = buf_size;
       }
       camera_callback_(static_cast<const uint8_t *>(camera_buffers_[buf.index]), w, h, len);
-      // If the callback itself called stop_camera(), that call already tore
-      // the pipeline down (fd closed, buffers unmapped) and set this flag
-      // instead of joining this task (which would self-join). Exit without
-      // touching the torn-down fd.
-      if (camera_stop_requested_.exchange(false)) {
-        return true; // stop the task
-      }
+    }
+    // Honor a stop_camera() issued from within the frame callback: it could
+    // not join this task from its own context, so it deferred by setting this
+    // flag. Tear the pipeline down and exit the task (skipping the requeue -
+    // the pipeline is going away). The Task object itself is joined/destroyed
+    // by the next stop_camera()/initialize_camera() from another context.
+    if (camera_stop_requested_.exchange(false)) {
+      teardown_camera_pipeline();
+      return true; // stop the task
     }
     // Requeue the buffer. If this fails the capture queue drains and the stream
     // stalls, so treat it as fatal to the task rather than spinning silently.
@@ -307,16 +317,18 @@ bool Esp32P4Wifi6DevKit::camera_task_callback(std::mutex &m, std::condition_vari
 }
 
 void Esp32P4Wifi6DevKit::stop_camera() {
-  // Called from within the camera task itself (i.e. from the frame callback)?
-  // Task::stop() would then self-join and deadlock/abort, so mirror the
-  // fatal-capture-error path instead: tear down only the pipeline here and
-  // signal the task to exit on its own right after the callback returns (see
-  // camera_task_callback). The exited-but-not-joined task object is reaped by
-  // the next stop_camera() or initialize_camera() from another context; both
-  // are safe (stop()/destruction of an exited task just joins it).
+  // A stop from within the camera task itself (the frame callback runs in that
+  // context) must not stop()/reset() the task here: Task::stop() deliberately
+  // skips joining the current thread, so camera_task_.reset() would destroy a
+  // still-joinable std::thread and terminate the program. It must not tear the
+  // pipeline down here either: that would unmap the frame the callback is still
+  // reading and destroy camera_callback_ (and its captures) while it runs.
+  // Defer instead: camera_task_callback() observes the flag right after the
+  // frame callback returns, tears the pipeline down and exits the task. The
+  // exited (but not yet joined) Task object is reaped by the next
+  // stop_camera() or initialize_camera() call from another context.
   if (camera_task_ && espp::Task::get_current_id() == camera_task_->get_id()) {
     camera_stop_requested_ = true;
-    teardown_camera_pipeline();
     return;
   }
   // Normal (cross-task) path: stop the task first so nothing is using the
