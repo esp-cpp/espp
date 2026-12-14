@@ -181,7 +181,9 @@ class Logger:
         """
         *
            * @brief Get the current tag for the logger.
-           * @return A const reference to the current tag.
+           * @return A copy of the current tag. It is returned by value so that a
+           *         concurrent set_tag() (with ESPP_LOGGER_MUTABLE_TAG) cannot
+           *         invalidate it while the caller uses it.
         """
     def get_verbosity(self) -> Logger.Verbosity:
         """
