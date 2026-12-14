@@ -804,7 +804,27 @@ bool M5StackTab5::initialize_display(const DisplayConfig &config) {
 
   const size_t pixel_buffer_size = config.pixel_buffer_size;
   logger_.info("Initializing LVGL display with pixel buffer size: {} pixels", pixel_buffer_size);
+  if (display_ && pixel_buffer_size != display_->vram_size_px()) {
+    logger_.warn("Display already initialized with {} pixel draw buffers; the pixel buffer size "
+                 "cannot be changed after the first call",
+                 display_->vram_size_px());
+  }
   if (!display_) {
+    // The software-rotation scratch buffer (see ensure_rotation_scratch_buffer())
+    // is the size of the LVGL draw buffer, aligned to the data cache line like a
+    // PPA output buffer (see kPpaOutBufferAlignment). It is sized here, once,
+    // with the draw buffers it serves, and never resized or freed afterwards: a
+    // later initialize_display() cannot change LVGL's draw buffers, and
+    // flush() (on the LVGL task) or an in-flight transfer may be using the
+    // buffer at any time. It is NOT allocated here: with the PPA rotating
+    // straight into the panel framebuffer it is only ever used by the software
+    // fallback, so it is allocated the first time that fallback runs (never, on
+    // a board whose PPA works) - or never, with
+    // CONFIG_M5STACK_TAB5_ROTATION_SOFTWARE_FALLBACK disabled.
+    const size_t cache_align = kPpaOutBufferAlignment;
+    size_t required_bytes = pixel_buffer_size * sizeof(Pixel);
+    required_bytes = (required_bytes + cache_align - 1) / cache_align * cache_align;
+    rotation_scratch_bytes_ = required_bytes;
     display_ = std::make_shared<Display<Pixel>>(
         lvgl_config, oled_config,
         Display<Pixel>::DynamicMemoryConfig{
@@ -856,25 +876,6 @@ bool M5StackTab5::initialize_display(const DisplayConfig &config) {
       }
     }
   }
-  // The software-rotation scratch buffer (see ensure_rotation_scratch_buffer())
-  // is the size of the LVGL draw buffer, aligned to the data cache line like a
-  // PPA output buffer (see kPpaOutBufferAlignment). It is NOT allocated here:
-  // with the PPA rotating straight into the panel framebuffer it is only ever
-  // used by the software fallback, so it is allocated the first time that
-  // fallback runs (never, on a board whose PPA works) - or never, with
-  // CONFIG_M5STACK_TAB5_ROTATION_SOFTWARE_FALLBACK disabled.
-  const size_t cache_align = kPpaOutBufferAlignment;
-  size_t required_bytes = pixel_buffer_size * sizeof(Pixel);
-  required_bytes = (required_bytes + cache_align - 1) / cache_align * cache_align;
-  rotation_scratch_bytes_ = required_bytes;
-  // A buffer left from an earlier initialize_display() with another draw
-  // buffer size is the wrong size: free it so the next fallback reallocates.
-  if (third_buffer != nullptr && third_buffer_bytes != required_bytes) {
-    heap_caps_free(third_buffer);
-    third_buffer = nullptr;
-    third_buffer_bytes = 0;
-  }
-
   logger_.info("LVGL display initialized");
   return true;
 }
@@ -1465,6 +1466,21 @@ void M5StackTab5::flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_m
       }
       uint32_t w_stride = lv_draw_buf_width_to_stride(ww, cf);
       uint32_t h_stride = lv_draw_buf_width_to_stride(hh, cf);
+      // What lv_draw_sw_rotate() writes: the destination stride (the width
+      // for 180, the height for 90/270) times the destination row count. The
+      // scratch buffer is sized to the LVGL draw buffer, so a flushed area
+      // fits; this is defense-in-depth against overrunning it.
+      const size_t rotated_bytes = (rotation == LV_DISPLAY_ROTATION_180)
+                                       ? static_cast<size_t>(w_stride) * static_cast<size_t>(hh)
+                                       : static_cast<size_t>(h_stride) * static_cast<size_t>(ww);
+      if (rotated_bytes > third_buffer_bytes) {
+        logger_.error_rate_limited(
+            "Cannot rotate a {}x{} area in software ({} bytes, the scratch buffer holds {}); "
+            "dropping the area",
+            ww, hh, rotated_bytes, third_buffer_bytes);
+        lv_display_flush_ready(disp);
+        return;
+      }
       {
         // the previous (async) draw may still be reading third_buffer
         std::lock_guard<std::mutex> lock(panel_op_mutex_);
@@ -1474,7 +1490,9 @@ void M5StackTab5::flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_m
         }
       }
       if (rotation == LV_DISPLAY_ROTATION_180) {
-        lv_draw_sw_rotate(px_map, third_buffer, hh, ww, h_stride, h_stride, LV_DISPLAY_ROTATION_180,
+        // 180 degrees keeps the source dimensions (unlike 90/270), so pass
+        // ww/hh and the width-based stride for both source and destination.
+        lv_draw_sw_rotate(px_map, third_buffer, ww, hh, w_stride, w_stride, LV_DISPLAY_ROTATION_180,
                           cf);
       } else if (rotation == LV_DISPLAY_ROTATION_90) {
         lv_draw_sw_rotate(px_map, third_buffer, ww, hh, w_stride, h_stride, LV_DISPLAY_ROTATION_90,

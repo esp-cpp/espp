@@ -1,6 +1,7 @@
 #include "t-dongle-s3.hpp"
 
 #include <array>
+#include <atomic>
 
 using namespace espp;
 
@@ -124,9 +125,19 @@ bool TDongleS3::led(const Rgb &rgb, float brightness) { return led(rgb.hsv(), br
 static constexpr int FLUSH_BIT = (1 << (int)espp::display_drivers::Flags::FLUSH_BIT);
 static constexpr int DC_LEVEL_BIT = (1 << (int)espp::display_drivers::Flags::DC_LEVEL_BIT);
 
+// The LVGL display whose flush queued the in-flight FLUSH transaction,
+// recorded by the flush callback in initialize_display(). The SPI
+// post-transaction callback releases exactly this display, not
+// lv_display_get_default(): an application that creates another LVGL display
+// (and makes it the default) would otherwise have that one released instead,
+// and this display would wait on its flush forever.
+static std::atomic<lv_display_t *> flush_display{nullptr};
+
 static void IRAM_ATTR lcd_spi_flush_ready(uint32_t) {
-  lv_display_t *disp = lv_display_get_default();
-  lv_display_flush_ready(disp);
+  lv_display_t *disp = flush_display.load(std::memory_order_acquire);
+  if (disp != nullptr) {
+    lv_display_flush_ready(disp);
+  }
 }
 
 bool TDongleS3::initialize_lcd() {
@@ -218,6 +229,7 @@ bool TDongleS3::initialize_display(size_t pixel_buffer_size) {
           .flush_callback =
               [this](lv_display_t *disp, const lv_area_t *area, uint8_t *color_map) {
                 if (display_driver_) {
+                  flush_display.store(disp, std::memory_order_release);
                   display_driver_->flush(disp, area, color_map);
                 }
               },

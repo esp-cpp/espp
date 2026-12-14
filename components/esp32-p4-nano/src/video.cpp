@@ -279,59 +279,79 @@ void Esp32P4Nano::apply_panel_params(DisplayController controller) {
   display_height_ = panel_params_.height;
 }
 
-static uint16_t *third_buffer = nullptr;
-static size_t third_buffer_px = 0; // allocated capacity of third_buffer, in pixels
-
 bool Esp32P4Nano::initialize_display(size_t pixel_buffer_size) {
   if (pixel_buffer_size == 0) {
     pixel_buffer_size = display_width_ * 50;
   }
+  // Re-initialization contract: the LVGL display, its draw buffers, and the
+  // rotation scratch buffer are created exactly once. Once display_ exists a
+  // GUI/LVGL task may already be calling flush(), and a DMA2D copy may still
+  // be reading the scratch buffer, so nothing may be freed / reallocated /
+  // resized here after that point - refuse re-init instead. (LVGL's draw
+  // buffers are also fixed at first init, so a different pixel_buffer_size
+  // could not take effect anyway.)
+  if (display_) {
+    logger_.warn("Display already initialized; ignoring re-initialization request (the pixel "
+                 "buffer size cannot be changed after the first call)");
+    return true;
+  }
   logger_.info("Initializing LVGL display with pixel buffer size: {} pixels", pixel_buffer_size);
-  if (!display_) {
-    display_ = std::make_shared<Display<Pixel>>(
-        Display<Pixel>::LvglConfig{.width = display_width_,
-                                   .height = display_height_,
-                                   .flush_callback = std::bind_front(&Esp32P4Nano::flush, this),
-                                   .rotation_callback = nullptr,
-                                   .rotation = rotation},
-        Display<Pixel>::OledConfig{
-            .set_brightness_callback =
-                [this](float brightness) { this->brightness(brightness * 100.0f); },
-            .get_brightness_callback = [this]() { return this->brightness() / 100.0f; }},
-        Display<Pixel>::DynamicMemoryConfig{
-            .pixel_buffer_size = pixel_buffer_size,
-            .double_buffered = true,
-            // Allocate the LVGL draw buffers in PSRAM to keep these large buffers
-            // out of internal SRAM. The CPU-copy flush reads them coherently.
-            .allocation_flags = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
-        },
-        Logger::Verbosity::WARN);
+
+  // Rotation scratch buffer (only used when the display is rotated), sized to
+  // the LVGL draw buffer. Allocate it BEFORE creating display_: flush() can
+  // only run once display_ exists, so this ordering (plus the re-init guard
+  // above) guarantees flush() never observes the buffer changing. An
+  // allocation failure fails display initialization outright: rotation can be
+  // enabled at any time later via lv_display_set_rotation(), and without this
+  // buffer flush() could only drop every rotated flush.
+  if (rotation_buffer_ == nullptr) {
+    rotation_buffer_ = (uint16_t *)heap_caps_malloc(pixel_buffer_size * sizeof(uint16_t),
+                                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (rotation_buffer_ == nullptr) {
+      logger_.error("Could not allocate the {}-byte display rotation buffer; failing display "
+                    "initialization",
+                    pixel_buffer_size * sizeof(uint16_t));
+      return false;
+    }
+    rotation_buffer_px_ = pixel_buffer_size;
   }
 
-  // Rotation scratch buffer (only used when the display is rotated). Allocate it
-  // once and reuse it across re-inits so re-initialization does not leak PSRAM;
-  // if it fails, flush() detects the null pointer and simply skips rotation.
-  if (third_buffer == nullptr || pixel_buffer_size > third_buffer_px) {
-    if (third_buffer != nullptr) {
-      heap_caps_free(third_buffer);
-      third_buffer = nullptr;
-      third_buffer_px = 0;
-    }
-    third_buffer = (uint16_t *)heap_caps_malloc(pixel_buffer_size * sizeof(uint16_t),
-                                                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    third_buffer_px = (third_buffer != nullptr) ? pixel_buffer_size : 0;
-    if (third_buffer == nullptr) {
-      logger_.warn("Could not allocate the {}-byte display rotation buffer; rotation disabled",
-                   pixel_buffer_size * sizeof(uint16_t));
-    }
-  }
+  display_ = std::make_shared<Display<Pixel>>(
+      Display<Pixel>::LvglConfig{.width = display_width_,
+                                 .height = display_height_,
+                                 .flush_callback = std::bind_front(&Esp32P4Nano::flush, this),
+                                 .rotation_callback = nullptr,
+                                 .rotation = rotation},
+      Display<Pixel>::OledConfig{
+          .set_brightness_callback =
+              [this](float brightness) { this->brightness(brightness * 100.0f); },
+          .get_brightness_callback = [this]() { return this->brightness() / 100.0f; }},
+      Display<Pixel>::DynamicMemoryConfig{
+          .pixel_buffer_size = pixel_buffer_size,
+          .double_buffered = true,
+          // Allocate the LVGL draw buffers in PSRAM to keep these large buffers
+          // out of internal SRAM. The CPU-copy flush reads them coherently.
+          .allocation_flags = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+      },
+      Logger::Verbosity::WARN);
 
   logger_.info("LVGL display initialized");
   return true;
 }
 
+lv_display_rotation_t Esp32P4Nano::current_display_rotation() const {
+  // Query the BSP-managed display, not lv_display_get_default(): if the app
+  // creates additional LVGL displays the default may not be this panel.
+  if (display_) {
+    return lv_display_get_rotation(display_->get_lvgl_display());
+  }
+  // Before initialize_display() there is no LVGL display yet; report the
+  // rotation it will be created with.
+  return static_cast<lv_display_rotation_t>(rotation);
+}
+
 size_t Esp32P4Nano::rotated_display_width() const {
-  auto rot = lv_display_get_rotation(lv_display_get_default());
+  auto rot = current_display_rotation();
   switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
@@ -342,7 +362,7 @@ size_t Esp32P4Nano::rotated_display_width() const {
 }
 
 size_t Esp32P4Nano::rotated_display_height() const {
-  auto rot = lv_display_get_rotation(lv_display_get_default());
+  auto rot = current_display_rotation();
   switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
@@ -362,7 +382,20 @@ void Esp32P4Nano::write_lcd_lines(int xs, int ys, int xe, int ye, const uint8_t 
     logger_.error("write_lcd_lines: Bad region: ({},{}) to ({},{})", xs, ys, xe, ye);
     return;
   }
-  esp_lcd_panel_draw_bitmap(lcd_handles_.panel, xs, ys, xe + 1, ye + 1, data);
+  // Serialized with the LVGL flush and blocking: the draw is issued once the
+  // transfer in flight (e.g. LVGL's DMA2D copy) completed, and this returns
+  // once the panel finished reading data, so the caller may reuse it. Its
+  // completion never releases LVGL's flush (see LcdTransferGate).
+  esp_err_t err = ESP_OK;
+  bool drawn = lcd_transfer_gate_.draw_and_wait([&]() {
+    err = esp_lcd_panel_draw_bitmap(lcd_handles_.panel, xs, ys, xe + 1, ye + 1, data);
+    return err == ESP_OK;
+  });
+  if (err != ESP_OK) {
+    logger_.error("write_lcd_lines: esp_lcd_panel_draw_bitmap failed: {}", esp_err_to_name(err));
+  } else if (!drawn) {
+    logger_.warn_rate_limited("write_lcd_lines: the panel transfer did not complete");
+  }
 }
 
 void Esp32P4Nano::brightness(float brightness) {
@@ -409,7 +442,11 @@ void Esp32P4Nano::brightness(float brightness) {
 
 float Esp32P4Nano::brightness() const { return brightness_.load(); }
 
-void IRAM_ATTR Esp32P4Nano::flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+// NOTE: this is the LVGL flush_cb; LVGL only ever invokes it from the task that
+// runs lv_timer_handler() (the espp::Display update task), never from an ISR,
+// so it is deliberately NOT IRAM_ATTR and is free to call LVGL / esp_lcd
+// task-context APIs (lv_draw_sw_rotate, esp_lcd_panel_draw_bitmap, logging).
+void Esp32P4Nano::flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
   if (lcd_handles_.panel == nullptr) {
     lv_display_flush_ready(disp);
     return;
@@ -420,29 +457,28 @@ void IRAM_ATTR Esp32P4Nano::flush(lv_display_t *disp, const lv_area_t *area, uin
   int offsety1 = area->y1;
   int offsety2 = area->y2;
 
-  auto rot = lv_display_get_rotation(lv_display_get_default());
+  // Use the display being flushed (the BSP-managed one), not
+  // lv_display_get_default(): another LVGL display created by the app could be
+  // the default, and its rotation must not leak into this panel's flush.
+  auto rot = lv_display_get_rotation(disp);
   int32_t ww = lv_area_get_width(area);
   int32_t hh = lv_area_get_height(area);
-  // Only rotate when the rotated area fits the scratch buffer; otherwise skip
-  // rotation for this flush (fall back to unrotated) to avoid overflowing it.
-  if (rot > LV_DISPLAY_ROTATION_0 && third_buffer != nullptr &&
-      static_cast<size_t>(ww) * static_cast<size_t>(hh) <= third_buffer_px) {
-    lv_color_format_t cf = lv_display_get_color_format(disp);
-    uint32_t w_stride = lv_draw_buf_width_to_stride(ww, cf);
-    uint32_t h_stride = lv_draw_buf_width_to_stride(hh, cf);
-    if (rot == LV_DISPLAY_ROTATION_180) {
-      // 180° keeps the source dimensions (unlike 90/270), so pass ww/hh and the
-      // width-based stride for both source and destination.
-      lv_draw_sw_rotate(px_map, third_buffer, ww, hh, w_stride, w_stride, LV_DISPLAY_ROTATION_180,
-                        cf);
-    } else if (rot == LV_DISPLAY_ROTATION_90) {
-      lv_draw_sw_rotate(px_map, third_buffer, ww, hh, w_stride, h_stride, LV_DISPLAY_ROTATION_90,
-                        cf);
-    } else if (rot == LV_DISPLAY_ROTATION_270) {
-      lv_draw_sw_rotate(px_map, third_buffer, ww, hh, w_stride, h_stride, LV_DISPLAY_ROTATION_270,
-                        cf);
+  lv_color_format_t cf = lv_display_get_color_format(disp);
+  if (rot > LV_DISPLAY_ROTATION_0) {
+    // The scratch buffer was sized to the LVGL draw-buffer pixel count (and
+    // initialize_display() fails if it cannot be allocated), so any flushed
+    // area fits; this check is defense-in-depth. If rotation is ever
+    // impossible, DROP the flush instead of falling back to unrotated data:
+    // the area is transformed to rotated (physical) coordinates below, and
+    // unrotated pixels at rotated coordinates would draw garbage.
+    if (rotation_buffer_ == nullptr ||
+        static_cast<size_t>(ww) * static_cast<size_t>(hh) > rotation_buffer_px_) {
+      logger_.error_rate_limited(
+          "flush: cannot rotate a {}x{} area (scratch buffer holds {} px); dropping the flush", ww,
+          hh, rotation_buffer_px_);
+      lv_display_flush_ready(disp);
+      return;
     }
-    px_map = reinterpret_cast<uint8_t *>(third_buffer);
     // Rotate a local copy of the area; LVGL provides a const area* and mutating
     // it via const_cast would be undefined behavior.
     lv_area_t rotated = *area;
@@ -453,20 +489,64 @@ void IRAM_ATTR Esp32P4Nano::flush(lv_display_t *disp, const lv_area_t *area, uin
     offsety2 = rotated.y2;
   }
 
-  esp_lcd_panel_draw_bitmap(lcd_handles_.panel, offsetx1, offsety1, offsetx2 + 1, offsety2 + 1,
-                            px_map);
+  // Serialized with write_lcd_lines() through the transfer gate: the rotation
+  // into the scratch buffer and the draw run once the transfer in flight
+  // completed, and only this flush's own completion (notify_lvgl_flush_ready)
+  // releases LVGL - a direct write_lcd_lines() completion never does. A draw
+  // that fails never generates a completion, so the gate releases LVGL at
+  // once instead of leaving it waiting forever.
+  esp_err_t err = ESP_OK;
+  auto result = lcd_transfer_gate_.flush(disp, [&]() {
+    if (rot > LV_DISPLAY_ROTATION_0) {
+      uint32_t w_stride = lv_draw_buf_width_to_stride(ww, cf);
+      uint32_t h_stride = lv_draw_buf_width_to_stride(hh, cf);
+      if (rot == LV_DISPLAY_ROTATION_180) {
+        // 180 degrees keeps the source dimensions (unlike 90/270), so pass
+        // ww/hh and the width-based stride for both source and destination.
+        lv_draw_sw_rotate(px_map, rotation_buffer_, ww, hh, w_stride, w_stride,
+                          LV_DISPLAY_ROTATION_180, cf);
+      } else if (rot == LV_DISPLAY_ROTATION_90) {
+        lv_draw_sw_rotate(px_map, rotation_buffer_, ww, hh, w_stride, h_stride,
+                          LV_DISPLAY_ROTATION_90, cf);
+      } else if (rot == LV_DISPLAY_ROTATION_270) {
+        lv_draw_sw_rotate(px_map, rotation_buffer_, ww, hh, w_stride, h_stride,
+                          LV_DISPLAY_ROTATION_270, cf);
+      }
+      px_map = reinterpret_cast<uint8_t *>(rotation_buffer_);
+    }
+    err = esp_lcd_panel_draw_bitmap(lcd_handles_.panel, offsetx1, offsety1, offsetx2 + 1,
+                                    offsety2 + 1, px_map);
+    return err == ESP_OK;
+  });
+  if (err != ESP_OK) {
+    logger_.error_rate_limited("flush: esp_lcd_panel_draw_bitmap failed: {}", esp_err_to_name(err));
+  } else if (result == LcdTransferGate::FlushResult::DROPPED) {
+    logger_.warn_rate_limited("flush: the previous panel transfer did not complete; dropping "
+                              "the flush");
+  }
 }
 
+// NOTE: this DPI on_color_trans_done callback runs in one of two contexts
+// (see esp_lcd_panel_dpi.c): directly from esp_lcd_panel_draw_bitmap() in the
+// calling task (CPU-copy path), or from the DMA2D transfer-done ISR (where
+// DMA2D is enabled). It fires for EVERY draw, LVGL's flush or a direct
+// write_lcd_lines(), and cannot tell them apart: LcdTransferGate::complete()
+// releases LVGL only if the completed transfer was LVGL's flush, and wakes the
+// task waiting for it. It is ISR-safe (an atomic exchange,
+// lv_display_flush_ready(), which only clears the display's flushing flags,
+// and a semaphore give) and kept IRAM_ATTR so it still satisfies the
+// esp_ptr_in_iram() check esp_lcd performs on registration when
+// CONFIG_LCD_DSI_ISR_CACHE_SAFE is enabled.
 bool IRAM_ATTR Esp32P4Nano::notify_lvgl_flush_ready(esp_lcd_panel_handle_t panel,
                                                     esp_lcd_dpi_panel_event_data_t *edata,
                                                     void *user_ctx) {
   (void)panel;
   (void)edata;
   auto *board = static_cast<espp::Esp32P4Nano *>(user_ctx);
-  if (board && board->display_) {
-    board->display_->notify_flush_ready();
+  if (board == nullptr) {
+    return false;
   }
-  return false;
+  return board->lcd_transfer_gate_.complete();
 }
 
 void Esp32P4Nano::dsi_write_command(uint8_t cmd, std::span<const uint8_t> params,

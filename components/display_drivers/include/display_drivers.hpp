@@ -18,6 +18,7 @@
 #include <esp_lcd_panel_commands.h>
 
 #include "display.hpp"
+#include "display_region.hpp"
 
 namespace espp {
 namespace display_drivers {
@@ -149,16 +150,6 @@ template <typename Command = uint8_t> struct DisplayInitCmd {
   Command command;                   /**< Command byte */
   std::vector<uint8_t> parameters{}; /**< Optional command parameters */
   size_t delay_ms = 0;               /**< Delay in milliseconds after sending the command. */
-};
-
-/**
- * @brief Common rectangle used by the reusable display-driver base classes.
- */
-struct Region {
-  int xs{0};
-  int ys{0};
-  int xe{0};
-  int ye{0};
 };
 
 /**
@@ -481,26 +472,26 @@ public:
   /// @param height Height in pixels.
   /// @param color RGB565 color value.
   void clear(size_t x, size_t y, size_t width, size_t height, uint16_t color = 0x0000) override {
-    auto region = transform_region(apply_offset({.xs = static_cast<int>(x),
-                                                 .ys = static_cast<int>(y),
-                                                 .xe = static_cast<int>(x + width),
-                                                 .ye = static_cast<int>(y + height)}));
-
     std::array<uint16_t, 1024> color_words;
     color_words.fill(color);
+    // Same wire byte order as fill() sends LVGL's RGB565 pixels in.
+    preprocess_color_map(reinterpret_cast<uint8_t *>(color_words.data()), color_words.size());
 
     std::scoped_lock lock(io_mutex_);
     if (uses_panel_io()) {
       config_.panel_io->wait();
     }
-    write_window(region);
-
-    auto total_pixels = width * height;
-    for (size_t written = 0; written < total_pixels; written += color_words.size()) {
-      auto chunk_pixels = std::min(total_pixels - written, color_words.size());
+    // One window + memory write per chunk of whole rows: the memory write
+    // command (RAMWR) restarts at its window's start, so a region larger than
+    // the color buffer cannot be sent as several RAMWRs into one window (only
+    // the first chunk's pixels would be filled, over and over).
+    for_each_fill_chunk(x, y, width, height, color_words.size(), [&](const Region &chunk) {
+      write_window(transform_region(apply_offset(chunk)));
+      auto chunk_pixels = static_cast<size_t>(chunk.xe - chunk.xs + 1) *
+                          static_cast<size_t>(chunk.ye - chunk.ys + 1);
       write_command(protocol_.memory_write_command,
                     {reinterpret_cast<const uint8_t *>(color_words.data()), chunk_pixels * 2}, 0);
-    }
+    });
   }
 
 protected:

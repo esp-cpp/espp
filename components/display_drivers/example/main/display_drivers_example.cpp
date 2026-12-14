@@ -1,4 +1,5 @@
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <memory>
@@ -70,9 +71,16 @@ static constexpr int spi_queue_size = 6;
 static constexpr int FLUSH_BIT = (1 << (int)espp::display_drivers::Flags::FLUSH_BIT);
 static constexpr int DC_LEVEL_BIT = (1 << (int)espp::display_drivers::Flags::DC_LEVEL_BIT);
 
+// The LVGL display whose flush queued the in-flight FLUSH transaction (set by
+// the flush callback below). The transfer-done callback releases this display
+// rather than lv_display_get_default(), which may be another display.
+static std::atomic<lv_display_t *> flush_display{nullptr};
+
 static void IRAM_ATTR lcd_spi_flush_ready(uint32_t) {
-  lv_display_t *disp = lv_display_get_default();
-  lv_display_flush_ready(disp);
+  lv_display_t *disp = flush_display.load(std::memory_order_acquire);
+  if (disp != nullptr) {
+    lv_display_flush_ready(disp);
+  }
 }
 
 #ifdef CONFIG_DISPLAY_QUAD_SPI
@@ -509,6 +517,7 @@ extern "C" void app_main(void) {
             .height = height,
             .flush_callback =
                 [display_driver](lv_display_t *disp, const lv_area_t *area, uint8_t *color_map) {
+                  flush_display.store(disp, std::memory_order_release);
                   display_driver->flush(disp, area, color_map);
                 },
             .rotation_callback =
