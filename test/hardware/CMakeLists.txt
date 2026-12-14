@@ -11,8 +11,24 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 set(ESPP_HARDWARE_TESTS "neopixel" CACHE STRING "Components whose hardware_test/ to build and run")
 
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../../components/")
-string(REPLACE ";" " " _tested "${ESPP_HARDWARE_TESTS}")
-set(COMPONENTS "main esptool_py format ${_tested}" CACHE STRING "Components to build" FORCE)
+
+# The tested components, plus the components their tests use that they do not
+# depend on themselves (components/<name>/hardware_test/requires.txt: one
+# component name per line, # for comments). Only the tests of the components in
+# ESPP_HARDWARE_TESTS run.
+set(_required ${ESPP_HARDWARE_TESTS})
+foreach(_component ${ESPP_HARDWARE_TESTS})
+  set(_requires_file "${CMAKE_CURRENT_LIST_DIR}/../../components/${_component}/hardware_test/requires.txt")
+  if(EXISTS "${_requires_file}")
+    file(STRINGS "${_requires_file}" _extra REGEX "^[^#]")
+    list(TRANSFORM _extra STRIP)
+    list(APPEND _required ${_extra})
+  endif()
+endforeach()
+list(REMOVE_DUPLICATES _required)
+set(ESPP_HARDWARE_TEST_REQUIRES "${_required}" CACHE INTERNAL "Components the hardware tests use")
+string(REPLACE ";" " " _required "${_required}")
+set(COMPONENTS "main esptool_py format ${_required}" CACHE STRING "Components to build" FORCE)
 
 project(espp_hardware_tests)
 

@@ -1,0 +1,9 @@
+# Partition table of the hardware-test app (4 MB flash): the default NVS and
+# PHY partitions, a 3 MB app (CI builds every component's tests into one app)
+# and a LittleFS partition for the file_system tests (label "littlefs", the
+# default CONFIG_ESPP_FILE_SYSTEM_PARTITION_LABEL; formatted on first mount).
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x6000
+phy_init, data, phy,      0xf000,   0x1000
+factory,  app,  factory,  0x10000,  3M
+littlefs, data, littlefs, 0x310000, 0xF0000

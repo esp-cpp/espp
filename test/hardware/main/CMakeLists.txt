@@ -14,7 +14,7 @@ endforeach()
 idf_component_register(
   SRCS "main.cpp" ${test_sources}
   INCLUDE_DIRS "../../../external/doctest"
-  REQUIRES ${ESPP_HARDWARE_TESTS}
+  REQUIRES ${ESPP_HARDWARE_TEST_REQUIRES}
   WHOLE_ARCHIVE)
 
 # doctest on newlib: no POSIX signal handlers to install

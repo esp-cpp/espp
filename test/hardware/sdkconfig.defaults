@@ -5,3 +5,8 @@ CONFIG_COMPILER_CXX_EXCEPTIONS=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 # keep the task WDT from firing while a long test case runs in app_main
 CONFIG_ESP_TASK_WDT_EN=n
+# room for every component's tests in one app, and a LittleFS data partition
+# for the file_system tests (a board file may choose another partition table)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"

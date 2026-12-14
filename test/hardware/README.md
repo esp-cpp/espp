@@ -74,6 +74,9 @@ and, when the test needs pins or other wiring, a
 after the component; their defaults should match a common board, and a file
 in [boards/](boards/) should list them for each board people test on.
 
+- If the tests use a component the tested one does not depend on (e.g. the
+  `led_strip` tests drive the strip with `rmt`), list it in
+  `components/<name>/hardware_test/requires.txt`, one name per line.
 - No `main()`: the app's `main/main.cpp` runs every registered test case, then
   prints `ESPP_HARDWARE_TESTS: PASS` or `ESPP_HARDWARE_TESTS: FAIL`.
 - Test what needs the hardware: lifetimes (create / use / destroy in a loop,
