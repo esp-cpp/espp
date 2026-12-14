@@ -109,9 +109,11 @@ void py_init_module_espp(py::module &m) {
            "@note Only with ESPP_LOGGER_MUTABLE_TAG (on ESP-IDF the\n   *       "
            "CONFIG_ESPP_LOGGER_MUTABLE_TAG Kconfig option); otherwise set the\n   *       tag in "
            "the Config.\n")
-      .def("get_tag", &espp::Logger::get_tag,
-           "*\n   * @brief Get the current tag for the logger.\n   * @return A const reference to "
-           "the current tag.\n")
+      .def(
+          "get_tag", &espp::Logger::get_tag,
+          "*\n   * @brief Get the current tag for the logger.\n   * @return A copy of the current "
+          "tag. It is returned by value so that a\n   *         concurrent set_tag() (with "
+          "ESPP_LOGGER_MUTABLE_TAG) cannot\n   *         invalidate it while the caller uses it.\n")
       .def("set_include_time", &espp::Logger::set_include_time, py::arg("include_time"),
            "*\n   * @brief Whether to include the time in the log.\n   * @param include_time "
            "Whether to include the time in the log.\n   * @note The time is in seconds since boot "
