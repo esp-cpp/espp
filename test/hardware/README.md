@@ -39,6 +39,10 @@ passes. Settings (environment variables):
   setting's default from the component's `hardware_test/Kconfig` applies.
 - `TIMEOUT`: seconds to wait for the result (default 300).
 - `BUILD`: the build directory (default `test/hardware/build_<TARGET>`).
+- `RESET`: how the board is restarted after flashing: `rts` (default, like
+  esptool's hard reset), `watchdog` (esptool resets the chip with its RTC
+  watchdog: for a board that an RTS reset leaves in the ROM download mode) or
+  `none`. A board file can set its default with a `# reset: watchdog` line.
 
 The sdkconfig lives in the build directory and is only created from the
 defaults the first time: use a separate `BUILD` per board (or delete it when

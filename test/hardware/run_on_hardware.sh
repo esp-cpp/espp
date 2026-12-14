@@ -11,6 +11,9 @@
 #            test/hardware/boards/ (e.g. qtpy-esp32s3) or a path
 #   TIMEOUT  seconds to wait for the result after flashing (default 300)
 #   BUILD    build directory (default test/hardware/build_<TARGET>)
+#   RESET    how to restart the board after flashing: rts (default), watchdog
+#            or none (see read_result.py); a board file can set its default
+#            with a "# reset: watchdog" line
 set -euo pipefail
 
 if [ $# -eq 0 ]; then
@@ -34,7 +37,11 @@ if [ -n "${BOARD:-}" ]; then
     exit 2
   fi
   defaults="$defaults;$board_file"
+  if [ -z "${RESET:-}" ]; then
+    RESET="$(sed -n 's/^# reset: *\([a-z]*\).*/\1/p' "$board_file" | head -n 1)"
+  fi
 fi
+RESET="${RESET:-rts}"
 
 components="$*"
 # sdkconfig in the build dir, so the source tree stays clean and a different
@@ -44,4 +51,4 @@ idf.py -C "$HERE" -B "$BUILD" -DSDKCONFIG="$BUILD/sdkconfig" -DIDF_TARGET="$TARG
 idf.py -C "$HERE" -B "$BUILD" -DSDKCONFIG="$BUILD/sdkconfig" -p "$PORT" flash
 
 LOG="$BUILD/hardware-serial.log"
-python "$HERE/read_result.py" --port "$PORT" --timeout "$TIMEOUT" --log "$LOG"
+python "$HERE/read_result.py" --port "$PORT" --timeout "$TIMEOUT" --log "$LOG" --reset "$RESET"
