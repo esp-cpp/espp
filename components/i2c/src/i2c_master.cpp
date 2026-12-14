@@ -37,7 +37,14 @@ I2cMasterBus::I2cMasterBus(const Config &config)
 
 I2cMasterBus::~I2cMasterBus() {
   std::error_code ec;
-  deinit(ec);
+  if (!deinit(ec)) {
+    // Devices not created with add_device() are still attached: the bus is
+    // leaked. The devices from add_device() (detached by deinit()) must not
+    // attach to it again, since no one owns it any more.
+    logger_.error("Could not delete I2C bus on port {}; it is leaked", config_.port);
+    std::lock_guard<std::mutex> state_lock(state_->mutex);
+    state_->handle = nullptr;
+  }
   logger_.info("I2cMasterBus destroyed");
 }
 
@@ -63,11 +70,16 @@ bool I2cMasterBus::init(std::error_code &ec) {
       "Bus config: port={}, sda={}, scl={}, clk={}, intr_prio={}, queue_depth={}, pullup={}",
       bus_cfg.i2c_port, bus_cfg.sda_io_num, bus_cfg.scl_io_num, config_.clk_speed,
       bus_cfg.intr_priority, bus_cfg.trans_queue_depth, (bool)bus_cfg.flags.enable_internal_pullup);
-  esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus_handle_);
+  i2c_master_bus_handle_t bus_handle = nullptr;
+  esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus_handle);
   if (err != ESP_OK) {
     logger_.error("Failed to initialize I2C bus: {}", esp_err_to_name(err));
     ec = std::make_error_code(std::errc::io_error);
     return false;
+  }
+  {
+    std::lock_guard<std::mutex> state_lock(state_->mutex);
+    state_->handle = bus_handle;
   }
   initialized_ = true;
   logger_.info("I2C bus initialized on port {}", config_.port);
@@ -79,17 +91,49 @@ bool I2cMasterBus::deinit(std::error_code &ec) {
   logger_.info("Deinitializing I2C bus on port {}", config_.port);
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (!initialized_) {
-    logger_.warn("I2C bus not initialized");
+    logger_.debug("I2C bus not initialized");
+    ec.clear();
     return true;
   }
-  if (bus_handle_) {
-    esp_err_t err = i2c_del_master_bus(bus_handle_);
-    if (err != ESP_OK) {
-      logger_.error("Failed to delete I2C bus: {}", esp_err_to_name(err));
-      ec = std::make_error_code(std::errc::io_error);
-      return false;
+
+  // ESP-IDF refuses to delete a bus with devices attached. Detach the devices
+  // created with add_device() first. Clearing the handle first keeps them
+  // (and new ones) from attaching again meanwhile. The state mutex is not
+  // held while they deinit (lock order: device mutex, then state mutex), and
+  // the last reference to a device may be dropped here, whose destructor
+  // also deinit()s.
+  i2c_master_bus_handle_t bus_handle = nullptr;
+  std::vector<std::pair<std::shared_ptr<void>, bool (*)(void *, std::error_code &)>> devices;
+  {
+    std::lock_guard<std::mutex> state_lock(state_->mutex);
+    bus_handle = state_->handle;
+    state_->handle = nullptr;
+    for (const auto &entry : state_->devices) {
+      if (auto device = entry.device.lock()) {
+        devices.emplace_back(std::move(device), entry.deinit);
+      }
     }
-    bus_handle_ = nullptr;
+    std::erase_if(state_->devices, [](const auto &entry) { return entry.device.expired(); });
+  }
+  for (auto &[device, deinit_device] : devices) {
+    std::error_code device_ec;
+    if (!deinit_device(device.get(), device_ec)) {
+      logger_.error("Failed to detach an I2C device from bus {}: {}", config_.port,
+                    device_ec.message());
+    }
+  }
+  devices.clear();
+
+  std::lock_guard<std::mutex> state_lock(state_->mutex);
+  esp_err_t err = bus_handle ? i2c_del_master_bus(bus_handle) : ESP_OK;
+  if (err != ESP_OK) {
+    // e.g. devices attached to native_handle() directly: keep the bus
+    logger_.error("Failed to delete I2C bus (devices not created with add_device() still "
+                  "attached?): {}",
+                  esp_err_to_name(err));
+    state_->handle = bus_handle;
+    ec = std::make_error_code(std::errc::io_error);
+    return false;
   }
   initialized_ = false;
   logger_.info("I2C bus deinitialized on port {}", config_.port);
@@ -105,12 +149,14 @@ bool I2cMasterBus::probe(uint16_t device_address, std::error_code &ec) {
 bool I2cMasterBus::probe(uint16_t device_address, int32_t timeout_ms, std::error_code &ec) {
   logger_.info("Probing for device at address 0x{:02x} on bus {}", device_address, config_.port);
   std::lock_guard<std::recursive_mutex> lock(mutex_);
-  if (!initialized_ || !bus_handle_) {
+  // (the handle only changes under mutex_)
+  auto bus_handle = native_handle();
+  if (!initialized_ || !bus_handle) {
     logger_.error("Bus not initialized or handle is null");
     ec = std::make_error_code(std::errc::not_connected);
     return false;
   }
-  esp_err_t err = i2c_master_probe(bus_handle_, device_address, timeout_ms);
+  esp_err_t err = i2c_master_probe(bus_handle, device_address, timeout_ms);
   if (err == ESP_OK) {
     logger_.info("Device 0x{:02x} found on bus {}", device_address, config_.port);
     ec.clear();
@@ -158,6 +204,18 @@ template <typename RegisterType> bool I2cMasterDevice<RegisterType>::init(std::e
     ec = std::make_error_code(std::errc::already_connected);
     return false;
   }
+  // A device created by an I2cMasterBus takes the handle from it, and holds
+  // its state mutex while attaching so the bus is not deleted meanwhile.
+  std::unique_lock<std::mutex> state_lock;
+  if (bus_state_) {
+    state_lock = std::unique_lock<std::mutex>(bus_state_->mutex);
+    bus_handle_ = bus_state_->handle;
+  }
+  if (!bus_handle_) {
+    logger_.error("I2C bus not initialized");
+    ec = std::make_error_code(std::errc::not_connected);
+    return false;
+  }
   i2c_device_config_t dev_cfg = {};
   dev_cfg.dev_addr_length = config_.addr_bit_len;
   dev_cfg.device_address = config_.device_address;
@@ -183,7 +241,8 @@ template <typename RegisterType> bool I2cMasterDevice<RegisterType>::deinit(std:
   logger_.info("Deinitializing I2C device at address 0x{:02x}", config_.device_address);
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (!initialized_) {
-    logger_.warn("Device not initialized");
+    logger_.debug("Device not initialized");
+    ec.clear();
     return true;
   }
   if (dev_handle_) {

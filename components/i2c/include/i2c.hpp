@@ -613,44 +613,26 @@ public:
   }
 
   /// Deinitialize the I2C bus.
-  /// \param ec Error code populated on failure.
+  /// \details Detaches every device on the bus created with add_device() (and
+  ///          the cached ones the address-based helpers use) before deleting
+  ///          the bus; see I2cMasterBus::deinit(). A detached device can be
+  ///          attached again with its init() after init().
+  /// \param ec Error code populated on failure. On failure (e.g. devices not
+  ///        created with add_device() are still attached to
+  ///        native_bus_handle()), the bus stays initialized.
   void deinit(std::error_code &ec) {
-    std::map<uint16_t, std::shared_ptr<Device<uint8_t>>> compatibility_devices;
-    {
-      std::lock_guard<std::recursive_mutex> lock(mutex_);
-      if (!initialized_) {
-        ec.clear();
-        return;
-      }
-      initialized_ = false;
-      compatibility_devices.swap(compatibility_devices_);
-    }
-
-    bool device_deinit_failed = false;
-    for (auto &[address, device] : compatibility_devices) {
-      if (!device) {
-        continue;
-      }
-      std::error_code device_ec;
-      device->deinit(device_ec);
-      if (device_ec) {
-        logger_.error("could not deinitialize cached I2C device at address {:#04x}: {}", address,
-                      device_ec.message());
-        device_deinit_failed = true;
-      }
-    }
-
-    std::error_code bus_ec;
-    master_bus_.deinit(bus_ec);
-    if (bus_ec) {
-      ec = bus_ec;
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (!initialized_) {
+      ec.clear();
       return;
     }
-    if (device_deinit_failed) {
-      ec = std::make_error_code(std::errc::io_error);
+    // (the bus detaches the cached devices too; they are re-created on demand)
+    master_bus_.deinit(ec);
+    compatibility_devices_.clear();
+    if (ec) {
       return;
     }
-    ec.clear();
+    initialized_ = false;
   }
 
   /// Check whether the bus is initialized.

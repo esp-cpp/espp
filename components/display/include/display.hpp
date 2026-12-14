@@ -7,6 +7,10 @@
 #include <lvgl.h>
 #include <sdkconfig.h>
 
+// The flushing flag and flush wait callback of lv_display_t (the destructor
+// waits for a flush in progress, as LVGL does, before deleting the display).
+#include <src/display/lv_display_private.h>
+
 #include <driver/gpio.h>
 #include <esp_heap_caps.h>
 
@@ -217,14 +221,51 @@ public:
   }
 
   /**
-   * @brief Frees the display buffer memory.
+   * @brief Delete the LVGL display, then free the display buffer memory.
+   * @details Waits (up to flush_timeout_ms()) for a flush that is still in
+   *          progress, since the transfer reads the display buffers and its
+   *          completion calls lv_display_flush_ready() on the LVGL display.
+   *          Then deletes the LVGL display (and with it its screens and the
+   *          objects on them, its event callbacks and its user data pointing
+   *          to this object), so LVGL never uses this object or the buffers
+   *          again; another display, if any, becomes the default display. If
+   *          the flush never finishes, the buffers are leaked instead of
+   *          freed while the transfer may still read them.
+   * @warning Stop whatever runs the LVGL timer handler (lv_timer_handler())
+   *          for this display, and delete the LVGL objects you hold pointers
+   *          to (or stop using them), before destroying the Display.
    */
   ~Display() {
-    if (created_vram_) {
+    bool flush_done = true;
+    if (display_ != nullptr) {
+      flush_done = wait_for_flush(flush_timeout_ms());
+      if (!flush_done) {
+        logger_.error("Flush still in progress after {} ms; not freeing the display buffers",
+                      flush_timeout_ms());
+      }
+      lv_display_delete(display_);
+      display_ = nullptr;
+    }
+    if (created_vram_ && flush_done) {
       heap_caps_free(vram_0_);
       heap_caps_free(vram_1_);
     }
+    vram_0_ = nullptr;
+    vram_1_ = nullptr;
   }
+
+  // LVGL holds a pointer to this object (the display's user data and event
+  // callback), and the object owns the display buffers.
+  Display(const Display &) = delete;
+  Display &operator=(const Display &) = delete;
+  Display(Display &&) = delete;
+  Display &operator=(Display &&) = delete;
+
+  /**
+   * @brief How long the destructor waits for a flush still in progress.
+   * @return The timeout, in milliseconds.
+   */
+  static constexpr uint32_t flush_timeout_ms() { return 1000; }
 
   /**
    * @brief Return the configured width of the display in pixels.
@@ -497,6 +538,31 @@ protected:
   }
 
   /**
+   * @brief Wait for the flush in progress, if any, as LVGL does before
+   *        flushing again: with the display's flush wait callback if it has
+   *        one, else until lv_display_flush_ready() clears the flushing flag.
+   * @param timeout_ms How long to wait for the flushing flag to clear.
+   * @return True if no flush is in progress any more.
+   */
+  bool wait_for_flush(uint32_t timeout_ms) {
+    if (display_->flush_wait_cb != nullptr) {
+      if (display_->flushing) {
+        display_->flush_wait_cb(display_);
+        display_->flushing = 0;
+      }
+      return true;
+    }
+    const TickType_t start = xTaskGetTickCount();
+    while (display_->flushing) {
+      if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(timeout_ms)) {
+        return false;
+      }
+      vTaskDelay(1);
+    }
+    return true;
+  }
+
+  /**
    * @brief Wrapper around vTaskDelay, to pass to LVGL.
    *        If not, LVGL will do random math as to delay the task instead.
    * @param ms The number of milliseconds to delay.
@@ -513,7 +579,7 @@ protected:
   bool created_vram_{false};
   std::vector<Led::ChannelConfig> led_channel_configs_;
   std::unique_ptr<Led> backlight_{nullptr};
-  lv_display_t *display_;
+  lv_display_t *display_{nullptr};
   set_brightness_fn set_brightness_{nullptr};
   get_brightness_fn get_brightness_{nullptr};
 };

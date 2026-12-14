@@ -5,6 +5,7 @@
 // Only include this header if the new API is selected
 #if defined(CONFIG_ESPP_I2C_USE_NEW_API) || defined(_DOXYGEN_)
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -20,6 +21,24 @@ extern "C" {
 #include "i2c_format_helpers.hpp"
 
 namespace espp {
+
+class I2cMasterBus;
+
+namespace detail {
+/// @brief State an I2cMasterBus shares with the devices it creates, so they
+///        never use the bus handle after the bus is deleted.
+struct I2cMasterBusState {
+  /// A device created by the bus, and how to detach it (type-erased, since
+  /// I2cMasterDevice is a template).
+  struct DeviceEntry {
+    std::weak_ptr<void> device;                        ///< The device.
+    bool (*deinit)(void *device, std::error_code &ec); ///< Calls its deinit().
+  };
+  std::mutex mutex;                        ///< Guards the members below.
+  i2c_master_bus_handle_t handle{nullptr}; ///< nullptr while the bus is not initialized.
+  std::vector<DeviceEntry> devices;        ///< Devices created with add_device().
+};
+} // namespace detail
 
 /// @brief I2C Master Device (C++ wrapper for ESP-IDF new I2C master API)
 /// @details
@@ -37,6 +56,14 @@ namespace espp {
 ///   - Use probe() to check for device presence
 ///   - All methods are thread-safe
 ///
+/// A device created with I2cMasterBus::add_device() (or I2c::add_device())
+/// is tied to its bus: deinitializing or destroying the bus first detaches
+/// (deinit()s) the device, after which its operations fail with
+/// std::errc::not_connected, and init() attaches it again only while the bus
+/// is initialized. A device constructed directly from a native bus handle
+/// is not tracked: it must be deinitialized or destroyed before that bus is
+/// deleted (ESP-IDF refuses to delete a bus with devices attached).
+///
 /// \note This class is intended for use with the new ESP-IDF I2C master API (>=5.4.0)
 template <typename RegisterType = uint8_t> class I2cMasterDevice : public BaseComponent {
 public:
@@ -51,15 +78,18 @@ public:
   };
 
   /// @brief Construct I2C Master Device
-  /// @param bus_handle I2C master bus handle
+  /// @param bus_handle I2C master bus handle. The device does not track the
+  ///        bus: prefer I2cMasterBus::add_device(), which does.
   /// @param config Configuration for the device
   explicit I2cMasterDevice(i2c_master_bus_handle_t bus_handle, const Config &config);
 
   /// @brief Destructor
   ~I2cMasterDevice();
 
-  /// @brief Initialize the device
-  /// @param ec Error code output
+  /// @brief Initialize the device (attach it to the bus)
+  /// @param ec Error code output (std::errc::not_connected if the bus of a
+  ///        device created with I2cMasterBus::add_device() is not
+  ///        initialized)
   /// @return True if successful
   bool init(std::error_code &ec);
 
@@ -167,10 +197,20 @@ public:
   bool initialized() const { return initialized_; }
 
 protected:
+  friend class I2cMasterBus;
+
+  /// @brief Detach a type-erased device (see detail::I2cMasterBusState).
+  static bool deinit_device(void *device, std::error_code &ec) {
+    return static_cast<I2cMasterDevice *>(device)->deinit(ec);
+  }
+
   Config config_;
   i2c_master_dev_handle_t dev_handle_ = nullptr;
-  i2c_master_bus_handle_t bus_handle_ = nullptr;
-  bool initialized_ = false;
+  i2c_master_bus_handle_t bus_handle_ = nullptr; ///< valid while initialized_
+  /// Set for a device created by I2cMasterBus::add_device(): the bus handle
+  /// is taken from it (under its mutex) by init().
+  std::shared_ptr<detail::I2cMasterBusState> bus_state_;
+  std::atomic<bool> initialized_{false}; ///< (its bus may detach it from another task)
   std::recursive_mutex mutex_;
 };
 
@@ -192,6 +232,13 @@ protected:
 ///   - Use add_device() to create I2cMasterDevice objects
 ///   - Use probe() to check for device presence
 ///   - All methods are thread-safe
+///
+/// The bus tracks the devices created with add_device(): deinit() (and the
+/// destructor) detaches them before deleting the bus, so the bus is really
+/// freed (and its port released) even while those devices are still
+/// referenced, and they never use the deleted bus handle. Devices attached
+/// to native_handle() some other way must be removed first, or deinit()
+/// fails and the bus stays initialized.
 ///
 /// \note This class is intended for use with the new ESP-IDF I2C master API (>=5.4.0)
 class I2cMasterBus : public BaseComponent {
@@ -220,8 +267,15 @@ public:
   bool init(std::error_code &ec);
 
   /// @brief Deinitialize the bus
+  /// @details Detaches (deinit()s) every device created with add_device()
+  ///          that still exists, then deletes the bus. A detached device can
+  ///          be attached again with its init() once the bus is initialized
+  ///          again.
   /// @param ec Error code output
-  /// @return True if successful
+  /// @return True if successful (or not initialized). False if the bus could
+  ///         not be deleted, e.g. because devices not created with
+  ///         add_device() are still attached to native_handle(): the bus then
+  ///         stays initialized (the devices from add_device() stay detached).
   bool deinit(std::error_code &ec);
 
   /// @brief Add a device to the bus
@@ -236,16 +290,26 @@ public:
     logger_.info("Adding I2C device at address 0x{:02x} on bus {}", dev_config.device_address,
                  config_.port);
     std::lock_guard<std::recursive_mutex> lock(mutex_);
-    if (!initialized_ || !bus_handle_) {
-      logger_.error("Bus not initialized or handle is null");
+    if (!initialized_) {
+      logger_.error("Bus not initialized");
       ec = std::make_error_code(std::errc::not_connected);
       return nullptr;
     }
-    auto device = std::make_shared<I2cMasterDevice<RegisterType>>(bus_handle_, dev_config);
-    if (dev_config.auto_init && !device->initialized()) {
+    // Construct it detached, link it to the bus, then attach it: init()
+    // takes the bus handle from the shared state.
+    auto unattached_config = dev_config;
+    unattached_config.auto_init = false;
+    auto device = std::make_shared<I2cMasterDevice<RegisterType>>(nullptr, unattached_config);
+    device->config_.auto_init = dev_config.auto_init;
+    device->bus_state_ = state_;
+    {
+      std::lock_guard<std::mutex> state_lock(state_->mutex);
+      std::erase_if(state_->devices, [](const auto &entry) { return entry.device.expired(); });
+      state_->devices.push_back({device, &I2cMasterDevice<RegisterType>::deinit_device});
+    }
+    if (dev_config.auto_init && !device->init(ec)) {
       logger_.error("I2C device auto-init failed at address 0x{:02x}", dev_config.device_address);
-      ec = std::make_error_code(std::errc::io_error);
-      return nullptr;
+      return nullptr; // (ec set by init())
     }
     logger_.info("I2C device added at address 0x{:02x} on bus {}", dev_config.device_address,
                  config_.port);
@@ -269,12 +333,18 @@ public:
   /// @return The underlying i2c_master_bus_handle_t (nullptr if not initialized)
   /// @note This is provided so the bus can be shared with ESP-IDF drivers that
   ///       require the native handle (e.g. camera SCCB via esp_video). The bus
-  ///       remains owned by this object.
-  i2c_master_bus_handle_t native_handle() const { return bus_handle_; }
+  ///       remains owned by this object, and devices such drivers add to it
+  ///       must be removed before deinit() can delete it.
+  i2c_master_bus_handle_t native_handle() const {
+    std::lock_guard<std::mutex> state_lock(state_->mutex);
+    return state_->handle;
+  }
 
 protected:
   Config config_;
-  i2c_master_bus_handle_t bus_handle_ = nullptr;
+  /// The bus handle and the devices created with add_device(), shared with
+  /// those devices (which may outlive this object).
+  std::shared_ptr<detail::I2cMasterBusState> state_{std::make_shared<detail::I2cMasterBusState>()};
   bool initialized_ = false;
   std::recursive_mutex mutex_;
 };

@@ -263,7 +263,7 @@ void Spi::Device::remove_device(std::error_code &ec) {
       bus_lock_state_->lock_held = false;
     }
   }
-  auto err = spi_bus_remove_device(handle_);
+  auto err = remove_from_bus_locked();
   if (err != ESP_OK) {
     logger_.error("could not remove SPI device: {}", esp_err_to_name(err));
     ec = std::make_error_code(std::errc::io_error);
@@ -275,7 +275,55 @@ void Spi::Device::remove_device(std::error_code &ec) {
     bus_lock_state_->lock_held = false;
   }
   handle_ = nullptr;
+  queued_transactions_ = 0;
   ec.clear();
+}
+
+esp_err_t Spi::Device::remove_from_bus_locked() {
+  // spi_bus_remove_device() refuses (ESP_ERR_INVALID_STATE, changing nothing)
+  // while the device has a transaction queued, in flight, or whose result was
+  // not collected. Wait for the ones queued through this object and discard
+  // their results first, giving up when none completes for the timeout.
+  const bool returns_results = (config_.flags & SPI_DEVICE_NO_RETURN_RESULT) == 0;
+  const TickType_t timeout = pdMS_TO_TICKS(remove_timeout_ms());
+  size_t discarded = 0;
+  if (returns_results) {
+    while (queued_transactions_ > 0) {
+      spi_transaction_t *transaction = nullptr;
+      auto err = spi_device_get_trans_result(handle_, &transaction, timeout);
+      if (transaction == nullptr) {
+        logger_.error("queued SPI transaction did not complete within {} ms: {}",
+                      remove_timeout_ms(), esp_err_to_name(err));
+        break;
+      }
+      queued_transactions_--;
+      discarded++;
+    }
+    // results of transactions queued on the raw handle()
+    spi_transaction_t *transaction = nullptr;
+    while (spi_device_get_trans_result(handle_, &transaction, 0) != ESP_ERR_TIMEOUT) {
+      discarded++;
+    }
+  }
+  if (discarded > 0) {
+    logger_.warn("discarded the results of {} queued SPI transaction(s)", discarded);
+  }
+
+  // A transaction queued on the raw handle() (or by a device with
+  // SPI_DEVICE_NO_RETURN_RESULT) may still be in flight: retry the removal.
+  const TickType_t start = xTaskGetTickCount();
+  while (true) {
+    auto err = spi_bus_remove_device(handle_);
+    if (err != ESP_ERR_INVALID_STATE || xTaskGetTickCount() - start >= timeout) {
+      return err;
+    }
+    vTaskDelay(pdMS_TO_TICKS(10) > 0 ? pdMS_TO_TICKS(10) : 1);
+    if (returns_results) {
+      spi_transaction_t *transaction = nullptr;
+      while (spi_device_get_trans_result(handle_, &transaction, 0) != ESP_ERR_TIMEOUT) {
+      }
+    }
+  }
 }
 
 bool Spi::Device::transmit(spi_transaction_t &transaction, std::error_code &ec) {
@@ -326,6 +374,7 @@ bool Spi::Device::queue_transaction(spi_transaction_t &transaction, TickType_t t
     ec = std::make_error_code(std::errc::io_error);
     return false;
   }
+  queued_transactions_++;
   ec.clear();
   return true;
 }
@@ -338,7 +387,16 @@ bool Spi::Device::get_transaction_result(spi_transaction_t **transaction, TickTy
     ec = std::make_error_code(std::errc::not_connected);
     return false;
   }
+  if (transaction == nullptr) {
+    ec = std::make_error_code(std::errc::invalid_argument);
+    return false;
+  }
+  *transaction = nullptr;
   auto err = spi_device_get_trans_result(handle_, transaction, timeout);
+  if (*transaction != nullptr && queued_transactions_ > 0) {
+    // completed (possibly with a DMA error, which still returns it)
+    queued_transactions_--;
+  }
   if (err != ESP_OK) {
     logger_.error("could not get SPI transaction result: {}", esp_err_to_name(err));
     ec = std::make_error_code(std::errc::io_error);

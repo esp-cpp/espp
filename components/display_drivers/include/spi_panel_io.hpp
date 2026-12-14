@@ -82,11 +82,16 @@ public:
   void queue_command(uint8_t command, uint32_t user_flags = 0) override;
 
   /// @brief Queue a non-pixel data payload with D/C high.
+  /// @details The payload is copied, so @p data may be reused or freed as
+  ///          soon as this returns. Use queue_pixels() for large payloads.
   /// @param data Data bytes to transmit.
   /// @param user_flags Additional user-defined flags passed to callbacks.
   void queue_data(std::span<const uint8_t> data, uint32_t user_flags = 0) override;
 
   /// @brief Queue a pixel payload with D/C high.
+  /// @details The buffer is not copied: it is transmitted (by DMA) after this
+  ///          returns, so it must stay valid and unmodified until the
+  ///          transfer completes (the post-transaction callback, or wait()).
   /// @param data Pointer to the pixel buffer.
   /// @param size Pixel payload size in bytes.
   /// @param user_flags Additional user-defined flags passed to callbacks.
@@ -106,7 +111,7 @@ private:
   TickType_t timeout_ticks() const;
   size_t prepare_transaction(uint32_t user_flags);
   void queue_command_locked(uint8_t command, uint32_t user_flags);
-  void queue_data_locked(std::span<const uint8_t> data, uint32_t user_flags);
+  void queue_data_locked(std::span<const uint8_t> data, uint32_t user_flags, bool copy);
   void queue_pixels_locked(const uint8_t *data, size_t size, uint32_t user_flags,
                            uint32_t transaction_flags);
   void queue_transaction_locked(size_t index);
@@ -117,6 +122,7 @@ private:
   std::mutex mutex_;
   std::vector<spi_transaction_t> transactions_{};
   std::vector<TransactionContext> contexts_{};
+  std::vector<std::vector<uint8_t>> data_buffers_{}; ///< copies of queue_data() payloads
   int queued_transactions_{0};
 };
 
