@@ -83,6 +83,9 @@ struct Config {
 void init(const Config &config);
 
 /// Deinitialize the Google Fast Pair Service
+/// @note Stops the nearby framework's timers (until the next init()) and
+///       clears its callbacks, including Config::notify. It does not touch
+///       NimBLE.
 void deinit();
 
 /// Get the GFPS model ID

@@ -58,6 +58,24 @@ public:
     init(server);
   }
 
+  /// Destructor
+  /// \note If this service initialized the nearby framework (and no other
+  ///       GfpsService has since), the destructor deinitializes it
+  ///       (gfps::deinit()): its timers are stopped and its callbacks, which
+  ///       call into this object, are cleared.
+  /// \note The destructor does not touch NimBLE: the GATT service and its
+  ///       characteristics belong to the NimBLEServer and are freed by
+  ///       NimBLEDevice::deinit(true). Their callbacks are not owned by this
+  ///       object, so they stay valid after it is destroyed.
+  ~GfpsService() { detach(); }
+
+  // The nearby framework's notify callback points at this object, so it can
+  // be neither copied nor moved.
+  GfpsService(const GfpsService &) = delete;
+  GfpsService &operator=(const GfpsService &) = delete;
+  GfpsService(GfpsService &&) = delete;
+  GfpsService &operator=(GfpsService &&) = delete;
+
   /// Set the passkey
   /// \param passkey The passkey to set
   /// \note This function will set the passkey for the service
@@ -167,7 +185,8 @@ public:
       return notify(characteristic, value, length);
     };
 
-    // initialize gfps
+    // initialize gfps (its notify callback now points at this object)
+    owner_ = this;
     espp::gfps::init(full_config);
 
     // register the gap event handler
@@ -176,12 +195,14 @@ public:
 
   /// Deinitialize the service
   /// \note This function will deinitialize the service
-  /// \note This function will also deinitialize the nearby framework
+  /// \note This function will also deinitialize the nearby framework (if this
+  ///       service is the one that initialized it): its timers are stopped and
+  ///       its callbacks cleared. It does not touch NimBLE.
   /// \note This function should only be called after NimBLEDevice::deinit(true)
   ///       has been called, since that will free the memory used by the service
   ///       and the nearby framework
   void deinit() {
-    gfps::deinit();
+    detach();
     service_ = nullptr;
     model_id_ = nullptr;
     kb_pairing_ = nullptr;
@@ -207,6 +228,16 @@ public:
 
 protected:
   static constexpr uint16_t SERVICE_UUID = 0xFE2C;
+
+  // Deinitialize the nearby framework if this object initialized it (the
+  // framework is global, so another GfpsService may have taken it over).
+  void detach() {
+    GfpsService *self = this;
+    if (owner_.compare_exchange_strong(self, nullptr)) {
+      gfps::deinit();
+    }
+  }
+
   static const std::string MODEL_ID_UUID;
   static const std::string KB_PAIRING_UUID;
   static const std::string PASSKEY_UUID;
@@ -256,11 +287,19 @@ protected:
       return;
     }
 
-    // set the characteristic callbacks
-    model_id_->setCallbacks(new GfpsModelIdCharacteristicCallbacks());
-    kb_pairing_->setCallbacks(new GfpsKbPairingCharacteristicCallbacks());
-    passkey_->setCallbacks(new GfpsPasskeyCharacteristicCallbacks());
-    account_key_->setCallbacks(new GfpsAccountKeyCharacteristicCallbacks());
+    // set the characteristic callbacks. NimBLECharacteristic does not delete
+    // its callbacks, and the characteristics may outlive this object (they
+    // belong to the server), so the callbacks are shared instances (they hold
+    // no per-service state) that live for the program: none leaks per init,
+    // and none dangles.
+    static GfpsModelIdCharacteristicCallbacks model_id_callbacks;
+    static GfpsKbPairingCharacteristicCallbacks kb_pairing_callbacks;
+    static GfpsPasskeyCharacteristicCallbacks passkey_callbacks;
+    static GfpsAccountKeyCharacteristicCallbacks account_key_callbacks;
+    model_id_->setCallbacks(&model_id_callbacks);
+    kb_pairing_->setCallbacks(&kb_pairing_callbacks);
+    passkey_->setCallbacks(&passkey_callbacks);
+    account_key_->setCallbacks(&account_key_callbacks);
 
     logger_.info("Characteristics created");
   }
@@ -280,6 +319,10 @@ protected:
   NimBLECharacteristic *account_key_{nullptr};
 
   uint8_t service_data_[3] = {0x00, 0x00, 0x00};
+
+  // The GfpsService that initialized the (global) nearby framework, whose
+  // notify callback points at it
+  static inline std::atomic<GfpsService *> owner_{nullptr};
 };
 } // namespace espp
 

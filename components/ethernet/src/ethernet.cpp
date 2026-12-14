@@ -193,6 +193,26 @@ void Ethernet::client_ip_handler(void *arg, esp_event_base_t /*base*/, int32_t /
   }
 }
 
+void Ethernet::unregister_event_handlers() {
+  // Unregistering waits for a handler that is running (it takes the event
+  // loop's lock), so no handler uses `this` once this returns.
+  auto unregister = [this](esp_event_base_t base, int32_t id,
+                           esp_event_handler_instance_t &instance) {
+    if (!instance) {
+      return;
+    }
+    esp_err_t err = esp_event_handler_instance_unregister(base, id, instance);
+    if (err != ESP_OK) {
+      logger_.error("Failed to unregister an event handler: {}", esp_err_to_name(err));
+    }
+    instance = nullptr;
+  };
+  unregister(IP_EVENT, ESPP_IP_EVENT_ASSIGNED_IP_TO_CLIENT, client_ip_instance_);
+  unregister(IP_EVENT, IP_EVENT_ETH_LOST_IP, lost_ip_instance_);
+  unregister(IP_EVENT, IP_EVENT_ETH_GOT_IP, got_ip_instance_);
+  unregister(ETH_EVENT, ESP_EVENT_ANY_ID, eth_event_instance_);
+}
+
 void Ethernet::uninstall_driver() {
   // esp_eth_driver_uninstall() only deinitializes the MAC and PHY: it does not
   // delete them (the caller owns them, as in ESP-IDF's ethernet example), so
@@ -431,17 +451,7 @@ bool Ethernet::initialize(std::error_code &ec) {
 
   auto fail = [&](const char *msg, esp_err_t err, std::errc code) {
     logger_.error("{}: {}", msg, esp_err_to_name(err));
-    if (client_ip_handler_registered_) {
-      esp_event_handler_unregister(IP_EVENT, ESPP_IP_EVENT_ASSIGNED_IP_TO_CLIENT,
-                                   &client_ip_handler);
-      client_ip_handler_registered_ = false;
-    }
-    if (handlers_registered_) {
-      esp_event_handler_unregister(IP_EVENT, IP_EVENT_ETH_LOST_IP, &lost_ip_handler);
-      esp_event_handler_unregister(IP_EVENT, IP_EVENT_ETH_GOT_IP, &got_ip_handler);
-      esp_event_handler_unregister(ETH_EVENT, ESP_EVENT_ANY_ID, &eth_event_handler);
-      handlers_registered_ = false;
-    }
+    unregister_event_handlers();
     if (eth_handle_) {
       esp_eth_stop(eth_handle_);
     }
@@ -557,29 +567,34 @@ bool Ethernet::initialize(std::error_code &ec) {
     return fail("esp_netif_attach failed", err, std::errc::io_error);
   }
 
-  // Event handlers. Set handlers_registered_ as soon as the first one is
-  // registered so fail() unregisters whatever got registered (unregistering a
-  // not-registered handler is a harmless no-op), and validate every return.
-  err = esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, &eth_event_handler, this);
+  // Event handlers. These are handler *instances*: the legacy
+  // esp_event_handler_register() keeps one registration per (event, function),
+  // so a second espp::Ethernet overwrote the first one's `this` (the first
+  // never got its events again) and unregistering either one, which matches
+  // the function only, silenced the other. Each instance handle is stored as
+  // soon as it is registered, so fail() unregisters exactly what got
+  // registered.
+  err = esp_event_handler_instance_register(ETH_EVENT, ESP_EVENT_ANY_ID, &eth_event_handler, this,
+                                            &eth_event_instance_);
   if (err != ESP_OK) {
     return fail("register ETH_EVENT failed", err, std::errc::io_error);
   }
-  handlers_registered_ = true;
-  err = esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, &got_ip_handler, this);
+  err = esp_event_handler_instance_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, &got_ip_handler, this,
+                                            &got_ip_instance_);
   if (err != ESP_OK) {
     return fail("register IP_EVENT_ETH_GOT_IP failed", err, std::errc::io_error);
   }
-  err = esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_LOST_IP, &lost_ip_handler, this);
+  err = esp_event_handler_instance_register(IP_EVENT, IP_EVENT_ETH_LOST_IP, &lost_ip_handler, this,
+                                            &lost_ip_instance_);
   if (err != ESP_OK) {
     return fail("register IP_EVENT_ETH_LOST_IP failed", err, std::errc::io_error);
   }
   if (server_mode) {
-    err = esp_event_handler_register(IP_EVENT, ESPP_IP_EVENT_ASSIGNED_IP_TO_CLIENT,
-                                     &client_ip_handler, this);
+    err = esp_event_handler_instance_register(IP_EVENT, ESPP_IP_EVENT_ASSIGNED_IP_TO_CLIENT,
+                                              &client_ip_handler, this, &client_ip_instance_);
     if (err != ESP_OK) {
       return fail("register client-IP handler failed", err, std::errc::io_error);
     }
-    client_ip_handler_registered_ = true;
   }
 
   // Hostname (non-fatal).
@@ -628,16 +643,7 @@ bool Ethernet::deinitialize(std::error_code &ec) {
     return true;
   }
   logger_.info("Deinitializing Ethernet");
-  if (client_ip_handler_registered_) {
-    esp_event_handler_unregister(IP_EVENT, ESPP_IP_EVENT_ASSIGNED_IP_TO_CLIENT, &client_ip_handler);
-    client_ip_handler_registered_ = false;
-  }
-  if (handlers_registered_) {
-    esp_event_handler_unregister(IP_EVENT, IP_EVENT_ETH_LOST_IP, &lost_ip_handler);
-    esp_event_handler_unregister(IP_EVENT, IP_EVENT_ETH_GOT_IP, &got_ip_handler);
-    esp_event_handler_unregister(ETH_EVENT, ESP_EVENT_ANY_ID, &eth_event_handler);
-    handlers_registered_ = false;
-  }
+  unregister_event_handlers();
   if (eth_handle_) {
     esp_eth_stop(eth_handle_);
   }

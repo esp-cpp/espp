@@ -29,6 +29,9 @@ static void handle_nda_ready(const uint8_t *adv_data, size_t len) {
   }
 }
 
+// Implemented in nearby_platform.cpp
+void nearby_platform_DeleteAllTimers();
+
 // external API
 
 void espp::gfps::init(const espp::gfps::Config &config) {
@@ -54,12 +57,23 @@ void espp::gfps::init(const espp::gfps::Config &config) {
 }
 
 void espp::gfps::deinit() {
-  // The embedded Fast Pair library does not yet implement nearby_fp_client_Deinit.
-  // Once available, it should be invoked here to release internal resources.
+  // The embedded Fast Pair library's nearby_fp_client_Deinit() only forgets the
+  // client callbacks (no internal teardown yet), so stop what would keep
+  // calling into it, or into the application, here.
+  nearby_fp_client_Deinit();
 
-  // Clear callback bindings (temporary substitute until proper teardown is implemented)
-  internal_config = {}; // nearby_fp_client_Deinit()
+  // Stop the SDK's timers (e.g. its self-rescheduling address rotation, which
+  // calls into the BLE stack), and refuse new ones until the next init().
+  nearby_platform_DeleteAllTimers();
+
+  // Clear the callback bindings: the notify callback typically points at a
+  // GfpsService, and the GAP / GATT handlers check the interfaces for null.
+  // Nothing here touches NimBLE, so it is safe before or after
+  // NimBLEDevice::deinit().
+  internal_config = {};
   g_gfps_notify_cb = nullptr;
+  g_ble_interface = nullptr;
+  g_bt_interface = nullptr;
 }
 
 const nearby_platform_BleInterface *espp::gfps::get_ble_interface() { return g_ble_interface; }

@@ -1,9 +1,12 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "esp_event.h"
 #include "esp_mac.h"
@@ -258,76 +261,76 @@ public:
    * @param max_results Maximum number of scan results to return
    * @param show_hidden Whether to show hidden SSIDs
    * @return Vector of AP records found during scan (empty on error)
-   * @note This method requires WiFi to be in STA or APSTA mode
-   * @note Scanning will disconnect any active STA connection
-   * @note WiFi will be restarted after scan if auto_connect is enabled
+   * @note This method requires WiFi to be started in STA or APSTA mode.
+   * @note An established connection is kept: the station scans while it is
+   *       connected. A connection attempt that is in progress cannot scan, so
+   *       the scan waits for the attempt to finish (connected or failed), see
+   *       scan_networks().
    */
   std::vector<wifi_ap_record_t> scan(uint16_t max_results = 20, bool show_hidden = false) {
-    ScanConfig config;
-    config.max_results = max_results;
-    config.show_hidden = show_hidden;
-
+    logger_.info("Scanning for WiFi networks (max: {}, show_hidden: {})", max_results, show_hidden);
     std::vector<wifi_ap_record_t> results;
-
-    logger_.info("Scanning for WiFi networks (max: {}, show_hidden: {})", config.max_results,
-                 config.show_hidden);
-
-    // Remember if we were connected
-    bool was_connected = is_connected();
-    bool saved_auto_connect;
-    {
-      std::lock_guard<std::recursive_mutex> lock(config_mutex_);
-      saved_auto_connect = config_.auto_connect;
-    }
-
-    // Disconnect if currently connected (scan requires disconnection)
-    esp_wifi_disconnect();
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-    // Configure scan parameters
-    wifi_scan_config_t scan_config = {};
-    scan_config.show_hidden = config.show_hidden;
-
-    // Start the scan
-    esp_err_t err = esp_wifi_scan_start(&scan_config, true); // true = blocking
+    esp_err_t err = scan_networks(results, max_results, show_hidden);
     if (err != ESP_OK) {
       logger_.error("WiFi scan failed: {}", esp_err_to_name(err));
-      if (was_connected && saved_auto_connect) {
-        start();
-      }
-      return results;
+      return {};
     }
-
-    // Get scan results
-    uint16_t ap_count = config.max_results;
-    results.resize(ap_count);
-    err = esp_wifi_scan_get_ap_records(&ap_count, results.data());
-    if (err != ESP_OK) {
-      logger_.error("Failed to get scan results: {}", esp_err_to_name(err));
-      results.clear();
-      if (was_connected && saved_auto_connect) {
-        start();
-      }
-      return results;
-    }
-
-    results.resize(ap_count);
-    logger_.info("Found {} networks", ap_count);
-
-    // Reconnect/restart if needed
-    if (was_connected) {
-      // We were connected before the scan, reconnect
-      if (saved_auto_connect) {
-        start();
-      }
-    } else if (!WifiBase::is_initialized()) {
-      // We were not connected, but WiFi was stopped during scan restoration
-      // Restart WiFi so the STA interface is in a proper state for future connection attempts
-      start();
-    }
-
+    logger_.info("Found {} networks", results.size());
     return results;
   }
+
+  /**
+   * @brief Run a blocking WiFi scan with the WiFi that is running, without
+   *        touching any station's connection or event handling.
+   * @param results Filled with the AP records found (cleared on error).
+   * @param max_results Maximum number of scan results to return.
+   * @param show_hidden Whether to show hidden SSIDs.
+   * @return ESP_OK on success, otherwise the error of esp_wifi_scan_start() or
+   *         esp_wifi_scan_get_ap_records(), e.g. ESP_ERR_WIFI_NOT_STARTED when
+   *         WiFi is not started or ESP_ERR_WIFI_MODE when the station
+   *         interface is not enabled (AP mode).
+   * @note esp-wifi refuses to scan while the station is connecting
+   *       (ESP_ERR_WIFI_STATE); the scan is retried every
+   *       SCAN_BUSY_RETRY_INTERVAL until the connection attempt is over, for
+   *       at most SCAN_BUSY_TIMEOUT. A connected station scans normally.
+   */
+  static esp_err_t scan_networks(std::vector<wifi_ap_record_t> &results, uint16_t max_results,
+                                 bool show_hidden) {
+    results.clear();
+    wifi_scan_config_t scan_config = {};
+    scan_config.show_hidden = show_hidden;
+    esp_err_t err = ESP_OK;
+    auto deadline = std::chrono::steady_clock::now() + SCAN_BUSY_TIMEOUT;
+    while (true) {
+      err = esp_wifi_scan_start(&scan_config, true); // true = blocking
+      if (err != ESP_ERR_WIFI_STATE || std::chrono::steady_clock::now() >= deadline) {
+        break;
+      }
+      std::this_thread::sleep_for(SCAN_BUSY_RETRY_INTERVAL);
+    }
+    if (err != ESP_OK) {
+      return err;
+    }
+    if (max_results == 0) {
+      // nothing to return, but free the list esp-wifi allocated for the scan
+      return esp_wifi_clear_ap_list();
+    }
+    uint16_t ap_count = max_results;
+    results.resize(ap_count);
+    // this also frees the list esp-wifi allocated for the scan
+    err = esp_wifi_scan_get_ap_records(&ap_count, results.data());
+    if (err != ESP_OK) {
+      results.clear();
+      return err;
+    }
+    results.resize(ap_count);
+    return ESP_OK;
+  }
+
+  /// How long scan_networks() keeps retrying while the station is connecting.
+  static constexpr auto SCAN_BUSY_TIMEOUT = std::chrono::seconds(10);
+  /// How often scan_networks() retries while the station is connecting.
+  static constexpr auto SCAN_BUSY_RETRY_INTERVAL = std::chrono::milliseconds(250);
 
   /**
    * @brief Get the RSSI (Received Signal Strength Indicator) of the access point.

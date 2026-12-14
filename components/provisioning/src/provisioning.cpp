@@ -1,4 +1,5 @@
 #include "provisioning.hpp"
+#include "wifi.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -421,12 +422,10 @@ std::string Provisioning::generate_html() const {
 std::string Provisioning::scan_networks() {
   logger_.info("Starting WiFi scan...");
 
-  // Create a temporary WifiSta for scanning (auto_connect=false so it doesn't try to connect)
-  WifiSta::Config scan_config{
-      .ssid = "", .password = "", .auto_connect = false, .log_level = Logger::Verbosity::WARN};
-  WifiSta temp_sta(scan_config);
-
-  auto ap_records = temp_sta.scan(20);
+  // Scan with the WiFi that is running (our AP, plus test_sta_ if a connection
+  // was tested). A temporary WifiSta must not be used: its destructor switched
+  // the mode back to AP (dropping test_sta_'s station) or stopped WiFi.
+  auto ap_records = Wifi::get().scan(20);
 
   if (ap_records.empty()) {
     logger_.info("No networks found");

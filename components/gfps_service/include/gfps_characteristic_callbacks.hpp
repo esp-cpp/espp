@@ -106,6 +106,11 @@ public:
     // get the peer address from the connection info
     auto peer_address = uint64_t(conn_info.getAddress());
     auto gfps_bt_interface = gfps::get_bt_interface();
+    if (!gfps_bt_interface) {
+      // not initialized (or deinitialized)
+      logger_.error("BT interface not set");
+      return;
+    }
     gfps_bt_interface->on_pairing_request(peer_address);
   }
   /// Called when the Key-Based Pairing Characteristic is read
