@@ -16,8 +16,6 @@ namespace espp {
 ///
 /// \section neopixel_ex1 Example 1: QtPy ESP32S3 Neopixel
 /// \snippet neopixel_example.cpp neopixel ex1
-/// \section neopixel_ex2 Example 2: A short-lived local Neopixel
-/// \snippet neopixel_example.cpp neopixel scoped example
 class Neopixel {
 public:
   /// The configuration structure for the Neopixel.
@@ -68,7 +66,11 @@ public:
   void set_all(const espp::Hsv &hsv) { set_all(hsv.rgb()); }
 
   /// Show the current pixel data.
-  void show();
+  /// \return True if the data was sent.
+  /// \note Returns once the data has been sent to the LEDs (about 30 us per
+  ///       LED, plus a 50 us reset), so the pixel data can be changed (or this
+  ///       object destroyed) right away.
+  bool show();
 
   /// Set the power state of the strip.
   /// \param on The power state to set.

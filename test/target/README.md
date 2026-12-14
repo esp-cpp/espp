@@ -9,7 +9,9 @@ on an ESP32: in Espressif's QEMU in CI, or on a board.
 
 Everything that does not need ESP-IDF belongs in a host test
 (`components/<name>/test/`), which is faster and runs on Linux, macOS and
-Windows.
+Windows. Tests that need peripherals QEMU does not emulate, or wiring, are
+hardware tests (`components/<name>/hardware_test/`, see
+[../hardware/README.md](../hardware/README.md)).
 
 ## Running
 

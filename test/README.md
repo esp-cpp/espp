@@ -14,6 +14,11 @@ Tests that need ESP-IDF itself (NVS on a flash partition, FreeRTOS, a driver)
 are target tests instead: `components/<name>/target_test/`, run on an ESP32 in
 QEMU. See [target/README.md](target/README.md).
 
+Tests that need a real board with the hardware attached (an LED strip, a
+motor, a display...) are hardware tests: `components/<name>/hardware_test/`,
+run on the board with `test/hardware/run_on_hardware.sh`. See
+[hardware/README.md](hardware/README.md).
+
 ## Running them
 
 From the repository root, the simplest way runs everything (C++, the web

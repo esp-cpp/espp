@@ -1,0 +1,14 @@
+menu "espp hardware tests"
+
+    config ESPP_HARDWARE_TESTS_START_DELAY_MS
+        int "Delay before the tests start (ms)"
+        default 2000
+        help
+            Time for the host to open the serial port after the board resets,
+            so the start of the report is not lost.
+
+    # Each component's hardware test settings (pins, LED counts, ...):
+    # components/<name>/hardware_test/Kconfig
+    orsource "../../../components/*/hardware_test/Kconfig"
+
+endmenu

@@ -1,0 +1,36 @@
+menu "neopixel"
+
+    config ESPP_HW_TEST_NEOPIXEL_GPIO
+        int "Single Neopixel: data GPIO"
+        default 39
+        help
+            Data pin of a single Neopixel (default: the QtPy ESP32-S3's
+            on-board LED).
+
+    config ESPP_HW_TEST_NEOPIXEL_POWER_GPIO
+        int "Single Neopixel: power GPIO (-1: none)"
+        default 38
+        help
+            Pin that powers the single Neopixel, driven high by the test
+            (default: the QtPy ESP32-S3's on-board LED power pin).
+
+    config ESPP_HW_TEST_NEOPIXEL_ARRAY_GPIO
+        int "Neopixel array: data GPIO (-1: no array attached)"
+        default 8
+        help
+            Data pin of a Neopixel array (default: a 5x5 Neopixel BFF on a
+            QtPy ESP32-S3, A3 = GPIO 8). -1 skips the array tests.
+
+    config ESPP_HW_TEST_NEOPIXEL_ARRAY_NUM_LEDS
+        int "Neopixel array: number of LEDs"
+        default 25
+
+    config ESPP_HW_TEST_NEOPIXEL_SHOW_PATTERNS
+        bool "Show color patterns to check by eye"
+        default y
+        help
+            Also light the LEDs in a sequence (red, green, blue, a rainbow
+            across the array, off) with log lines saying what should be
+            visible. The automated checks do not depend on it.
+
+endmenu

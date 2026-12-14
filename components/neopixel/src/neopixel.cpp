@@ -137,7 +137,7 @@ void Neopixel::set_all(const espp::Rgb &rgb) {
   }
 }
 
-void Neopixel::show() {
-  // now we can send the data to the LED
-  rmt_->transmit(led_data_.data(), led_data_.size());
+bool Neopixel::show() {
+  // now we can send the data to the LED (this waits until it has been sent)
+  return rmt_->transmit(led_data_.data(), led_data_.size());
 }

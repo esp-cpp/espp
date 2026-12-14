@@ -1,0 +1,11 @@
+menu "rmt"
+
+    config ESPP_HW_TEST_RMT_GPIO
+        int "RMT TX GPIO"
+        default 39
+        help
+            Pin the RMT tests transmit on. Anything attached sees WS2812-timed
+            bytes (default: the QtPy ESP32-S3's on-board Neopixel data pin, so
+            the LED may flicker).
+
+endmenu
