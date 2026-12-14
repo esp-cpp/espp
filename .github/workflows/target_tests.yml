@@ -77,6 +77,8 @@ jobs:
           components=$(ls -d components/*/hardware_test | cut -d/ -f2 | tr '\n' ';')
           components="${components%;}"
           echo "components with hardware tests: $components"
-          idf.py -C test/hardware -B test/hardware/build_esp32s3 \
-            -DSDKCONFIG=test/hardware/build_esp32s3/sdkconfig -DIDF_TARGET=esp32s3 \
+          # absolute paths: a relative SDKCONFIG is taken relative to the project (-C)
+          build="$PWD/test/hardware/build_esp32s3"
+          idf.py -C test/hardware -B "$build" \
+            -DSDKCONFIG="$build/sdkconfig" -DIDF_TARGET=esp32s3 \
             -DESPP_HARDWARE_TESTS="$components" build
