@@ -481,6 +481,8 @@ private:
   // Forget every tracked interface, once the driver is uninstalled and no
   // disconnect can arrive to do it: leaves the next initialize() a clean set.
   void clear_tracked_devices();
+  // Whether the driver has not yet reported this interface gone.
+  bool is_tracked(hid_host_device_handle_t handle) const;
   // How many interfaces the driver still tracks (for logging).
   size_t num_tracked_devices() const;
   // Wait (bounded) for the HID driver to report every device we opened gone.
@@ -504,6 +506,20 @@ private:
   // HID class driver event task.
   std::atomic<bool> hid_task_run_{false};
   std::unique_ptr<espp::Task> hid_task_;
+  // Held by the HID pump around every hid_host_handle_events() call, so every
+  // driver callback (and the driver's own disconnect teardown of an interface,
+  // which frees its cached report descriptor before our DISCONNECTED callback
+  // runs) happens with it held. The dispatch task takes it (PumpPause) to read
+  // driver-owned memory that such a teardown would free under it.
+  std::mutex pump_mutex_;
+  std::atomic<int> pump_pause_requests_{0}; // the pump yields pump_mutex_ while > 0
+  struct PumpPause {
+    explicit PumpPause(UsbHost &host);
+    ~PumpPause();
+    PumpPause(const PumpPause &) = delete;
+    PumpPause &operator=(const PumpPause &) = delete;
+    UsbHost &host;
+  };
   uint32_t hid_event_errors_{0}; ///< HID event pump only: rate-limits its error log
   // Interfaces we opened with the HID driver that it has not yet reported
   // gone. Membership, not a count, and kept apart from devices_ on purpose:

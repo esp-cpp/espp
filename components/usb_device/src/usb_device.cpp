@@ -290,9 +290,14 @@ bool in_msc_sync_call() {
                      [self](const auto &task) { return task.load() == self; });
 }
 
+#endif
+
 // Barrier on the TinyUSB task: returns once everything queued on it before the
-// call has run. The generation counter is static so a barrier that fires after
-// its waiter timed out never touches a dead stack frame.
+// call has run (including a class callback that is running right now). The
+// generation counter is static so a barrier that fires after its waiter timed
+// out never touches a dead stack frame. Used by every build: the destructor must
+// not let esp_tinyusb vTaskDelete() the task while a receive callback is still
+// running on it (holding locks, reading the CDC-ACM object).
 std::atomic<uint32_t> s_usb_barrier_done{0};
 
 bool wait_for_tinyusb_task(TickType_t timeout_ticks) {
@@ -306,7 +311,6 @@ bool wait_for_tinyusb_task(TickType_t timeout_ticks) {
   }
   return true;
 }
-#endif
 
 // [[maybe_unused]]: only the CDC/vendor write-drain paths call this, so it is
 // unused in an X-Input-only build (CFG_TUD_CDC == CFG_TUD_VENDOR == 0).
@@ -599,15 +603,18 @@ UsbDevice::~UsbDevice() {
     // initialize()).
     UsbDevice *expected = this;
     s_device.compare_exchange_strong(expected, nullptr);
+    // Detach from the host and let the TinyUSB task finish what is queued and
+    // what is running right now (a CDC / vendor / HID receive callback that
+    // loaded the instance before the clear above, deferred MSC writes, a detach /
+    // auto-hand-over callback iterating the media) BEFORE freeing the CDC-ACM
+    // object and stopping the task: esp_tinyusb vTaskDelete()s it, which would
+    // kill a callback mid-way, holding whatever locks it took (the CDC TX mutex,
+    // the logger / stdout lock, application mutexes). The MSC media are deleted
+    // once the task is gone, so nothing can race that deletion either.
+    [[maybe_unused]] const bool quiesced = quiesce_tinyusb_before_uninstall();
 #if (CFG_TUD_CDC > 0)
     if (config_.cdc)
       tinyusb_cdcacm_deinit(kCdcPort);
-#endif
-#if (CFG_TUD_MSC > 0)
-    // Detach and let the TinyUSB task finish what is queued (deferred writes, a
-    // detach / auto-hand-over callback iterating the media) BEFORE stopping it,
-    // then delete the media with the task gone: nothing can race the deletion.
-    const bool quiesced = quiesce_msc_before_uninstall();
 #endif
     tinyusb_driver_uninstall();
 #if (CFG_TUD_MSC > 0)
@@ -1515,9 +1522,7 @@ bool UsbDevice::initialize(std::error_code &ec) {
       s_device = nullptr;
       // A host may already have enumerated and queued MSC writes: release the
       // media while the TinyUSB task can still run them, like the destructor.
-#if (CFG_TUD_MSC > 0)
-      quiesce_msc_before_uninstall();
-#endif
+      quiesce_tinyusb_before_uninstall();
       tinyusb_driver_uninstall();
 #if (CFG_TUD_MSC > 0)
       if (!deinit_msc()) {
@@ -2402,14 +2407,13 @@ bool UsbDevice::deinit_msc() {
 }
 
 bool UsbDevice::drain_tinyusb_task() {
-#if (CFG_TUD_MSC > 0)
-  // The first barrier completes every event queued before it; writes those
-  // events defer are queued behind it and complete by a later barrier.
+  // The first barrier completes every event queued before it; work those
+  // events defer (e.g. MSC writes) is queued behind it and completes by a later
+  // barrier.
   for (int round = 0; round < 3; ++round) {
     if (!wait_for_tinyusb_task(pdMS_TO_TICKS(500)))
       return false;
   }
-#endif
   return true;
 }
 
@@ -2434,23 +2438,33 @@ void UsbDevice::clean_up_failed_msc_format(size_t index, uint8_t pdrv) {
 #endif
 }
 
-bool UsbDevice::quiesce_msc_before_uninstall() {
-#if (CFG_TUD_MSC > 0)
-  if (!config_.msc)
-    return true;
-  // Stop host traffic, then pass barriers through the TinyUSB task until
-  // everything already queued has run: the first barrier completes events
-  // queued before it (including a detach callback that walks the media); writes
-  // those events defer are queued behind it and complete by a later barrier.
+bool UsbDevice::quiesce_tinyusb_before_uninstall() {
+  // Stop host traffic (no new receive / MSC events), then pass barriers through
+  // the TinyUSB task until everything already queued has run: the first barrier
+  // completes the callback running now and the events queued before it
+  // (including a detach callback that walks the MSC media); writes those events
+  // defer are queued behind it and complete by a later barrier.
   tud_disconnect();
+  attached_ = false;
+  if (on_tinyusb_task()) {
+    // Called from a TinyUSB callback: the task cannot run a barrier while it is
+    // blocked here (it would only time out). No other callback can be running
+    // on it; whatever is still queued is dropped along with the task.
+    logger_.warn("torn down from the TinyUSB task; skipping the task drain");
+    return true;
+  }
   if (!drain_tinyusb_task()) {
-    logger_.error("the TinyUSB task did not process its queue; MSC teardown may lose writes");
+#if (CFG_TUD_MSC > 0)
+    const bool has_msc = config_.msc.has_value();
+#else
+    const bool has_msc = false;
+#endif
+    logger_.error("the TinyUSB task did not process its queue (a callback is blocked?); "
+                  "tearing it down anyway{}",
+                  has_msc ? ", MSC teardown may lose writes" : "");
     return false;
   }
   return true;
-#else
-  return true;
-#endif
 }
 
 void UsbDevice::handle_msc_event(const void *storage, MscEvent event, MscOwner owner) {

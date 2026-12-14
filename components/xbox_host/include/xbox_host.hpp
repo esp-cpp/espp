@@ -146,7 +146,9 @@ public:
 
   /// @brief Construct an XboxHost. Call initialize() to register it.
   explicit XboxHost(const Config &config);
-  /// @brief Releases every controller and the client (deinitialize()).
+  /// @brief Releases every controller and the client (deinitialize()). If they
+  ///        still cannot be released after a few attempts, it aborts rather than
+  ///        free an object the USB Host Library still calls into.
   ~XboxHost();
 
   XboxHost(const XboxHost &) = delete;
@@ -160,8 +162,13 @@ public:
   bool initialize(std::error_code &ec);
 
   /// @brief Release every controller, deregister the client and stop the task.
-  ///        Call it before the USB Host Library is uninstalled.
-  /// @param ec Set on failure.
+  ///        Call it before the USB Host Library is uninstalled, and not from
+  ///        an XboxHost callback (those run on its task).
+  /// @param ec Set on failure: timed_out if a controller's transfers did not
+  ///        come back within 2 s. The object then stays initialized, with its
+  ///        task still releasing the controllers (no new ones are opened), and
+  ///        the only valid next steps are retrying deinitialize() or
+  ///        destroying it.
   /// @return true on success (or if not initialized).
   bool deinitialize(std::error_code &ec);
 
@@ -193,6 +200,7 @@ private:
   std::atomic<bool> stopping_{false};
   std::atomic<bool> scan_pending_{false};
   std::atomic<bool> stopped_{false};
+  std::mutex client_mutex_; // client_ deregister (task) vs. unblock (deinitialize)
   usb_host_client_handle_t client_{nullptr};
   std::unique_ptr<Task> task_;
   mutable std::mutex mutex_; // controllers_

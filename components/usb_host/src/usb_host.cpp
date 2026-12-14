@@ -861,7 +861,16 @@ bool UsbHost::hid_task_fn(std::mutex & /*m*/, std::condition_variable & /*cv*/) 
   // driver has an event, so this only bounds how quickly stop_hid_task() is
   // noticed (and the idle wakeup rate), not event latency.
   static constexpr auto kPumpWait = pdMS_TO_TICKS(100);
-  const esp_err_t err = hid_host_handle_events(kPumpWait);
+  // Let a PumpPause (dispatch task) in between two pump calls: it waits for the
+  // pump to come back out of the driver, which takes at most kPumpWait.
+  while (pump_pause_requests_.load() > 0 && hid_task_run_.load()) {
+    std::this_thread::sleep_for(1ms);
+  }
+  esp_err_t err = ESP_OK;
+  {
+    std::lock_guard<std::mutex> lk(pump_mutex_);
+    err = hid_host_handle_events(kPumpWait);
+  }
   if (err == ESP_FAIL) {
     hid_task_run_.store(false);
   } else if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
@@ -873,6 +882,17 @@ bool UsbHost::hid_task_fn(std::mutex & /*m*/, std::condition_variable & /*cv*/) 
     }
   }
   return !hid_task_run_.load(); // true = stop the task
+}
+
+UsbHost::PumpPause::PumpPause(UsbHost &h)
+    : host(h) {
+  host.pump_pause_requests_.fetch_add(1);
+  host.pump_mutex_.lock();
+}
+
+UsbHost::PumpPause::~PumpPause() {
+  host.pump_mutex_.unlock();
+  host.pump_pause_requests_.fetch_sub(1);
 }
 
 void UsbHost::stop_hid_task() {
@@ -925,6 +945,11 @@ void UsbHost::release_tracked_device(hid_host_device_handle_t handle) {
   if (empty) {
     tracked_cv_.notify_all();
   }
+}
+
+bool UsbHost::is_tracked(hid_host_device_handle_t handle) const {
+  std::lock_guard<std::mutex> lk(tracked_mutex_);
+  return driver_tracked_.count(handle) != 0;
 }
 
 void UsbHost::clear_tracked_devices() {
@@ -1179,13 +1204,30 @@ void UsbHost::handle_new_device(hid_host_device_handle_t handle) {
   }
 
   // Snapshot the report descriptor (driver-owned memory, valid only while the
-  // interface is open) into the device object.
+  // interface is open) into the device object. A device unplugged while we get
+  // here has its descriptor freed by the driver's own disconnect teardown, on
+  // the pump task and before our DISCONNECTED callback runs (so registering the
+  // device earlier would not help): copy it only with the pump paused, after
+  // checking that the disconnect has not been processed yet.
+  //  1) Fetch: the driver requests the descriptor with a control transfer that
+  //     the pump completes, so this must run with the pump going. The driver
+  //     caches the result on the interface.
+  //  2) Copy: with the pump paused no disconnect can be processed, so an
+  //     interface still tracked has its cached descriptor (the second call
+  //     only returns that pointer, it makes no transfer) and it stays valid
+  //     until the pause ends.
   std::vector<uint8_t> descriptor;
   {
     size_t len = 0;
-    uint8_t *desc = hid_host_get_report_descriptor(handle, &len);
-    if (desc && len > 0) {
-      descriptor.assign(desc, desc + len);
+    if (hid_host_get_report_descriptor(handle, &len) != nullptr && len > 0) {
+      PumpPause pause(*this);
+      if (is_tracked(handle)) {
+        len = 0;
+        const uint8_t *desc = hid_host_get_report_descriptor(handle, &len);
+        if (desc && len > 0) {
+          descriptor.assign(desc, desc + len);
+        }
+      }
     }
   }
 

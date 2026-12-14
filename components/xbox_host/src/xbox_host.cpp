@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <thread>
@@ -134,8 +135,23 @@ XboxHost::XboxHost(const Config &config)
     , config_(config) {}
 
 XboxHost::~XboxHost() {
+  if (!initialized_.load())
+    return;
+  // Retry a few times: a controller whose transfers are slow to come back only
+  // delays the release.
   std::error_code ec;
-  deinitialize(ec);
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (deinitialize(ec))
+      return;
+  }
+  // The USB Host Library still holds this object as the client's callback
+  // argument and the controllers' transfers point at them: freeing it would be
+  // a silent use-after-free on the next event. Fail loudly instead (as
+  // espp::UsbHost does).
+  logger_.error("controllers could not be released ({}); aborting rather than freeing an "
+                "object the USB Host Library still references",
+                ec.message());
+  abort();
 }
 
 bool XboxHost::initialize(std::error_code &ec) {
@@ -190,23 +206,34 @@ bool XboxHost::deinitialize(std::error_code &ec) {
     return true;
   }
   stopping_ = true;
-  usb_host_client_unblock(client_);
-  // the task releases every controller and deregisters the client
+  // the task releases every controller and deregisters the client (it polls
+  // every 10 ms once stopping_ is set; the unblock wakes it from its wait)
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   while (!stopped_.load() && std::chrono::steady_clock::now() < deadline) {
-    usb_host_client_unblock(client_);
+    {
+      // the task deregisters (and clears) the client under this lock
+      std::lock_guard<std::mutex> lk(client_mutex_);
+      if (client_ != nullptr)
+        usb_host_client_unblock(client_);
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-  const bool ok = stopped_.load();
+  if (!stopped_.load()) {
+    // A controller's transfers have not come back yet, so the client is still
+    // registered with this object as its callback argument and the transfers
+    // still point at the controllers. Leave the task running (it keeps pumping
+    // events and finishing the closes) and stay initialized: stopping it and
+    // freeing this object would be a use-after-free on the next event. A retry
+    // of deinitialize() waits again.
+    logger_.error("timed out releasing the controllers; retry deinitialize()");
+    ec = std::make_error_code(std::errc::timed_out);
+    return false;
+  }
+  // the task has returned true (stopped itself): join it
   if (task_)
     task_->stop();
   task_.reset();
   initialized_ = false;
-  if (!ok) {
-    logger_.error("timed out releasing the controllers");
-    ec = std::make_error_code(std::errc::timed_out);
-    return false;
-  }
   ec.clear();
   return true;
 }
@@ -244,8 +271,12 @@ bool XboxHost::task_fn() {
       empty = controllers_.empty();
     }
     if (empty) {
-      usb_host_client_deregister(client_);
-      client_ = nullptr;
+      {
+        // (deinitialize() unblocks the client under this lock)
+        std::lock_guard<std::mutex> lk(client_mutex_);
+        usb_host_client_deregister(client_);
+        client_ = nullptr;
+      }
       stopped_ = true;
       return true; // stop the task
     }
