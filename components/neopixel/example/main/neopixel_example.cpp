@@ -1,6 +1,8 @@
 #include <chrono>
 #include <vector>
 
+#include <esp_heap_caps.h>
+
 #include "neopixel.hpp"
 #include "task.hpp"
 
@@ -11,6 +13,27 @@ extern "C" void app_main(void) {
   espp::Logger logger({.tag = "Neopixel example", .level = espp::Logger::Verbosity::INFO});
   {
     logger.info("starting example");
+
+    //! [neopixel scoped example]
+    // A Neopixel can be a short-lived local: e.g. to turn the LED off at
+    // startup. show() returns once the data has been sent, and the destructor
+    // releases the RMT channel, so it can be created and destroyed repeatedly
+    // (see https://github.com/esp-cpp/espp/issues/990).
+    auto turn_led_off = []() {
+      espp::Neopixel rgb({
+          .data_gpio = 39,  // Neopixel data pin on QtPy ESP32s3
+          .power_gpio = 38, // Neopixel power pin on QtPy ESP32s3
+      });
+      rgb.set_color(espp::Rgb(0.0f, 0.0f, 0.0f));
+      rgb.show();
+    };
+    const auto free_heap_before = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
+    for (int i = 0; i < 10; i++) {
+      turn_led_off();
+    }
+    logger.info("Created and destroyed a local Neopixel 10 times (free heap {} -> {} bytes)",
+                free_heap_before, heap_caps_get_free_size(MALLOC_CAP_DEFAULT));
+    //! [neopixel scoped example]
 
     //! [neopixel ex1]
     espp::Neopixel led({

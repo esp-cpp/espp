@@ -37,6 +37,12 @@ Neopixel::Neopixel(const Neopixel::Config &config)
   led_data_.resize(config_.num_leds * 3);
 }
 
+Neopixel::~Neopixel() {
+  // release the RMT channel (which waits for a pending transmission) while
+  // the LED data and the encoder's callbacks into this object are still valid
+  rmt_.reset();
+}
+
 void Neopixel::configure_power_pin() {
   // don't do anything if the power pin is not set
   if (config_.power_gpio == -1) {

@@ -16,6 +16,8 @@ namespace espp {
 ///
 /// \section neopixel_ex1 Example 1: QtPy ESP32S3 Neopixel
 /// \snippet neopixel_example.cpp neopixel ex1
+/// \section neopixel_ex2 Example 2: A short-lived local Neopixel
+/// \snippet neopixel_example.cpp neopixel scoped example
 class Neopixel {
 public:
   /// The configuration structure for the Neopixel.
@@ -30,6 +32,18 @@ public:
   /// Constructor for the Neopixel.
   /// \param config The configuration structure for the Neopixel.
   explicit Neopixel(const espp::Neopixel::Config &config);
+
+  /// \brief Destructor
+  /// \details Waits for any transmission still using the LED data to finish,
+  ///          then releases the RMT channel.
+  ~Neopixel();
+
+  // The RMT encoder calls back into this object (its `this`), so copying or
+  // moving it would leave the encoder calling into the wrong object.
+  Neopixel(const Neopixel &) = delete;
+  Neopixel &operator=(const Neopixel &) = delete;
+  Neopixel(Neopixel &&) = delete;
+  Neopixel &operator=(Neopixel &&) = delete;
 
   /// Get the number of LEDs in the strip.
   /// \return The number of LEDs in the strip.
