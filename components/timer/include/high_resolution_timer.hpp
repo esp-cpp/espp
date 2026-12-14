@@ -124,6 +124,10 @@ protected:
   std::atomic<bool> in_callback_{false};
   // The task running the callback (ESP_TIMER_TASK dispatch), or nullptr.
   std::atomic<void *> callback_task_{nullptr};
+  // While a (task-dispatched) callback runs: a flag on handle_timer_callback()'s
+  // stack that the destructor sets when the callback destroys this timer. Only
+  // used from the callback's task.
+  bool *destroyed_flag_{nullptr};
 
   esp_task_wdt_user_handle_t wdt_handle_{nullptr};
   bool skip_unhandled_events_{false};
