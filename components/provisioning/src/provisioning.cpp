@@ -4,6 +4,8 @@
 #include <cstring>
 #include <thread>
 
+#include "esp_pthread.h"
+
 using namespace espp;
 using namespace std::chrono_literals;
 
@@ -252,7 +254,12 @@ Provisioning::Provisioning(const Config &config)
   init(config);
 }
 
-Provisioning::~Provisioning() { stop(); }
+Provisioning::~Provisioning() {
+  // a pending auto-shutdown runs stop() on this object: wait for it first
+  if (shutdown_thread_.joinable())
+    shutdown_thread_.join();
+  stop();
+}
 
 void Provisioning::init(const Config &config) {
   config_ = config;
@@ -268,6 +275,9 @@ void Provisioning::init(const Config &config) {
 }
 
 bool Provisioning::start() {
+  // let a previous session's auto-shutdown finish before starting again
+  if (shutdown_thread_.joinable())
+    shutdown_thread_.join();
   if (is_active_) {
     logger_.warn("Provisioning already active");
     return false;
@@ -290,13 +300,14 @@ bool Provisioning::start() {
 }
 
 void Provisioning::stop() {
-  if (!is_active_) {
+  // claim the shutdown atomically: the auto-shutdown thread and the user (or
+  // the destructor) may both call stop()
+  if (!is_active_.exchange(false)) {
     return;
   }
 
   stop_server();
   stop_ap();
-  is_active_ = false;
   logger_.info("Provisioning stopped");
 }
 
@@ -609,10 +620,21 @@ esp_err_t Provisioning::complete_handler(httpd_req_t *req) {
     prov->config_.on_provisioned(prov->provisioned_ssid_, prov->provisioned_password_);
   }
 
-  // Auto-shutdown if configured
-  if (prov->config_.auto_shutdown_ap) {
-    // Note: Stopping AP while in HTTP handler is safe - response is already sent
-    prov->stop();
+  // Auto-shutdown if configured. Not from here: this handler runs on the HTTP
+  // server's task, and httpd_stop() waits for that task to exit, so stopping
+  // the server from its own handler never returns. A thread owned by this
+  // object (joined by the destructor and start()) does it instead.
+  if (prov->config_.auto_shutdown_ap && !prov->shutdown_thread_.joinable()) {
+    // stopping the AP and the server logs and tears down Wi-Fi: more stack
+    // than the pthread default
+    esp_pthread_cfg_t previous = esp_pthread_get_default_config();
+    (void)esp_pthread_get_cfg(&previous);
+    esp_pthread_cfg_t cfg = previous;
+    cfg.stack_size = std::max<size_t>(cfg.stack_size, 6 * 1024);
+    cfg.thread_name = "prov_shutdown";
+    esp_pthread_set_cfg(&cfg);
+    prov->shutdown_thread_ = std::thread([prov]() { prov->stop(); });
+    esp_pthread_set_cfg(&previous);
   }
 
   return ESP_OK;

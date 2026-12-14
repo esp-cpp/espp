@@ -9,6 +9,7 @@
 #include "driver/mcpwm_prelude.h"
 #include "esp_attr.h"
 #include "esp_idf_version.h"
+#include "freertos/FreeRTOS.h"
 #ifndef ESP_IDF_VERSION_VAL
 #define ESP_IDF_VERSION_VAL(major, minor, patch) (((major) << 16) | ((minor) << 8) | (patch))
 #endif
@@ -93,17 +94,23 @@ public:
    */
   ~BldcDriver() {
     disable();
+    // (the fault detector only exists with a fault pin: only delete what was created)
     for (auto &gen : generators_) {
-      mcpwm_del_generator(gen);
+      if (gen)
+        mcpwm_del_generator(gen);
     }
     for (auto &comp : comparators_) {
-      mcpwm_del_comparator(comp);
+      if (comp)
+        mcpwm_del_comparator(comp);
     }
-    mcpwm_del_fault(fault_handle_);
+    if (fault_handle_)
+      mcpwm_del_fault(fault_handle_);
     for (auto &oper : operators_) {
-      mcpwm_del_operator(oper);
+      if (oper)
+        mcpwm_del_operator(oper);
     }
-    mcpwm_del_timer(timer_);
+    if (timer_)
+      mcpwm_del_timer(timer_);
   }
 
   /**
@@ -189,7 +196,13 @@ public:
    *       is spinning.
    */
   bool register_pwm_sample_callback(std::function<void()> callback) {
-    pwm_sample_callback_ = std::move(callback);
+    // The TEZ interrupt may be calling the current callback right now (on the
+    // other core): swap under the same spinlock the ISR holds while it calls
+    // it, and let the previous callback be destroyed (when `callback` goes out
+    // of scope) only after the swap.
+    portENTER_CRITICAL(&sample_callback_lock_);
+    std::swap(pwm_sample_callback_, callback);
+    portEXIT_CRITICAL(&sample_callback_lock_);
     // the trampoline only needs to be attached once; subsequent calls just swap
     // the stored std::function.
     if (sample_cbs_registered_) {
@@ -340,8 +353,12 @@ protected:
   static bool IRAM_ATTR on_timer_empty(mcpwm_timer_handle_t, const mcpwm_timer_event_data_t *,
                                        void *user_ctx) {
     auto *self = static_cast<BldcDriver *>(user_ctx);
-    if (self && self->pwm_sample_callback_) {
-      self->pwm_sample_callback_();
+    if (self) {
+      portENTER_CRITICAL_ISR(&self->sample_callback_lock_);
+      if (self->pwm_sample_callback_) {
+        self->pwm_sample_callback_();
+      }
+      portEXIT_CRITICAL_ISR(&self->sample_callback_lock_);
     }
     // we did not wake a higher priority task
     return false;
@@ -546,18 +563,21 @@ protected:
   gpio_num_t gpio_cl_;
   int gpio_en_;
   int gpio_fault_;
-  mcpwm_fault_handle_t fault_handle_;
+  mcpwm_fault_handle_t fault_handle_{nullptr};
   std::atomic<float> power_supply_voltage_;
   std::atomic<float> limit_voltage_;
   uint64_t dead_zone_ns_;
   std::atomic<bool> enabled_{false};
-  mcpwm_timer_handle_t timer_;
-  std::array<mcpwm_oper_handle_t, 3> operators_;
-  std::array<mcpwm_cmpr_handle_t, 3> comparators_;
-  std::array<mcpwm_gen_handle_t, 6> generators_;
+  mcpwm_timer_handle_t timer_{nullptr};
+  std::array<mcpwm_oper_handle_t, 3> operators_{};
+  std::array<mcpwm_cmpr_handle_t, 3> comparators_{};
+  std::array<mcpwm_gen_handle_t, 6> generators_{};
 
   // PWM-synchronized current-sampling support
   std::function<void()> pwm_sample_callback_{nullptr};
+  // held by the TEZ ISR while it calls pwm_sample_callback_, and by
+  // register_pwm_sample_callback() while it swaps it
+  portMUX_TYPE sample_callback_lock_ = portMUX_INITIALIZER_UNLOCKED;
   bool sample_cbs_registered_{false};
 };
 } // namespace espp

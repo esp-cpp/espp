@@ -180,6 +180,13 @@ void SpiPanelIo::queue_transaction_locked(size_t index) {
   logger_.error("could not queue SPI command/data transaction");
 }
 
+SpiPanelIo::~SpiPanelIo() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (device_) {
+    wait_locked();
+  }
+}
+
 void SpiPanelIo::wait_locked() {
   spi_transaction_t *completed = nullptr;
   while (queued_transactions_ > 0) {

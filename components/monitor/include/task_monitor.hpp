@@ -80,6 +80,13 @@ public:
 #endif
   }
 
+  // The task calls back into this object (its `this`): a copy or move would
+  // leave it running against the moved-from (soon destroyed) object.
+  TaskMonitor(const TaskMonitor &) = delete;
+  TaskMonitor &operator=(const TaskMonitor &) = delete;
+  TaskMonitor(TaskMonitor &&) = delete;
+  TaskMonitor &operator=(TaskMonitor &&) = delete;
+
   /**
    * @brief Get information about all the tasks running.
    *        Will provide for each task the following information:

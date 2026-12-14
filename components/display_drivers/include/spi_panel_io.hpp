@@ -48,6 +48,13 @@ public:
   /// @param config Panel transport configuration.
   explicit SpiPanelIo(const Config &config);
 
+  /// @brief Wait for the queued transactions, then release the SPI device.
+  /// @details A pixel transfer queued by the last write is still in flight
+  ///          (or its result uncollected): its transaction and context, which
+  ///          the SPI interrupt uses, must outlive it, and the SPI driver
+  ///          refuses to remove a device with queued transactions.
+  ~SpiPanelIo() override;
+
   /// @brief Check whether the helper has a registered SPI device.
   /// @return True if initialization succeeded.
   bool initialized() const override;

@@ -47,14 +47,14 @@ public:
 
     menu->Insert(
         "log", {"verbosity"},
-        [this](std::ostream &out, const std::string &verbosity) -> void {
+        [*this](std::ostream &out, const std::string &verbosity) -> void {
           set_log_level(out, verbosity);
         },
         "Set the log verbosity for the I2c slave device.");
 
     menu->Insert(
         "read", {"length"},
-        [this](std::ostream &out, size_t len) -> void {
+        [*this](std::ostream &out, size_t len) -> void {
           std::vector<uint8_t> data(len);
           size_t received_len = 0;
           std::error_code ec;
@@ -70,7 +70,7 @@ public:
 
     menu->Insert(
         "write", {"data byte", "data byte", "..."},
-        [this](std::ostream &out, const std::vector<std::string> &args) -> void {
+        [*this](std::ostream &out, const std::vector<std::string> &args) -> void {
           std::vector<uint8_t> data;
           std::transform(args.begin(), args.end(), std::back_inserter(data),
                          [](const std::string &s) -> uint8_t { return std::stoi(s, nullptr, 0); });
@@ -88,7 +88,7 @@ public:
   }
 
 protected:
-  void set_log_level(std::ostream &out, const std::string &verbosity) {
+  void set_log_level(std::ostream &out, const std::string &verbosity) const {
     if (verbosity == "debug") {
       device_->set_log_level(espp::Logger::Verbosity::DEBUG);
     } else if (verbosity == "info") {

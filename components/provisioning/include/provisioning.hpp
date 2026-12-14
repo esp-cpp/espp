@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "base_component.hpp"
@@ -148,5 +149,8 @@ protected:
   std::atomic<bool> is_completed_{false};
   std::string provisioned_ssid_;
   std::string provisioned_password_;
+  // Runs the auto-shutdown after "Complete Setup": the HTTP handler cannot stop
+  // the server it runs on (httpd_stop waits for the server task to exit).
+  std::thread shutdown_thread_;
 };
 } // namespace espp

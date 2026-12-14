@@ -187,6 +187,8 @@ public:
 
 protected:
   /// Create the interface-specific MAC + PHY per config_.interface.
+  // Uninstall the driver, then delete its MAC and PHY (which uninstall does not).
+  void uninstall_driver();
   bool create_mac_phy(esp_eth_mac_t **mac, esp_eth_phy_t **phy, bool &needs_isr,
                       bool &needs_mac_assign, std::error_code &ec);
 

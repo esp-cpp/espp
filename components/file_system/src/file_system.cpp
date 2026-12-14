@@ -344,9 +344,12 @@ void FileSystem::init() {
   logger_.debug("Initializing file system");
   esp_err_t err;
 
-  // Initialize LittleFS
+  // Initialize LittleFS. (The mount point string must outlive the
+  // registration call: c_str() of the temporary get_mount_point() returns
+  // dangles as soon as `conf` is initialized.)
+  const std::string mount_point = get_mount_point();
   esp_vfs_littlefs_conf_t conf = {
-      .base_path = get_mount_point().c_str(),
+      .base_path = mount_point.c_str(),
       .partition_label = get_partition_label(),
       .partition = nullptr,           // use partition label
       .format_if_mount_failed = true, // format if mounting fails

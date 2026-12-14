@@ -316,6 +316,10 @@ public:
     std::lock_guard<std::recursive_mutex> lock(interrupt_mutex_);
     for (const auto &interrupt : interrupts_) {
       disable_interrupt(interrupt);
+      // remove the ISR handler too (as remove_interrupt() does): its argument
+      // is deleted below, and a handler left registered would read it (and
+      // the deleted queue) the next time the pin's interrupt is enabled
+      gpio_isr_handler_remove(static_cast<gpio_num_t>(interrupt.gpio_num));
     }
     // clear the interrupts vector
     interrupts_.clear();

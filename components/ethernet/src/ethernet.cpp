@@ -193,6 +193,30 @@ void Ethernet::client_ip_handler(void *arg, esp_event_base_t /*base*/, int32_t /
   }
 }
 
+void Ethernet::uninstall_driver() {
+  // esp_eth_driver_uninstall() only deinitializes the MAC and PHY: it does not
+  // delete them (the caller owns them, as in ESP-IDF's ethernet example), so
+  // get them first and delete them once the driver is gone.
+  esp_eth_mac_t *mac = nullptr;
+  esp_eth_phy_t *phy = nullptr;
+  esp_eth_get_mac_instance(eth_handle_, &mac);
+  esp_eth_get_phy_instance(eth_handle_, &phy);
+  esp_err_t err = esp_eth_driver_uninstall(eth_handle_);
+  if (err != ESP_OK) {
+    // still installed (e.g. a reference still in use): deleting the MAC / PHY
+    // now would free them under the driver, so leave it all
+    logger_.error("Failed to uninstall the Ethernet driver: {}", esp_err_to_name(err));
+    return;
+  }
+  eth_handle_ = nullptr;
+  if (phy) {
+    phy->del(phy);
+  }
+  if (mac) {
+    mac->del(mac);
+  }
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // Interface-specific MAC + PHY creation
 //////////////////////////////////////////////////////////////////////////////
@@ -211,6 +235,10 @@ bool Ethernet::create_mac_phy(esp_eth_mac_t **mac, esp_eth_phy_t **phy, bool &ne
     }
     *mac = drv->mac;
     *phy = drv->phy;
+    // ownership transfers here: forget them, so a failed initialize() (which
+    // deletes them) or a later re-initialize() never reuses freed objects
+    drv->mac = nullptr;
+    drv->phy = nullptr;
     needs_isr = drv->needs_isr_service;
     needs_mac_assign = drv->needs_mac_assignment;
     return true;
@@ -414,8 +442,7 @@ bool Ethernet::initialize(std::error_code &ec) {
       eth_glue_ = nullptr;
     }
     if (driver_installed && eth_handle_) {
-      esp_eth_driver_uninstall(eth_handle_); // also frees the mac + phy it owns
-      eth_handle_ = nullptr;
+      uninstall_driver();
     } else {
       // driver not installed yet: free any mac/phy we created ourselves
       if (phy) {
@@ -611,8 +638,7 @@ bool Ethernet::deinitialize(std::error_code &ec) {
     eth_glue_ = nullptr;
   }
   if (eth_handle_) {
-    esp_eth_driver_uninstall(eth_handle_); // frees the mac + phy it owns
-    eth_handle_ = nullptr;
+    uninstall_driver();
   }
   if (eth_netif_) {
     esp_netif_destroy(eth_netif_);
