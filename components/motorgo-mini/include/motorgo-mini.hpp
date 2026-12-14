@@ -262,7 +262,10 @@ public:
   /// Initialize the MotorGo-Mini's components for motor channel 1
   /// \details This function initializes the encoder, driver, and motor for
   ///          motor channel 1. This consists of initializing encoder1,
-  ///          motor_driver, and motor1.
+  ///          motor_driver, and motor1. The encoder and driver are reused if
+  ///          they already exist (from initialize_encoders(),
+  ///          initialize_motors(), initialize_motor() or an earlier call), with
+  ///          driver_config's voltages applied; the motor is recreated.
   /// \param motor_config The motor configuration
   /// \param driver_config The driver configuration
   void init_motor_channel_1(const BldcMotor::Config &motor_config,
@@ -272,7 +275,10 @@ public:
   /// Initialize the MotorGo-Mini's components for motor channel 2
   /// \details This function initializes the encoder, driver and motor for motor
   ///          channel 2. This consists of initializing encoder2, motor2_driver,
-  ///          and motor2.
+  ///          and motor2. The encoder and driver are reused if they already
+  ///          exist (from initialize_encoders(), initialize_motors(),
+  ///          initialize_motor() or an earlier call), with driver_config's
+  ///          voltages applied; the motor is recreated.
   /// \param motor_config The motor configuration
   /// \param driver_config The driver configuration
   void init_motor_channel_2(const BldcMotor::Config &motor_config,
@@ -485,6 +491,9 @@ protected:
   bool init_encoder(size_t index, bool run_tasks);
   bool init_driver(size_t index, float power_supply_voltage, float limit_voltage,
                    uint64_t dead_zone_ns);
+  // Body of init_motor_channel_1() / init_motor_channel_2()
+  void init_motor_channel(size_t index, const BldcMotor::Config &motor_config,
+                          const DriverConfig &driver_config);
 
   float breathe(float breathing_period, uint64_t start_us, bool restart = false);
 

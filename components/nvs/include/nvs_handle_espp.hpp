@@ -1,7 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nvs.h>
@@ -13,6 +16,27 @@
 #include "nvs_errc.hpp"
 
 namespace espp {
+namespace detail {
+/// NUL-terminated copy of an NVS key or namespace name (at most
+/// NVS_KEY_NAME_MAX_SIZE - 1 = 15 characters)
+using NvsName = std::array<char, NVS_KEY_NAME_MAX_SIZE>;
+
+/// @brief Copy \p name into \p out with a terminating zero, for the NVS C/C++ APIs.
+/// @details A std::string_view need not be NUL-terminated (a substring, a slice
+///          of a buffer), so its data() can never go to an API that expects a C
+///          string: it would read past the view's end.
+/// @param[in] name Key or namespace name
+/// @param[out] out Buffer that receives the NUL-terminated copy
+/// @return false (and out untouched) if \p name is longer than 15 characters
+inline bool to_nvs_name(std::string_view name, NvsName &out) {
+  if (name.size() >= out.size())
+    return false;
+  std::memcpy(out.data(), name.data(), name.size());
+  out[name.size()] = '\0';
+  return true;
+}
+} // namespace detail
+
 /**
  * @brief Class to manage NVS handles.
  * @details This class provides an interface for managing specific ESP NVS namespaces,
@@ -81,7 +105,15 @@ public:
   /// @param[out] ec Saves a std::error_code representing success or failure
   /// @details Initializes the NvsHandle object for the key-value pairs in the ns_name namespace
   /// @return true if successful, false otherwise
-  bool init(std::string_view ns_name, std::error_code &ec) { return init(ns_name.data(), ec); }
+  bool init(std::string_view ns_name, std::error_code &ec) {
+    detail::NvsName name;
+    if (!detail::to_nvs_name(ns_name, name)) {
+      logger_.error("Namespace too long, must be <= 15 characters: {}", ns_name);
+      ec = make_error_code(NvsErrc::Namespace_Length_Too_Long);
+      return false;
+    }
+    return init(name.data(), ec);
+  }
 
   /// @brief Reads a variable from the NVS
   /// @param[in] key NVS Key of the variable to read
@@ -118,7 +150,10 @@ public:
   /// @param[out] value Variable to read
   /// @param[out] ec Saves a std::error_code representing success or failure
   template <typename T> void get(std::string_view key, T &value, std::error_code &ec) {
-    get(key.data(), value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, ec);
   }
 
   /// @brief Reads a bool from the NVS
@@ -137,7 +172,12 @@ public:
   /// @param[in] key NVS Key of the bool to read
   /// @param[out] value bool to read
   /// @param[out] ec Saves a std::error_code representing success or failure
-  void get(std::string_view key, bool &value, std::error_code &ec) { get(key.data(), value, ec); }
+  void get(std::string_view key, bool &value, std::error_code &ec) {
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, ec);
+  }
 
   /// @brief Reads a float from the NVS
   /// @param[in] key NVS Key of the variable to read
@@ -154,14 +194,22 @@ public:
   /// @param[in] key NVS Key of the variable to read
   /// @param[out] value Float variable to read
   /// @param[out] ec Saves a std::error_code representing success or failure
-  void get(std::string_view key, float &value, std::error_code &ec) { get(key.data(), value, ec); }
+  void get(std::string_view key, float &value, std::error_code &ec) {
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, ec);
+  }
 
   /// @brief Reads a string from the NVS
   /// @param[in] key NVS Key of the string to read
   /// @param[inout] value string to read
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, std::string &value, std::error_code &ec) {
-    get(key.data(), value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, ec);
   }
 
   /// @brief Reads a string from the NVS
@@ -237,7 +285,10 @@ public:
   /// @param[out] value Vector resized to the stored blob and filled with its bytes
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, std::vector<uint8_t> &value, std::error_code &ec) {
-    get(key.data(), value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, ec);
   }
 
   /// @brief Reads a binary blob from the NVS, storing default_value if the key is missing
@@ -286,7 +337,10 @@ public:
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, std::vector<uint8_t> &value,
            const std::vector<uint8_t> &default_value, std::error_code &ec) {
-    get(key.data(), value, default_value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, default_value, ec);
   }
 
   /// @brief Reads a variable from the NVS
@@ -331,7 +385,10 @@ public:
   /// @param[out] ec Saves a std::error_code representing success or failure
   template <typename T>
   void get(std::string_view key, T &value, const T default_value, std::error_code &ec) {
-    get(key.data(), value, default_value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, default_value, ec);
   }
 
   /// @brief Reads a bool from the NVS
@@ -354,7 +411,10 @@ public:
   /// @param[in] default_value Default value to return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, bool &value, const bool default_value, std::error_code &ec) {
-    get(key.data(), value, default_value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, default_value, ec);
   }
 
   /// @brief Reads a float from the NVS
@@ -378,7 +438,10 @@ public:
   /// @param[in] default_value Default value to return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, float &value, const float default_value, std::error_code &ec) {
-    get(key.data(), value, default_value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, default_value, ec);
   }
 
   /// @brief Reads a string from the NVS
@@ -388,7 +451,10 @@ public:
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, std::string &value, const std::string &default_value,
            std::error_code &ec) {
-    get(key.data(), value, default_value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    get(name.data(), value, default_value, ec);
   }
 
   /// @brief Reads a string from the NVS
@@ -454,14 +520,22 @@ public:
   /// @param[in] value Variable to save
   /// @param[out] ec Saves a std::error_code representing success or failure
   template <typename T> void set(std::string_view key, T value, std::error_code &ec) {
-    set(key.data(), value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    set(name.data(), value, ec);
   }
 
   /// @brief Set a bool in the NVS
   /// @param[in] key NVS Key of the bool to set
   /// @param[in] value bool to set
   /// @param[out] ec Saves a std::error_code representing success or failure
-  void set(std::string_view key, bool value, std::error_code &ec) { set(key.data(), value, ec); }
+  void set(std::string_view key, bool value, std::error_code &ec) {
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    set(name.data(), value, ec);
+  }
 
   /// @brief Set a bool in the NVS
   /// @param[in] key NVS Key of the bool to set
@@ -476,7 +550,12 @@ public:
   /// @param[in] key NVS Key of the float to set
   /// @param[in] value float to set
   /// @param[out] ec Saves a std::error_code representing success or failure
-  void set(std::string_view key, float value, std::error_code &ec) { set(key.data(), value, ec); }
+  void set(std::string_view key, float value, std::error_code &ec) {
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    set(name.data(), value, ec);
+  }
 
   /// @brief Set a float in the NVS
   /// @param[in] key NVS Key of the float to set
@@ -493,7 +572,10 @@ public:
   /// @param[in] value string to set
   /// @param[out] ec Saves a std::error_code representing success or failure
   void set(std::string_view key, const std::string &value, std::error_code &ec) {
-    set(key.data(), value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    set(name.data(), value, ec);
   }
 
   /// @brief Set a string in the NVS
@@ -542,7 +624,10 @@ public:
   /// @param[in] value Bytes to store
   /// @param[out] ec Saves a std::error_code representing success or failure
   void set(std::string_view key, const std::vector<uint8_t> &value, std::error_code &ec) {
-    set(key.data(), value, ec);
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return;
+    set(name.data(), value, ec);
   }
 
   /// @brief Commit changes
@@ -564,7 +649,12 @@ public:
   /// @param[in] key NVS Key to erase
   /// @param[out] ec Saves a std::error_code representing success or failure
   /// @return true if successful, false otherwise
-  bool erase(std::string_view key, std::error_code &ec) { return erase(key.data(), ec); }
+  bool erase(std::string_view key, std::error_code &ec) {
+    detail::NvsName name;
+    if (!copy_key(key, name, ec))
+      return false;
+    return erase(name.data(), ec);
+  }
 
   /// @brief Erase a key from the NVS
   /// @param[in] key NVS Key to erase
@@ -608,6 +698,16 @@ public:
 
 protected:
   std::unique_ptr<nvs::NVSHandle> handle_;
+
+  /// Copy a key into a NUL-terminated buffer, or fail with Key_Length_Too_Long
+  bool copy_key(std::string_view key, detail::NvsName &out, std::error_code &ec) {
+    if (!detail::to_nvs_name(key, out)) {
+      logger_.error("Key too long, must be <= 15 characters: {}", key);
+      ec = make_error_code(NvsErrc::Key_Length_Too_Long);
+      return false;
+    }
+    return true;
+  }
 
   bool check_key(const char *key, std::error_code &ec) {
     if (strlen(key) > 15) {

@@ -29,14 +29,24 @@ bool EspTimerCam::initialize_led(float breathing_period) {
 }
 
 void EspTimerCam::start_led_breathing() {
+  if (led_ == nullptr || led_task_ == nullptr) {
+    logger_.error("LED not initialized");
+    return;
+  }
   breathing_start_ = std::chrono::high_resolution_clock::now();
   led_task_->start();
 }
 
-void EspTimerCam::stop_led_breathing() { led_task_->stop(); }
+void EspTimerCam::stop_led_breathing() {
+  if (led_ == nullptr || led_task_ == nullptr) {
+    logger_.error("LED not initialized");
+    return;
+  }
+  led_task_->stop();
+}
 
 bool EspTimerCam::set_led_brightness(float brightness) {
-  if (led_ == nullptr) {
+  if (led_ == nullptr || led_task_ == nullptr) {
     logger_.error("LED not initialized");
     return false;
   }

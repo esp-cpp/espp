@@ -6,7 +6,8 @@ HighResolutionTimer::HighResolutionTimer(const Config &config)
     : BaseComponent(config.name, config.log_level)
     , skip_unhandled_events_(config.skip_unhandled_events)
     , dispatch_method_(config.dispatch_method)
-    , callback_(config.callback) {
+    , callback_(config.callback)
+    , name_(config.name) {
   using namespace std::chrono_literals;
   // set a default logger rate limit (can always be set later by caller)
   set_log_rate_limit(100ms);
@@ -36,7 +37,7 @@ bool HighResolutionTimer::start(uint64_t period_us, bool oneshot) {
     timer_args.callback = timer_callback;
     timer_args.arg = this;
     timer_args.dispatch_method = dispatch_method_;
-    timer_args.name = get_name().c_str();
+    timer_args.name = name_.c_str();
     timer_args.skip_unhandled_events = skip_unhandled_events_;
 
     err = esp_timer_create(&timer_args, &timer_handle_);
@@ -68,7 +69,7 @@ bool HighResolutionTimer::start_watchdog() {
     logger_.debug("Watchdog timer already running");
     return false;
   }
-  auto err = esp_task_wdt_add_user(get_name().c_str(), &wdt_handle_);
+  auto err = esp_task_wdt_add_user(name_.c_str(), &wdt_handle_);
   if (err != ESP_OK) {
     logger_.error("Failed to start watchdog timer: {}", esp_err_to_name(err));
     wdt_handle_ = nullptr;

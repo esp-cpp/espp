@@ -136,8 +136,9 @@ void py_init_module_espp(py::module &m) {
                                       "/ Base class for all components\n/ Provides a logger and "
                                       "some basic logging configuration")
           .def("get_name", &espp::BaseComponent::get_name,
-               "/ Get the name of the component\n/ \\return A const reference to the name of the "
-               "component\n/ \note This is the tag of the logger")
+               "/ Get the name of the component\n/ \\return A copy of the name of the component\n/ "
+               "\note This is the tag of the logger. It is returned by value so that a\n/       "
+               "concurrent set_log_tag() cannot invalidate it.")
           .def("set_log_tag", &espp::BaseComponent::set_log_tag, py::arg("tag"),
                "/ Set the tag for the logger\n/ \\param tag The tag to use for the logger\n/ \note "
                "Only with ESPP_LOGGER_MUTABLE_TAG (on ESP-IDF the\n/       "

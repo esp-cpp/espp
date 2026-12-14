@@ -246,9 +246,10 @@ class BaseComponent:
     def get_name(self) -> str:
         """
         / Get the name of the component
-        / \\return A const reference to the name of the component
+        / \\return A copy of the name of the component
         / 
-        ote This is the tag of the logger
+        ote This is the tag of the logger. It is returned by value so that a
+        /       concurrent set_log_tag() cannot invalidate it.
         """
     def set_log_level(self, level: Logger.Verbosity) -> None:
         """

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 #include <doctest/doctest.h>
@@ -108,4 +109,62 @@ TEST_CASE("an erased key reads as an error, not a stale value") {
   uint32_t v = 0;
   n.get_var(kNs, "gone", v, ec);
   CHECK(ec); // missing
+}
+
+TEST_CASE("a std::string_view key or namespace need not be NUL-terminated") {
+  std::error_code ec;
+  auto &n = test_nvs();
+  // views into larger buffers: their data() is not followed by a zero byte, so
+  // passing data() to NVS would open "espp_testXXXX" / write "keyXXXX"
+  const std::string_view ns("espp_testXXXX", 9);
+  const std::string_view key("keyXXXX", 3);
+  n.erase(kNs, "keyXXXX", ec); // may not exist
+  ec.clear();
+  n.set_var(ns, key, uint32_t{1234}, ec);
+  REQUIRE_FALSE(ec);
+
+  // it landed in namespace "espp_test" under key "key"
+  uint32_t v = 0;
+  n.get_var(kNs, "key", v, ec);
+  CHECK_FALSE(ec);
+  CHECK(v == 1234);
+  n.get_var(kNs, "keyXXXX", v, ec);
+  CHECK(ec); // nothing was written under the bytes past the view
+  ec.clear();
+
+  // NvsHandle's std::string_view overloads, too
+  auto handle = n.get_handle(ns, ec);
+  REQUIRE_FALSE(ec);
+  handle.set(std::string_view("strZZ", 3), std::string("view"), ec);
+  REQUIRE_FALSE(ec);
+  handle.commit(ec);
+  REQUIRE_FALSE(ec);
+  std::string s;
+  n.get_var(kNs, "str", s, ec);
+  CHECK_FALSE(ec);
+  CHECK(s == "view");
+  v = 0;
+  handle.get(key, v, ec);
+  CHECK_FALSE(ec);
+  CHECK(v == 1234);
+  CHECK(handle.erase(key, ec));
+  CHECK_FALSE(ec);
+}
+
+TEST_CASE("std::string_view keys and namespaces longer than 15 characters are rejected") {
+  std::error_code ec;
+  auto &n = test_nvs();
+  const std::string_view key15("fifteen_chars_k"); // exactly 15: fine
+  n.set_var(std::string_view(kNs), key15, uint8_t{15}, ec);
+  CHECK_FALSE(ec);
+
+  n.set_var(std::string_view(kNs), std::string_view("sixteen_chars_ky"), uint8_t{16}, ec);
+  CHECK(ec);
+  ec.clear();
+  n.set_var(std::string_view("namespace_is_16c"), std::string_view("k"), uint8_t{16}, ec);
+  CHECK(ec);
+  ec.clear();
+
+  auto handle = n.get_handle(std::string_view("namespace_is_16c"), ec);
+  CHECK(ec);
 }

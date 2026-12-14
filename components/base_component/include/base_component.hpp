@@ -13,9 +13,10 @@ namespace espp {
 class BaseComponent {
 public:
   /// Get the name of the component
-  /// \return A const reference to the name of the component
-  /// \note This is the tag of the logger
-  const std::string &get_name() const { return logger_.get_tag(); }
+  /// \return A copy of the name of the component
+  /// \note This is the tag of the logger. It is returned by value so that a
+  ///       concurrent set_log_tag() cannot invalidate it.
+  std::string get_name() const { return logger_.get_tag(); }
 
 #if ESPP_LOGGER_MUTABLE_TAG
   /// Set the tag for the logger
