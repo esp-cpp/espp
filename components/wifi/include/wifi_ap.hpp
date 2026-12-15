@@ -70,7 +70,10 @@ public:
   /**
    * @brief Destructor for the WiFi Access Point (AP)
    *
-   * This will stop the WiFi AP and deinitialize the WiFi subsystem.
+   * This stops the access point and removes it from the WiFi mode, see stop():
+   * a station that is running too keeps running (APSTA -> STA), otherwise WiFi
+   * is stopped and left in WIFI_MODE_NULL.
+   * @note WiFi deinit and netif destruction are handled by the Wifi singleton.
    */
   ~WifiAp() override {
     if (!unregister_event_handlers()) {
@@ -79,7 +82,6 @@ public:
     if (!WifiAp::stop()) {
       logger_.error("Could not stop WiFi AP");
     }
-    // Note: WiFi deinit and netif destruction are handled by Wifi singleton
   }
 
   /**
@@ -282,28 +284,10 @@ public:
       wifi_config.ap.authmode = WIFI_AUTH_OPEN;
     }
 
-    // Get current mode and add AP to it if needed
-    wifi_mode_t current_mode;
-    err = esp_wifi_get_mode(&current_mode);
-    wifi_mode_t new_mode = WIFI_MODE_AP;
-    if (err == ESP_OK) {
-      if (current_mode == WIFI_MODE_STA) {
-        new_mode = WIFI_MODE_APSTA;
-        logger_.debug("STA mode already active, setting mode to APSTA");
-      } else if (current_mode == WIFI_MODE_APSTA) {
-        new_mode = WIFI_MODE_APSTA;
-      }
-    }
-
-    if (current_mode != new_mode) {
-      logger_.debug("Setting WiFi mode to {}", new_mode);
-      err = esp_wifi_set_mode(new_mode);
-      if (err != ESP_OK) {
-        logger_.error("Could not set WiFi to AP: {}", err);
-        return false;
-      }
-    } else {
-      logger_.debug("WiFi mode already set to {}", new_mode);
+    // Add the AP to the current mode (STA -> APSTA, NULL -> AP)
+    if (!enable_interface_mode(WIFI_MODE_AP)) {
+      logger_.error("Could not set WiFi to AP mode");
+      return false;
     }
 
     logger_.debug("Setting WiFi config");
@@ -332,8 +316,14 @@ public:
   /**
    * @brief Start the WiFi Access Point (AP)
    * @return True if the operation was successful, false otherwise.
+   * @note The AP is added to the WiFi mode if stop() removed it (a running
+   *       station is kept: STA -> APSTA).
    */
   bool start() override {
+    if (!enable_interface_mode(WIFI_MODE_AP)) {
+      logger_.error("Could not set WiFi to AP mode");
+      return false;
+    }
     logger_.debug("Starting WiFi");
     esp_err_t err = esp_wifi_start();
     if (err != ESP_OK) {
@@ -347,28 +337,16 @@ public:
   /**
    * @brief Stop the WiFi Access Point (AP)
    * @return True if the operation was successful, false otherwise.
+   * @note The AP is removed from the WiFi mode: in APSTA mode the station keeps
+   *       running (APSTA -> STA); in AP mode WiFi is stopped and the mode set
+   *       to WIFI_MODE_NULL, so a station created later does not take the
+   *       leftover AP mode for a running AP (and start it again in APSTA
+   *       mode). Without the AP in the mode, nothing is changed. start()
+   *       enables the AP again.
    */
   bool stop() override {
-    // Check if we're in APSTA mode - if so, just switch to STA mode, don't stop WiFi entirely
-    wifi_mode_t mode;
-    esp_err_t err = esp_wifi_get_mode(&mode);
-    if (err == ESP_OK && mode == WIFI_MODE_APSTA) {
-      // In APSTA mode, switch to STA-only mode
-      logger_.debug("In APSTA mode, switching to STA mode");
-      err = esp_wifi_set_mode(WIFI_MODE_STA);
-      if (err != ESP_OK) {
-        logger_.error("Could not switch to STA mode: {}", esp_err_to_name(err));
-        return false;
-      }
-      logger_.info("WiFi AP stopped, STA still running");
-      return true;
-    }
-
-    // In AP-only mode, stop WiFi entirely
-    logger_.debug("Stopping WiFi");
-    err = esp_wifi_stop();
-    if (err != ESP_OK) {
-      logger_.error("Could not stop WiFi AP: {}", esp_err_to_name(err));
+    if (!disable_interface_mode(WIFI_MODE_AP)) {
+      logger_.error("Could not stop WiFi AP");
       return false;
     }
     logger_.info("WiFi AP stopped");
@@ -447,6 +425,10 @@ protected:
   }
 
   bool unregister_event_handlers() {
+    if (event_handler_instance_ == nullptr) {
+      // never registered (init() failed before registering)
+      return true;
+    }
     logger_.debug("Unregistering event handler");
     esp_err_t err = esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID,
                                                           event_handler_instance_);
@@ -454,12 +436,13 @@ protected:
       logger_.error("Could not unregister wifi event handler: {}", esp_err_to_name(err));
       return false;
     }
+    event_handler_instance_ = nullptr;
     return true;
   }
 
   void init(const Config &config);
 
-  esp_event_handler_instance_t event_handler_instance_;
+  esp_event_handler_instance_t event_handler_instance_{nullptr};
 };
 } // namespace espp
 
