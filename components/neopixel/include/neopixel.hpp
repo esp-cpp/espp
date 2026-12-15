@@ -33,8 +33,13 @@ public:
 
   /// \brief Destructor
   /// \details Waits for any transmission still using the LED data to finish,
-  ///          then releases the RMT channel and the power pin (if one is
-  ///          configured: the strip is then no longer powered).
+  ///          then releases the RMT channel (and its data pin). The power pin
+  ///          (if one is configured) is left as it is: still an output at the
+  ///          level set_power() last set (on by default), so the strip stays
+  ///          powered and showing its last colors, and anything else on that
+  ///          pin (e.g. a board's I2C / STEMMA connector) is not disturbed.
+  ///          Call set_power(false) first to turn the strip off. A new
+  ///          Neopixel can be created on the same pins afterwards.
   ~Neopixel();
 
   // The RMT encoder calls back into this object (its `this`), so copying or
