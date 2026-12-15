@@ -241,7 +241,20 @@ bool Esp32P4Eth::camera_task_callback(std::mutex &m, std::condition_variable &cv
   buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
   buf.memory = V4L2_MEMORY_MMAP;
   if (ioctl(camera_fd_, VIDIOC_DQBUF, &buf) == 0) {
-    if (camera_callback_ && buf.index < CAMERA_BUFFER_COUNT && camera_buffers_[buf.index]) {
+    // Validate the dequeued index against the RUNTIME buffer count before it
+    // indexes the mmap arrays: VIDIOC_REQBUFS may have granted fewer buffers
+    // than CAMERA_BUFFER_COUNT, so entries past camera_buffer_count_ were
+    // never mapped. An out-of-range index means the driver and our
+    // bookkeeping disagree - treat it as a fatal capture error (there is no
+    // valid mapping to hand to the callback or to requeue).
+    if (buf.index >= static_cast<uint32_t>(camera_buffer_count_)) {
+      logger_.error("VIDIOC_DQBUF returned out-of-range buffer index {} (only {} buffers "
+                    "allocated); stopping the camera",
+                    buf.index, camera_buffer_count_);
+      stop_camera_from_task();
+      return true; // stop the task
+    }
+    if (camera_callback_ && camera_buffers_[buf.index]) {
       // Prefer the driver-reported payload size; fall back to the computed
       // RGB565 size only if the driver does not report bytesused.
       const size_t len = buf.bytesused ? static_cast<size_t>(buf.bytesused)
@@ -258,19 +271,21 @@ bool Esp32P4Eth::camera_task_callback(std::mutex &m, std::condition_variable &cv
       return true; // stop the task
     }
     // Requeue the buffer. If this fails the capture queue drains and the stream
-    // stalls, so treat it as fatal to the task rather than spinning silently.
+    // stalls, so treat it as fatal rather than spinning silently.
     if (ioctl(camera_fd_, VIDIOC_QBUF, &buf) != 0) {
-      logger_.error("VIDIOC_QBUF failed (errno {}); stopping the camera task", errno);
-      return true; // stop the task; the owner can stop_camera() / re-init
+      logger_.error("VIDIOC_QBUF failed (errno {}); stopping the camera", errno);
+      stop_camera_from_task();
+      return true; // stop the task; the owner can re-init via initialize_camera()
     }
   } else if (errno == EAGAIN) {
     // No frame ready yet on the non-blocking fd; wait briefly and retry.
     vTaskDelay(pdMS_TO_TICKS(5));
   } else {
-    // A real capture error (device/stream/driver): surface it and stop the task
-    // instead of spinning forever with no diagnostics.
-    logger_.error("VIDIOC_DQBUF failed (errno {}); stopping the camera task", errno);
-    return true;
+    // A real capture error (device/stream/driver): surface it and stop instead
+    // of spinning forever with no diagnostics.
+    logger_.error("VIDIOC_DQBUF failed (errno {}); stopping the camera", errno);
+    stop_camera_from_task();
+    return true; // stop the task; the owner can re-init via initialize_camera()
   }
   // honor a stop request per the Task contract: check/clear notified under m
   std::unique_lock<std::mutex> lock(m);
