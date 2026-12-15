@@ -250,7 +250,14 @@ public:
    * @brief Reconfigure the WiFi Access Point with a new configuration.
    * @param config WifiAp::Config structure with new AP configuration.
    * @return True if reconfiguration was successful, false otherwise.
-   * @note This will stop the AP, apply the new configuration, and restart it.
+   * @note If the AP is running (enabled in the WiFi mode), this will stop it,
+   *       apply the new configuration, and restart it.
+   * @note After stop() the AP is no longer in the WiFi mode, so reconfigure()
+   *       does not restart it: it applies the configuration and adds the AP to
+   *       the mode, which runs it only if WiFi is started for a station (STA
+   *       -> APSTA). With WiFi stopped (WIFI_MODE_NULL -> AP), call start()
+   *       afterwards. (Before, stop() left WIFI_MODE_AP set, so
+   *       `ap.stop(); ap.reconfigure(cfg);` restarted the AP.)
    */
   bool reconfigure(const Config &config) {
     logger_.info("Reconfiguring WiFi AP");
@@ -342,7 +349,8 @@ public:
    *       to WIFI_MODE_NULL, so a station created later does not take the
    *       leftover AP mode for a running AP (and start it again in APSTA
    *       mode). Without the AP in the mode, nothing is changed. start()
-   *       enables the AP again.
+   *       enables the AP again; reconfigure() after stop() does not restart
+   *       it.
    */
   bool stop() override {
     if (!disable_interface_mode(WIFI_MODE_AP)) {

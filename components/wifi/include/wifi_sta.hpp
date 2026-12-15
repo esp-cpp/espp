@@ -422,12 +422,38 @@ public:
    * @param config WifiSta::Config structure with new STA configuration.
    * @return True if reconfiguration was successful, false otherwise.
    * @note This will disconnect, apply the new configuration, and reconnect.
+   * @note An SSID or password that is too long is rejected before anything is
+   *       changed (connection, WiFi mode, stored configuration).
+   * @note The station is added to the WiFi mode (NULL -> STA, AP -> APSTA),
+   *       but WiFi is not started: start() (or connect()) does that.
    */
   bool reconfigure(const Config &config) {
     logger_.info("Reconfiguring WiFi STA");
 
-    // Disconnect if connected
-    bool was_connected = connected_;
+    // Validate the new credentials first: a rejected configuration must not
+    // leave the connection dropped or the WiFi mode changed
+    wifi_config_t wifi_config;
+    memset(&wifi_config, 0, sizeof(wifi_config));
+    if (!config.ssid.empty()) {
+      logger_.debug("Setting WiFi SSID to '{}'", config.ssid);
+      if (!wifi_credentials::set_field(wifi_config.sta.ssid, config.ssid)) {
+        logger_.error("SSID is too long ({} bytes, at most {})", config.ssid.size(),
+                      sizeof(wifi_config.sta.ssid));
+        return false;
+      }
+      if (!wifi_credentials::set_field(wifi_config.sta.password, config.password)) {
+        logger_.error("Password is too long ({} bytes, at most {})", config.password.size(),
+                      sizeof(wifi_config.sta.password));
+        return false;
+      }
+    }
+
+    // Disconnect if connected. Not when the station is no longer enabled
+    // (remove_interface() / stopped WiFi): there is nothing to disconnect,
+    // esp_wifi_disconnect() would fail (ESP_ERR_WIFI_NOT_STARTED), and the
+    // DISCONNECTED event of the disconnect that stopped it may still be
+    // queued, which must stay marked as intentional.
+    bool was_connected = connected_ && is_station_enabled();
     if (was_connected) {
       disconnect();
       // Wait for disconnect to complete
@@ -451,10 +477,6 @@ public:
       return false;
     }
 
-    // Update WiFi configuration
-    wifi_config_t wifi_config;
-    memset(&wifi_config, 0, sizeof(wifi_config));
-
     // if the ssid is empty, then load the saved configuration
     if (config.ssid.empty()) {
       logger_.debug("SSID is empty, trying to load saved WiFi configuration");
@@ -464,18 +486,6 @@ public:
       }
       logger_.info("Loaded saved WiFi configuration: SSID = '{}'",
                    std::string_view(reinterpret_cast<char *>(wifi_config.sta.ssid)));
-    } else {
-      logger_.debug("Setting WiFi SSID to '{}'", config.ssid);
-      if (!wifi_credentials::set_field(wifi_config.sta.ssid, config.ssid)) {
-        logger_.error("SSID is too long ({} bytes, at most {})", config.ssid.size(),
-                      sizeof(wifi_config.sta.ssid));
-        return false;
-      }
-      if (!wifi_credentials::set_field(wifi_config.sta.password, config.password)) {
-        logger_.error("Password is too long ({} bytes, at most {})", config.password.size(),
-                      sizeof(wifi_config.sta.password));
-        return false;
-      }
     }
 
     wifi_config.sta.channel = config.channel;
@@ -565,9 +575,11 @@ public:
     attempts_ = 0;
     connected_ = false;
     active_ = true;
+    begin_connect_attempt();
     err = esp_wifi_connect();
     if (err != ESP_OK) {
       logger_.error("Could not connect to WiFi: {}", esp_err_to_name(err));
+      link_active_ = false;
       return false;
     }
     return true;
@@ -622,21 +634,31 @@ public:
   /**
    * @brief Disconnect from the access point.
    * @return true if the disconnection was initiated successfully, false otherwise.
+   * @note On a station that is neither connected nor connecting this does
+   *       nothing that is reported later (no DISCONNECTED event).
    */
   bool disconnect() {
     // Only INITIATES the disconnect: connected_ is cleared by the event
     // handler when the DISCONNECTED event reports it done (touching it here
     // would race the event loop), so is_connected() stays true until then.
     attempts_ = 0;
-    disconnecting_ = true;
+    // Only a station that is connecting or connected gets a DISCONNECTED event
+    // for this disconnect, which consumes the intentional-disconnect flag. On
+    // an idle station the flag would stay set, and the next (unintentional)
+    // connection failure would be taken for this disconnect and skip its
+    // retries.
+    const bool expect_event = link_active_;
+    if (expect_event) {
+      disconnecting_ = true;
+    }
     esp_err_t err = esp_wifi_disconnect();
     if (err != ESP_OK) {
       logger_.error("Could not disconnect from WiFi: {}", esp_err_to_name(err));
       // Nothing was initiated, so no DISCONNECTED event will arrive to consume
-      // the intentional-disconnect flag; clear it, otherwise the next
-      // (unintentional) disconnect would be taken for this one and skip its
-      // retries.
-      disconnecting_ = false;
+      // the flag: clear it (see above).
+      if (expect_event) {
+        disconnecting_ = false;
+      }
       return false;
     }
     return true;
@@ -703,8 +725,32 @@ protected:
     if (!disable_interface_mode(WIFI_MODE_STA)) {
       return false;
     }
+    // The station is stopped, so it is not connected anymore, even though the
+    // DISCONNECTED event (of the disconnect that stop() initiated) may still
+    // be queued: a reconfigure() right after this must not try to disconnect
+    // it again (see reconfigure()). disconnecting_ and link_active_ are left
+    // to that event (or to WIFI_EVENT_STA_STOP).
+    connected_ = false;
     logger_.info("WiFi STA stopped");
     return true;
+  }
+
+  /// Whether the station interface is enabled in the WiFi mode (STA or APSTA).
+  static bool is_station_enabled() {
+    wifi_mode_t mode = WIFI_MODE_NULL;
+    return esp_wifi_get_mode(&mode) == ESP_OK && (mode == WIFI_MODE_STA || mode == WIFI_MODE_APSTA);
+  }
+
+  /// Called before every esp_wifi_connect() that starts a new attempt (not a
+  /// retry): a DISCONNECTED event is expected for it from now on. Without a
+  /// link that is still to report its DISCONNECTED event, an
+  /// intentional-disconnect flag left from before is stale (e.g. a
+  /// disconnect raced the end of the link) and is cleared, so it cannot make
+  /// this attempt's failure skip its retries.
+  void begin_connect_attempt() {
+    if (!link_active_.exchange(true)) {
+      disconnecting_ = false;
+    }
   }
 
   static void event_handler(void *arg, esp_event_base_t event_base, int32_t event_id,
@@ -732,21 +778,33 @@ protected:
       }
       if (should_auto_connect) {
         logger_.debug("auto_connect enabled - initiating connection");
-        esp_wifi_connect();
+        begin_connect_attempt();
+        if (esp_wifi_connect() != ESP_OK) {
+          link_active_ = false;
+        }
       } else {
         logger_.debug("auto_connect disabled - waiting for manual connect()");
       }
+    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_STOP) {
+      // the station is stopped: no attempt or connection is left to report a
+      // DISCONNECTED event (one that was still due came before this)
+      logger_.debug("WIFI_EVENT_STA_STOP");
+      connected_ = false;
+      link_active_ = false;
+      disconnecting_ = false;
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
       logger_.debug("WIFI_EVENT_STA_DISCONNECTED");
       connected_ = false;
       if (disconnecting_) {
         logger_.debug("Intentional disconnect, not retrying");
         disconnecting_ = false;
+        link_active_ = false;
       } else if (!active_) {
         // stopped, and not by an intentional disconnect (whose event is
         // reported above): nothing this station started, so no retry and no
         // on_disconnected
         logger_.debug("Station not active (stopped), ignoring the disconnect");
+        link_active_ = false;
         return;
       } else {
         size_t max_retries;
@@ -754,14 +812,15 @@ protected:
           std::lock_guard<std::recursive_mutex> lock(config_mutex_);
           max_retries = config_.num_connect_retries;
         }
-        if (attempts_ < max_retries) {
-          esp_wifi_connect();
+        if (attempts_ < max_retries && esp_wifi_connect() == ESP_OK) {
+          // the link stays active: the retry reports its own DISCONNECTED
           attempts_++;
           logger_.info("Retrying to connect to the AP (attempt {}/{})", attempts_.load(),
                        max_retries);
           // return early, don't call disconnect callback
           return;
         }
+        link_active_ = false;
       }
       logger_.info("Failed to connect to the AP after {} attempts", attempts_.load());
       disconnect_callback cb;
@@ -895,6 +954,11 @@ protected:
   /// stop(). Only an active station auto-connects on WIFI_EVENT_STA_START and
   /// retries a lost connection.
   std::atomic<bool> active_{false};
+  /// Whether an esp_wifi_connect() was issued whose attempt (or connection)
+  /// has not ended yet with a DISCONNECTED event (or WIFI_EVENT_STA_STOP):
+  /// the station is connecting or connected, so a disconnect() is reported
+  /// by a DISCONNECTED event.
+  std::atomic<bool> link_active_{false};
   esp_event_handler_instance_t event_handler_instance_any_id_{nullptr};
   esp_event_handler_instance_t event_handler_instance_got_ip_{nullptr};
 };
