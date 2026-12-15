@@ -336,29 +336,29 @@ UsbHost::~UsbHost() {
   }
 }
 
-UsbHost::HidDevice::Info UsbHost::read_info(hid_host_device_handle_t handle) {
-  HidDevice::Info info;
+bool UsbHost::read_info(hid_host_device_handle_t handle, HidDevice::Info &info) {
   hid_host_dev_info_t dev_info{};
-  if (hid_host_get_device_info(handle, &dev_info) == ESP_OK) {
-    info.vid = dev_info.VID;
-    info.pid = dev_info.PID;
-    info.manufacturer = wchars_to_utf8(dev_info.iManufacturer);
-    info.product = wchars_to_utf8(dev_info.iProduct);
-    info.serial_number = wchars_to_utf8(dev_info.iSerialNumber);
+  if (hid_host_get_device_info(handle, &dev_info) != ESP_OK) {
+    return false;
   }
-  return info;
+  info.vid = dev_info.VID;
+  info.pid = dev_info.PID;
+  info.manufacturer = wchars_to_utf8(dev_info.iManufacturer);
+  info.product = wchars_to_utf8(dev_info.iProduct);
+  info.serial_number = wchars_to_utf8(dev_info.iSerialNumber);
+  return true;
 }
 
-UsbHost::HidDevice::Params UsbHost::read_params(hid_host_device_handle_t handle) {
-  HidDevice::Params params;
+bool UsbHost::read_params(hid_host_device_handle_t handle, HidDevice::Params &params) {
   hid_host_dev_params_t dev_params{};
-  if (hid_host_device_get_params(handle, &dev_params) == ESP_OK) {
-    params.address = dev_params.addr;
-    params.interface_number = dev_params.iface_num;
-    params.sub_class = dev_params.sub_class;
-    params.protocol = dev_params.proto;
+  if (hid_host_device_get_params(handle, &dev_params) != ESP_OK) {
+    return false;
   }
-  return params;
+  params.address = dev_params.addr;
+  params.interface_number = dev_params.iface_num;
+  params.sub_class = dev_params.sub_class;
+  params.protocol = dev_params.proto;
+  return true;
 }
 
 bool UsbHost::initialize(std::error_code &ec) {
@@ -1162,8 +1162,36 @@ void UsbHost::handle_new_device(hid_host_device_handle_t handle) {
   // Identity + interface parameters are readable before the interface is
   // opened (the driver has already enumerated the device); snapshot them now,
   // they are static for the life of the connection.
-  HidDevice::Info info = read_info(handle);
-  HidDevice::Params params = read_params(handle);
+  //
+  // Read them with the pump paused. Until hid_host_device_open() gives the
+  // interface a callback, a disconnect processed on the pump frees the
+  // interface and its device outright (no DISCONNECTED reaches us, and the
+  // interface is not in the tracked set yet), and the driver's getters only
+  // check that the interface is listed before using it -- so unplugging during
+  // an unpaused read is a use-after-free. With the pump paused no disconnect
+  // is processed: an interface the driver still lists (get_params succeeds)
+  // stays valid, its device included, until the pause ends. Neither read makes
+  // a USB transfer, so they need no pump to complete (the report-descriptor
+  // fetch below is the one that does, and runs unpaused).
+  HidDevice::Info info;
+  HidDevice::Params params;
+  bool info_ok = false;
+  {
+    PumpPause pause(*this);
+    if (!read_params(handle, params)) {
+      // Already gone (the driver processed the disconnect before we got here);
+      // the driver freed it, so there is nothing to open or release.
+      logger_.debug("HID interface gone before it could be opened");
+      return;
+    }
+    info_ok = read_info(handle, info);
+  }
+  if (!info_ok) {
+    // The interface is still there, so this is the device descriptor / string
+    // lookup failing rather than an unplug: carry on with an empty identity,
+    // as before.
+    logger_.warn("could not read HID device info; continuing without VID/PID/strings");
+  }
   logger_.info("HID device connected: VID={:#06x} PID={:#06x} iface={} proto={}", info.vid,
                info.pid, params.interface_number, params.protocol);
 

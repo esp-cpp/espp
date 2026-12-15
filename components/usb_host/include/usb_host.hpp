@@ -493,8 +493,12 @@ private:
   // clamped to [1, portMAX_DELAY - 1] so the wait is always a real block.
   static TickType_t reassert_wait_ticks(std::chrono::milliseconds interval);
 
-  static HidDevice::Info read_info(hid_host_device_handle_t handle);
-  static HidDevice::Params read_params(hid_host_device_handle_t handle);
+  // Snapshot an interface's identity / parameters from the driver. Both read
+  // driver-owned memory that a disconnect processed on the pump frees, so call
+  // them only with the pump paused (PumpPause). Neither makes a USB transfer.
+  // @return true if the driver still had the interface (out is filled).
+  static bool read_info(hid_host_device_handle_t handle, HidDevice::Info &info);
+  static bool read_params(hid_host_device_handle_t handle, HidDevice::Params &params);
 
   Config config_;
   std::atomic<bool> initialized_{false};
