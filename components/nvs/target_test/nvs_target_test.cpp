@@ -168,3 +168,73 @@ TEST_CASE("std::string_view keys and namespaces longer than 15 characters are re
   auto handle = n.get_handle(std::string_view("namespace_is_16c"), ec);
   CHECK(ec);
 }
+
+TEST_CASE("erasing through a handle that is not open sets the error code") {
+  std::error_code ec;
+  espp::NvsHandle handle; // no namespace opened
+  CHECK_FALSE(handle.erase("key", ec));
+  CHECK(ec); // before: false, but ec left clear
+  ec.clear();
+  CHECK_FALSE(handle.erase(std::string_view("key"), ec));
+  CHECK(ec);
+  ec.clear();
+  CHECK_FALSE(handle.erase(ec));
+  CHECK(ec);
+}
+
+TEST_CASE("Nvs::erase of a namespace removes all of its keys, as a new handle sees") {
+  std::error_code ec;
+  auto &n = test_nvs();
+  constexpr const char *kOtherNs = "espp_test_ns";
+  n.set_var(kOtherNs, "a", uint8_t{1}, ec);
+  n.set_var(kOtherNs, "b", std::string("bee"), ec);
+  REQUIRE_FALSE(ec);
+  n.set_var(kNs, "kept", uint8_t{3}, ec); // another namespace is left alone
+  REQUIRE_FALSE(ec);
+
+  CHECK(n.erase(kOtherNs, ec));
+  CHECK_FALSE(ec);
+
+  espp::NvsHandle handle(kOtherNs, ec);
+  REQUIRE_FALSE(ec);
+  uint8_t a = 0;
+  handle.get("a", a, ec);
+  CHECK(ec);
+  ec.clear();
+  std::string b;
+  handle.get("b", b, ec);
+  CHECK(ec);
+  ec.clear();
+  uint8_t kept = 0;
+  n.get_var(kNs, "kept", kept, ec);
+  CHECK_FALSE(ec);
+  CHECK(kept == 3);
+}
+
+TEST_CASE("erasing a key that does not exist fails with an error code") {
+  std::error_code ec;
+  auto &n = test_nvs();
+  n.erase(kNs, "never_set", ec);
+  ec.clear();
+  CHECK_FALSE(n.erase(kNs, "never_set", ec));
+  CHECK(ec);
+}
+
+TEST_CASE("NvsHandle::get with a default stores the default for the next handle") {
+  std::error_code ec;
+  auto &n = test_nvs();
+  n.erase(kNs, "dflt", ec); // may not exist yet
+  ec.clear();
+  {
+    espp::NvsHandle handle(kNs, ec);
+    REQUIRE_FALSE(ec);
+    int32_t v = 0;
+    handle.get("dflt", v, int32_t{-5}, ec);
+    CHECK_FALSE(ec);
+    CHECK(v == -5);
+  } // closed without an explicit commit()
+  int32_t v = 0;
+  n.get_var(kNs, "dflt", v, ec);
+  CHECK_FALSE(ec);
+  CHECK(v == -5);
+}

@@ -294,7 +294,7 @@ public:
   /// @brief Reads a binary blob from the NVS, storing default_value if the key is missing
   /// @param[in] key NVS Key of the blob to read
   /// @param[out] value Vector resized to the stored (or default) blob and filled with its bytes
-  /// @param[in] default_value Bytes to store and return if the key is not found
+  /// @param[in] default_value Bytes to store (and commit) and return if the key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(const char *key, std::vector<uint8_t> &value, const std::vector<uint8_t> &default_value,
            std::error_code &ec) {
@@ -309,8 +309,7 @@ public:
     if (err == ESP_ERR_NVS_NOT_FOUND) {
       logger_.warn("The value is not initialized yet! key '{}' set to a {} byte blob", key,
                    default_value.size());
-      set(key, default_value, ec);
-      if (ec)
+      if (!set_and_commit(key, default_value, ec))
         return;
       value = default_value;
       return;
@@ -333,7 +332,7 @@ public:
   /// @brief Reads a binary blob from the NVS, storing default_value if the key is missing
   /// @param[in] key NVS Key of the blob to read
   /// @param[out] value Vector resized to the stored (or default) blob and filled with its bytes
-  /// @param[in] default_value Bytes to store and return if the key is not found
+  /// @param[in] default_value Bytes to store (and commit) and return if the key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, std::vector<uint8_t> &value,
            const std::vector<uint8_t> &default_value, std::error_code &ec) {
@@ -346,7 +345,7 @@ public:
   /// @brief Reads a variable from the NVS
   /// @param[in] key NVS Key of the variable to read
   /// @param[out] value Variable to read
-  /// @param[in] default_value Default value to return if key is not found
+  /// @param[in] default_value Default value to store (and commit) and return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   /// @details Reads the value of key into value, if key exists
   template <typename T>
@@ -366,8 +365,7 @@ public:
       break;
     case ESP_ERR_NVS_NOT_FOUND:
       logger_.warn("The value is not initialized yet! key '{}' set to: {}", key, default_value);
-      set(key, default_value, ec);
-      if (ec)
+      if (!set_and_commit(key, default_value, ec))
         return;
       value = default_value;
       break;
@@ -381,7 +379,7 @@ public:
   /// @brief Reads a variable from the NVS
   /// @param[in] key NVS Key of the variable to read
   /// @param[out] value Variable to read
-  /// @param[in] default_value Default value to return if key is not found
+  /// @param[in] default_value Default value to store (and commit) and return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   template <typename T>
   void get(std::string_view key, T &value, const T default_value, std::error_code &ec) {
@@ -394,7 +392,7 @@ public:
   /// @brief Reads a bool from the NVS
   /// @param[in] key NVS Key of the bool to read
   /// @param[out] value bool to read
-  /// @param[in] default_value Default value to return if key is not found
+  /// @param[in] default_value Default value to store (and commit) and return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   /// @details Read the key/variable pair
   void get(const char *key, bool &value, const bool default_value, std::error_code &ec) {
@@ -408,7 +406,7 @@ public:
   /// @brief Reads a bool from the NVS
   /// @param[in] key NVS Key of the bool to read
   /// @param[out] value bool to read
-  /// @param[in] default_value Default value to return if key is not found
+  /// @param[in] default_value Default value to store (and commit) and return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, bool &value, const bool default_value, std::error_code &ec) {
     detail::NvsName name;
@@ -420,7 +418,7 @@ public:
   /// @brief Reads a float from the NVS
   /// @param[in] key NVS Key of the bool to read
   /// @param[out] value float to read
-  /// @param[in] default_value Default value to return if key is not found
+  /// @param[in] default_value Default value to store (and commit) and return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   /// @details Read the key/variable pair
   void get(const char *key, float &value, const float default_value, std::error_code &ec) {
@@ -435,7 +433,7 @@ public:
   /// @brief Reads a float from the NVS
   /// @param[in] key NVS Key of the float to read
   /// @param[out] value float to read
-  /// @param[in] default_value Default value to return if key is not found
+  /// @param[in] default_value Default value to store (and commit) and return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, float &value, const float default_value, std::error_code &ec) {
     detail::NvsName name;
@@ -447,7 +445,7 @@ public:
   /// @brief Reads a string from the NVS
   /// @param[in] key NVS Key of the string to read
   /// @param[out] value string to read
-  /// @param[in] default_value Default value to return if key is not found
+  /// @param[in] default_value Default value to store (and commit) and return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(std::string_view key, std::string &value, const std::string &default_value,
            std::error_code &ec) {
@@ -461,7 +459,7 @@ public:
   /// @param[in] key NVS Key of the string to read
   /// @param[out] value string to read; its size() is the stored string's length
   ///             (the zero terminator NVS keeps with it is not part of the value)
-  /// @param[in] default_value Default value to return if key is not found
+  /// @param[in] default_value Default value to store (and commit) and return if key is not found
   /// @param[out] ec Saves a std::error_code representing success or failure
   void get(const char *key, std::string &value, const std::string &default_value,
            std::error_code &ec) {
@@ -474,10 +472,15 @@ public:
     esp_err_t err;
     std::size_t len = 0;
     err = handle_->get_item_size(nvs::ItemType::SZ, key, len);
-    if (err != ESP_OK || len == 0) {
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+      // a read error is not a missing key: leave the stored value alone
+      ec = make_error_code(NvsErrc::Read_NVS_Failed);
+      logger_.error("Error {} reading from NVS!", esp_err_to_name(err));
+      return;
+    }
+    if (err == ESP_ERR_NVS_NOT_FOUND || len == 0) {
       logger_.warn("The value is not initialized yet! key '{}' set to: {}", key, default_value);
-      set(key, default_value, ec);
-      if (ec)
+      if (!set_and_commit(key, default_value, ec))
         return;
       value = default_value;
     } else {
@@ -649,6 +652,7 @@ public:
   /// @param[in] key NVS Key to erase
   /// @param[out] ec Saves a std::error_code representing success or failure
   /// @return true if successful, false otherwise
+  /// @details Does not commit: call commit() (Nvs::erase() does both).
   bool erase(std::string_view key, std::error_code &ec) {
     detail::NvsName name;
     if (!copy_key(key, name, ec))
@@ -660,11 +664,10 @@ public:
   /// @param[in] key NVS Key to erase
   /// @param[out] ec Saves a std::error_code representing success or failure
   /// @return true if successful, false otherwise
+  /// @details Does not commit: call commit() (Nvs::erase() does both).
   bool erase(const char *key, std::error_code &ec) {
-    if (!handle_) {
-      logger_.error("NVS Handle not initialized!");
+    if (!check_handle_initialized(ec))
       return false;
-    }
 
     if (!check_key(key, ec))
       return false;
@@ -681,11 +684,10 @@ public:
   /// @brief Erase all keys from the NVS associated with the namespace / handle
   /// @param[out] ec Saves a std::error_code representing success or failure
   /// @return true if successful, false otherwise
+  /// @details Does not commit: call commit() (Nvs::erase() does both).
   bool erase(std::error_code &ec) {
-    if (!handle_) {
-      logger_.error("NVS Handle not initialized!");
+    if (!check_handle_initialized(ec))
       return false;
-    }
 
     esp_err_t err = handle_->erase_all();
     if (err != ESP_OK) {
@@ -716,6 +718,17 @@ protected:
       return false;
     }
     return true;
+  }
+
+  /// Store a default value for a missing key and commit it: the get()
+  /// overloads with a default write it, and their caller cannot tell that
+  /// there is something to commit
+  template <typename T> bool set_and_commit(const char *key, const T &value, std::error_code &ec) {
+    set(key, value, ec);
+    if (ec)
+      return false;
+    commit(ec);
+    return !ec;
   }
 
   bool check_handle_initialized(std::error_code &ec) {
