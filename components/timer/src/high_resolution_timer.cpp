@@ -22,8 +22,10 @@ HighResolutionTimer::HighResolutionTimer(const Config &config)
 
 HighResolutionTimer::~HighResolutionTimer() {
   // destroyed from its own callback: tell handle_timer_callback() (further up
-  // this task's stack) not to touch this object once the callback returns
-  if (destroyed_flag_ != nullptr && callback_task_.load() == xTaskGetCurrentTaskHandle()) {
+  // this task's stack) not to touch this object once the callback returns.
+  // Check the (atomic) task first: destroyed_flag_ is only ever touched on the
+  // callback's task, so another task must not read it.
+  if (callback_task_.load() == xTaskGetCurrentTaskHandle() && destroyed_flag_ != nullptr) {
     *destroyed_flag_ = true;
   }
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)

@@ -190,6 +190,11 @@ public:
    *       an ADC conversion or read a pre-triggered result) and non-blocking. If
    *       CONFIG_MCPWM_ISR_IRAM_SAFE is enabled, the callback and everything it
    *       touches must be in IRAM.
+   * @note The callback is also called inside a spinlock critical section
+   *       (interrupts masked on that core, and the other core spinning if it
+   *       registers a callback at the same time), so it must stay short and
+   *       must never block: no mutexes, queues, delays, logging or other
+   *       FreeRTOS calls that can wait.
    * @note Registering the callback briefly disables and re-enables the MCPWM
    *       timer (the ESP-IDF API requires the timer to be in the init state to
    *       attach event callbacks), so register it during setup before the motor
