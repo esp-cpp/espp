@@ -472,7 +472,13 @@ public:
     esp_err_t err;
     std::size_t len = 0;
     err = handle_->get_item_size(nvs::ItemType::SZ, key, len);
-    if (err != ESP_OK || len == 0) {
+    if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
+      // a read error is not a missing key: leave the stored value alone
+      ec = make_error_code(NvsErrc::Read_NVS_Failed);
+      logger_.error("Error {} reading from NVS!", esp_err_to_name(err));
+      return;
+    }
+    if (err == ESP_ERR_NVS_NOT_FOUND || len == 0) {
       logger_.warn("The value is not initialized yet! key '{}' set to: {}", key, default_value);
       if (!set_and_commit(key, default_value, ec))
         return;
