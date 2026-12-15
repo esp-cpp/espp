@@ -218,7 +218,7 @@ static constexpr int DC_LEVEL_BIT = (1 << (int)espp::display_drivers::Flags::DC_
 // and this display would wait on its flush forever.
 static std::atomic<lv_display_t *> flush_display{nullptr};
 
-static void lcd_spi_flush_ready(uint32_t) {
+static void IRAM_ATTR lcd_spi_flush_ready(uint32_t) {
   lv_display_t *disp = flush_display.load(std::memory_order_acquire);
   if (disp != nullptr) {
     lv_display_flush_ready(disp);
@@ -299,8 +299,11 @@ bool MatouchRotaryDisplay::initialize_display(size_t pixel_buffer_size) {
     return false;
   }
   if (display_) {
-    logger_.warn("Display already initialized, not initializing again!");
-    return false;
+    // Same contract as the ESP32-P4 BSPs: the display exists, so report
+    // success, but never recreate it (or its draw buffers) under LVGL.
+    logger_.warn("Display already initialized; ignoring re-initialization request (the pixel "
+                 "buffer size cannot be changed after the first call)");
+    return true;
   }
   // initialize the display / lvgl
   using namespace std::chrono_literals;

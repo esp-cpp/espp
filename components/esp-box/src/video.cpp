@@ -107,8 +107,11 @@ bool EspBox::initialize_display(size_t pixel_buffer_size) {
     return false;
   }
   if (display_) {
-    logger_.warn("Display already initialized, not initializing again!");
-    return false;
+    // Same contract as the ESP32-P4 BSPs: the display exists, so report
+    // success, but never recreate it (or its draw buffers) under LVGL.
+    logger_.warn("Display already initialized; ignoring re-initialization request (the pixel "
+                 "buffer size cannot be changed after the first call)");
+    return true;
   }
   // initialize the display / lvgl
   using namespace std::chrono_literals;
