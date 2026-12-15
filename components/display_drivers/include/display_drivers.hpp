@@ -494,6 +494,48 @@ public:
     });
   }
 
+  /// @brief Write pixel data as-is into a raw panel window, serialized with
+  ///        LVGL's flush, fill() and clear().
+  /// @details Unlike fill(), the coordinates are panel (controller memory)
+  ///          coordinates: no offset or controller transform is applied, and
+  ///          the data is sent without color preprocessing (byte swap). The
+  ///          window and memory-write commands are issued under the same lock
+  ///          as the LVGL flush, so a draw from another task cannot interleave
+  ///          with them. With a <tt>PanelIo</tt> transport the transfer is
+  ///          queued after the transfers in flight completed and this returns
+  ///          without waiting for it: @p data must stay valid until the
+  ///          transport finished (<tt>PanelIo::wait()</tt>), and @p flags reach
+  ///          the transport's post-transaction callback. With the legacy
+  ///          <tt>lcd_send_lines</tt> callback it is forwarded to it (which
+  ///          must not call back into this function); otherwise the write is
+  ///          blocking.
+  /// @param xs Starting column (inclusive).
+  /// @param ys Starting row (inclusive).
+  /// @param xe Ending column (inclusive).
+  /// @param ye Ending row (inclusive).
+  /// @param data Pixel payload bytes, in the panel's wire format.
+  /// @param size Payload size in bytes.
+  /// @param flags Optional transport/user flags.
+  void write_lines(int xs, int ys, int xe, int ye, const uint8_t *data, size_t size,
+                   uint32_t flags = 0) {
+    Region region{.xs = xs, .ys = ys, .xe = xe, .ye = ye};
+    if (uses_panel_io()) {
+      std::scoped_lock lock(io_mutex_);
+      config_.panel_io->wait();
+      queue_window(region);
+      config_.panel_io->queue_command(protocol_.memory_write_command);
+      config_.panel_io->queue_pixels(data, size, flags);
+      return;
+    }
+    if (config_.lcd_send_lines) {
+      config_.lcd_send_lines(xs, ys, xe, ye, data, flags);
+      return;
+    }
+    std::scoped_lock lock(io_mutex_);
+    write_window(region);
+    write_command(protocol_.memory_write_command, {data, size}, flags);
+  }
+
 protected:
   /// @brief Write a pixel region using either <tt>PanelIo</tt>, legacy async callbacks, or blocking
   /// writes.

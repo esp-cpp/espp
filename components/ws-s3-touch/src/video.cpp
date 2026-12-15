@@ -187,7 +187,7 @@ void WsS3Touch::write_lcd_frame(const uint16_t xs, const uint16_t ys, const uint
 
 void WsS3Touch::write_lcd_lines(int xs, int ys, int xe, int ye, const uint8_t *data,
                                 uint32_t user_data) {
-  if (!lcd_) {
+  if (!display_driver_) {
     return;
   }
   if (data == nullptr) {
@@ -201,25 +201,10 @@ void WsS3Touch::write_lcd_lines(int xs, int ys, int xe, int ye, const uint8_t *d
   size_t width = static_cast<size_t>(xe - xs + 1);
   size_t height = static_cast<size_t>(ye - ys + 1);
   size_t length = width * height * lcd_bytes_per_pixel;
-  lcd_->wait();
-  std::array<uint8_t, 4> window = {
-      static_cast<uint8_t>((xs >> 8) & 0xff),
-      static_cast<uint8_t>(xs & 0xff),
-      static_cast<uint8_t>((xe >> 8) & 0xff),
-      static_cast<uint8_t>(xe & 0xff),
-  };
-  lcd_->queue_command(static_cast<uint8_t>(DisplayDriver::Command::caset));
-  lcd_->queue_data(window);
-  window = {
-      static_cast<uint8_t>((ys >> 8) & 0xff),
-      static_cast<uint8_t>(ys & 0xff),
-      static_cast<uint8_t>((ye >> 8) & 0xff),
-      static_cast<uint8_t>(ye & 0xff),
-  };
-  lcd_->queue_command(static_cast<uint8_t>(DisplayDriver::Command::raset));
-  lcd_->queue_data(window);
-  lcd_->queue_command(static_cast<uint8_t>(DisplayDriver::Command::ramwr));
-  lcd_->queue_pixels(data, length, user_data);
+  // Through the display driver, under the lock its LVGL flush holds: the
+  // window and memory-write commands of a draw from another task cannot
+  // interleave with LVGL's.
+  display_driver_->write_lines(xs, ys, xe, ye, data, length, user_data);
 }
 
 WsS3Touch::Pixel *WsS3Touch::vram0() const {
