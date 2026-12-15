@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstring>
 #include <iostream>
 
 #include "sdkconfig.h"
@@ -138,8 +139,17 @@ public:
           }
 #endif
 
-          task_info.push_back({pxTaskStatusArray[x].pcTaskName, ulStatsAsPercentage,
-                               high_water_mark, priority, core_id});
+          // pcTaskName points into the task's TCB. A task deleted after
+          // uxTaskGetSystemState() returned may already have had its TCB
+          // freed, so its name can read as garbage. FreeRTOS has no API to
+          // copy the names atomically with the snapshot (suspending the
+          // scheduler only covers this core on SMP, and a critical section
+          // cannot cover the whole call), so bound the read to the TCB's name
+          // buffer: it never runs past it looking for a terminator (freed
+          // memory filled by heap poisoning has none).
+          const char *name = pxTaskStatusArray[x].pcTaskName;
+          task_info.push_back({std::string(name, strnlen(name, configMAX_TASK_NAME_LEN)),
+                               ulStatsAsPercentage, high_water_mark, priority, core_id});
         }
       }
       // The array is no longer needed, free the memory it consumes.

@@ -120,5 +120,8 @@ protected:
   esp_timer_handle_t timer_handle_{nullptr};
   std::atomic<bool> oneshot_{false};
   Callback callback_{nullptr};
+  // esp_timer and the task watchdog keep the name pointer they are given, so
+  // the timer owns a stable copy (get_name() returns a temporary)
+  std::string name_;
 };
 } // namespace espp

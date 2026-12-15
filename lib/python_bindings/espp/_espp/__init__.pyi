@@ -181,7 +181,9 @@ class Logger:
         """
         *
            * @brief Get the current tag for the logger.
-           * @return A const reference to the current tag.
+           * @return A copy of the current tag. It is returned by value so that a
+           *         concurrent set_tag() (with ESPP_LOGGER_MUTABLE_TAG) cannot
+           *         invalidate it while the caller uses it.
         """
     def get_verbosity(self) -> Logger.Verbosity:
         """
@@ -246,9 +248,10 @@ class BaseComponent:
     def get_name(self) -> str:
         """
         / Get the name of the component
-        / \\return A const reference to the name of the component
+        / \\return A copy of the name of the component
         / 
-        ote This is the tag of the logger
+        ote This is the tag of the logger. It is returned by value so that a
+        /       concurrent set_log_tag() cannot invalidate it.
         """
     def set_log_level(self, level: Logger.Verbosity) -> None:
         """

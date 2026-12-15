@@ -139,7 +139,7 @@ rate limit. @note Only calls that have _rate_limited suffixed will be rate limit
    *       for the new logger.
    */
   Logger(const Logger &other) // cppcheck-suppress missingMemberCopy
-      : tag_(other.get_tag())
+      : tag_(other.get_tag()) // copies the tag under other's tag lock
       , rate_limit_(other.rate_limit_)
       , include_time_(other.include_time_.load())
       , level_(other.level_.load()) {}
@@ -238,9 +238,14 @@ rate limit. @note Only calls that have _rate_limited suffixed will be rate limit
 
   /**
    * @brief Get the current tag for the logger.
-   * @return A const reference to the current tag.
+   * @return A copy of the current tag. It is returned by value so that a
+   *         concurrent set_tag() (with ESPP_LOGGER_MUTABLE_TAG) cannot
+   *         invalidate it while the caller uses it.
    */
-  const std::string &get_tag() const { return tag_; }
+  std::string get_tag() const {
+    [[maybe_unused]] auto lock = lock_tag();
+    return tag_;
+  }
 
   /**
    * @brief Whether to include the time in the log.

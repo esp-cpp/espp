@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include "nvs_handle_espp.hpp"
 
@@ -54,7 +55,7 @@ public:
   /// @param[in] ns_name Namespace of the variable to erase
   /// @param[out] ec Saves a std::error_code representing success or failure
   bool erase(std::string_view ns_name, std::error_code &ec) const {
-    espp::NvsHandle handle(ns_name.data(), ec);
+    espp::NvsHandle handle(ns_name, ec);
     if (ec)
       return false;
 
@@ -69,7 +70,7 @@ public:
   /// @param[in] key NVS Key of the variable to erase
   /// @param[out] ec Saves a std::error_code representing success or failure
   bool erase(std::string_view ns_name, std::string_view key, std::error_code &ec) const {
-    espp::NvsHandle handle(ns_name.data(), ec);
+    espp::NvsHandle handle(ns_name, ec);
     if (ec)
       return false;
 
@@ -94,7 +95,11 @@ public:
   /// @param[out] ec Saves a std::error_code representing success or failure
   template <typename T>
   void set_var(std::string_view ns_name, std::string_view key, T value, std::error_code &ec) {
-    set_var(ns_name.data(), key.data(), value, ec);
+    detail::NvsName ns;
+    detail::NvsName k;
+    if (!copy_names(ns_name, key, ns, k, ec))
+      return;
+    set_var(ns.data(), k.data(), value, ec);
   }
 
   /// @brief Reads a variable from the NVS
@@ -104,7 +109,11 @@ public:
   /// @param[out] ec Saves a std::error_code representing success or failure
   template <typename T>
   void get_var(std::string_view ns_name, std::string_view key, T &value, std::error_code &ec) {
-    get_var(ns_name.data(), key.data(), value, ec);
+    detail::NvsName ns;
+    detail::NvsName k;
+    if (!copy_names(ns_name, key, ns, k, ec))
+      return;
+    get_var(ns.data(), k.data(), value, ec);
   }
 
   /// @brief Reads a variable from the NVS
@@ -116,7 +125,11 @@ public:
   template <typename T>
   void get_or_set_var(std::string_view ns_name, std::string_view key, T &value, T default_value,
                       std::error_code &ec) {
-    get_or_set_var(ns_name.data(), key.data(), value, default_value, ec);
+    detail::NvsName ns;
+    detail::NvsName k;
+    if (!copy_names(ns_name, key, ns, k, ec))
+      return;
+    get_or_set_var(ns.data(), k.data(), value, default_value, ec);
   }
 
   /// @brief Save a variable in the NVS and commit
@@ -169,6 +182,24 @@ public:
       return;
 
     handle.get(key, value, default_value, ec);
+  }
+
+protected:
+  /// Copy a namespace and a key into NUL-terminated buffers (a std::string_view
+  /// need not be NUL-terminated), or fail with *_Length_Too_Long
+  bool copy_names(std::string_view ns_name, std::string_view key, detail::NvsName &ns,
+                  detail::NvsName &k, std::error_code &ec) const {
+    if (!detail::to_nvs_name(ns_name, ns)) {
+      logger_.error("Namespace too long, must be <= 15 characters: {}", ns_name);
+      ec = make_nvs_error_code(NvsErrc::Namespace_Length_Too_Long);
+      return false;
+    }
+    if (!detail::to_nvs_name(key, k)) {
+      logger_.error("Key too long, must be <= 15 characters: {}", key);
+      ec = make_nvs_error_code(NvsErrc::Key_Length_Too_Long);
+      return false;
+    }
+    return true;
   }
 }; // Class Nvs
 } // namespace espp

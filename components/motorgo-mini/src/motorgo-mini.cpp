@@ -42,58 +42,46 @@ void MotorGoMini::stop_breathing() {
 
 void MotorGoMini::init_motor_channel_1(const MotorGoMini::BldcMotor::Config &motor_config,
                                        const MotorGoMini::DriverConfig &driver_config) {
-  bool run_task = true;
-  std::error_code ec;
-  // make the encoder
-  encoder1_ = std::make_shared<Encoder>(encoder1_config_);
-  // initialize the encoder
-  encoder1_->initialize(run_task, ec);
-  if (ec) {
-    logger_.error("Could not initialize encoder1: {}", ec.message());
-    return;
-  }
-
-  // copy the config data for the driver
-  motor1_driver_config_.power_supply_voltage = driver_config.power_supply_voltage;
-  motor1_driver_config_.limit_voltage = driver_config.limit_voltage;
-  // make the driver
-  motor1_driver_ = std::make_shared<BldcDriver>(motor1_driver_config_);
-
-  // now copy the relevant configs into the motor config
-  auto motor1_config = motor_config;
-  motor1_config.driver = motor1_driver_;
-  motor1_config.sensor = encoder1_;
-  // now make the motor
-  motor1_ = std::make_shared<BldcMotor>(motor1_config);
-  motor1_->initialize();
+  init_motor_channel(0, motor_config, driver_config);
 }
 
 void MotorGoMini::init_motor_channel_2(const MotorGoMini::BldcMotor::Config &motor_config,
                                        const MotorGoMini::DriverConfig &driver_config) {
+  init_motor_channel(1, motor_config, driver_config);
+}
+
+void MotorGoMini::init_motor_channel(size_t index,
+                                     const MotorGoMini::BldcMotor::Config &motor_config,
+                                     const MotorGoMini::DriverConfig &driver_config) {
+  // Reuse this channel's encoder and driver if they already exist: a second
+  // Encoder (with its own task) or BldcDriver would fight the first one over
+  // the same SPI chip select / PWM GPIOs.
   bool run_task = true;
-  std::error_code ec;
-  // make the encoder
-  encoder2_ = std::make_shared<Encoder>(encoder2_config_);
-  // initialize the encoder
-  encoder2_->initialize(run_task, ec);
-  if (ec) {
-    logger_.error("Could not initialize encoder2: {}", ec.message());
+  if (!init_encoder(index, run_task)) {
     return;
   }
+  const auto &board_driver_config = index == 0 ? motor1_driver_config_ : motor2_driver_config_;
+  if (!init_driver(index, driver_config.power_supply_voltage, driver_config.limit_voltage,
+                   board_driver_config.dead_zone_ns)) {
+    return;
+  }
+  auto enc = encoder(index);
+  auto drv = motor_driver(index);
+  // an existing driver keeps its MCPWM setup; apply the requested voltages
+  drv->set_power_supply_voltage(driver_config.power_supply_voltage);
+  drv->set_voltage_limit(driver_config.limit_voltage);
 
-  // copy the config data for the driver
-  motor2_driver_config_.power_supply_voltage = driver_config.power_supply_voltage;
-  motor2_driver_config_.limit_voltage = driver_config.limit_voltage;
-  // make the driver
-  motor2_driver_ = std::make_shared<BldcDriver>(motor2_driver_config_);
+  // destroy a previous motor first (its destructor disables the shared driver)
+  auto &motor = index == 0 ? motor1_ : motor2_;
+  motor.reset();
 
   // now copy the relevant configs into the motor config
-  auto motor2_config = motor_config;
-  motor2_config.driver = motor2_driver_;
-  motor2_config.sensor = encoder2_;
+  auto config = motor_config;
+  config.driver = drv;
+  config.sensor = enc;
   // now make the motor
-  motor2_ = std::make_shared<BldcMotor>(motor2_config);
-  motor2_->initialize();
+  motor = std::make_shared<BldcMotor>(config);
+  motor->initialize();
 }
 
 std::shared_ptr<MotorGoMini::Encoder> MotorGoMini::encoder1() { return encoder1_; }
@@ -166,6 +154,8 @@ bool MotorGoMini::init_encoder(size_t index, bool run_tasks) {
   }
   if (ec) {
     logger_.error("Could not initialize encoder {}: {}", index + 1, ec.message());
+    // drop the failed encoder so a later call can retry
+    (index == 0 ? encoder1_ : encoder2_).reset();
     return false;
   }
   return true;

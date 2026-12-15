@@ -243,6 +243,11 @@ void RemoteDebug::stop() {
     return;
   }
 
+  // Stop the HTTP server first: httpd_stop() waits for its task, so no handler
+  // (e.g. /api/logs/start, which would redirect stdout again) can run during
+  // or after the cleanup below.
+  stop_server();
+
   sampling_active_ = false;
 
   // Stop timers
@@ -256,7 +261,6 @@ void RemoteDebug::stop() {
   }
 
   cleanup_log_redirection();
-  stop_server();
   is_active_ = false;
   logger_.info("RemoteDebug stopped");
 }
@@ -1016,6 +1020,8 @@ void RemoteDebug::setup_log_redirection() {
     return;
   }
 
+  // log_file_ is shared with the HTTP handlers (start/stop/get logs)
+  std::lock_guard<std::mutex> lock(log_mutex_);
   if (log_file_) {
     logger_.warn("Stdout already redirected to log file");
     return;
@@ -1056,6 +1062,7 @@ void RemoteDebug::setup_log_redirection() {
 }
 
 void RemoteDebug::stop_log_redirection() {
+  std::lock_guard<std::mutex> lock(log_mutex_);
   if (!log_file_) {
     logger_.warn("Stdout not redirected to log file");
     return;
@@ -1089,8 +1096,11 @@ std::string RemoteDebug::get_logs() const {
   }
 
   // Flush stdout to ensure all logs are written
-  if (log_file_) {
-    fflush(log_file_);
+  {
+    std::lock_guard<std::mutex> lock(log_mutex_);
+    if (log_file_) {
+      fflush(log_file_);
+    }
   }
 
   auto &fs = FileSystem::get();
