@@ -7,9 +7,7 @@
 #define ESP_IDF_VERSION ESP_IDF_VERSION_VAL(0, 0, 0)
 #endif
 
-#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)
-#include <driver/gpio.h> // gpio_reset_pin
-#endif
+#include <driver/gpio.h> // gpio_set_pull_mode, gpio_reset_pin
 
 using namespace espp;
 
@@ -93,9 +91,11 @@ Led::Led(const Config &config) noexcept
     // go ahead and give to the semaphores so the functions will work
     xSemaphoreGive(sem);
   }
+  callbacks_registered_.resize(channels_.size(), false);
   for (int i = 0; i < channels_.size(); i++) {
-    ledc_cb_register(channels_[i].speed_mode, channels_[i].channel, &callbacks,
-                     (void *)fade_semaphores_[i]);
+    auto err = ledc_cb_register(channels_[i].speed_mode, channels_[i].channel, &callbacks,
+                                (void *)fade_semaphores_[i]);
+    callbacks_registered_[i] = err == ESP_OK;
   }
 }
 
@@ -106,10 +106,15 @@ Led::~Led() {
     xSemaphoreTake(sem, portMAX_DELAY);
   }
   // unregister the fade-end callbacks before deleting the semaphores they
-  // were given: a later fade on the channel must not give a deleted semaphore
+  // were given: a later fade on the channel must not give a deleted semaphore.
+  // Only the channels whose callback was registered (the fade service was
+  // installed), so that a Led without the fade service does not log an error
+  // per channel.
   ledc_cbs_t no_callbacks = {.fade_cb = nullptr};
-  for (int i = 0; i < channels_.size() && i < fade_semaphores_.size(); i++) {
-    ledc_cb_register(channels_[i].speed_mode, channels_[i].channel, &no_callbacks, nullptr);
+  for (int i = 0; i < channels_.size() && i < callbacks_registered_.size(); i++) {
+    if (callbacks_registered_[i]) {
+      ledc_cb_register(channels_[i].speed_mode, channels_[i].channel, &no_callbacks, nullptr);
+    }
   }
   for (auto &sem : fade_semaphores_) {
     vSemaphoreDelete(sem);
@@ -119,10 +124,11 @@ Led::~Led() {
   // output signal's level, before the GPIO matrix applies the channel's
   // output_invert, so 0 is the off level (the level of duty 0) either way.
   for (const auto &conf : channels_) {
+    auto gpio = static_cast<gpio_num_t>(conf.gpio);
     ledc_stop(conf.speed_mode, conf.channel, 0);
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
     // disables the pin's output and returns the pin's reservation, and frees
-    // the channel in the driver
+    // the channel in the driver. The pin's pulls are left as they were.
     ledc_channel_config_t deconfig;
     memset(&deconfig, 0, sizeof(deconfig));
     deconfig.speed_mode = conf.speed_mode;
@@ -130,8 +136,17 @@ Led::~Led() {
     deconfig.deconfigure = true;
     ledc_channel_config(&deconfig);
 #else
-    gpio_reset_pin(static_cast<gpio_num_t>(conf.gpio));
+    // disables the pin's output and returns the pin's reservation, but also
+    // enables the pin's internal pull-up, which (until the pull is set below)
+    // pulls a non-inverted channel's pin to its on level
+    gpio_reset_pin(gpio);
 #endif
+    // with its output disabled the pin is no longer driven: hold it at the off
+    // level with its internal pull, so that the input of an LED driver, a
+    // backlight enable or a MOSFET gate on it is not left floating (or, on
+    // ESP-IDF < 6.0, pulled on). The pulls are pad settings, which work on a
+    // pin that is no longer reserved.
+    gpio_set_pull_mode(gpio, conf.output_invert ? GPIO_PULLUP_ONLY : GPIO_PULLDOWN_ONLY);
   }
 
   // the last Led uninstalls the fade service, if a Led installed it
@@ -145,7 +160,10 @@ Led::~Led() {
 
 void Led::uninstall_isr() {
   std::lock_guard<std::mutex> lock(fade_service_mutex);
-  if (fade_service_installed) {
+  // uninstalling the service frees every channel's fade record and with it
+  // the fade-end callback a Led registered: a live Led's next fade would then
+  // never give its semaphore back, and its next call would block forever
+  if (num_leds == 0 && fade_service_installed) {
     ledc_fade_func_uninstall();
     fade_service_installed = false;
   }

@@ -90,16 +90,31 @@ public:
 
   /**
    * @brief Stop the LEDs and release their pins.
-   * @details Waits for any fade in progress, then stops each channel with its
-   *          output at the off level (duty 0, after the channel's
-   *          output_invert) and de-configures it, so that the pin is no
-   *          longer driven or reserved by the LEDC and can be used again (as a
-   *          plain GPIO, by another peripheral, or by a new Led). The timer is
+   * @details Waits for any fade in progress, then stops each channel's PWM at
+   *          the off level (duty 0, after the channel's output_invert) and
+   *          releases its pin: the pin's output is disabled and its
+   *          reservation returned, so that the pin is no longer driven by the
+   *          LEDC and can be used again (as a plain GPIO, by another
+   *          peripheral, or by a new Led). Since the pin is then no longer
+   *          driven, its internal pull is set to the off level (pull-down, or
+   *          pull-up if output_invert) so that an LED driver, backlight enable
+   *          or MOSFET gate on it stays off rather than floating. The timer is
    *          left running, since other channels may share it. The last Led to
    *          be destroyed also uninstalls the LEDC fade service, if a Led
    *          installed it.
-   * @note On ESP-IDF < 6.0 (whose LEDC driver cannot de-configure a channel)
-   *       each pin is released with gpio_reset_pin() instead.
+   * @note On ESP-IDF >= 6.0 each channel is de-configured; before that (the
+   *       LEDC driver cannot de-configure a channel) each pin is released with
+   *       gpio_reset_pin(), which enables the pin's pull-up, so on a
+   *       non-inverted channel the pin briefly pulls high before its pull is
+   *       set to pull-down.
+   * @note The internal pulls are weak (tens of kOhm): a load that needs a
+   *       defined level should have its own external pull resistor.
+   * @warning A fade service that a Led installed (the first Led created
+   *          while none was installed) is uninstalled when the last Led is
+   *          destroyed, even if other code has since started using it. Code
+   *          that uses the LEDC fade functions directly should install the
+   *          fade service itself (ledc_fade_func_install) before creating any
+   *          Led: a Led then uses it and never uninstalls it.
    */
   ~Led();
 
@@ -112,16 +127,17 @@ public:
   Led &operator=(Led &&) = delete;
 
   /**
-   * @brief Uninstall the fade service. This should be called if you want to
-   *       stop the fade service and free up the ISR.
-   * @note This function should only be called if you are sure that no other
-   *       Led objects are using the fade service.
+   * @brief Uninstall the fade service, if a Led installed it and no Led
+   *        exists.
+   * @details Does nothing while any Led exists: uninstalling the fade service
+   *          frees every channel's fade state, including the fade-end
+   *          callback each Led registered, so a live Led's next fade would
+   *          never finish and its next call (or its destructor) would block
+   *          forever, even if the fade service were installed again.
    * @note The last Led to be destroyed already uninstalls the fade service
-   *       (if a Led installed it), so this is only needed to free the ISR
-   *       while a Led still exists. Code that uses the LEDC fade functions
-   *       directly should install the fade service itself
-   *       (ledc_fade_func_install) before creating any Led: a Led then uses
-   *       it and never uninstalls it.
+   *       (if a Led installed it), so this is not needed; it is kept for
+   *       compatibility. Likewise, do not call ledc_fade_func_uninstall()
+   *       directly while any Led exists.
    */
   static void uninstall_isr();
 
@@ -228,6 +244,9 @@ protected:
   ledc_timer_bit_t duty_resolution_;
   uint32_t max_raw_duty_;
   std::vector<SemaphoreHandle_t> fade_semaphores_;
+  // whether each channel's fade-end callback was registered (the fade service
+  // was installed), so that the destructor only unregisters those
+  std::vector<bool> callbacks_registered_;
   std::vector<ChannelConfig> channels_;
   // the raw duty each channel was last set to (or is fading to): the LEDC
   // duty register only takes a new duty at the next PWM period, so reading it
