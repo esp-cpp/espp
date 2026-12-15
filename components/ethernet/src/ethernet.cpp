@@ -228,6 +228,13 @@ bool Ethernet::create_mac_phy(esp_eth_mac_t **mac, esp_eth_phy_t **phy, bool &ne
 
   // ---- Pre-built driver escape hatch ----
   if (auto *drv = std::get_if<DriverConfig>(&config_.interface)) {
+    if (driver_config_consumed_) {
+      logger_.error("DriverConfig is single-use: a previous initialize() took its mac and phy, "
+                    "and they were deleted on deinitialize() / failure. Construct a new "
+                    "Ethernet with a newly created mac and phy to initialize again");
+      ec = std::make_error_code(std::errc::operation_not_permitted);
+      return false;
+    }
     if (!drv->mac || !drv->phy) {
       logger_.error("DriverConfig requires non-null mac and phy");
       ec = std::make_error_code(std::errc::invalid_argument);
@@ -239,6 +246,7 @@ bool Ethernet::create_mac_phy(esp_eth_mac_t **mac, esp_eth_phy_t **phy, bool &ne
     // deletes them) or a later re-initialize() never reuses freed objects
     drv->mac = nullptr;
     drv->phy = nullptr;
+    driver_config_consumed_ = true;
     needs_isr = drv->needs_isr_service;
     needs_mac_assign = drv->needs_mac_assignment;
     return true;
