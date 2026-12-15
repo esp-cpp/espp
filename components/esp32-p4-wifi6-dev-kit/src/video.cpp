@@ -557,9 +557,22 @@ void Esp32P4Wifi6DevKit::flush(lv_display_t *disp, const lv_area_t *area, uint8_
 // releases LVGL only if the completed transfer was LVGL's flush, and wakes the
 // task waiting for it. It is ISR-safe (an atomic exchange,
 // lv_display_flush_ready(), which only clears the display's flushing flags,
-// and a semaphore give) and kept IRAM_ATTR so it still satisfies the
-// esp_ptr_in_iram() check esp_lcd performs on registration when
-// CONFIG_LCD_DSI_ISR_CACHE_SAFE is enabled.
+// and a semaphore give) but NOT cache-safe: LcdTransferGate::complete() is an
+// inline header function and lv_display_flush_ready() lives in flash, so
+// neither is in IRAM even though this function is IRAM_ATTR. It must never
+// run while the flash cache is disabled; refuse the configurations that would
+// make the DSI / 2D-DMA ISRs run in that state (both off by default) rather
+// than ship a firmware that hard-faults on the first SPI-flash write during a
+// flush (with CONFIG_LCD_DSI_ISR_CACHE_SAFE, registering this callback would
+// still pass esp_lcd's esp_ptr_in_iram() check).
+#if defined(CONFIG_LCD_DSI_ISR_CACHE_SAFE) && CONFIG_LCD_DSI_ISR_CACHE_SAFE
+#error                                                                                             \
+    "esp32-p4-wifi6-dev-kit: CONFIG_LCD_DSI_ISR_CACHE_SAFE runs the DSI transfer-done callback with the flash cache disabled, but it calls lv_display_flush_ready() (in flash); disable it"
+#endif
+#if defined(CONFIG_DMA2D_ISR_IRAM_SAFE) && CONFIG_DMA2D_ISR_IRAM_SAFE
+#error                                                                                             \
+    "esp32-p4-wifi6-dev-kit: CONFIG_DMA2D_ISR_IRAM_SAFE runs the DPI transfer-done callback (from the 2D-DMA ISR) with the flash cache disabled, but it calls lv_display_flush_ready() (in flash); disable it"
+#endif
 bool IRAM_ATTR Esp32P4Wifi6DevKit::notify_lvgl_flush_ready(esp_lcd_panel_handle_t panel,
                                                            esp_lcd_dpi_panel_event_data_t *edata,
                                                            void *user_ctx) {

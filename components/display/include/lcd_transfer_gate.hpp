@@ -44,6 +44,13 @@ namespace espp {
  * ISR: it must be ISR-safe (lv_display_flush_ready() is: it only clears the
  * display's flushing flags).
  *
+ * complete() (an inline function) and lv_display_flush_ready() live in
+ * flash, not IRAM: the transfer-done ISR calling them must not run while the
+ * flash cache is disabled, even when the callback itself is IRAM_ATTR. Do not
+ * enable the transport's cache-safe ISR options (e.g.
+ * CONFIG_LCD_DSI_ISR_CACHE_SAFE, CONFIG_DMA2D_ISR_IRAM_SAFE) for a panel
+ * flushed through this gate; boards should refuse them with an #error.
+ *
  * \section lcd_transfer_gate_ex1 Example
  * \code{.cpp}
  *   espp::LcdTransferGate gate_{[](void *disp) {
