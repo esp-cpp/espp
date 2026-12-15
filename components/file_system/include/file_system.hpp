@@ -168,11 +168,30 @@ public:
                                                        bool include_directories = false,
                                                        bool recursive = false);
 
+  /// @brief Get a vector of files in a directory, reporting any error
+  /// @details This method returns a vector of paths to the files in a
+  ///          directory. If the path does not exist, is not a directory or
+  ///          cannot be read, it returns an empty vector (or, if reading the
+  ///          directory fails part way, the entries listed so far) with \p ec
+  ///          set. If \p recursive, a subdirectory that cannot be listed is
+  ///          skipped and the rest are still listed, with \p ec set to the
+  ///          first such error.
+  /// @param path The path to the directory
+  /// @param include_directories Whether to include directories in the output
+  /// @param recursive Whether to include files in subdirectories
+  /// @param ec The error code to set if an error occurs (cleared on success)
+  /// @return A vector of paths to the files in the directory
+  std::vector<std::filesystem::path> get_files_in_path(const std::filesystem::path &path,
+                                                       bool include_directories, bool recursive,
+                                                       std::error_code &ec);
+
   /// @brief Completely remove a file or directory (including contents)
   /// @details This method removes a file or directory and all of its contents.
   ///          If the path is a directory, it will iterate over the contents
   ///          and remove them recursively. If the path is a file, it will
   ///          remove the file. If the path does not exist, it will return false.
+  ///          A symbolic link is removed itself (even if it is dangling or
+  ///          points to a directory): what it points to is never removed.
   /// @param path The path to the file or directory
   /// @param ec The error code to set if an error occurs (cleared on success)
   /// @return Whether the file or directory was successfully removed
@@ -184,8 +203,12 @@ public:
   ///          false (with \p ec set to std::errc::not_a_directory). If the
   ///          path does not exist, it will return false (with \p ec set to
   ///          the error getting its status). If the path is a directory, it
-  ///          will iterate over the contents and remove them recursively. An
-  ///          empty directory has nothing to remove, which is a success.
+  ///          will iterate over the contents and remove them recursively (a
+  ///          symbolic link among them is removed, not what it points to). If
+  ///          the directory cannot be read, it will return false (with \p ec
+  ///          set). An entry that disappears before it is removed counts as
+  ///          removed. An empty directory has nothing to remove, which is a
+  ///          success.
   /// @param path The path to the directory
   /// @param ec The error code to set if an error occurs (the first one, if
   ///           several of the contents could not be removed; cleared on

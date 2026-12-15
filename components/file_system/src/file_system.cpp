@@ -125,87 +125,103 @@ std::vector<std::filesystem::path> FileSystem::get_files_in_path(const std::file
                                                                  bool include_directories,
                                                                  bool recursive) {
   std::error_code ec;
-  if (!std::filesystem::exists(path, ec)) {
-    logger_.error("Path does not exist: {}", path.string());
-    return {};
-  }
+  return get_files_in_path(path, include_directories, recursive, ec);
+}
+
+std::vector<std::filesystem::path> FileSystem::get_files_in_path(const std::filesystem::path &path,
+                                                                 bool include_directories,
+                                                                 bool recursive,
+                                                                 std::error_code &ec) {
   namespace fs = std::filesystem;
   auto file_status = fs::status(path, ec);
   if (ec) {
-    logger_.error("Failed to get status for file: {}", path.string());
+    // e.g. the path does not exist
+    logger_.error("Failed to get status for path: {}: {}", path.string(), ec.message());
     return {};
   }
   if (!fs::is_directory(file_status)) {
     logger_.error("Path is not a directory: {}", path.string());
+    ec = std::make_error_code(std::errc::not_a_directory);
     return {};
   }
   std::vector<std::filesystem::path> files;
+  // the first error listing a subdirectory (when recursive): the rest of the
+  // listing goes on
+  std::error_code first_error;
+  // add one entry of the directory (and, if recursive, its contents)
+  auto add_entry = [&](const fs::path &file_path) {
+    std::error_code status_ec;
+    auto entry_status = fs::status(file_path, status_ec);
+    if (status_ec) {
+      // e.g. a dangling symbolic link: list the entry itself
+      entry_status = fs::symlink_status(file_path, status_ec);
+      if (status_ec) {
+        logger_.warn("Failed to get status for file: {}", file_path.string());
+      }
+    }
+    if (fs::is_directory(entry_status)) {
+      if (include_directories) {
+        files.push_back(file_path);
+      }
+      if (recursive) {
+        std::error_code sub_ec;
+        auto sub_files = get_files_in_path(file_path, include_directories, recursive, sub_ec);
+        files.insert(files.end(), sub_files.begin(), sub_files.end());
+        if (sub_ec && !first_error) {
+          first_error = sub_ec;
+        }
+      }
+    } else {
+      files.push_back(file_path);
+    }
+  };
 #if defined(ESP_PLATFORM)
   // NOTE: we cannot use std::filesystem::directory_iterator because it is not implemented in
   // esp-idf
   DIR *dir = opendir(path.c_str());
   if (dir == nullptr) {
-    logger_.error("Failed to open directory: {}", path.string());
+    ec = std::error_code(errno, std::generic_category());
+    logger_.error("Failed to open directory: {}: {}", path.string(), ec.message());
     return {};
   }
   struct dirent *entry;
-  namespace fs = std::filesystem;
   while ((entry = readdir(dir)) != nullptr) {
     // skip the current and parent directories
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
       continue;
     }
-    // use the config to determine output
-    auto file_path = fs::path{path} / entry->d_name;
-    file_status = fs::status(file_path, ec);
-    if (ec) {
-      logger_.warn("Failed to get status for file: {}", file_path.string());
-    }
-    if (fs::is_directory(file_status)) {
-      if (include_directories) {
-        files.push_back(file_path);
-      }
-      if (recursive) {
-        auto sub_files = get_files_in_path(file_path, include_directories, recursive);
-        files.insert(files.end(), sub_files.begin(), sub_files.end());
-      }
-    } else {
-      files.push_back(file_path);
-    }
+    add_entry(fs::path{path} / entry->d_name);
   }
   closedir(dir);
 #else
-  for (const auto &entry : fs::directory_iterator(path)) {
-    auto file_path = entry.path();
-    file_status = fs::status(file_path, ec);
-    if (ec) {
-      logger_.warn("Failed to get status for file: {}", file_path.string());
-    }
-    if (fs::is_directory(file_status)) {
-      if (include_directories) {
-        files.push_back(file_path);
-      }
-      if (recursive) {
-        auto sub_files = get_files_in_path(file_path, include_directories, recursive);
-        files.insert(files.end(), sub_files.begin(), sub_files.end());
-      }
-    } else {
-      files.push_back(file_path);
-    }
+  // the non-throwing overloads: e.g. a directory without read permission is
+  // an error, not an exception
+  for (auto it = fs::directory_iterator(path, ec); !ec && it != fs::directory_iterator();
+       it.increment(ec)) {
+    add_entry(it->path());
+  }
+  if (ec) {
+    logger_.error("Failed to list directory: {}: {}", path.string(), ec.message());
+    return files;
   }
 #endif
+  ec = first_error;
   return files;
 }
 
 bool FileSystem::remove(const std::filesystem::path &path, std::error_code &ec) {
   logger_.debug("Removing path: {}", path.string());
   namespace fs = std::filesystem;
-  auto file_status = fs::status(path, ec);
+  // the status of the path itself, not following a symbolic link: a link is
+  // removed (never the contents of the directory it points to), and a
+  // dangling link can be removed
+  auto file_status = fs::symlink_status(path, ec);
   if (ec) {
-    logger_.info("Failed to get status for file: {}", path.string());
+    // e.g. the path does not exist
+    logger_.info("Failed to get status for path: {}: {}", path.string(), ec.message());
     return false;
   }
-  if (std::filesystem::is_directory(file_status)) {
+  if (fs::is_directory(file_status)) {
     if (!remove_contents(path, ec)) {
       logger_.error("Failed to remove contents of directory: {}", path.string());
       return false;
@@ -226,7 +242,11 @@ bool FileSystem::remove_file(const std::filesystem::path &path, std::error_code 
   ec.clear();
   return true;
 #else
-  return std::filesystem::remove(path, ec);
+  if (!std::filesystem::remove(path, ec) && !ec) {
+    // it did not exist (as unlink() reports it)
+    ec = std::make_error_code(std::errc::no_such_file_or_directory);
+  }
+  return !ec;
 #endif
 }
 
@@ -240,7 +260,11 @@ bool FileSystem::remove_directory(const std::filesystem::path &path, std::error_
   ec.clear();
   return true;
 #else
-  return std::filesystem::remove(path, ec);
+  if (!std::filesystem::remove(path, ec) && !ec) {
+    // it did not exist (as rmdir() reports it)
+    ec = std::make_error_code(std::errc::no_such_file_or_directory);
+  }
+  return !ec;
 #endif
 }
 
@@ -250,7 +274,7 @@ bool FileSystem::remove_contents(const std::filesystem::path &path, std::error_c
   auto file_status = fs::status(path, ec);
   if (ec) {
     // e.g. the path does not exist
-    logger_.error("Failed to get status for path: {}", path.string());
+    logger_.info("Failed to get status for path: {}: {}", path.string(), ec.message());
     return false;
   }
   if (!fs::is_directory(file_status)) {
@@ -260,11 +284,20 @@ bool FileSystem::remove_contents(const std::filesystem::path &path, std::error_c
   }
   bool include_directories = true;
   bool recursive = false; // don't want recursive since we'll already recurse
-  auto files = get_files_in_path(path, include_directories, recursive);
+  auto files = get_files_in_path(path, include_directories, recursive, ec);
+  if (ec) {
+    // e.g. the directory cannot be read: its contents are unknown
+    logger_.error("Failed to list contents of directory: {}", path.string());
+    return false;
+  }
   bool success = true;
   std::error_code first_error;
   for (const auto &file : files) {
     if (!remove(file, ec)) {
+      if (!ec || ec == std::errc::no_such_file_or_directory) {
+        // it was removed by someone else since it was listed
+        continue;
+      }
       logger_.error("Failed to remove file: {}", file.string());
       success = false;
       // report the first failure: a later removal that succeeds clears ec

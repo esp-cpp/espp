@@ -1,0 +1,205 @@
+// Host tests of espp::FileSystem's listing and removal. On a host FileSystem
+// works on the host's file system, so each test works in its own scratch
+// directory under the system's temporary directory. From the repository root:
+//   ./run_host_tests.sh file_system_host_test
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+
+#include <doctest/doctest.h>
+
+#include "file_system.hpp"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+// A scratch directory, removed (with everything in it) when the test ends.
+struct ScratchDir {
+  fs::path path;
+  ScratchDir() {
+    auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    path = fs::temp_directory_path() / ("espp_file_system_test_" + std::to_string(stamp));
+    fs::create_directories(path);
+  }
+  ~ScratchDir() {
+    std::error_code ec;
+    // a test may have left a directory without permissions
+    for (auto it = fs::recursive_directory_iterator(path, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+      if (it->is_directory(ec) && !it->is_symlink(ec)) {
+        fs::permissions(it->path(), fs::perms::owner_all, fs::perm_options::add, ec);
+      }
+    }
+    fs::remove_all(path, ec);
+  }
+};
+
+void write_file(const fs::path &path) { std::ofstream(path) << "contents"; }
+
+// Make a symbolic link to a directory, false if the host does not allow it
+// (e.g. Windows without the privilege).
+bool make_directory_symlink(const fs::path &target, const fs::path &link) {
+  std::error_code ec;
+  fs::create_directory_symlink(target, link, ec);
+  if (ec) {
+    MESSAGE("cannot create symbolic links here (" << ec.message() << "): skipped");
+    return false;
+  }
+  return true;
+}
+
+} // namespace
+
+TEST_CASE("remove deletes a directory tree") {
+  ScratchDir scratch;
+  auto dir = scratch.path / "tree";
+  fs::create_directories(dir / "sub" / "subsub");
+  write_file(dir / "a.txt");
+  write_file(dir / "sub" / "b.txt");
+  write_file(dir / "sub" / "subsub" / "c.txt");
+
+  auto &file_system = espp::FileSystem::get();
+  std::error_code ec;
+  CHECK(file_system.remove(dir, ec));
+  CHECK_FALSE(ec);
+  CHECK_FALSE(fs::exists(dir));
+}
+
+TEST_CASE("remove of a missing path fails with ec set") {
+  ScratchDir scratch;
+  auto &file_system = espp::FileSystem::get();
+  std::error_code ec;
+  CHECK_FALSE(file_system.remove(scratch.path / "missing", ec));
+  CHECK(ec);
+  ec.clear();
+  CHECK_FALSE(file_system.remove_contents(scratch.path / "missing", ec));
+  CHECK(ec);
+}
+
+TEST_CASE("remove_contents of a file fails with not_a_directory") {
+  ScratchDir scratch;
+  write_file(scratch.path / "file.txt");
+  auto &file_system = espp::FileSystem::get();
+  std::error_code ec;
+  CHECK_FALSE(file_system.remove_contents(scratch.path / "file.txt", ec));
+  CHECK(ec == std::errc::not_a_directory);
+  CHECK(fs::exists(scratch.path / "file.txt"));
+}
+
+TEST_CASE("remove of a symbolic link to a directory removes only the link") {
+  ScratchDir scratch;
+  auto outside = scratch.path / "outside";
+  fs::create_directories(outside);
+  write_file(outside / "keep.txt");
+  auto dir = scratch.path / "tree";
+  fs::create_directories(dir);
+  write_file(dir / "a.txt");
+  if (!make_directory_symlink(outside, dir / "link")) {
+    return;
+  }
+
+  auto &file_system = espp::FileSystem::get();
+  std::error_code ec;
+  // the link itself
+  CHECK(file_system.remove(dir / "link", ec));
+  CHECK_FALSE(ec);
+  CHECK_FALSE(fs::exists(fs::symlink_status(dir / "link")));
+  CHECK(fs::exists(outside / "keep.txt"));
+
+  // a link inside a directory being removed
+  REQUIRE(make_directory_symlink(outside, dir / "link"));
+  CHECK(file_system.remove(dir, ec));
+  CHECK_FALSE(ec);
+  CHECK_FALSE(fs::exists(dir));
+  CHECK(fs::exists(outside / "keep.txt"));
+}
+
+TEST_CASE("remove of a dangling symbolic link removes it") {
+  ScratchDir scratch;
+  auto dir = scratch.path / "tree";
+  fs::create_directories(dir);
+  auto target = scratch.path / "gone";
+  fs::create_directories(target);
+  if (!make_directory_symlink(target, dir / "dangling")) {
+    return;
+  }
+  fs::remove(target);
+  REQUIRE(fs::is_symlink(fs::symlink_status(dir / "dangling")));
+
+  auto &file_system = espp::FileSystem::get();
+  std::error_code ec;
+  // listed (as a file) even though its target is gone
+  auto files = file_system.get_files_in_path(dir, true, false, ec);
+  CHECK_FALSE(ec);
+  REQUIRE(files.size() == 1);
+  CHECK(files[0] == dir / "dangling");
+
+  // the link itself
+  CHECK(file_system.remove(dir / "dangling", ec));
+  CHECK_FALSE(ec);
+  CHECK_FALSE(fs::exists(fs::symlink_status(dir / "dangling")));
+
+  // a link inside a directory whose contents are being removed
+  REQUIRE(make_directory_symlink(target, dir / "dangling"));
+  CHECK(file_system.remove_contents(dir, ec));
+  CHECK_FALSE(ec);
+  CHECK(fs::exists(dir));
+  CHECK(fs::is_empty(dir));
+}
+
+TEST_CASE("get_files_in_path reports a missing path or a file in ec") {
+  ScratchDir scratch;
+  write_file(scratch.path / "file.txt");
+  auto &file_system = espp::FileSystem::get();
+  std::error_code ec;
+  CHECK(file_system.get_files_in_path(scratch.path / "missing", true, false, ec).empty());
+  CHECK(ec);
+  ec.clear();
+  CHECK(file_system.get_files_in_path(scratch.path / "file.txt", true, false, ec).empty());
+  CHECK(ec == std::errc::not_a_directory);
+  ec = std::make_error_code(std::errc::io_error);
+  auto files = file_system.get_files_in_path(scratch.path, true, false, ec);
+  CHECK_FALSE(ec);
+  CHECK(files.size() == 1);
+}
+
+TEST_CASE("remove of a directory that cannot be read fails with ec set") {
+  ScratchDir scratch;
+  auto dir = scratch.path / "tree";
+  auto locked = dir / "locked";
+  fs::create_directories(locked);
+  write_file(locked / "a.txt");
+  fs::permissions(locked, fs::perms::none);
+  // e.g. running as root, or on Windows: permissions do not stop reading
+  std::error_code probe;
+  fs::directory_iterator(locked, probe);
+  if (!probe) {
+    MESSAGE("a directory without permissions can still be read here: skipped");
+    return;
+  }
+
+  auto &file_system = espp::FileSystem::get();
+  std::error_code ec;
+  // the non-throwing listing: an error, not an exception
+  bool removed = true;
+  CHECK_NOTHROW(removed = file_system.remove(dir, ec));
+  CHECK_FALSE(removed);
+  CHECK(ec);
+  ec.clear();
+  CHECK_NOTHROW(removed = file_system.remove_contents(dir, ec));
+  CHECK_FALSE(removed);
+  CHECK(ec);
+  ec.clear();
+  CHECK(file_system.get_files_in_path(locked, true, false, ec).empty());
+  CHECK(ec);
+  // recursive: the unreadable subdirectory is skipped, the rest listed
+  write_file(dir / "b.txt");
+  ec.clear();
+  auto files = file_system.get_files_in_path(dir, true, true, ec);
+  CHECK(ec);
+  CHECK(files.size() == 2); // locked and b.txt
+}
