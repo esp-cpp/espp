@@ -3,7 +3,9 @@
 // test/hardware/README.md.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <memory>
 
 #include <esp_heap_caps.h>
@@ -98,8 +100,7 @@ TEST_CASE("a stack buffer can go out of scope right after transmit()") {
   rmt.set_encoder(make_encoder());
   for (int i = 0; i < 20; i++) {
     uint8_t data[32];
-    for (auto &b : data)
-      b = static_cast<uint8_t>(i);
+    std::fill(std::begin(data), std::end(data), static_cast<uint8_t>(i));
     REQUIRE(rmt.transmit(data, sizeof(data)));
     // (data is reused / goes out of scope here)
   }
