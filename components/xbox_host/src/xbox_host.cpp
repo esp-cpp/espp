@@ -156,6 +156,15 @@ XboxHost::~XboxHost() {
 
 bool XboxHost::initialize(std::error_code &ec) {
   if (initialized_.load()) {
+    if (stopping_.load()) {
+      // A deinitialize() timed out and its task is still releasing the
+      // controllers: it opens no new ones, so reporting success here would
+      // leave the application waiting for controllers that never come.
+      logger_.error("a timed-out deinitialize() is still releasing the controllers; retry "
+                    "deinitialize() before initializing again");
+      ec = std::make_error_code(std::errc::operation_in_progress);
+      return false;
+    }
     ec.clear();
     return true;
   }
@@ -174,6 +183,7 @@ bool XboxHost::initialize(std::error_code &ec) {
   }
   stopping_ = false;
   stopped_ = false;
+  deregister_failures_ = 0;
   scan_pending_ = true; // controllers attached before the client registered
   task_ = Task::make_unique({
       .callback = [this](std::mutex &, std::condition_variable &) { return task_fn(); },
@@ -225,7 +235,7 @@ bool XboxHost::deinitialize(std::error_code &ec) {
     // events and finishing the closes) and stay initialized: stopping it and
     // freeing this object would be a use-after-free on the next event. A retry
     // of deinitialize() waits again.
-    logger_.error("timed out releasing the controllers; retry deinitialize()");
+    logger_.error("timed out releasing the controllers / the client; retry deinitialize()");
     ec = std::make_error_code(std::errc::timed_out);
     return false;
   }
@@ -271,14 +281,25 @@ bool XboxHost::task_fn() {
       empty = controllers_.empty();
     }
     if (empty) {
+      esp_err_t err = ESP_OK;
       {
         // (deinitialize() unblocks the client under this lock)
         std::lock_guard<std::mutex> lk(client_mutex_);
-        usb_host_client_deregister(client_);
-        client_ = nullptr;
+        err = usb_host_client_deregister(client_);
+        if (err == ESP_OK)
+          client_ = nullptr;
       }
-      stopped_ = true;
-      return true; // stop the task
+      if (err == ESP_OK) {
+        stopped_ = true;
+        return true; // stop the task
+      }
+      // The library still has something of this client's (an interface
+      // claimed, a device open, an event not yet handled): keep the client and
+      // keep pumping, and try again on the next pass. deinitialize() does not
+      // report success until this goes through.
+      if (++deregister_failures_ == 1 || deregister_failures_ % 100 == 0)
+        logger_.warn("usb_host_client_deregister: {} ({} attempt(s)); retrying",
+                     esp_err_to_name(err), deregister_failures_);
     }
   }
   // the transfer callbacks and device events all run in here
@@ -389,6 +410,7 @@ void XboxHost::open_device(uint8_t address) {
     }
 
     auto c = std::shared_ptr<Controller>(new Controller(*this));
+    c->interface_claimed_ = true;
     c->info_.vid = dev_desc->idVendor;
     c->info_.pid = dev_desc->idProduct;
     c->info_.protocol = protocol;
@@ -514,20 +536,48 @@ bool XboxHost::try_finish_close(const std::shared_ptr<Controller> &c) {
     if (c->in_busy_ || c->out_busy_ || c->device_ == nullptr)
       return c->device_ == nullptr;
   }
-  for (uint8_t ep : {c->ep_in_, c->ep_out_})
-    usb_host_endpoint_clear(c->device_, ep);
-  usb_host_interface_release(client_, c->device_, c->info_.interface_number);
-  usb_host_transfer_free(c->in_transfer_);
-  usb_host_transfer_free(c->out_transfer_);
-  c->in_transfer_ = nullptr;
-  c->out_transfer_ = nullptr;
-  usb_host_device_close(client_, c->device_);
+  // Two steps, each retried by a later call until it goes through (the
+  // stopping task calls this on every pass): the controller stays listed --
+  // so deinitialize() keeps waiting and the client is not deregistered --
+  // until its device is closed.
+  if (c->interface_claimed_) {
+    for (uint8_t ep : {c->ep_in_, c->ep_out_})
+      usb_host_endpoint_clear(c->device_, ep);
+    const esp_err_t err =
+        usb_host_interface_release(client_, c->device_, c->info_.interface_number);
+    if (err != ESP_OK) {
+      log_close_failure(*c, "usb_host_interface_release", err);
+      return false;
+    }
+    c->interface_claimed_ = false;
+    // (no transfer is in flight -- checked above -- so these cannot fail)
+    usb_host_transfer_free(c->in_transfer_);
+    usb_host_transfer_free(c->out_transfer_);
+    c->in_transfer_ = nullptr;
+    c->out_transfer_ = nullptr;
+  }
+  const esp_err_t err = usb_host_device_close(client_, c->device_);
+  // (ESP_ERR_NOT_FOUND: the library has no record of this client having it
+  // open, so there is nothing left to close)
+  if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
+    log_close_failure(*c, "usb_host_device_close", err);
+    return false;
+  }
   c->device_ = nullptr;
   logger_.debug("{} controller {:04x}:{:04x} released", name(c->info_.protocol), c->info_.vid,
                 c->info_.pid);
   std::lock_guard<std::mutex> lk(mutex_);
   controllers_.erase(std::remove(controllers_.begin(), controllers_.end(), c), controllers_.end());
   return true;
+}
+
+void XboxHost::log_close_failure(Controller &c, const char *what, esp_err_t err) {
+  // once per controller: the stopping task retries every 10 ms
+  if (c.close_error_logged_)
+    return;
+  c.close_error_logged_ = true;
+  logger_.warn("{} controller {:04x}:{:04x}: {} failed ({}); retrying", name(c.info_.protocol),
+               c.info_.vid, c.info_.pid, what, esp_err_to_name(err));
 }
 
 std::shared_ptr<XboxHost::Controller> XboxHost::find(const Controller *c) const {

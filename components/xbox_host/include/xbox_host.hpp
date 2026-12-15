@@ -119,6 +119,9 @@ public:
     std::deque<std::vector<uint8_t>> out_queue_;
     std::optional<std::vector<uint8_t>> pending_rumble_; // the latest one only
     bool closing_{false};
+    // XboxHost task only: release / close progress (try_finish_close())
+    bool interface_claimed_{false};
+    bool close_error_logged_{false};
   };
 
   using controller_fn = std::function<void(const std::shared_ptr<Controller> &controller)>;
@@ -157,7 +160,9 @@ public:
   /// @brief Register the USB Host Library client and start the event task. The
   ///        library must be installed already (espp::UsbHost::initialize() or
   ///        usb_host_install()).
-  /// @param ec Set on failure (the library not installed: invalid state).
+  /// @param ec Set on failure (the library not installed: invalid state;
+  ///        operation_in_progress after a deinitialize() that timed out, which
+  ///        must be retried until it succeeds first).
   /// @return true on success (or if already initialized).
   bool initialize(std::error_code &ec);
 
@@ -165,7 +170,8 @@ public:
   ///        Call it before the USB Host Library is uninstalled, and not from
   ///        an XboxHost callback (those run on its task).
   /// @param ec Set on failure: timed_out if a controller's transfers did not
-  ///        come back within 2 s. The object then stays initialized, with its
+  ///        come back, or a controller or the client could not be released,
+  ///        within 2 s. The object then stays initialized, with its
   ///        task still releasing the controllers (no new ones are opened), and
   ///        the only valid next steps are retrying deinitialize() or
   ///        destroying it.
@@ -188,6 +194,7 @@ private:
   void on_device_gone(usb_device_handle_t device);
   void begin_close(const std::shared_ptr<Controller> &c);
   bool try_finish_close(const std::shared_ptr<Controller> &c); // true once released
+  void log_close_failure(Controller &c, const char *what, esp_err_t err);
   void on_in_done(Controller *c, usb_transfer_t *transfer);
   void on_out_done(Controller *c, usb_transfer_t *transfer);
   void handle_packet(Controller *c, std::span<const uint8_t> data);
@@ -200,7 +207,8 @@ private:
   std::atomic<bool> stopping_{false};
   std::atomic<bool> scan_pending_{false};
   std::atomic<bool> stopped_{false};
-  std::mutex client_mutex_; // client_ deregister (task) vs. unblock (deinitialize)
+  uint32_t deregister_failures_{0}; // task only: rate-limits the retry log
+  std::mutex client_mutex_;         // client_ deregister (task) vs. unblock (deinitialize)
   usb_host_client_handle_t client_{nullptr};
   std::unique_ptr<Task> task_;
   mutable std::mutex mutex_; // controllers_
