@@ -106,6 +106,7 @@ public:
   ~WifiSta() override {
     // remove any callbacks
     logger_.debug("Destroying WiFiSta");
+    active_ = false;
     connected_ = false;
     disconnecting_ = true;
     attempts_ = 0;
@@ -541,10 +542,14 @@ public:
   /**
    * @brief Start the WiFi Station (STA) interface
    * @return true if started successfully, false otherwise.
-   * @note This is an alias for connect() to match the WifiBase interface
+   * @note Makes the station active again after stop(): with
+   *       Config::auto_connect, it connects when WiFi reports the station
+   *       started.
    */
   bool start() override {
     esp_err_t err;
+    // active before esp_wifi_start(), whose STA_START event the handler checks
+    active_ = true;
     logger_.debug("Starting WiFi");
     err = esp_wifi_start();
     if (err != ESP_OK) {
@@ -558,9 +563,16 @@ public:
   /**
    * @brief Stop the WiFi Station (STA) interface
    * @return true if stopped successfully, false otherwise.
-   * @note This is an alias for disconnect() to match the WifiBase interface
+   * @note Disconnects (see disconnect()) and makes the station inactive until
+   *       start() or connect(): an inactive station ignores the station start
+   *       event, so it does not auto-connect when something else starts the
+   *       station interface (e.g. Wifi::scan() enabling it in AP mode), and
+   *       it does not retry a lost connection.
    */
-  bool stop() override { return disconnect(); }
+  bool stop() override {
+    active_ = false;
+    return disconnect();
+  }
 
   /**
    * @brief Connect to the access point with the saved SSID and password.
@@ -578,6 +590,7 @@ public:
     // ensure retries are reset
     attempts_ = 0;
     connected_ = false;
+    active_ = true;
     err = esp_wifi_connect();
     if (err != ESP_OK) {
       logger_.error("Could not connect to WiFi: {}", esp_err_to_name(err));
@@ -702,6 +715,12 @@ protected:
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
       logger_.debug("WIFI_EVENT_STA_START");
       connected_ = false;
+      if (!active_) {
+        // stopped: the station interface was started by someone else (e.g.
+        // Wifi::scan() in AP mode or with WiFi stopped), not for this station
+        logger_.debug("Station not active (stopped) - not connecting");
+        return;
+      }
       bool should_auto_connect;
       {
         std::lock_guard<std::recursive_mutex> lock(config_mutex_);
@@ -719,6 +738,12 @@ protected:
       if (disconnecting_) {
         logger_.debug("Intentional disconnect, not retrying");
         disconnecting_ = false;
+      } else if (!active_) {
+        // stopped, and not by an intentional disconnect (whose event is
+        // reported above): nothing this station started, so no retry and no
+        // on_disconnected
+        logger_.debug("Station not active (stopped), ignoring the disconnect");
+        return;
       } else {
         size_t max_retries;
         {
@@ -853,6 +878,10 @@ protected:
   std::atomic<size_t> attempts_{0};
   std::atomic<bool> connected_{false};
   std::atomic<bool> disconnecting_{false};
+  /// Whether the station is in use: set by start() and connect(), cleared by
+  /// stop(). Only an active station auto-connects on WIFI_EVENT_STA_START and
+  /// retries a lost connection.
+  std::atomic<bool> active_{false};
   esp_event_handler_instance_t event_handler_instance_any_id_;
   esp_event_handler_instance_t event_handler_instance_got_ip_;
 };

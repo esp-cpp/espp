@@ -1,21 +1,34 @@
 #include "gfps.hpp"
 
+#include <atomic>
+#include <mutex>
+
 static espp::Logger logger({.tag = "GFPS BLE", .level = espp::gfps::LOG_LEVEL});
 
 #include "host/ble_hs.h"
 
 static std::vector<uint8_t> REMOTE_PUBLIC_KEY(64, 0);
 
-// Platform-specific handles and application config
-static const nearby_platform_BleInterface *g_ble_interface = nullptr;
-static const nearby_platform_BtInterface *g_bt_interface = nullptr;
+// Platform-specific handles (set by the nearby framework's init, read by the
+// NimBLE host task's GAP / GATT handlers)
+static std::atomic<const nearby_platform_BleInterface *> g_ble_interface{nullptr};
+static std::atomic<const nearby_platform_BtInterface *> g_bt_interface{nullptr};
 
-// Application-provided callback functions
+// Application-provided callback functions.
+//
+// They are called from the NimBLE host task (GATT reads / writes, pairing) and
+// from the nearby framework's timers, and cleared by deinit() from the
+// application's task (e.g. ~GfpsService, whose object the notify callback
+// points at). Every call holds g_callbacks_mutex, and deinit() clears them with
+// it held, so once deinit() returns no callback is running or will run. (A
+// recursive mutex: a callback may lead to another one on the same task.)
+static std::recursive_mutex g_callbacks_mutex;
 static espp::gfps::notify_callback_t g_gfps_notify_cb = nullptr;
 static espp::gfps::Config internal_config = {}; // Store app-provided callbacks for internal use
 
 // C-compatible callback handlers
 static void handle_account_key_written(uint64_t peer_addr, const uint8_t key[16]) {
+  std::lock_guard<std::recursive_mutex> lock(g_callbacks_mutex);
   if (internal_config.on_account_key_write_callback) {
     std::span<const uint8_t, 16> key_span(key, 16);
     internal_config.on_account_key_write_callback(peer_addr, key_span);
@@ -23,6 +36,7 @@ static void handle_account_key_written(uint64_t peer_addr, const uint8_t key[16]
 }
 
 static void handle_nda_ready(const uint8_t *adv_data, size_t len) {
+  std::lock_guard<std::recursive_mutex> lock(g_callbacks_mutex);
   if (internal_config.on_non_discoverable_advertisement_ready_callback) {
     std::span<const uint8_t> payload(adv_data, len);
     internal_config.on_non_discoverable_advertisement_ready_callback(payload);
@@ -36,8 +50,11 @@ void nearby_platform_DeleteAllTimers();
 
 void espp::gfps::init(const espp::gfps::Config &config) {
   // store anything we need from the config
-  g_gfps_notify_cb = config.notify;
-  internal_config = config; // Used by internal handlers
+  {
+    std::lock_guard<std::recursive_mutex> lock(g_callbacks_mutex);
+    g_gfps_notify_cb = config.notify;
+    internal_config = config; // Used by internal handlers
+  }
 
   // Define Fast Pair client callbacks for event-specific handling.
   // These callbacks are invoked by the embedded GFPS runtime when relevant events occur.
@@ -62,16 +79,24 @@ void espp::gfps::deinit() {
   // calling into it, or into the application, here.
   nearby_fp_client_Deinit();
 
-  // Stop the SDK's timers (e.g. its self-rescheduling address rotation, which
-  // calls into the BLE stack), and refuse new ones until the next init().
+  // Stop the SDK's timers and refuse new ones until the next init(). Its
+  // address-rotation timer reschedules itself forever (with this platform it
+  // never rotates: nearby_platform_IsInPairingMode() is always true), and
+  // nearby_fp_client_Init() forgets its handle, so after a re-init nothing
+  // could cancel it anymore.
   nearby_platform_DeleteAllTimers();
 
   // Clear the callback bindings: the notify callback typically points at a
   // GfpsService, and the GAP / GATT handlers check the interfaces for null.
-  // Nothing here touches NimBLE, so it is safe before or after
-  // NimBLEDevice::deinit().
-  internal_config = {};
-  g_gfps_notify_cb = nullptr;
+  // Taking g_callbacks_mutex waits for a callback that is running (on the
+  // NimBLE host task or a timer), so none runs after this returns. Nothing here
+  // touches NimBLE, so it is safe before or after NimBLEDevice::deinit(), but
+  // it must not be called from inside one of the callbacks.
+  {
+    std::lock_guard<std::recursive_mutex> lock(g_callbacks_mutex);
+    internal_config = {};
+    g_gfps_notify_cb = nullptr;
+  }
   g_ble_interface = nullptr;
   g_bt_interface = nullptr;
 }
@@ -111,13 +136,13 @@ int espp::gfps::ble_gap_event_handler(ble_gap_event *event, void *arg) {
     bool pairing_succeeded = event->enc_change.status == 0;
     if (pairing_succeeded) {
       logger.info("Pairing succeeded with {}", addr.toString());
-      if (g_bt_interface) {
-        g_bt_interface->on_paired(static_cast<uint64_t>(addr));
+      if (auto bt = g_bt_interface.load()) {
+        bt->on_paired(static_cast<uint64_t>(addr));
       }
     } else {
       logger.error("Pairing failed with {}", addr.toString());
-      if (g_bt_interface) {
-        g_bt_interface->on_pairing_failed(static_cast<uint64_t>(addr));
+      if (auto bt = g_bt_interface.load()) {
+        bt->on_pairing_failed(static_cast<uint64_t>(addr));
       }
     }
     // set the IO capability of the device (GFPS uses the passkey through a
@@ -199,6 +224,7 @@ nearby_platform_status nearby_platform_GattNotify(uint64_t peer_address,
                                                   const uint8_t *message, size_t length) {
   logger.debug("GattNotify: peer_address={:#x}, characteristic={}, length={}", peer_address,
                characteristic, length);
+  std::lock_guard<std::recursive_mutex> lock(g_callbacks_mutex);
   if (!g_gfps_notify_cb) {
     logger.error("No notify callback set");
     return kNearbyStatusError;
@@ -303,9 +329,12 @@ uint32_t nearby_platfrom_GetPairingPassKey() {
 void nearby_platform_SetRemotePasskey(uint32_t passkey) {
   logger.info("SetRemotePasskey: {}", passkey);
 #if CONFIG_BT_NIMBLE_ENABLED
-  if (internal_config.set_passkey_callback) {
-    internal_config.set_passkey_callback(passkey);
-    return;
+  {
+    std::lock_guard<std::recursive_mutex> lock(g_callbacks_mutex);
+    if (internal_config.set_passkey_callback) {
+      internal_config.set_passkey_callback(passkey);
+      return;
+    }
   }
 
   bool accept = passkey == NimBLEDevice::getSecurityPasskey();

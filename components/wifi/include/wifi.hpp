@@ -308,7 +308,11 @@ public:
   /// @note In AP mode, the station interface is enabled (APSTA) for the scan
   ///       and the AP mode restored after it. If WiFi is not started, it is
   ///       started (in STA mode if no mode is set) for the scan and stopped
-  ///       again after it.
+  ///       again after it. Starting the station interface this way does not
+  ///       make a stopped station connect: a WifiSta only auto-connects on
+  ///       the station start event while it is active (started and not
+  ///       stopped, see WifiSta::stop()), and the singleton stops its station
+  ///       when it switches to an AP or stop() is called.
   /// @note While the station is connecting, the scan waits for the attempt to
   ///       finish, see WifiSta::scan_networks().
   /// @note WiFi stack must be initialized via init() before calling this.
@@ -647,7 +651,10 @@ protected:
 
     if (!active_sta_name_.empty() && sta_) {
       logger_.info("Stopping active STA '{}'", active_sta_name_);
-      sta_->disconnect();
+      // stop(), not only disconnect(): the station is kept (with its event
+      // handlers) for the next switch_to_sta(), and must not auto-connect when
+      // something else starts the station interface meanwhile (Wifi::scan())
+      sta_->stop();
       active_sta_name_.clear();
       stopped = true;
     }

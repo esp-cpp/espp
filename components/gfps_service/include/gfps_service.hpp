@@ -62,8 +62,11 @@ public:
   /// \note If this service initialized the nearby framework (and no other
   ///       GfpsService has since), the destructor deinitializes it
   ///       (gfps::deinit()): its timers are stopped and its callbacks, which
-  ///       call into this object, are cleared.
-  /// \note The destructor does not touch NimBLE: the GATT service and its
+  ///       call into this object, are cleared. gfps::deinit() waits for a
+  ///       callback that is running on the NimBLE host task, so none calls
+  ///       into this object after it is destroyed.
+  /// \note The destructor does not touch NimBLE, so it may run before or
+  ///       after NimBLEDevice::deinit(true): the GATT service and its
   ///       characteristics belong to the NimBLEServer and are freed by
   ///       NimBLEDevice::deinit(true). Their callbacks are not owned by this
   ///       object, so they stay valid after it is destroyed.
@@ -194,13 +197,15 @@ public:
   }
 
   /// Deinitialize the service
-  /// \note This function will deinitialize the service
-  /// \note This function will also deinitialize the nearby framework (if this
+  /// \note This function will deinitialize the nearby framework (if this
   ///       service is the one that initialized it): its timers are stopped and
-  ///       its callbacks cleared. It does not touch NimBLE.
-  /// \note This function should only be called after NimBLEDevice::deinit(true)
-  ///       has been called, since that will free the memory used by the service
-  ///       and the nearby framework
+  ///       its callbacks cleared, see gfps::deinit(). It does not touch
+  ///       NimBLE, so like the destructor it may be called before or after
+  ///       NimBLEDevice::deinit(true).
+  /// \note It also forgets the GATT service and its characteristics, which
+  ///       belong to the NimBLEServer (NimBLEDevice::deinit(true) frees them).
+  ///       To init() again, deinitialize and reinitialize NimBLE first: on the
+  ///       same server, init() would add a second Fast Pair service.
   void deinit() {
     detach();
     service_ = nullptr;

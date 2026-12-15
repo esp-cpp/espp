@@ -84,8 +84,15 @@ void init(const Config &config);
 
 /// Deinitialize the Google Fast Pair Service
 /// @note Stops the nearby framework's timers (until the next init()) and
-///       clears its callbacks, including Config::notify. It does not touch
-///       NimBLE.
+///       clears its callbacks, including Config::notify. The callbacks are
+///       called with a lock held that deinit() takes too, so deinit() waits
+///       for a callback that is running (e.g. a notify from a GATT write on
+///       the NimBLE host task), and none is called after it returns.
+/// @note It does not touch NimBLE, so it may be called before or after
+///       NimBLEDevice::deinit().
+/// @warning Do not call it from inside one of the Config callbacks, or while
+///          holding a lock that one of them takes: it would wait for that
+///          callback forever.
 void deinit();
 
 /// Get the GFPS model ID

@@ -88,8 +88,10 @@ void nearby_platform_Cleanup() {
 
 // Stops and deletes every timer, and refuses new ones until the next
 // nearby_platform_OsInit(). Called by espp::gfps::deinit(): the SDK has no
-// teardown, and its address-rotation timer reschedules itself forever (and
-// calls into the BLE stack when it fires).
+// teardown, and its address-rotation timer reschedules itself forever (with
+// this platform it only reschedules: nearby_platform_IsInPairingMode() is
+// always true, so it never rotates), while nearby_fp_client_Init() forgets its
+// handle, so after a re-init nothing could cancel it anymore.
 void nearby_platform_DeleteAllTimers() {
   std::vector<espp::HighResolutionTimer *> to_delete;
   {

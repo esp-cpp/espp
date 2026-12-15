@@ -422,9 +422,10 @@ std::string Provisioning::generate_html() const {
 std::string Provisioning::scan_networks() {
   logger_.info("Starting WiFi scan...");
 
-  // Scan with the WiFi that is running (our AP, plus test_sta_ if a connection
-  // was tested). A temporary WifiSta must not be used: its destructor switched
-  // the mode back to AP (dropping test_sta_'s station) or stopped WiFi.
+  // Scan with the WiFi that is running (our AP: Wifi::scan() enables the
+  // station interface for the scan only and restores the AP mode). No
+  // temporary WifiSta: its destructor stopped WiFi (in STA mode) or switched
+  // APSTA back to AP, i.e. it decided the mode WiFi was left in.
   auto ap_records = Wifi::get().scan(20);
 
   if (ap_records.empty()) {
