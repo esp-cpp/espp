@@ -1,5 +1,7 @@
 #include "file_system.hpp"
 
+#include <cerrno>
+
 using namespace espp;
 
 bool FileSystem::read_only_ = false;
@@ -208,42 +210,70 @@ bool FileSystem::remove(const std::filesystem::path &path, std::error_code &ec) 
       logger_.error("Failed to remove contents of directory: {}", path.string());
       return false;
     }
-    return remove_directory(path);
+    return remove_directory(path, ec);
   } else {
-    return remove_file(path);
+    return remove_file(path, ec);
   }
 }
 
-bool FileSystem::remove_file(const std::filesystem::path &path) {
+bool FileSystem::remove_file(const std::filesystem::path &path, std::error_code &ec) {
   logger_.debug("Removing file: {}", path.string());
 #if defined(ESP_PLATFORM)
-  return unlink(path.c_str()) == 0;
+  if (unlink(path.c_str()) != 0) {
+    ec = std::error_code(errno, std::generic_category());
+    return false;
+  }
+  ec.clear();
+  return true;
 #else
-  return std::filesystem::remove(path);
+  return std::filesystem::remove(path, ec);
 #endif
 }
 
-bool FileSystem::remove_directory(const std::filesystem::path &path) {
+bool FileSystem::remove_directory(const std::filesystem::path &path, std::error_code &ec) {
   logger_.debug("Removing directory: {}", path.string());
 #if defined(ESP_PLATFORM)
-  return rmdir(path.c_str()) == 0;
+  if (rmdir(path.c_str()) != 0) {
+    ec = std::error_code(errno, std::generic_category());
+    return false;
+  }
+  ec.clear();
+  return true;
 #else
-  return std::filesystem::remove(path);
+  return std::filesystem::remove(path, ec);
 #endif
 }
 
 bool FileSystem::remove_contents(const std::filesystem::path &path, std::error_code &ec) {
   logger_.debug("Removing contents of directory: {}", path.string());
+  namespace fs = std::filesystem;
+  auto file_status = fs::status(path, ec);
+  if (ec) {
+    // e.g. the path does not exist
+    logger_.error("Failed to get status for path: {}", path.string());
+    return false;
+  }
+  if (!fs::is_directory(file_status)) {
+    logger_.error("Path is not a directory: {}", path.string());
+    ec = std::make_error_code(std::errc::not_a_directory);
+    return false;
+  }
   bool include_directories = true;
   bool recursive = false; // don't want recursive since we'll already recurse
   auto files = get_files_in_path(path, include_directories, recursive);
   bool success = true;
+  std::error_code first_error;
   for (const auto &file : files) {
     if (!remove(file, ec)) {
       logger_.error("Failed to remove file: {}", file.string());
       success = false;
+      // report the first failure: a later removal that succeeds clears ec
+      if (!first_error) {
+        first_error = ec;
+      }
     }
   }
+  ec = first_error;
   return success;
 }
 

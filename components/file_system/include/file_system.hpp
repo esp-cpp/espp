@@ -174,18 +174,22 @@ public:
   ///          and remove them recursively. If the path is a file, it will
   ///          remove the file. If the path does not exist, it will return false.
   /// @param path The path to the file or directory
-  /// @param ec The error code to set if an error occurs
+  /// @param ec The error code to set if an error occurs (cleared on success)
   /// @return Whether the file or directory was successfully removed
   bool remove(const std::filesystem::path &path, std::error_code &ec);
 
   /// @brief Remove the contents of a directory, but not the directory itself
   /// @details This method removes the contents of a directory, but not the
   ///          directory itself. If the path is not a directory, it will return
-  ///          false. If the path does not exist, it will return false. If the
-  ///          path is a directory, it will iterate over the contents and remove
-  ///          them recursively.
+  ///          false (with \p ec set to std::errc::not_a_directory). If the
+  ///          path does not exist, it will return false (with \p ec set to
+  ///          the error getting its status). If the path is a directory, it
+  ///          will iterate over the contents and remove them recursively. An
+  ///          empty directory has nothing to remove, which is a success.
   /// @param path The path to the directory
-  /// @param ec The error code to set if an error occurs
+  /// @param ec The error code to set if an error occurs (the first one, if
+  ///           several of the contents could not be removed; cleared on
+  ///           success)
   /// @return Whether the contents of the directory were successfully removed
   bool remove_contents(const std::filesystem::path &path, std::error_code &ec);
 
@@ -288,16 +292,18 @@ protected:
 
   /// @brief Remove a file
   /// @param path The path to the file
+  /// @param ec The error code to set if an error occurs (cleared on success)
   /// @return Whether the file was successfully removed
-  bool remove_file(const std::filesystem::path &path);
+  bool remove_file(const std::filesystem::path &path, std::error_code &ec);
 
   /// @brief Remove an empty directory
   /// @param path The path to the empty directory
+  /// @param ec The error code to set if an error occurs (cleared on success)
   /// @return Whether the directory was successfully removed
   /// @note This method does not remove the contents of the directory, only the
   ///       directory itself.
   /// @warning If the directory is not empty, it will not be removed, and the
   ///          method will return false.
-  bool remove_directory(const std::filesystem::path &path);
+  bool remove_directory(const std::filesystem::path &path, std::error_code &ec);
 };
 } // namespace espp
