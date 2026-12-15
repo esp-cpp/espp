@@ -202,15 +202,19 @@ public:
   ///          queue_transaction() and collects (discards) their results, so
   ///          the buffers they use may be freed once it returns. It gives up,
   ///          leaving the device attached, if no transaction completes for
-  ///          remove_timeout_ms().
+  ///          remove_timeout_ms(), so it blocks for at most about
+  ///          (queued transactions + 1) x remove_timeout_ms(): up to
+  ///          remove_timeout_ms() for each transaction queued with
+  ///          queue_transaction() (at most the device's queue_size), then up
+  ///          to remove_timeout_ms() more retrying the removal.
   /// @note Transactions queued directly on handle() are not counted: their
   ///       finished results are discarded too, but one still in flight is
   ///       only waited for by retrying the removal.
   /// @param ec Error code populated on failure.
   void remove_device(std::error_code &ec);
 
-  /// @brief How long remove_device() waits for a queued transaction to
-  ///        complete before it gives up.
+  /// @brief How long remove_device() waits for each queued transaction to
+  ///        complete (and then for the removal to succeed) before it gives up.
   /// @return The timeout, in milliseconds.
   static constexpr uint32_t remove_timeout_ms() { return 1000; }
 
