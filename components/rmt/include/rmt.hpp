@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 
 #include <driver/rmt_tx.h>
 
@@ -18,6 +19,10 @@ namespace espp {
 ///  \sa
 ///  https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/rmt.html
 ///
+///  \note transmit() and set_encoder() are thread-safe: they are serialized by
+///        a mutex (the ESP-IDF channel calls are not thread-safe themselves),
+///        and each transmit() returns once its transmission has finished.
+///
 ///  \section rmt_ex1 Example 1: Transmitting data
 ///  \snippet rmt_example.cpp rmt example
 class Rmt : public BaseComponent {
@@ -33,7 +38,9 @@ public:
             ///< without DMA is >= 64, with DMA is >= 1024.
     size_t resolution_hz = 10000000; ///< Resolution of the RMT peripheral
     int transaction_queue_depth =
-        1; ///< Depth of the RMT transaction queue (number of transactions that can be queued)
+        1; ///< Depth of the RMT transaction queue (number of transactions that can be queued).
+           ///< transmit() waits for each transaction to finish (and transmissions are
+           ///< serialized), so at most one is ever queued and 1 is enough.
     Logger::Verbosity log_level = Logger::Verbosity::WARN; ///< Log level for this class
   };
 
@@ -49,6 +56,7 @@ public:
   ///          the RMT peripheral, frees the RMT channel and deletes the
   ///          encoder.
   ~Rmt() {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (channel_ != nullptr) {
       wait_all_done();
       if (enabled_) {
@@ -79,6 +87,7 @@ public:
   /// \note Waits for any pending transmission to finish before replacing
   ///       (and deleting) the previous encoder, which it may still be using.
   void set_encoder(std::unique_ptr<RmtEncoder> encoder) {
+    std::lock_guard<std::mutex> lock(mutex_);
     wait_all_done();
     encoder_ = std::move(encoder);
   }
@@ -89,7 +98,10 @@ public:
   /// \return True if the data was successfully transmitted, false otherwise
   /// \note This function blocks until the data has been transmitted, so the
   ///       buffer can be reused or freed as soon as it returns.
+  /// \note Thread-safe: concurrent calls (and set_encoder()) are serialized,
+  ///       each waiting for the previous transmission to finish.
   bool transmit(const uint8_t *data, size_t length) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (channel_ == nullptr || !enabled_) {
       logger_.error("RMT peripheral is not initialized");
       return false;
@@ -148,6 +160,7 @@ protected:
 
   /// \brief Wait for every pending transmission to finish
   /// \return True if the channel is idle (or was never created)
+  /// \note The caller must hold mutex_.
   bool wait_all_done() {
     if (channel_ == nullptr || !enabled_)
       return true;
@@ -163,5 +176,11 @@ protected:
   bool enabled_{false};                   ///< Whether the channel was enabled
 
   std::unique_ptr<RmtEncoder> encoder_;
+
+  /// Serializes transmit(), set_encoder() and the destructor: the ESP-IDF
+  /// channel and encoder calls are not thread-safe, and a transmission
+  /// started while another thread waits for its own could leave that thread
+  /// waiting forever.
+  std::mutex mutex_;
 };
 } // namespace espp

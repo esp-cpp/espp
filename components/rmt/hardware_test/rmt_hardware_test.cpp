@@ -7,6 +7,7 @@
 #include <atomic>
 #include <iterator>
 #include <memory>
+#include <thread>
 
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
@@ -120,4 +121,30 @@ TEST_CASE("transmit() refuses without an encoder or a channel") {
     rmt.set_encoder(make_encoder());
     CHECK_FALSE(rmt.transmit(data, sizeof(data)));
   }
+}
+
+TEST_CASE("transmit() from several threads at once is serialized") {
+  espp::Rmt rmt(rmt_config());
+  rmt.set_encoder(make_encoder());
+  constexpr int kThreads = 3;
+  constexpr int kTransmits = 100;
+  std::atomic<int> sent{0};
+  auto sender = [&](uint8_t value) {
+    uint8_t data[16];
+    std::fill(std::begin(data), std::end(data), value);
+    for (int i = 0; i < kTransmits; i++) {
+      if (rmt.transmit(data, sizeof(data)))
+        sent++;
+    }
+  };
+  // (a transmission started while another thread waited for its own could
+  // leave that thread waiting forever: this test case would then hang)
+  std::thread threads[kThreads];
+  for (int t = 0; t < kThreads; t++) {
+    threads[t] = std::thread(sender, static_cast<uint8_t>(0x10 * (t + 1)));
+  }
+  for (auto &thread : threads) {
+    thread.join();
+  }
+  CHECK(sent == kThreads * kTransmits);
 }
