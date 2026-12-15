@@ -157,11 +157,13 @@ public:
 };
 
 [[maybe_unused]] static auto color_code(const Rgb &rgb) {
-  return fg(fmt::rgb(rgb.r * 255, rgb.g * 255, rgb.b * 255));
+  return fg(fmt::rgb(static_cast<uint8_t>(rgb.r * 255), static_cast<uint8_t>(rgb.g * 255),
+                     static_cast<uint8_t>(rgb.b * 255)));
 }
 [[maybe_unused]] static auto color_code(const Hsv &hsv) {
   auto rgb = hsv.rgb();
-  return fg(fmt::rgb(rgb.r * 255, rgb.g * 255, rgb.b * 255));
+  return fg(fmt::rgb(static_cast<uint8_t>(rgb.r * 255), static_cast<uint8_t>(rgb.g * 255),
+                     static_cast<uint8_t>(rgb.b * 255)));
 }
 
 } // namespace espp
