@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <optional>
@@ -88,7 +89,17 @@ public:
   explicit Led(const Config &config) noexcept;
 
   /**
-   * @brief Stop the LEDC subsystem and free memory.
+   * @brief Stop the LEDs and release their pins.
+   * @details Waits for any fade in progress, then stops each channel with its
+   *          output at the off level (duty 0, after the channel's
+   *          output_invert) and de-configures it, so that the pin is no
+   *          longer driven or reserved by the LEDC and can be used again (as a
+   *          plain GPIO, by another peripheral, or by a new Led). The timer is
+   *          left running, since other channels may share it. The last Led to
+   *          be destroyed also uninstalls the LEDC fade service, if a Led
+   *          installed it.
+   * @note On ESP-IDF < 6.0 (whose LEDC driver cannot de-configure a channel)
+   *       each pin is released with gpio_reset_pin() instead.
    */
   ~Led();
 
@@ -105,6 +116,12 @@ public:
    *       stop the fade service and free up the ISR.
    * @note This function should only be called if you are sure that no other
    *       Led objects are using the fade service.
+   * @note The last Led to be destroyed already uninstalls the fade service
+   *       (if a Led installed it), so this is only needed to free the ISR
+   *       while a Led still exists. Code that uses the LEDC fade functions
+   *       directly should install the fade service itself
+   *       (ledc_fade_func_install) before creating any Led: a Led then uses
+   *       it and never uninstalls it.
    */
   static void uninstall_isr();
 
@@ -119,6 +136,11 @@ public:
 
   /**
    * @brief Get the current duty cycle this channel has.
+   * @details This is the duty cycle last set (by the config, set_duty(),
+   *          set_pwm() or a finished fade), quantized to the duty resolution,
+   *          even before the hardware applies it at the start of the next PWM
+   *          period. While a fade is in progress it is instead the duty the
+   *          fade has reached so far.
    * @param channel The channel in question
    * @return The duty percentage [0.0f, 100.0f] if the channel is managed,
    *         std::nullopt otherwise
@@ -178,7 +200,8 @@ public:
 
 protected:
   static std::mutex fade_service_mutex;
-  static bool fade_service_installed;
+  static bool fade_service_installed; ///< installed by a Led (which may uninstall it)
+  static size_t num_leds;             ///< Led objects alive, guarded by fade_service_mutex
 
   /**
    * @brief Get the index of channel in channels_, -1 if not found.
@@ -189,6 +212,11 @@ protected:
    * @return -1 if not found, index of channel if found.
    */
   int get_channel_index(ledc_channel_t channel) const;
+
+  /// Convert a duty percentage (clamped to [0, 100]) to the raw LEDC duty.
+  uint32_t to_raw_duty(float duty_percent) const;
+  /// Convert a raw LEDC duty to a duty percentage.
+  float to_duty_percent(uint32_t raw_duty) const;
 
   /**
    * This callback function will be called when fade operation has ended
@@ -201,6 +229,10 @@ protected:
   uint32_t max_raw_duty_;
   std::vector<SemaphoreHandle_t> fade_semaphores_;
   std::vector<ChannelConfig> channels_;
+  // the raw duty each channel was last set to (or is fading to): the LEDC
+  // duty register only takes a new duty at the next PWM period, so reading it
+  // back right after setting it returns the old duty
+  std::vector<std::atomic<uint32_t>> target_duties_;
 };
 } // namespace espp
 

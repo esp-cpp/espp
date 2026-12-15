@@ -92,8 +92,9 @@ extern "C" void app_main(void) {
     //! [breathing led example]
   }
 
-  // now uninstall the fade service to free up the ISR, since we have no LEDs
-  // using it anymore
+  // uninstall the fade service to free up the ISR. (Destroying the last Led
+  // already did, so this does nothing here; it is only needed to free the ISR
+  // while a Led still exists.)
   logger.info("Uninstalling LED ISR...");
   espp::Led::uninstall_isr();
 

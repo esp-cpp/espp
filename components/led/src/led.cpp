@@ -7,10 +7,15 @@
 #define ESP_IDF_VERSION ESP_IDF_VERSION_VAL(0, 0, 0)
 #endif
 
+#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)
+#include <driver/gpio.h> // gpio_reset_pin
+#endif
+
 using namespace espp;
 
 std::mutex Led::fade_service_mutex;
 bool Led::fade_service_installed = false;
+size_t Led::num_leds = 0;
 
 bool IRAM_ATTR Led::cb_ledc_fade_end_event(const ledc_cb_param_t *param, void *user_arg) {
   portBASE_TYPE taskAwoken = pdFALSE;
@@ -27,7 +32,8 @@ Led::Led(const Config &config) noexcept
     : BaseComponent("Led", config.log_level)
     , duty_resolution_(config.duty_resolution)
     , max_raw_duty_((uint32_t)(std::powf(2, (int)duty_resolution_) - 1))
-    , channels_(config.channels) {
+    , channels_(config.channels)
+    , target_duties_(config.channels.size()) {
 
   logger_.info("Initializing timer");
   ledc_timer_config_t ledc_timer;
@@ -40,8 +46,10 @@ Led::Led(const Config &config) noexcept
   ledc_timer_config(&ledc_timer);
 
   logger_.info("Initializing channels");
-  for (const auto &conf : channels_) {
-    uint32_t actual_duty = std::clamp(conf.duty, 0.0f, 100.0f) * max_raw_duty_ / 100.0f;
+  for (int i = 0; i < channels_.size(); i++) {
+    const auto &conf = channels_[i];
+    uint32_t actual_duty = to_raw_duty(conf.duty);
+    target_duties_[i] = actual_duty;
     ledc_channel_config_t channel_conf;
     memset(&channel_conf, 0, sizeof(channel_conf));
     channel_conf.channel = conf.channel;
@@ -60,10 +68,14 @@ Led::Led(const Config &config) noexcept
   logger_.info("Initializing the fade service");
   {
     std::lock_guard<std::mutex> lock(fade_service_mutex);
+    num_leds++;
     if (!fade_service_installed) {
       auto install_fn = []() -> esp_err_t { return ledc_fade_func_install(0); };
       auto err = espp::task::run_on_core(install_fn, config.isr_core_id);
-      if (err != ESP_OK) {
+      if (err == ESP_ERR_INVALID_STATE) {
+        // installed by other code: use it, but leave uninstalling it to them
+        logger_.debug("ledc fade service already installed");
+      } else if (err != ESP_OK) {
         logger_.error("install ledc fade service failed {}", esp_err_to_name(err));
       }
       fade_service_installed = err == ESP_OK;
@@ -102,6 +114,33 @@ Led::~Led() {
   for (auto &sem : fade_semaphores_) {
     vSemaphoreDelete(sem);
   }
+
+  // stop each channel's PWM and release its pin. The idle level is the LEDC
+  // output signal's level, before the GPIO matrix applies the channel's
+  // output_invert, so 0 is the off level (the level of duty 0) either way.
+  for (const auto &conf : channels_) {
+    ledc_stop(conf.speed_mode, conf.channel, 0);
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+    // disables the pin's output and returns the pin's reservation, and frees
+    // the channel in the driver
+    ledc_channel_config_t deconfig;
+    memset(&deconfig, 0, sizeof(deconfig));
+    deconfig.speed_mode = conf.speed_mode;
+    deconfig.channel = conf.channel;
+    deconfig.deconfigure = true;
+    ledc_channel_config(&deconfig);
+#else
+    gpio_reset_pin(static_cast<gpio_num_t>(conf.gpio));
+#endif
+  }
+
+  // the last Led uninstalls the fade service, if a Led installed it
+  std::lock_guard<std::mutex> lock(fade_service_mutex);
+  num_leds--;
+  if (num_leds == 0 && fade_service_installed) {
+    ledc_fade_func_uninstall();
+    fade_service_installed = false;
+  }
 }
 
 void Led::uninstall_isr() {
@@ -126,9 +165,14 @@ std::optional<float> Led::get_duty(ledc_channel_t channel) const {
   if (index == -1) {
     return {};
   }
-  const auto &conf = channels_[index];
-  auto raw_duty = ledc_get_duty(conf.speed_mode, conf.channel);
-  return (float)raw_duty / (float)max_raw_duty_ * 100.0f;
+  // while a fade is in progress (its end interrupt has not yet given the
+  // semaphore back), report how far it has got; otherwise the duty last set,
+  // which the hardware only applies at the start of the next PWM period
+  if (uxSemaphoreGetCount(fade_semaphores_[index]) == 0) {
+    const auto &conf = channels_[index];
+    return to_duty_percent(ledc_get_duty(conf.speed_mode, conf.channel));
+  }
+  return to_duty_percent(target_duties_[index]);
 }
 
 bool Led::set_duty(ledc_channel_t channel, float duty_percent) {
@@ -140,7 +184,7 @@ bool Led::set_duty(ledc_channel_t channel, float duty_percent) {
   auto &sem = fade_semaphores_[index];
   // ensure that it's not fading if it is
   xSemaphoreTake(sem, portMAX_DELAY);
-  uint32_t actual_duty = std::clamp(duty_percent, 0.0f, 100.0f) * max_raw_duty_ / 100.0f;
+  uint32_t actual_duty = to_raw_duty(duty_percent);
   esp_err_t err = ledc_set_duty(conf.speed_mode, conf.channel, actual_duty);
   if (err != ESP_OK) {
     logger_.error("Failed to set duty for channel {}: {}", conf.channel, esp_err_to_name(err));
@@ -148,6 +192,9 @@ bool Led::set_duty(ledc_channel_t channel, float duty_percent) {
     return false;
   }
   err = ledc_update_duty(conf.speed_mode, conf.channel);
+  if (err == ESP_OK) {
+    target_duties_[index] = actual_duty;
+  }
   // make sure others can set this channel now as well
   xSemaphoreGive(sem);
   if (err != ESP_OK) {
@@ -200,7 +247,7 @@ bool Led::set_pwm(ledc_channel_t channel, size_t frequency_hz, float duty_percen
     xSemaphoreGive(sem);
     return false;
   }
-  uint32_t actual_duty = std::clamp(duty_percent, 0.0f, 100.0f) * max_raw_duty_ / 100.0f;
+  uint32_t actual_duty = to_raw_duty(duty_percent);
   err = ledc_set_duty(conf.speed_mode, conf.channel, actual_duty);
   if (err != ESP_OK) {
     logger_.error("Failed to set duty for channel {}: {}", conf.channel, esp_err_to_name(err));
@@ -208,6 +255,9 @@ bool Led::set_pwm(ledc_channel_t channel, size_t frequency_hz, float duty_percen
     return false;
   }
   err = ledc_update_duty(conf.speed_mode, conf.channel);
+  if (err == ESP_OK) {
+    target_duties_[index] = actual_duty;
+  }
   // make sure others can set this channel now as well
   xSemaphoreGive(sem);
   if (err != ESP_OK) {
@@ -226,22 +276,34 @@ bool Led::set_fade_with_time(ledc_channel_t channel, float duty_percent, uint32_
   auto &sem = fade_semaphores_[index];
   // ensure that it's not fading if it is
   xSemaphoreTake(sem, portMAX_DELAY);
-  uint32_t actual_duty = std::clamp(duty_percent, 0.0f, 100.0f) * max_raw_duty_ / 100.0f;
+  uint32_t actual_duty = to_raw_duty(duty_percent);
   esp_err_t err = ledc_set_fade_with_time(conf.speed_mode, conf.channel, actual_duty, fade_time_ms);
   if (err != ESP_OK) {
     logger_.error("Failed to set fade for channel {}: {}", conf.channel, esp_err_to_name(err));
     xSemaphoreGive(sem);
     return false;
   }
+  // where the fade ends (get_duty reports the hardware's duty until it does).
+  // Stored before the fade starts, since a short fade may end at once.
+  uint32_t previous_duty = target_duties_[index].exchange(actual_duty);
   err = ledc_fade_start(conf.speed_mode, conf.channel, LEDC_FADE_NO_WAIT);
   if (err != ESP_OK) {
     logger_.error("Failed to start fade for channel {}: {}", conf.channel, esp_err_to_name(err));
+    target_duties_[index] = previous_duty;
     xSemaphoreGive(sem);
     return false;
   }
   // NOTE: we don't give the semaphore back here because that is the job of
   // the ISR
   return true;
+}
+
+uint32_t Led::to_raw_duty(float duty_percent) const {
+  return std::clamp(duty_percent, 0.0f, 100.0f) * max_raw_duty_ / 100.0f;
+}
+
+float Led::to_duty_percent(uint32_t raw_duty) const {
+  return (float)raw_duty / (float)max_raw_duty_ * 100.0f;
 }
 
 int Led::get_channel_index(ledc_channel_t channel) const {
