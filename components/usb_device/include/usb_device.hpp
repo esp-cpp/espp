@@ -418,6 +418,12 @@ public:
    * @note MSC media are released too: an application-owned medium's `base_path`
    *       is unmounted, flash partitions are unmounted from wear levelling, and
    *       an SD card is left initialized (the caller owns it) but not mounted.
+   * @warning Never destroy a UsbDevice from a USB callback (a receive, MSC or
+   *          descriptor callback, or anything else running on the TinyUSB
+   *          task): uninstalling the driver deletes that task, so it cannot be
+   *          done from it. The destructor detects this, logs an error and
+   *          leaks the driver and its state instead (no later UsbDevice can
+   *          install the driver).
    */
   ~UsbDevice();
 

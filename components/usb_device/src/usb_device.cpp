@@ -298,6 +298,16 @@ bool in_msc_sync_call() {
 // out never touches a dead stack frame. Used by every build: the destructor must
 // not let esp_tinyusb vTaskDelete() the task while a receive callback is still
 // running on it (holding locks, reading the CDC-ACM object).
+//
+// The timeout bounds only the wait for the barrier to run, not the enqueue:
+// TinyUSB's FreeRTOS OSAL sends a task-context event with xQueueSendToBack(...,
+// wait forever), and it offers no non-blocking variant for a task (the in_isr
+// path calls the FromISR API and portYIELD_FROM_ISR, which are not meant for
+// task context on every port, and its result is not returned). So a TinyUSB
+// task that is stuck with its event queue full (CFG_TUD_TASK_QUEUE_SZ events)
+// blocks this call -- and the destructor -- indefinitely. The callers detach
+// from the host first, so no new bus events arrive; the queue only fills if the
+// task has been wedged while events kept coming in before that.
 std::atomic<uint32_t> s_usb_barrier_done{0};
 
 bool wait_for_tinyusb_task(TickType_t timeout_ticks) {
@@ -312,9 +322,9 @@ bool wait_for_tinyusb_task(TickType_t timeout_ticks) {
   return true;
 }
 
-// [[maybe_unused]]: only the CDC/vendor write-drain paths call this, so it is
-// unused in an X-Input-only build (CFG_TUD_CDC == CFG_TUD_VENDOR == 0).
-[[maybe_unused]] bool on_tinyusb_task() {
+// Used by the CDC/vendor write-drain paths and by teardown (which must not run
+// on the task it would delete).
+bool on_tinyusb_task() {
   return xTaskGetCurrentTaskHandle() == s_tinyusb_task.load(std::memory_order_relaxed);
 }
 
@@ -603,6 +613,23 @@ UsbDevice::~UsbDevice() {
     // initialize()).
     UsbDevice *expected = this;
     s_device.compare_exchange_strong(expected, nullptr);
+    if (on_tinyusb_task()) {
+      // Destroyed from a USB callback. tinyusb_driver_uninstall() stops the
+      // TinyUSB task with vTaskDelete() -- here that is the calling task, so it
+      // would never return and this destructor would never finish. Refuse:
+      // detach from the host and leak the driver and everything it points at
+      // (impl_ holds the descriptors, CDC-ACM and MSC state). The routing above
+      // is already cleared, so no callback reaches this instance any more. A
+      // later UsbDevice cannot install the driver again.
+      tud_disconnect();
+      attached_ = false;
+      logger_.error("destroyed from the TinyUSB task (a USB callback): the driver cannot be "
+                    "uninstalled from its own task; leaking it. Never destroy a UsbDevice from "
+                    "a USB callback.");
+      (void)impl_.release();
+      initialized_ = false;
+      return;
+    }
     // Detach from the host and let the TinyUSB task finish what is queued and
     // what is running right now (a CDC / vendor / HID receive callback that
     // loaded the instance before the clear above, deferred MSC writes, a detach /
@@ -617,6 +644,10 @@ UsbDevice::~UsbDevice() {
       tinyusb_cdcacm_deinit(kCdcPort);
 #endif
     tinyusb_driver_uninstall();
+    // The task is gone: forget its handle, so a later task that happens to get
+    // the same handle is not mistaken for it before the next driver's first
+    // callback records the new one.
+    s_tinyusb_task.store(nullptr, std::memory_order_relaxed);
 #if (CFG_TUD_MSC > 0)
     if (!deinit_msc()) {
       // A storage object is still mapped (queued writes that never ran, which
@@ -1524,6 +1555,7 @@ bool UsbDevice::initialize(std::error_code &ec) {
       // media while the TinyUSB task can still run them, like the destructor.
       quiesce_tinyusb_before_uninstall();
       tinyusb_driver_uninstall();
+      s_tinyusb_task.store(nullptr, std::memory_order_relaxed); // that task is gone
 #if (CFG_TUD_MSC > 0)
       if (!deinit_msc()) {
         (void)impl_.release(); // storage still mapped: keep its strings alive
@@ -2447,11 +2479,12 @@ bool UsbDevice::quiesce_tinyusb_before_uninstall() {
   tud_disconnect();
   attached_ = false;
   if (on_tinyusb_task()) {
-    // Called from a TinyUSB callback: the task cannot run a barrier while it is
-    // blocked here (it would only time out). No other callback can be running
-    // on it; whatever is still queued is dropped along with the task.
-    logger_.warn("torn down from the TinyUSB task; skipping the task drain");
-    return true;
+    // Never reached: the destructor refuses to tear down from the TinyUSB task
+    // before it gets here (initialize() runs on an application task). The task
+    // could not run a barrier while it is blocked here, and the uninstall that
+    // follows would vTaskDelete() the caller itself, so report failure.
+    logger_.error("torn down from the TinyUSB task; it cannot drain itself");
+    return false;
   }
   if (!drain_tinyusb_task()) {
 #if (CFG_TUD_MSC > 0)
