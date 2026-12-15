@@ -22,6 +22,14 @@ espp::Neopixel::Config single_config() {
           .power_gpio = CONFIG_ESPP_HW_TEST_NEOPIXEL_POWER_GPIO};
 }
 
+// a Kconfig bool set to n is not defined at all, so it cannot be used in an
+// expression directly
+#if defined(CONFIG_ESPP_HW_TEST_NEOPIXEL_SHOW_PATTERNS)
+constexpr bool kShowPatterns = true;
+#else
+constexpr bool kShowPatterns = false;
+#endif
+
 constexpr bool kHasArray = CONFIG_ESPP_HW_TEST_NEOPIXEL_ARRAY_GPIO >= 0;
 
 espp::Neopixel::Config array_config() {
@@ -43,14 +51,14 @@ int64_t time_show(espp::Neopixel &leds) {
 }
 
 void pattern(const char *what) {
-  if (CONFIG_ESPP_HW_TEST_NEOPIXEL_SHOW_PATTERNS) {
+  if (kShowPatterns) {
     std::printf("  [look] %s\n", what);
     std::fflush(stdout);
   }
 }
 
 void hold() {
-  if (CONFIG_ESPP_HW_TEST_NEOPIXEL_SHOW_PATTERNS)
+  if (kShowPatterns)
     std::this_thread::sleep_for(500ms);
 }
 
@@ -135,7 +143,7 @@ TEST_CASE("a Neopixel array: every LED can be set, and show() waits for the whol
     leds.set_all(espp::Rgb(0.0f, 0.0f, 0.0f));
     leds.set_color(espp::Rgb(0.0f, 0.0f, 0.3f), i);
     REQUIRE(leds.show());
-    if (CONFIG_ESPP_HW_TEST_NEOPIXEL_SHOW_PATTERNS)
+    if (kShowPatterns)
       std::this_thread::sleep_for(40ms);
   }
   leds.set_all(espp::Rgb(0.0f, 0.0f, 0.0f));
