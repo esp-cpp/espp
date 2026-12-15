@@ -718,6 +718,15 @@ protected:
 #endif
 
   // Display state
+  // Serializes the panel's draws (the LVGL flush and write_lcd_lines()) and
+  // attributes each DPI transfer-done callback to the draw that issued it, so
+  // only LVGL's own flush completion calls lv_display_flush_ready() on the
+  // flushed display.
+  // Declared before display_ (and everything else that can call into it) so
+  // it is destroyed after them: the LVGL task and a late transfer-done ISR
+  // must never see its mutex / semaphore deleted.
+  LcdTransferGate lcd_transfer_gate_{
+      [](void *disp) { lv_display_flush_ready(static_cast<lv_display_t *>(disp)); }};
   std::shared_ptr<Display<Pixel>> display_;
   // Rotation scratch buffer used by flush(). Allocated exactly once, in
   // initialize_display() BEFORE display_ is created (and therefore before any
@@ -734,13 +743,6 @@ protected:
     esp_lcd_panel_handle_t panel{nullptr};
   } lcd_handles_{};
   DisplayController display_controller_{DisplayController::UNKNOWN};
-
-  // Serializes the panel's draws (the LVGL flush and write_lcd_lines()) and
-  // attributes each DPI transfer-done callback to the draw that issued it, so
-  // only LVGL's own flush completion calls lv_display_flush_ready() on the
-  // flushed display.
-  LcdTransferGate lcd_transfer_gate_{
-      [](void *disp) { lv_display_flush_ready(static_cast<lv_display_t *>(disp)); }};
 
   void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
   // Rotation of the BSP-managed LVGL display (NOT lv_display_get_default(),
