@@ -11,6 +11,7 @@ on:
     paths:
       - "components/**"
       - "test/target/**"
+      - "test/hardware/**"
       - "external/doctest"
       - ".github/workflows/target_tests.yml"
   push:
@@ -18,6 +19,7 @@ on:
     paths:
       - "components/**"
       - "test/target/**"
+      - "test/hardware/**"
       - "external/doctest"
       - ".github/workflows/target_tests.yml"
   workflow_dispatch:
@@ -55,3 +57,28 @@ jobs:
         if: failure()
         shell: bash
         run: cat test/target/build/qemu-serial.log || true
+
+  # The hardware tests (components/<name>/hardware_test/) need a board with the
+  # peripherals attached, so CI cannot run them; build them so they keep
+  # compiling. See test/hardware/README.md.
+  hardware-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: "recursive"
+
+      - name: Build the hardware tests (esp32s3)
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          components=$(ls -d components/*/hardware_test | cut -d/ -f2 | tr '\n' ';')
+          components="${components%;}"
+          echo "components with hardware tests: $components"
+          # absolute paths: a relative SDKCONFIG is taken relative to the project (-C)
+          build="$PWD/test/hardware/build_esp32s3"
+          idf.py -C test/hardware -B "$build" \
+            -DSDKCONFIG="$build/sdkconfig" -DIDF_TARGET=esp32s3 \
+            -DESPP_HARDWARE_TESTS="$components" build

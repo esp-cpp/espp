@@ -1,6 +1,17 @@
 #include "neopixel.hpp"
 
+#include <atomic>
+
 using namespace espp;
+
+namespace {
+// Power pins a Neopixel has already configured as outputs (bit n = GPIO n).
+// gpio_config() reserves an output pin, and Neopixels leave their power pin
+// as it is when destroyed (it may power other things too), so configuring it
+// again with gpio_config() would log a GPIO conflict warning: a later
+// Neopixel on the same power pin makes it an output without reserving it.
+std::atomic<uint64_t> configured_power_pins{0};
+} // namespace
 
 Neopixel::Neopixel(const Neopixel::Config &config)
     : config_(config) {
@@ -37,9 +48,28 @@ Neopixel::Neopixel(const Neopixel::Config &config)
   led_data_.resize(config_.num_leds * 3);
 }
 
+Neopixel::~Neopixel() {
+  // release the RMT channel (which waits for a pending transmission) while
+  // the LED data and the encoder's callbacks into this object are still valid
+  rmt_.reset();
+  // The power pin is left as it is (an output, at the level set_power() last
+  // set): on some boards it also powers other parts (e.g. the I2C / STEMMA
+  // connector), and resetting it would let it float or pull it up. A new
+  // Neopixel on the same pins works (see configure_power_pin()).
+}
+
 void Neopixel::configure_power_pin() {
   // don't do anything if the power pin is not set
   if (config_.power_gpio == -1) {
+    return;
+  }
+  const auto pin = static_cast<gpio_num_t>(config_.power_gpio);
+  const uint64_t bit = 1ULL << config_.power_gpio;
+  if (configured_power_pins.fetch_or(bit) & bit) {
+    // an earlier Neopixel already configured (and reserved) this pin with
+    // gpio_config(): make it a plain output again without reserving it twice
+    gpio_set_pull_mode(pin, GPIO_FLOATING);
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT);
     return;
   }
   gpio_config_t power_pin_config = {
@@ -131,7 +161,7 @@ void Neopixel::set_all(const espp::Rgb &rgb) {
   }
 }
 
-void Neopixel::show() {
-  // now we can send the data to the LED
-  rmt_->transmit(led_data_.data(), led_data_.size());
+bool Neopixel::show() {
+  // now we can send the data to the LED (this waits until it has been sent)
+  return rmt_->transmit(led_data_.data(), led_data_.size());
 }

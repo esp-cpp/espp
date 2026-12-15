@@ -1,0 +1,15 @@
+CONFIG_IDF_TARGET="esp32s3"
+# doctest's REQUIRE stops a test case by throwing
+CONFIG_COMPILER_CXX_EXCEPTIONS=y
+# doctest and the tests run in app_main
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+# keep the task WDT from firing while a long test case runs in app_main
+CONFIG_ESP_TASK_WDT_EN=n
+# a panic prints its backtrace and halts instead of rebooting, so a crash ends
+# the run (read_result.py fails on it) rather than starting the tests again
+CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT=y
+# room for every component's tests in one app, and a LittleFS data partition
+# for the file_system tests (a board file may choose another partition table)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"

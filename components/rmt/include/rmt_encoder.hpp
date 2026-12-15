@@ -114,25 +114,41 @@ public:
 
   /// \brief Constructor
   /// \param config Configuration for this class
+  /// \note If the underlying ESP-IDF encoders cannot be created, handle()
+  ///       returns nullptr and Rmt::transmit() refuses to use this encoder.
   explicit RmtEncoder(const Config &config) { init(config); }
 
   /// \brief Destructor
+  /// \details Deletes the ESP-IDF encoder (which calls the configured `del`
+  ///          function). The encoder must not be in use by an in-flight
+  ///          transmission; espp::Rmt waits for its transmissions to finish
+  ///          before it releases its encoder.
   ~RmtEncoder() {
-    if (handle_ != nullptr)
+    if (handle_ != nullptr) {
       rmt_del_encoder(handle_);
+      handle_ = nullptr;
+    }
   }
 
+  // The ESP-IDF encoder holds a pointer back to this object, and the
+  // destructor deletes the encoder: copies or moves would leave the encoder
+  // calling into a dead object, or delete it twice.
+  RmtEncoder(const RmtEncoder &) = delete;
+  RmtEncoder &operator=(const RmtEncoder &) = delete;
+  RmtEncoder(RmtEncoder &&) = delete;
+  RmtEncoder &operator=(RmtEncoder &&) = delete;
+
   /// \brief Get the RMT encoder handle
-  /// \return RMT encoder handle
+  /// \return RMT encoder handle (nullptr if the encoder could not be created)
   rmt_encoder_handle_t handle() const { return handle_; }
 
 protected:
   /// \brief RMT encoder wrapper
   struct Wrapper {
-    rmt_encoder_t base_;           ///< Base RMT encoder
-    rmt_encoder_t *bytes_encoder_; ///< RMT encoder for encoding bytes
-    rmt_encoder_t *copy_encoder_;  ///< RMT encoder for copying data
-    RmtEncoder *self_;             ///< Pointer to the RmtEncoder object
+    rmt_encoder_t base_{};                  ///< Base RMT encoder
+    rmt_encoder_t *bytes_encoder_{nullptr}; ///< RMT encoder for encoding bytes
+    rmt_encoder_t *copy_encoder_{nullptr};  ///< RMT encoder for copying data
+    RmtEncoder *self_{nullptr};             ///< Pointer to the RmtEncoder object
   };
 
   static size_t encoder_encode(rmt_encoder_t *encoder, rmt_channel_handle_t channel,
@@ -159,14 +175,19 @@ protected:
     // get the encoders from the wrapper
     Wrapper *wrapper = __containerof(encoder, Wrapper, base_);
     RmtEncoder *self = wrapper->self_;
-    // call the object's reset runction
-    self->reset_(encoder);
+    // call the object's reset function
+    if (self != nullptr && self->reset_)
+      self->reset_(encoder);
     // now reset the encoders
     rmt_encoder_reset(wrapper->bytes_encoder_);
     rmt_encoder_reset(wrapper->copy_encoder_);
     return ESP_OK;
   }
 
+  // Called by rmt_del_encoder() (from the destructor): frees the ESP-IDF side
+  // of the encoder. It must NOT delete the RmtEncoder itself: whoever owns
+  // that object (e.g. the std::unique_ptr in espp::Rmt) is already destroying
+  // it, and deleting it here too was a double free (issue #990).
   static esp_err_t encoder_delete(rmt_encoder_t *encoder) {
     // get the encoders from the wrapper
     Wrapper *wrapper = __containerof(encoder, Wrapper, base_);
@@ -175,16 +196,19 @@ protected:
     }
     RmtEncoder *self = wrapper->self_;
     // call the object's delete function
-    if (self->del_ != nullptr)
+    if (self != nullptr && self->del_)
       self->del_(encoder);
-    // delete the encoders
-    rmt_del_encoder(wrapper->bytes_encoder_);
-    rmt_del_encoder(wrapper->copy_encoder_);
-    // delete the wrapper
-    delete wrapper;
-    // now delete the RmtEncoder object
-    delete self;
+    delete_wrapper(wrapper);
     return ESP_OK;
+  }
+
+  // delete the bytes and copy encoders, then the wrapper
+  static void delete_wrapper(Wrapper *wrapper) {
+    if (wrapper->bytes_encoder_ != nullptr)
+      rmt_del_encoder(wrapper->bytes_encoder_);
+    if (wrapper->copy_encoder_ != nullptr)
+      rmt_del_encoder(wrapper->copy_encoder_);
+    delete wrapper;
   }
 
   void init(const Config &config) {
@@ -192,15 +216,19 @@ protected:
     del_ = config.del;
     reset_ = config.reset;
     // create the wrapper
-    Wrapper *wrapper = new Wrapper;
+    auto *wrapper = new Wrapper{};
     wrapper->self_ = this;
     // create the encoders
     wrapper->base_.encode = encoder_encode;
     wrapper->base_.del = encoder_delete;
     wrapper->base_.reset = encoder_reset;
-    rmt_new_bytes_encoder(&config.bytes_encoder_config, &wrapper->bytes_encoder_);
     rmt_copy_encoder_config_t copy_encoder_config = {};
-    rmt_new_copy_encoder(&copy_encoder_config, &wrapper->copy_encoder_);
+    if (rmt_new_bytes_encoder(&config.bytes_encoder_config, &wrapper->bytes_encoder_) != ESP_OK ||
+        rmt_new_copy_encoder(&copy_encoder_config, &wrapper->copy_encoder_) != ESP_OK) {
+      // leave handle_ null: Rmt::transmit() refuses an encoder without a handle
+      delete_wrapper(wrapper);
+      return;
+    }
     // store the handle
     handle_ = &wrapper->base_;
   }

@@ -31,6 +31,24 @@ public:
   /// \param config The configuration structure for the Neopixel.
   explicit Neopixel(const espp::Neopixel::Config &config);
 
+  /// \brief Destructor
+  /// \details Waits for any transmission still using the LED data to finish,
+  ///          then releases the RMT channel (and its data pin). The power pin
+  ///          (if one is configured) is left as it is: still an output at the
+  ///          level set_power() last set (on by default), so the strip stays
+  ///          powered and showing its last colors, and anything else on that
+  ///          pin (e.g. a board's I2C / STEMMA connector) is not disturbed.
+  ///          Call set_power(false) first to turn the strip off. A new
+  ///          Neopixel can be created on the same pins afterwards.
+  ~Neopixel();
+
+  // The RMT encoder calls back into this object (its `this`), so copying or
+  // moving it would leave the encoder calling into the wrong object.
+  Neopixel(const Neopixel &) = delete;
+  Neopixel &operator=(const Neopixel &) = delete;
+  Neopixel(Neopixel &&) = delete;
+  Neopixel &operator=(Neopixel &&) = delete;
+
   /// Get the number of LEDs in the strip.
   /// \return The number of LEDs in the strip.
   std::size_t num_leds() const { return config_.num_leds; }
@@ -54,7 +72,11 @@ public:
   void set_all(const espp::Hsv &hsv) { set_all(hsv.rgb()); }
 
   /// Show the current pixel data.
-  void show();
+  /// \return True if the data was sent.
+  /// \note Returns once the data has been sent to the LEDs (about 30 us per
+  ///       LED, plus a 50 us reset), so the pixel data can be changed (or this
+  ///       object destroyed) right away.
+  bool show();
 
   /// Set the power state of the strip.
   /// \param on The power state to set.

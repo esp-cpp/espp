@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 
 #include <driver/rmt_tx.h>
 
@@ -18,6 +19,10 @@ namespace espp {
 ///  \sa
 ///  https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/rmt.html
 ///
+///  \note transmit() and set_encoder() are thread-safe: they are serialized by
+///        a mutex (the ESP-IDF channel calls are not thread-safe themselves),
+///        and each transmit() returns once its transmission has finished.
+///
 ///  \section rmt_ex1 Example 1: Transmitting data
 ///  \snippet rmt_example.cpp rmt example
 class Rmt : public BaseComponent {
@@ -33,7 +38,9 @@ public:
             ///< without DMA is >= 64, with DMA is >= 1024.
     size_t resolution_hz = 10000000; ///< Resolution of the RMT peripheral
     int transaction_queue_depth =
-        1; ///< Depth of the RMT transaction queue (number of transactions that can be queued)
+        1; ///< Depth of the RMT transaction queue (number of transactions that can be queued).
+           ///< transmit() waits for each transaction to finish (and transmissions are
+           ///< serialized), so at most one is ever queued and 1 is enough.
     Logger::Verbosity log_level = Logger::Verbosity::WARN; ///< Log level for this class
   };
 
@@ -45,21 +52,43 @@ public:
   }
 
   /// \brief Destructor
-  /// \details This function disables the RMT peripheral and frees the
-  /// RMT channel.
+  /// \details Waits for any pending transmission to finish, then disables
+  ///          the RMT peripheral, frees the RMT channel and deletes the
+  ///          encoder.
   ~Rmt() {
-    esp_err_t err = rmt_disable(channel_);
-    if (err != ESP_OK) {
-      logger_.error("Failed to disable RMT peripheral: '{}' ({})", esp_err_to_name(err), err);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (channel_ != nullptr) {
+      wait_all_done();
+      if (enabled_) {
+        esp_err_t err = rmt_disable(channel_);
+        if (err != ESP_OK) {
+          logger_.error("Failed to disable RMT peripheral: '{}' ({})", esp_err_to_name(err), err);
+        }
+      }
+      esp_err_t err = rmt_del_channel(channel_);
+      if (err != ESP_OK) {
+        logger_.error("Failed to delete RMT: '{}' ({})", esp_err_to_name(err), err);
+      }
+      channel_ = nullptr;
     }
-    err = rmt_del_channel(channel_);
-    if (err != ESP_OK) {
-      logger_.error("Failed to delete RMT: '{}' ({})", esp_err_to_name(err), err);
-    }
+    // the channel no longer uses the encoder: now it can go
+    encoder_.reset();
   }
 
+  // The channel and encoder handles are owned by this object and freed by the
+  // destructor: a copy or move would free them twice.
+  Rmt(const Rmt &) = delete;
+  Rmt &operator=(const Rmt &) = delete;
+  Rmt(Rmt &&) = delete;
+  Rmt &operator=(Rmt &&) = delete;
+
+  /// \brief Set the encoder used to transmit
+  /// \param encoder The encoder to use (this object takes ownership)
+  /// \note Waits for any pending transmission to finish before replacing
+  ///       (and deleting) the previous encoder, which it may still be using.
   void set_encoder(std::unique_ptr<RmtEncoder> encoder) {
-    // NOTE: this will delete the existing encoder if there is one
+    std::lock_guard<std::mutex> lock(mutex_);
+    wait_all_done();
     encoder_ = std::move(encoder);
   }
 
@@ -67,9 +96,17 @@ public:
   /// \param data Pointer to the data to transmit
   /// \param length Length of the data to transmit
   /// \return True if the data was successfully transmitted, false otherwise
-  /// \note This function blocks until the data has been transmitted.
+  /// \note This function blocks until the data has been transmitted, so the
+  ///       buffer can be reused or freed as soon as it returns.
+  /// \note Thread-safe: concurrent calls (and set_encoder()) are serialized,
+  ///       each waiting for the previous transmission to finish.
   bool transmit(const uint8_t *data, size_t length) {
-    if (!encoder_) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (channel_ == nullptr || !enabled_) {
+      logger_.error("RMT peripheral is not initialized");
+      return false;
+    }
+    if (!encoder_ || encoder_->handle() == nullptr) {
       logger_.error("No encoder set");
       return false;
     }
@@ -81,7 +118,10 @@ public:
       logger_.error("Failed to transmit: '{}' ({})", esp_err_to_name(err), err);
       return false;
     }
-    return true;
+    // The RMT driver encodes `data` from its interrupt while it transmits, so
+    // the buffer must stay valid until the transmission is done: wait for it,
+    // as documented.
+    return wait_all_done();
   }
 
 protected:
@@ -104,6 +144,7 @@ protected:
     err = rmt_new_tx_channel(&tx_channel_config, &channel_);
     if (err != ESP_OK) {
       logger_.error("Failed to initialize RMT peripheral: '{}' ({})", esp_err_to_name(err), err);
+      channel_ = nullptr;
       return false;
     }
 
@@ -112,12 +153,34 @@ protected:
       logger_.error("Failed to enable RMT peripheral: '{}' ({})", esp_err_to_name(err), err);
       return false;
     }
+    enabled_ = true;
 
     return true;
   }
 
-  rmt_channel_handle_t channel_; ///< RMT channel handle
+  /// \brief Wait for every pending transmission to finish
+  /// \return True if the channel is idle (or was never created)
+  /// \note The caller must hold mutex_.
+  bool wait_all_done() {
+    if (channel_ == nullptr || !enabled_)
+      return true;
+    esp_err_t err = rmt_tx_wait_all_done(channel_, -1); // -1: wait forever
+    if (err != ESP_OK) {
+      logger_.error("Failed to wait for the transmission: '{}' ({})", esp_err_to_name(err), err);
+      return false;
+    }
+    return true;
+  }
+
+  rmt_channel_handle_t channel_{nullptr}; ///< RMT channel handle
+  bool enabled_{false};                   ///< Whether the channel was enabled
 
   std::unique_ptr<RmtEncoder> encoder_;
+
+  /// Serializes transmit(), set_encoder() and the destructor: the ESP-IDF
+  /// channel and encoder calls are not thread-safe, and a transmission
+  /// started while another thread waits for its own could leave that thread
+  /// waiting forever.
+  std::mutex mutex_;
 };
 } // namespace espp
