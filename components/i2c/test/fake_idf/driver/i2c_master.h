@@ -4,7 +4,8 @@
 // declaring only what espp's i2c component uses. The implementation
 // (fake_i2c_master.cpp) models the lifetime rules the component must respect:
 // a port is claimed until its bus is deleted, i2c_del_master_bus() refuses
-// (ESP_ERR_INVALID_STATE) while devices are attached, and every handle is
+// (ESP_ERR_INVALID_STATE) while devices are attached (as on ESP-IDF >= 5.5;
+// it can model 5.4.x, which deletes the bus anyway), and every handle is
 // checked on use, so a deleted bus or device used again is recorded (see
 // fake_i2c_master_state.hpp) instead of being a use-after-free.
 //

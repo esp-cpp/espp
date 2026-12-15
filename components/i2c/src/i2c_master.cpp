@@ -3,6 +3,8 @@
 // Only compile this file if the new API is selected
 #if defined(CONFIG_ESPP_I2C_USE_NEW_API)
 
+#include <chrono>
+
 #include "i2c_master.hpp"
 
 namespace espp {
@@ -96,12 +98,13 @@ bool I2cMasterBus::deinit(std::error_code &ec) {
     return true;
   }
 
-  // ESP-IDF refuses to delete a bus with devices attached. Detach the devices
-  // created with add_device() first. Clearing the handle first keeps them
-  // (and new ones) from attaching again meanwhile. The state mutex is not
-  // held while they deinit (lock order: device mutex, then state mutex), and
-  // the last reference to a device may be dropped here, whose destructor
-  // also deinit()s.
+  // Detach the devices created with add_device() before deleting the bus
+  // (ESP-IDF >= 5.5 refuses to delete a bus with devices attached; 5.4.x
+  // deletes it anyway, leaving them with a dangling bus). Clearing the handle
+  // first keeps them (and new ones) from attaching again meanwhile. The state
+  // mutex is not held while they deinit (lock order: device mutex, then state
+  // mutex), and the last reference to a device may be dropped here, whose
+  // destructor also deinit()s.
   i2c_master_bus_handle_t bus_handle = nullptr;
   std::vector<std::pair<std::shared_ptr<void>, bool (*)(void *, std::error_code &)>> devices;
   {
@@ -115,16 +118,39 @@ bool I2cMasterBus::deinit(std::error_code &ec) {
     }
     std::erase_if(state_->devices, [](const auto &entry) { return entry.device.expired(); });
   }
+  bool all_detached = true;
   for (auto &[device, deinit_device] : devices) {
     std::error_code device_ec;
     if (!deinit_device(device.get(), device_ec)) {
       logger_.error("Failed to detach an I2C device from bus {}: {}", config_.port,
                     device_ec.message());
+      all_detached = false;
     }
   }
   devices.clear();
 
-  std::lock_guard<std::mutex> state_lock(state_->mutex);
+  std::unique_lock<std::mutex> state_lock(state_->mutex);
+  if (all_detached) {
+    // A device whose last reference was dropped on another task was skipped
+    // above (it had expired) while its destructor may still be removing it:
+    // wait for that removal (done under the state mutex) to finish.
+    all_detached = state_->detached.wait_for(state_lock, std::chrono::seconds(1),
+                                             [this] { return state_->attached == 0; });
+    if (!all_detached) {
+      logger_.error("{} I2C device(s) created with add_device() still attached to bus {}",
+                    state_->attached, config_.port);
+    }
+  }
+  if (!all_detached) {
+    // Deleting the bus under an attached device would leave it with a dangling
+    // bus (ESP-IDF 5.4.x frees the bus anyway): keep the bus.
+    logger_.error("Not deleting I2C bus {}: a device is still attached; the bus stays "
+                  "initialized",
+                  config_.port);
+    state_->handle = bus_handle;
+    ec = std::make_error_code(std::errc::io_error);
+    return false;
+  }
   esp_err_t err = bus_handle ? i2c_del_master_bus(bus_handle) : ESP_OK;
   if (err != ESP_OK) {
     // e.g. devices attached to native_handle() directly: keep the bus
@@ -231,6 +257,9 @@ template <typename RegisterType> bool I2cMasterDevice<RegisterType>::init(std::e
     ec = std::make_error_code(std::errc::io_error);
     return false;
   }
+  if (bus_state_) {
+    bus_state_->attached++;
+  }
   initialized_ = true;
   logger_.info("I2C device initialized at address 0x{:02x}", config_.device_address);
   ec.clear();
@@ -246,6 +275,14 @@ template <typename RegisterType> bool I2cMasterDevice<RegisterType>::deinit(std:
     return true;
   }
   if (dev_handle_) {
+    // A device created by an I2cMasterBus removes itself under its state
+    // mutex, so the bus is not deleted while the removal is in progress (the
+    // bus may be deinitializing on another task while this device's
+    // destructor runs, once the bus can no longer reach it).
+    std::unique_lock<std::mutex> state_lock;
+    if (bus_state_) {
+      state_lock = std::unique_lock<std::mutex>(bus_state_->mutex);
+    }
     esp_err_t err = i2c_master_bus_rm_device(dev_handle_);
     if (err != ESP_OK) {
       logger_.error("Failed to remove I2C device: {}", esp_err_to_name(err));
@@ -253,6 +290,11 @@ template <typename RegisterType> bool I2cMasterDevice<RegisterType>::deinit(std:
       return false;
     }
     dev_handle_ = nullptr;
+    if (bus_state_) {
+      bus_state_->attached--;
+      state_lock.unlock();
+      bus_state_->detached.notify_all();
+    }
   }
   initialized_ = false;
   logger_.info("I2C device deinitialized at address 0x{:02x}", config_.device_address);

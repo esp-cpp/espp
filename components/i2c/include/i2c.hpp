@@ -582,7 +582,9 @@ public:
   /// \return The underlying i2c_master_bus_handle_t (nullptr if not initialized).
   /// \note Provided so the bus can be shared with ESP-IDF drivers that require
   ///       the native handle (e.g. camera SCCB via esp_video). The bus remains
-  ///       owned by this object. Only available with the new I2C master API.
+  ///       owned by this object, and devices such drivers add to it must be
+  ///       removed before deinit() (or the destructor): see deinit(). Only
+  ///       available with the new I2C master API.
   i2c_master_bus_handle_t native_bus_handle() const { return master_bus_.native_handle(); }
 
   /// Initialize the I2C bus.
@@ -617,9 +619,12 @@ public:
   ///          the cached ones the address-based helpers use) before deleting
   ///          the bus; see I2cMasterBus::deinit(). A detached device can be
   ///          attached again with its init() after init().
-  /// \param ec Error code populated on failure. On failure (e.g. devices not
-  ///        created with add_device() are still attached to
-  ///        native_bus_handle()), the bus stays initialized.
+  /// \param ec Error code populated on failure. On failure (a device created
+  ///        with add_device() could not be detached, or, on ESP-IDF >= 5.5,
+  ///        devices not created with add_device() are still attached to
+  ///        native_bus_handle()), the bus stays initialized. On ESP-IDF 5.4.x
+  ///        the bus is deleted even with such devices attached, leaving them
+  ///        with a dangling handle: remove them first.
   void deinit(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!initialized_) {
