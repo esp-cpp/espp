@@ -51,9 +51,10 @@ public:
     return true;
   }
 
-  /// @brief Erase a namespace from the NVS
+  /// @brief Erase all keys of a namespace from the NVS and commit
   /// @param[in] ns_name Namespace of the variable to erase
   /// @param[out] ec Saves a std::error_code representing success or failure
+  /// @return true if successful, false otherwise
   bool erase(std::string_view ns_name, std::error_code &ec) const {
     espp::NvsHandle handle(ns_name, ec);
     if (ec)
@@ -62,13 +63,15 @@ public:
     if (!handle.erase(ec))
       return false;
 
-    return true;
+    handle.commit(ec);
+    return !ec;
   }
 
-  /// @brief Erase a key from the NVS
+  /// @brief Erase a key from the NVS and commit
   /// @param[in] ns_name Namespace of the variable to erase
   /// @param[in] key NVS Key of the variable to erase
   /// @param[out] ec Saves a std::error_code representing success or failure
+  /// @return true if successful, false otherwise
   bool erase(std::string_view ns_name, std::string_view key, std::error_code &ec) const {
     espp::NvsHandle handle(ns_name, ec);
     if (ec)
@@ -77,7 +80,8 @@ public:
     if (!handle.erase(key, ec))
       return false;
 
-    return true;
+    handle.commit(ec);
+    return !ec;
   }
 
   /// @brief Get a handle to the given namespace
@@ -173,7 +177,7 @@ public:
   /// @param[in] default_value If the key isn't found in the NVS, this value is saved to NVS
   /// @param[out] ec Saves a std::error_code representing success or failure
   /// @details Read the key/variable pair, If the key isn't found in the NVS, default_value is saved
-  /// to NVS
+  /// to NVS (and committed)
   template <typename T>
   void get_or_set_var(const char *ns_name, const char *key, T &value, T default_value,
                       std::error_code &ec) {
