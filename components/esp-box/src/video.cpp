@@ -239,8 +239,12 @@ float EspBox::brightness() const {
 }
 
 size_t EspBox::rotated_display_width() const {
-  auto rotation = lv_display_get_rotation(lv_display_get_default());
-  switch (rotation) {
+  // Rotation of the BSP's own display, not lv_display_get_default() (an app
+  // may create another LVGL display and make it the default); before
+  // initialize_display(), the rotation it will be created with.
+  auto rot = display_ ? lv_display_get_rotation(display_->get_lvgl_display())
+                      : static_cast<lv_display_rotation_t>(rotation);
+  switch (rot) {
   // swap
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
@@ -254,8 +258,12 @@ size_t EspBox::rotated_display_width() const {
 }
 
 size_t EspBox::rotated_display_height() const {
-  auto rotation = lv_display_get_rotation(lv_display_get_default());
-  switch (rotation) {
+  // Rotation of the BSP's own display, not lv_display_get_default() (an app
+  // may create another LVGL display and make it the default); before
+  // initialize_display(), the rotation it will be created with.
+  auto rot = display_ ? lv_display_get_rotation(display_->get_lvgl_display())
+                      : static_cast<lv_display_rotation_t>(rotation);
+  switch (rot) {
   // swap
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:

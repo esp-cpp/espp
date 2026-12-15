@@ -256,9 +256,12 @@ float WsS3Geek::brightness() const {
 }
 
 size_t WsS3Geek::rotated_display_width() const {
-  auto *display = lv_display_get_default();
-  auto rotation = display ? lv_display_get_rotation(display) : LV_DISPLAY_ROTATION_0;
-  switch (rotation) {
+  // Rotation of the BSP's own display, not lv_display_get_default() (an app
+  // may create another LVGL display and make it the default); before
+  // initialize_display(), the rotation it will be created with.
+  auto rot = display_ ? lv_display_get_rotation(display_->get_lvgl_display())
+                      : static_cast<lv_display_rotation_t>(rotation);
+  switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
     return lcd_height_;
@@ -270,9 +273,12 @@ size_t WsS3Geek::rotated_display_width() const {
 }
 
 size_t WsS3Geek::rotated_display_height() const {
-  auto *display = lv_display_get_default();
-  auto rotation = display ? lv_display_get_rotation(display) : LV_DISPLAY_ROTATION_0;
-  switch (rotation) {
+  // Rotation of the BSP's own display, not lv_display_get_default() (an app
+  // may create another LVGL display and make it the default); before
+  // initialize_display(), the rotation it will be created with.
+  auto rot = display_ ? lv_display_get_rotation(display_->get_lvgl_display())
+                      : static_cast<lv_display_rotation_t>(rotation);
+  switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
     return lcd_width_;
