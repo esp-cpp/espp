@@ -1,6 +1,7 @@
 #include "spi_panel_io.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 namespace espp {
@@ -188,15 +189,41 @@ SpiPanelIo::~SpiPanelIo() {
 }
 
 void SpiPanelIo::wait_locked() {
+  // How long to keep retrying a result that keeps failing (e.g. timing out)
+  // before giving up on the queued transactions, so a wedged bus cannot hang
+  // a caller (or the destructor) forever.
+  static constexpr auto max_failure_duration = std::chrono::seconds(1);
   spi_transaction_t *completed = nullptr;
+  bool logged_failure = false;
+  auto failing_since = std::chrono::steady_clock::time_point{};
   while (queued_transactions_ > 0) {
     std::error_code ec;
-    if (!device_->get_transaction_result(&completed, timeout_ticks(), ec)) {
-      logger_.error("could not get queued SPI transaction result");
+    if (device_ && device_->get_transaction_result(&completed, timeout_ticks(), ec)) {
+      (void)completed;
+      queued_transactions_--;
+      logged_failure = false;
       continue;
     }
-    (void)completed;
-    queued_transactions_--;
+    if (!device_ || ec == std::errc::not_connected) {
+      // the device was removed from the bus, which drops whatever it had
+      // queued: nothing is left to wait for
+      logger_.error("SPI device removed with {} transaction(s) queued, dropping them",
+                    queued_transactions_);
+      queued_transactions_ = 0;
+      return;
+    }
+    auto now = std::chrono::steady_clock::now();
+    if (!logged_failure) {
+      logger_.error("could not get queued SPI transaction result: {}", ec.message());
+      logged_failure = true;
+      failing_since = now;
+    } else if (now - failing_since >= max_failure_duration) {
+      logger_.error(
+          "giving up on {} queued SPI transaction(s) after {} ms of failures", queued_transactions_,
+          std::chrono::duration_cast<std::chrono::milliseconds>(now - failing_since).count());
+      queued_transactions_ = 0;
+      return;
+    }
   }
 }
 } // namespace espp

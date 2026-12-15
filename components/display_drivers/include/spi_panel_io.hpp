@@ -64,6 +64,9 @@ public:
   std::shared_ptr<Spi::Device> device() const;
 
   /// @brief Wait for all queued transactions to complete.
+  /// @note Returns without waiting if the SPI device has been removed from the
+  ///       bus, and gives up (logging an error) once getting results has kept
+  ///       failing for about a second, so a wedged bus cannot hang the caller.
   void wait() override;
 
   /// @brief Send a command byte and optional parameter payload.
