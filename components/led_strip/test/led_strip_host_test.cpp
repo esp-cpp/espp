@@ -24,6 +24,7 @@ namespace {
 // it by prvalue, which constructs it in place.)
 struct CaptureStrip {
   std::vector<uint8_t> frame;
+  size_t writes = 0;
   LedStrip strip;
 
   explicit CaptureStrip(size_t num_leds, bool send_brightness,
@@ -31,8 +32,11 @@ struct CaptureStrip {
                         std::span<const uint8_t> start_frame = {},
                         std::span<const uint8_t> end_frame = {})
       : strip({.num_leds = num_leds,
-               .write = [this](const uint8_t *data,
-                               size_t length) { frame.assign(data, data + length); },
+               .write =
+                   [this](const uint8_t *data, size_t length) {
+                     frame.assign(data, data + length);
+                     writes++;
+                   },
                .send_brightness = send_brightness,
                .byte_order = byte_order,
                .start_frame = start_frame,
@@ -41,10 +45,12 @@ struct CaptureStrip {
   CaptureStrip(const CaptureStrip &) = delete;
   CaptureStrip &operator=(const CaptureStrip &) = delete;
 
-  // the frame after show()
+  // the frame show() wrote (counting the writes rather than clearing the
+  // frame first, which cppcheck reads as shown() always returning nothing)
   const std::vector<uint8_t> &shown() {
-    frame.clear();
+    const size_t before = writes;
     REQUIRE(strip.show());
+    REQUIRE(writes == before + 1);
     return frame;
   }
 };
