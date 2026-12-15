@@ -6,6 +6,7 @@
 //   ./run_host_tests.sh led_strip
 
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -122,7 +123,7 @@ TEST_CASE("the integer overloads take a 0-31 brightness, full by default") {
 
 TEST_CASE("an integer brightness above 31 is clamped to 31") {
   auto s = ws2812(1);
-  for (uint8_t brightness : {32, 40, 128, 200, 255}) {
+  for (uint8_t brightness : std::initializer_list<uint8_t>{32, 40, 128, 200, 255}) {
     CAPTURE(brightness);
     REQUIRE(s.strip.set_pixel(0, 255, 100, 10, brightness));
     CHECK(s.shown() == std::vector<uint8_t>{255, 100, 10});
@@ -130,7 +131,7 @@ TEST_CASE("an integer brightness above 31 is clamped to 31") {
     CHECK(s.shown() == std::vector<uint8_t>{255, 100, 10});
   }
   auto a = apa102(1);
-  for (uint8_t brightness : {32, 40, 128, 255}) {
+  for (uint8_t brightness : std::initializer_list<uint8_t>{32, 40, 128, 255}) {
     CAPTURE(brightness);
     REQUIRE(a.strip.set_pixel(0, 1, 2, 3, brightness));
     CHECK(a.shown() == std::vector<uint8_t>{0xFF, 1, 2, 3});
