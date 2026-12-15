@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -58,6 +60,11 @@ public:
     BGR, ///< BGR byte order
   };
 
+  /// \brief Maximum brightness of the integer (uint8_t) set_pixel / set_all
+  ///        overloads: brightness is 5 bits, [0-31], as in the APA102 global
+  ///        brightness byte. (The Rgb / Hsv overloads take a float [0.0-1.0].)
+  static constexpr uint8_t MAX_BRIGHTNESS = 31;
+
   /// \brief Start frame for the APA102 protocol
   static const std::vector<uint8_t> APA102_START_FRAME;
   /// \brief End frame for the APA102 protocol
@@ -67,7 +74,10 @@ public:
   struct Config {
     size_t num_leds;                      ///< Number of LEDs in the strip
     write_fn write;                       ///< Function to write data to the strip
-    bool send_brightness{true};           ///< Whether to use the brightness value for the LEDs
+    bool send_brightness{true};           ///< Whether each LED has a brightness byte (APA102:
+                                          ///< 0b111 + 5-bit brightness) before its color bytes.
+                                          ///< Without one (e.g. WS2812) the brightness scales
+                                          ///< the color bytes instead.
     ByteOrder byte_order{ByteOrder::RGB}; ///< Byte order for the LEDs
     std::span<const uint8_t>
         start_frame{}; ///< Start frame for the strip. Optional - will be sent
@@ -220,7 +230,7 @@ public:
   ByteOrder byte_order() const { return byte_order_; }
 
   /// \brief Shift the LEDs to the left
-  /// \param shift_by Number of LEDs to shift by
+  /// \param shift_by Number of LEDs to shift by, in (-num_leds(), num_leds())
   /// \return true if successful, false if data is invalid or shift_by is out of range
   /// \note A negative value for shift_by will shift the LEDs to the right
   bool shift_left(int shift_by = 1) {
@@ -228,50 +238,40 @@ public:
       logger_.error("No data allocated for LED strip");
       return false;
     }
-    if (shift_by == 0)
-      return true;
-    if (shift_by >= num_leds_) {
-      logger_.error("Shift by {} is greater than the number of LEDs ({})", shift_by, num_leds_);
+    std::optional<size_t> left = left_rotation(shift_by);
+    if (!left) {
       return false;
     }
-    if (shift_by < 0)
-      shift_by += num_leds_;
-    std::rotate(data_.data() + start_offset_, data_.data() + start_offset_ + pixel_size_ * shift_by,
+    if (*left == 0) {
+      return true;
+    }
+    std::rotate(data_.data() + start_offset_, data_.data() + start_offset_ + pixel_size_ * *left,
                 data_.data() + data_.size() - end_offset_);
     return true;
   }
 
   /// \brief Shift the LEDs to the right
-  /// \param shift_by Number of LEDs to shift by
+  /// \param shift_by Number of LEDs to shift by, in (-num_leds(), num_leds())
   /// \return true if successful, false if data is invalid or shift_by is out of range
   /// \note A negative value for shift_by will shift the LEDs to the left
   bool shift_right(int shift_by = 1) {
-    if (data_.empty()) {
-      logger_.error("No data allocated for LED strip");
+    if (shift_by == std::numeric_limits<int>::min()) {
+      // (cannot be negated; it is out of range for any strip anyway)
+      logger_.error("Shift by {} is out of range for {} LEDs", shift_by, num_leds_);
       return false;
     }
-    if (shift_by == 0)
-      return true;
-    if (shift_by >= num_leds_) {
-      logger_.error("Shift by {} is greater than the number of LEDs ({})", shift_by, num_leds_);
-      return false;
-    }
-    if (shift_by < 0)
-      shift_by += num_leds_;
-    std::rotate(std::reverse_iterator<uint8_t *>(data_.data() + data_.size() - end_offset_),
-                std::reverse_iterator<uint8_t *>(data_.data() + data_.size() - end_offset_) +
-                    pixel_size_ * shift_by,
-                std::reverse_iterator<uint8_t *>(data_.data() + start_offset_));
-    return true;
+    // shifting right by n is shifting left by -n
+    return shift_left(-shift_by);
   }
 
   /// \brief Set the color of a single LED
   /// \param index Index of the LED to set
   /// \param hsv Color to set the LED to
-  /// \param brightness Brightness of the LED
+  /// \param brightness Brightness of the LED [0.0-1.0]
   /// \return true if successful, false if data is invalid or index is out of range
   /// \note The index is zero-based.
   /// \sa Hsv for more information on the HSV color space
+  /// \sa set_pixel(int, const Rgb &, float) for how the brightness is applied
   /// \sa show
   bool set_pixel(int index, const Hsv &hsv, float brightness = 1.0f) {
     return set_pixel(index, hsv.rgb(), brightness);
@@ -279,19 +279,20 @@ public:
 
   /// \brief Set the color of a single LED
   /// \param index Index of the LED to set
-  /// \param rgb Color to set the LED to
-  /// \param brightness Brightness of the LED
+  /// \param rgb Color to set the LED to (each channel in [0.0-1.0])
+  /// \param brightness Brightness of the LED [0.0-1.0] (clamped to that range)
   /// \return true if successful, false if data is invalid or index is out of range
   /// \note The index is zero-based.
+  /// \note On a strip with a brightness byte (send_brightness, e.g. APA102)
+  ///       the brightness is sent as the 5-bit global brightness
+  ///       (round(brightness * 31)) and the color at full scale; on a strip
+  ///       without one (e.g. WS2812) the color is scaled by the brightness
+  ///       before it is converted to 8 bits.
   /// \sa Rgb for more information on the RGB color space
   /// \sa show
   bool set_pixel(int index, const Rgb &rgb, float brightness = 1.0f) {
-    uint8_t brightness_byte = std::clamp<uint8_t>(brightness * 31.0f, 0, 31);
-    uint8_t r, g, b;
-    r = std::clamp<uint8_t>(rgb.r * 255.0f, 0, 255);
-    g = std::clamp<uint8_t>(rgb.g * 255.0f, 0, 255);
-    b = std::clamp<uint8_t>(rgb.b * 255.0f, 0, 255);
-    return set_pixel(index, r, g, b, brightness_byte);
+    const auto px = to_pixel(rgb, brightness);
+    return set_pixel(index, px.r, px.g, px.b, px.brightness);
   }
 
   /// \brief Set the color of a single LED
@@ -299,89 +300,61 @@ public:
   /// \param r Red component of the color to set the LED to [0-255]
   /// \param g Green component of the color to set the LED to [0-255]
   /// \param b Blue component of the color to set the LED to [0-255]
-  /// \param brightness Brightness of the LED [0-31]
+  /// \param brightness Brightness of the LED [0-31] (MAX_BRIGHTNESS); larger
+  ///        values are clamped to 31. On a strip without a brightness byte
+  ///        (e.g. WS2812) each color component is scaled by brightness / 31.
   /// \return true if successful, false if data is invalid or index is out of range
   /// \note The index is zero-based.
   /// \sa show
-  bool set_pixel(int index, uint8_t r, uint8_t g, uint8_t b, uint8_t brightness = 0b11111) {
+  bool set_pixel(int index, uint8_t r, uint8_t g, uint8_t b, uint8_t brightness = MAX_BRIGHTNESS) {
     if (data_.empty()) {
       logger_.error("No data allocated for LED strip");
       return false;
     }
-    if (index < 0 || index >= num_leds_) {
-      logger_.error("set_pixel: index out of range: %d", index);
+    if (index < 0 || static_cast<size_t>(index) >= num_leds_) {
+      logger_.error("set_pixel: index out of range: {}", index);
       return false;
     }
-
-    int offset = start_offset_ + index * pixel_size_;
-    // set the color in the array
-    if (send_brightness_) {
-      // set the brightness byte (encoded as 0b111nnnnn where nnnnn is the
-      // brightness value), this means the brightness value is 0-31
-      data_[offset++] = 0b11100000 | brightness;
-    } else {
-      // we multiply the brightness by the color value to get the correct
-      // brightness
-      r = (r * brightness) >> 5;
-      g = (g * brightness) >> 5;
-      b = (b * brightness) >> 5;
-    }
-    // ensure the byte order is correct
-    switch (byte_order_) {
-    case ByteOrder::RGB:
-      break;
-    case ByteOrder::GRB:
-      std::swap(r, g);
-      break;
-    case ByteOrder::BGR:
-      std::swap(r, b);
-      break;
-    }
-    // set the color bytes
-    data_[offset++] = r;
-    data_[offset++] = g;
-    data_[offset++] = b;
+    write_pixel(static_cast<size_t>(index), r, g, b, brightness);
     return true;
   }
 
   /// \brief Set the color of all the LEDs
   /// \param hsv Color to set the LEDs to
-  /// \param brightness Brightness of the LEDs
+  /// \param brightness Brightness of the LEDs [0.0-1.0]
   /// \return true if successful, false if data is invalid
-  /// \note The index is zero-based.
-  /// \sa set_pixel
+  /// \sa set_pixel(int, const Rgb &, float) for how the brightness is applied
   /// \sa show
   bool set_all(const Hsv &hsv, float brightness = 1.0f) { return set_all(hsv.rgb(), brightness); }
 
   /// \brief Set the color of all the LEDs
-  /// \param rgb Color to set the LEDs to
-  /// \param brightness Brightness of the LEDs
+  /// \param rgb Color to set the LEDs to (each channel in [0.0-1.0])
+  /// \param brightness Brightness of the LEDs [0.0-1.0] (clamped to that range)
   /// \return true if successful, false if data is invalid
-  /// \sa set_pixel
+  /// \sa set_pixel(int, const Rgb &, float) for how the brightness is applied
   /// \sa show
   bool set_all(const Rgb &rgb, float brightness = 1.0f) {
-    uint8_t brightness_byte = std::clamp<uint8_t>(brightness * 255.0f, 0, 255);
-    return set_all(rgb.r, rgb.g, rgb.b, brightness_byte);
+    const auto px = to_pixel(rgb, brightness);
+    return set_all(px.r, px.g, px.b, px.brightness);
   }
 
   /// \brief Set the color of all the LEDs
-  /// \param r Red component of the color to set the LEDs to
-  /// \param g Green component of the color to set the LEDs to
-  /// \param b Blue component of the color to set the LEDs to
-  /// \param brightness Brightness of the LEDs
+  /// \param r Red component of the color to set the LEDs to [0-255]
+  /// \param g Green component of the color to set the LEDs to [0-255]
+  /// \param b Blue component of the color to set the LEDs to [0-255]
+  /// \param brightness Brightness of the LEDs [0-31] (MAX_BRIGHTNESS); larger
+  ///        values are clamped to 31
   /// \return true if successful, false if data is invalid
-  /// \sa set_pixel
+  /// \sa set_pixel(int, uint8_t, uint8_t, uint8_t, uint8_t)
   /// \sa show
-  bool set_all(uint8_t r, uint8_t g, uint8_t b, uint8_t brightness = 0xff) {
+  bool set_all(uint8_t r, uint8_t g, uint8_t b, uint8_t brightness = MAX_BRIGHTNESS) {
     if (data_.empty()) {
       logger_.error("No data allocated for LED strip");
       return false;
     }
     // fill out all the color data
-    for (int i = 0; i < num_leds_; i++) {
-      if (!set_pixel(i, r, g, b, brightness)) {
-        return false;
-      }
+    for (size_t i = 0; i < num_leds_; i++) {
+      write_pixel(i, r, g, b, brightness);
     }
     return true;
   }
@@ -405,6 +378,88 @@ public:
   }
 
 protected:
+  /// 8-bit color components and 5-bit brightness of one pixel
+  struct Pixel {
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+    uint8_t brightness;
+  };
+
+  /// Round a value in [0, 1] (clamped; NaN is 0) to [0, max]
+  static uint8_t to_byte(float value, uint8_t max) {
+    if (!(value > 0.0f)) {
+      return 0;
+    }
+    return static_cast<uint8_t>(std::min(value, 1.0f) * max + 0.5f);
+  }
+
+  /// The bytes of a pixel of color rgb at brightness [0, 1]: with a brightness
+  /// byte the brightness goes there (5 bits), without one it scales the color
+  Pixel to_pixel(const Rgb &rgb, float brightness) const {
+    if (!(brightness > 0.0f)) {
+      brightness = 0.0f;
+    }
+    brightness = std::min(brightness, 1.0f);
+    if (send_brightness_) {
+      return {to_byte(rgb.r, 255), to_byte(rgb.g, 255), to_byte(rgb.b, 255),
+              to_byte(brightness, MAX_BRIGHTNESS)};
+    }
+    return {to_byte(rgb.r * brightness, 255), to_byte(rgb.g * brightness, 255),
+            to_byte(rgb.b * brightness, 255), MAX_BRIGHTNESS};
+  }
+
+  /// The left rotation (in LEDs, in [0, num_leds_)) that shifting left by
+  /// shift_by is, or nullopt (logged) if |shift_by| >= num_leds_
+  std::optional<size_t> left_rotation(int shift_by) const {
+    // (as a 64-bit magnitude: an int never overflows it, and comparing it
+    // with num_leds_ needs no signed / unsigned conversion)
+    const uint64_t magnitude = shift_by < 0 ? static_cast<uint64_t>(-static_cast<int64_t>(shift_by))
+                                            : static_cast<uint64_t>(shift_by);
+    if (magnitude >= num_leds_) {
+      logger_.error("Shift by {} is out of range for {} LEDs", shift_by, num_leds_);
+      return std::nullopt;
+    }
+    if (shift_by < 0) {
+      return num_leds_ - static_cast<size_t>(magnitude);
+    }
+    return static_cast<size_t>(magnitude);
+  }
+
+  /// Write one pixel (index in range) into the frame
+  void write_pixel(size_t index, uint8_t r, uint8_t g, uint8_t b, uint8_t brightness) {
+    brightness = std::min(brightness, MAX_BRIGHTNESS);
+    size_t offset = start_offset_ + index * pixel_size_;
+    // set the color in the array
+    if (send_brightness_) {
+      // set the brightness byte (encoded as 0b111nnnnn where nnnnn is the
+      // brightness value), this means the brightness value is 0-31
+      data_[offset++] = 0b11100000 | brightness;
+    } else {
+      // no brightness byte: scale the color by brightness / 31 (rounded), in
+      // int so the product does not overflow, so full brightness is the color
+      // itself
+      r = static_cast<uint8_t>((r * brightness + MAX_BRIGHTNESS / 2) / MAX_BRIGHTNESS);
+      g = static_cast<uint8_t>((g * brightness + MAX_BRIGHTNESS / 2) / MAX_BRIGHTNESS);
+      b = static_cast<uint8_t>((b * brightness + MAX_BRIGHTNESS / 2) / MAX_BRIGHTNESS);
+    }
+    // ensure the byte order is correct
+    switch (byte_order_) {
+    case ByteOrder::RGB:
+      break;
+    case ByteOrder::GRB:
+      std::swap(r, g);
+      break;
+    case ByteOrder::BGR:
+      std::swap(r, b);
+      break;
+    }
+    // set the color bytes
+    data_[offset++] = r;
+    data_[offset++] = g;
+    data_[offset++] = b;
+  }
+
   size_t num_leds_;
   bool send_brightness_{true};
   ByteOrder byte_order_{ByteOrder::RGB};
