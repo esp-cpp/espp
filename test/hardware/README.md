@@ -32,24 +32,34 @@ The script builds the app with those components' hardware tests, flashes it,
 resets the board, prints the doctest report and exits 0 when every test case
 passes. Settings (environment variables):
 
-- `PORT`: the board's serial port (required).
+- `PORT`: the board's serial port (required unless `BUILD_ONLY=1`).
 - `TARGET`: the chip (default `esp32s3`).
 - `BOARD`: sdkconfig defaults with the board's pins, a file in
   [boards/](boards/) (e.g. `qtpy-esp32s3`) or a path. Without it, each
   setting's default from the component's `hardware_test/Kconfig` applies.
 - `TIMEOUT`: seconds to wait for the result (default 300).
-- `BUILD`: the build directory (default `test/hardware/build_<TARGET>`).
+- `BUILD`: the build directory (default `test/hardware/build_<BOARD>`, or
+  `test/hardware/build_<TARGET>` without a `BOARD`).
+- `BUILD_ONLY`: `1` only builds the app (no `PORT` needed, nothing is
+  flashed), e.g. to check that the tests compile for a board.
 - `RESET`: how the board is restarted after flashing: `rts` (default, like
   esptool's hard reset), `watchdog` (esptool resets the chip with its RTC
   watchdog: for a board that an RTS reset leaves in the ROM download mode) or
   `none`. A board file can set its default with a `# reset: watchdog` line.
 
 The sdkconfig lives in the build directory and is only created from the
-defaults the first time: use a separate `BUILD` per board (or delete it when
-switching `BOARD`). The full serial log is in `<BUILD>/hardware-serial.log`.
-To change a setting
-for one run, use `idf.py -C test/hardware -B <BUILD> menuconfig` ("espp
-hardware tests") and run the script again with the same `BUILD`.
+defaults the first time, so each board gets its own build directory by
+default; delete it to pick up changed defaults. The full serial log is in
+`<BUILD>/hardware-serial.log`. To change a setting for one run, use
+`idf.py -C test/hardware -B <BUILD> menuconfig` ("espp hardware tests") and
+run the script again with the same `BUILD`.
+
+A crash fails the run at once: the app halts on a panic
+(`CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT`), and the script stops reading on a
+`Guru Meditation`, `abort() was called`, `Backtrace:` or brownout line, or
+when the board boots again after the app started (so a run that reboots and
+then passes on its next boot is not a pass). To apply the same checks to a
+saved serial log: `python test/hardware/read_result.py --replay <log>`.
 
 Some tests also light LEDs, move motors, ... in a pattern for a person to
 check (`[look]` lines in the report say what should be visible); the pass /
@@ -76,7 +86,9 @@ in [boards/](boards/) should list them for each board people test on.
 
 - If the tests use a component the tested one does not depend on (e.g. the
   `led_strip` tests drive the strip with `rmt`), list it in
-  `components/<name>/hardware_test/requires.txt`, one name per line.
+  `components/<name>/hardware_test/requires.txt`, one name per line (`#`
+  starts a comment). Do not add `REQUIRES` to `main/CMakeLists.txt`: see the
+  comment there.
 - No `main()`: the app's `main/main.cpp` runs every registered test case, then
   prints `ESPP_HARDWARE_TESTS: PASS` or `ESPP_HARDWARE_TESTS: FAIL`.
 - Test what needs the hardware: lifetimes (create / use / destroy in a loop,

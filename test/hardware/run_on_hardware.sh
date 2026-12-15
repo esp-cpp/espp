@@ -10,7 +10,10 @@
 #   BOARD    extra sdkconfig defaults for the board's pins: a file name in
 #            test/hardware/boards/ (e.g. qtpy-esp32s3) or a path
 #   TIMEOUT  seconds to wait for the result after flashing (default 300)
-#   BUILD    build directory (default test/hardware/build_<TARGET>)
+#   BUILD    build directory (default test/hardware/build_<BOARD>, or
+#            build_<TARGET> without a BOARD): each board keeps its own
+#            sdkconfig, which is only created from the defaults the first time
+#   BUILD_ONLY  set to 1 to only build (no PORT needed, nothing is flashed)
 #   RESET    how to restart the board after flashing: rts (default), watchdog
 #            or none (see read_result.py); a board file can set its default
 #            with a "# reset: watchdog" line
@@ -21,11 +24,18 @@ if [ $# -eq 0 ]; then
   exit 2
 fi
 : "${IDF_PATH:?run this from an ESP-IDF environment (source export.sh)}"
-: "${PORT:?set PORT to the serial port of the board}"
+BUILD_ONLY="${BUILD_ONLY:-0}"
+if [ "$BUILD_ONLY" != 1 ]; then
+  : "${PORT:?set PORT to the serial port of the board}"
+fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET="${TARGET:-esp32s3}"
-BUILD="${BUILD:-$HERE/build_$TARGET}"
+if [ -n "${BOARD:-}" ]; then
+  BUILD="${BUILD:-$HERE/build_$(basename "$BOARD")}"
+else
+  BUILD="${BUILD:-$HERE/build_$TARGET}"
+fi
 TIMEOUT="${TIMEOUT:-300}"
 
 defaults="$HERE/sdkconfig.defaults"
@@ -48,6 +58,9 @@ components="$*"
 # BUILD starts from the defaults
 idf.py -C "$HERE" -B "$BUILD" -DSDKCONFIG="$BUILD/sdkconfig" -DIDF_TARGET="$TARGET" \
   -DSDKCONFIG_DEFAULTS="$defaults" -DESPP_HARDWARE_TESTS="${components// /;}" build
+if [ "$BUILD_ONLY" = 1 ]; then
+  exit 0
+fi
 idf.py -C "$HERE" -B "$BUILD" -DSDKCONFIG="$BUILD/sdkconfig" -p "$PORT" flash
 
 LOG="$BUILD/hardware-serial.log"

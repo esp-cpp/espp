@@ -15,18 +15,25 @@ set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../../components/")
 # The tested components, plus the components their tests use that they do not
 # depend on themselves (components/<name>/hardware_test/requires.txt: one
 # component name per line, # for comments). Only the tests of the components in
-# ESPP_HARDWARE_TESTS run.
+# ESPP_HARDWARE_TESTS run. They all go into COMPONENTS, which limits the build
+# to them (and their dependencies): main has no REQUIRES (see
+# main/CMakeLists.txt), so it can use every one of them.
 set(_required ${ESPP_HARDWARE_TESTS})
 foreach(_component ${ESPP_HARDWARE_TESTS})
   set(_requires_file "${CMAKE_CURRENT_LIST_DIR}/../../components/${_component}/hardware_test/requires.txt")
   if(EXISTS "${_requires_file}")
-    file(STRINGS "${_requires_file}" _extra REGEX "^[^#]")
-    list(TRANSFORM _extra STRIP)
-    list(APPEND _required ${_extra})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_requires_file}")
+    file(STRINGS "${_requires_file}" _lines)
+    foreach(_line ${_lines})
+      string(REGEX REPLACE "#.*" "" _line "${_line}") # comments, also after a name
+      string(STRIP "${_line}" _line)
+      if(_line) # blank or comment-only lines
+        list(APPEND _required ${_line})
+      endif()
+    endforeach()
   endif()
 endforeach()
 list(REMOVE_DUPLICATES _required)
-set(ESPP_HARDWARE_TEST_REQUIRES "${_required}" CACHE INTERNAL "Components the hardware tests use")
 string(REPLACE ";" " " _required "${_required}")
 set(COMPONENTS "main esptool_py format ${_required}" CACHE STRING "Components to build" FORCE)
 
