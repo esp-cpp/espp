@@ -121,6 +121,7 @@ public:
     bool closing_{false};
     // XboxHost task only: release / close progress (try_finish_close())
     bool interface_claimed_{false};
+    bool endpoints_cleared_{false};
     bool close_error_logged_{false};
   };
 

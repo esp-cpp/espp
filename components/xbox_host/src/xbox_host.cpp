@@ -259,22 +259,34 @@ std::vector<std::shared_ptr<XboxHost::Controller>> XboxHost::controllers() const
 bool XboxHost::task_fn() {
   if (scan_pending_.exchange(false))
     scan_existing();
-  if (stopping_.load()) {
+  // Finish releasing the controllers that are closing (unplugged, or all of
+  // them while stopping). This runs here, between event passes, rather than
+  // in the transfer callbacks: while a callback runs, the library still marks
+  // its endpoint as having a completion to hand over, and releasing the
+  // interface then fails (ESP_ERR_INVALID_STATE).
+  bool any_closing = false;
+  {
     std::vector<std::shared_ptr<Controller>> all;
     {
       std::lock_guard<std::mutex> lk(mutex_);
       all = controllers_;
     }
+    const bool stopping = stopping_.load();
     for (const auto &c : all) {
       bool closing = false;
       {
         std::lock_guard<std::mutex> lk(c->mutex_);
         closing = c->closing_;
       }
-      if (!closing)
+      if (!closing && stopping) {
         begin_close(c);
-      try_finish_close(c);
+        closing = true;
+      }
+      if (closing && !try_finish_close(c))
+        any_closing = true;
     }
+  }
+  if (stopping_.load()) {
     bool empty = false;
     {
       std::lock_guard<std::mutex> lk(mutex_);
@@ -302,8 +314,10 @@ bool XboxHost::task_fn() {
                      esp_err_to_name(err), deregister_failures_);
     }
   }
-  // the transfer callbacks and device events all run in here
-  usb_host_client_handle_events(client_, stopping_.load() ? pdMS_TO_TICKS(10) : portMAX_DELAY);
+  // the transfer callbacks and device events all run in here; poll while a
+  // controller is still being released, so that it is retried
+  usb_host_client_handle_events(client_, (stopping_.load() || any_closing) ? pdMS_TO_TICKS(10)
+                                                                           : portMAX_DELAY);
   return false;
 }
 
@@ -541,8 +555,13 @@ bool XboxHost::try_finish_close(const std::shared_ptr<Controller> &c) {
   // so deinitialize() keeps waiting and the client is not deregistered --
   // until its device is closed.
   if (c->interface_claimed_) {
-    for (uint8_t ep : {c->ep_in_, c->ep_out_})
-      usb_host_endpoint_clear(c->device_, ep);
+    // once: a cleared endpoint is active again, and clearing it again fails
+    // (the library logs "EP command error") when the release below is retried
+    if (!c->endpoints_cleared_) {
+      for (uint8_t ep : {c->ep_in_, c->ep_out_})
+        usb_host_endpoint_clear(c->device_, ep);
+      c->endpoints_cleared_ = true;
+    }
     const esp_err_t err =
         usb_host_interface_release(client_, c->device_, c->info_.interface_number);
     if (err != ESP_OK) {
@@ -613,18 +632,12 @@ void XboxHost::on_in_done(Controller *c, usb_transfer_t *transfer) {
   // resubmit it, the endpoint is going away)
   const bool device_left = transfer->status == USB_TRANSFER_STATUS_NO_DEVICE ||
                            transfer->status == USB_TRANSFER_STATUS_CANCELED;
-  bool closing = false;
-  {
-    std::lock_guard<std::mutex> lk(c->mutex_);
-    closing = c->closing_;
-    if (!closing && !device_left && !c->gone_.load() && !stopping_.load()) {
-      transfer->num_bytes = c->ep_in_mps_;
-      c->in_busy_ = usb_host_transfer_submit(transfer) == ESP_OK;
-    }
-  }
-  if (closing) {
-    if (auto sp = find(c))
-      try_finish_close(sp);
+  // (a closing controller is not resubmitted: the task loop releases it once
+  // this callback has returned, see task_fn())
+  std::lock_guard<std::mutex> lk(c->mutex_);
+  if (!c->closing_ && !device_left && !c->gone_.load() && !stopping_.load()) {
+    transfer->num_bytes = c->ep_in_mps_;
+    c->in_busy_ = usb_host_transfer_submit(transfer) == ESP_OK;
   }
 }
 
@@ -634,18 +647,12 @@ void XboxHost::on_out_done(Controller *c, usb_transfer_t *transfer) {
       transfer->status != USB_TRANSFER_STATUS_CANCELED)
     logger_.debug("{:04x}:{:04x}: output transfer status {}", c->info_.vid, c->info_.pid,
                   static_cast<int>(transfer->status));
-  bool closing = false;
-  {
-    std::lock_guard<std::mutex> lk(c->mutex_);
-    c->out_busy_ = false;
-    closing = c->closing_;
-    if (!closing && !c->gone_.load())
-      c->submit_next_output_locked();
-  }
-  if (closing) {
-    if (auto sp = find(c))
-      try_finish_close(sp);
-  }
+  // (a closing controller sends nothing more: the task loop releases it once
+  // this callback has returned, see task_fn())
+  std::lock_guard<std::mutex> lk(c->mutex_);
+  c->out_busy_ = false;
+  if (!c->closing_ && !c->gone_.load())
+    c->submit_next_output_locked();
 }
 
 void XboxHost::handle_packet(Controller *c, std::span<const uint8_t> data) {
