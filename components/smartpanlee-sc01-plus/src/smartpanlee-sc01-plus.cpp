@@ -108,17 +108,22 @@ SmartPanleeSc01Plus::touchpad_convert(const SmartPanleeSc01Plus::TouchpadData &d
   return temp_data;
 }
 
+// i80 on_color_trans_done: called from the LCD ISR when a tx_color transfer
+// finished - for EVERY tx_color, LVGL's flush or a direct write_lcd_lines(),
+// with no way to tell them apart. LcdTransferGate::complete() releases LVGL
+// only if the finished transfer was LVGL's flush (and on the display that
+// flush belongs to, not lv_display_get_default()), and wakes the task waiting
+// for a direct write.
 bool SmartPanleeSc01Plus::panel_io_color_trans_done(esp_lcd_panel_io_handle_t panel_io,
                                                     esp_lcd_panel_io_event_data_t *edata,
                                                     void *user_ctx) {
   (void)panel_io;
   (void)edata;
-  (void)user_ctx;
-  auto *display = lv_display_get_default();
-  if (display) {
-    lv_display_flush_ready(display);
+  auto *board = static_cast<SmartPanleeSc01Plus *>(user_ctx);
+  if (board == nullptr) {
+    return false;
   }
-  return false;
+  return board->lcd_transfer_gate_.complete();
 }
 
 bool SmartPanleeSc01Plus::initialize_lcd() {
@@ -146,8 +151,10 @@ bool SmartPanleeSc01Plus::initialize_lcd() {
     .cs_gpio_num = lcd_cs_io,
     .pclk_hz = lcd_clock_speed_hz,
     .trans_queue_depth = 10,
-    .on_color_trans_done = nullptr,
-    .user_ctx = nullptr,
+    // Registered with the IO, before any transfer: every tx_color completion
+    // must reach the transfer gate (see panel_io_color_trans_done()).
+    .on_color_trans_done = &SmartPanleeSc01Plus::panel_io_color_trans_done,
+    .user_ctx = this,
     .lcd_cmd_bits = 8,
     .lcd_param_bits = 8,
     .dc_levels =
@@ -201,8 +208,11 @@ bool SmartPanleeSc01Plus::initialize_display(size_t pixel_buffer_size) {
     return false;
   }
   if (display_) {
-    logger_.warn("Display already initialized, not initializing again!");
-    return false;
+    // Same contract as the ESP32-P4 BSPs: the display exists, so report
+    // success, but never recreate it (or its draw buffers) under LVGL.
+    logger_.warn("Display already initialized; ignoring re-initialization request (the pixel "
+                 "buffer size cannot be changed after the first call)");
+    return true;
   }
 
   display_ = std::make_shared<Display<Pixel>>(
@@ -212,6 +222,10 @@ bool SmartPanleeSc01Plus::initialize_display(size_t pixel_buffer_size) {
           .flush_callback =
               [this](lv_display_t *disp, const lv_area_t *area, uint8_t *color_map) {
                 if (display_driver_) {
+                  // The flush reaches write_lcd_lines() through the display
+                  // driver with the FLUSH flag set, but without the display:
+                  // record which one it is, so only that one is released.
+                  flush_display_.store(disp, std::memory_order_release);
                   display_driver_->flush(disp, area, color_map);
                 }
               },
@@ -241,11 +255,6 @@ bool SmartPanleeSc01Plus::initialize_display(size_t pixel_buffer_size) {
       .invert_y = touch_invert_y,
       .log_level = espp::Logger::Verbosity::WARN});
 
-  const esp_lcd_panel_io_callbacks_t callbacks = {
-      .on_color_trans_done = &SmartPanleeSc01Plus::panel_io_color_trans_done,
-  };
-  ESP_ERROR_CHECK(esp_lcd_panel_io_register_event_callbacks(panel_io_, &callbacks, nullptr));
-
   return true;
 }
 
@@ -266,9 +275,12 @@ float SmartPanleeSc01Plus::brightness() const {
 }
 
 size_t SmartPanleeSc01Plus::rotated_display_width() const {
-  auto *display = lv_display_get_default();
-  auto rotation = display ? lv_display_get_rotation(display) : LV_DISPLAY_ROTATION_0;
-  switch (rotation) {
+  // Rotation of the BSP's own display, not lv_display_get_default() (an app
+  // may create another LVGL display and make it the default); before
+  // initialize_display(), the rotation it will be created with.
+  auto rot = display_ ? lv_display_get_rotation(display_->get_lvgl_display())
+                      : static_cast<lv_display_rotation_t>(rotation);
+  switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
     return lcd_height_;
@@ -280,9 +292,12 @@ size_t SmartPanleeSc01Plus::rotated_display_width() const {
 }
 
 size_t SmartPanleeSc01Plus::rotated_display_height() const {
-  auto *display = lv_display_get_default();
-  auto rotation = display ? lv_display_get_rotation(display) : LV_DISPLAY_ROTATION_0;
-  switch (rotation) {
+  // Rotation of the BSP's own display, not lv_display_get_default() (an app
+  // may create another LVGL display and make it the default); before
+  // initialize_display(), the rotation it will be created with.
+  auto rot = display_ ? lv_display_get_rotation(display_->get_lvgl_display())
+                      : static_cast<lv_display_rotation_t>(rotation);
+  switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
     return lcd_width_;
@@ -391,41 +406,73 @@ void SmartPanleeSc01Plus::write_command(uint8_t command, std::span<const uint8_t
 
 void SmartPanleeSc01Plus::write_lcd_lines(int xs, int ys, int xe, int ye, const uint8_t *data,
                                           uint32_t user_data) {
-  (void)user_data;
   if (panel_io_ == nullptr) {
     return;
   }
-  if (data == nullptr) {
-    logger_.error("lcd_send_lines: Null data for ({},{}) to ({},{})", xs, ys, xe, ye);
+  // LVGL's flush reaches here through the display driver with the FLUSH flag:
+  // it must be released exactly once, when its transfer finished (or now, if
+  // it is not drawn).
+  static constexpr uint32_t flush_bit = 1u
+                                        << static_cast<uint32_t>(display_drivers::Flags::FLUSH_BIT);
+  lv_display_t *flush_display =
+      (user_data & flush_bit) != 0 ? flush_display_.load(std::memory_order_acquire) : nullptr;
+  if (data == nullptr || xs < 0 || ys < 0 || xe < xs || ye < ys) {
+    logger_.error("lcd_send_lines: Bad region or null data: ({},{}) to ({},{})", xs, ys, xe, ye);
+    if (flush_display != nullptr) {
+      lv_display_flush_ready(flush_display);
+    }
     return;
   }
-  if (xs < 0 || ys < 0 || xe < xs || ye < ys) {
-    logger_.error("lcd_send_lines: Bad region: ({},{}) to ({},{})", xs, ys, xe, ye);
-    return;
+  // Window + pixels as one operation, serialized with every other draw
+  // through the transfer gate: the i80 panel IO is not thread-safe, and a
+  // window set by one task must not be followed by another task's pixels.
+  esp_err_t err = ESP_OK;
+  auto issue = [&]() {
+    std::array<uint8_t, 4> window = {
+        static_cast<uint8_t>((xs >> 8) & 0xFF),
+        static_cast<uint8_t>(xs & 0xFF),
+        static_cast<uint8_t>((xe >> 8) & 0xFF),
+        static_cast<uint8_t>(xe & 0xFF),
+    };
+    err = esp_lcd_panel_io_tx_param(panel_io_, static_cast<uint8_t>(DisplayDriver::Command::caset),
+                                    window.data(), window.size());
+    if (err != ESP_OK) {
+      return false;
+    }
+    window = {
+        static_cast<uint8_t>((ys >> 8) & 0xFF),
+        static_cast<uint8_t>(ys & 0xFF),
+        static_cast<uint8_t>((ye >> 8) & 0xFF),
+        static_cast<uint8_t>(ye & 0xFF),
+    };
+    err = esp_lcd_panel_io_tx_param(panel_io_, static_cast<uint8_t>(DisplayDriver::Command::raset),
+                                    window.data(), window.size());
+    if (err != ESP_OK) {
+      return false;
+    }
+    size_t width = static_cast<size_t>(xe - xs + 1);
+    size_t height = static_cast<size_t>(ye - ys + 1);
+    size_t num_bytes = width * height * sizeof(Pixel);
+    err = esp_lcd_panel_io_tx_color(panel_io_, static_cast<int>(DisplayDriver::Command::ramwr),
+                                    data, num_bytes);
+    return err == ESP_OK;
+  };
+  bool ok;
+  if (flush_display != nullptr) {
+    // Left in flight: the transfer-done ISR releases LVGL, which renders the
+    // next area meanwhile. A failed draw is released by the gate at once.
+    ok = lcd_transfer_gate_.flush(flush_display, issue) == LcdTransferGate::FlushResult::IN_FLIGHT;
+  } else {
+    // A direct write (or one without the FLUSH flag): blocks until the panel
+    // finished reading data, and never releases LVGL's flush.
+    ok = lcd_transfer_gate_.draw_and_wait(issue);
   }
-  std::array<uint8_t, 4> window = {
-      static_cast<uint8_t>((xs >> 8) & 0xFF),
-      static_cast<uint8_t>(xs & 0xFF),
-      static_cast<uint8_t>((xe >> 8) & 0xFF),
-      static_cast<uint8_t>(xe & 0xFF),
-  };
-  ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(panel_io_,
-                                            static_cast<uint8_t>(DisplayDriver::Command::caset),
-                                            window.data(), window.size()));
-  window = {
-      static_cast<uint8_t>((ys >> 8) & 0xFF),
-      static_cast<uint8_t>(ys & 0xFF),
-      static_cast<uint8_t>((ye >> 8) & 0xFF),
-      static_cast<uint8_t>(ye & 0xFF),
-  };
-  ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(panel_io_,
-                                            static_cast<uint8_t>(DisplayDriver::Command::raset),
-                                            window.data(), window.size()));
-  size_t width = static_cast<size_t>(xe - xs + 1);
-  size_t height = static_cast<size_t>(ye - ys + 1);
-  size_t num_bytes = width * height * sizeof(Pixel);
-  ESP_ERROR_CHECK(esp_lcd_panel_io_tx_color(
-      panel_io_, static_cast<int>(DisplayDriver::Command::ramwr), data, num_bytes));
+  if (err != ESP_OK) {
+    logger_.error_rate_limited("lcd_send_lines: panel IO transfer failed: {}",
+                               esp_err_to_name(err));
+  } else if (!ok) {
+    logger_.warn_rate_limited("lcd_send_lines: the panel transfer did not complete");
+  }
 }
 
 } // namespace espp

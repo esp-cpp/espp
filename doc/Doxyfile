@@ -320,7 +320,9 @@ INPUT = \
   $(PROJECT_PATH)/components/dispatcher/include/dispatcher.hpp \
   $(PROJECT_PATH)/components/dispatcher/include/dispatcher_worker.hpp \
   $(PROJECT_PATH)/components/display/include/display.hpp \
+  $(PROJECT_PATH)/components/display/include/lcd_transfer_gate.hpp \
   $(PROJECT_PATH)/components/display_drivers/include/display_drivers.hpp \
+  $(PROJECT_PATH)/components/display_drivers/include/display_region.hpp \
   $(PROJECT_PATH)/components/display_drivers/include/gc9a01.hpp \
   $(PROJECT_PATH)/components/display_drivers/include/ek79007.hpp \
   $(PROJECT_PATH)/components/display_drivers/include/ili9341.hpp \

@@ -18,6 +18,7 @@
 #include <esp_lcd_panel_commands.h>
 
 #include "display.hpp"
+#include "display_region.hpp"
 
 namespace espp {
 namespace display_drivers {
@@ -149,16 +150,6 @@ template <typename Command = uint8_t> struct DisplayInitCmd {
   Command command;                   /**< Command byte */
   std::vector<uint8_t> parameters{}; /**< Optional command parameters */
   size_t delay_ms = 0;               /**< Delay in milliseconds after sending the command. */
-};
-
-/**
- * @brief Common rectangle used by the reusable display-driver base classes.
- */
-struct Region {
-  int xs{0};
-  int ys{0};
-  int xe{0};
-  int ye{0};
 };
 
 /**
@@ -481,26 +472,68 @@ public:
   /// @param height Height in pixels.
   /// @param color RGB565 color value.
   void clear(size_t x, size_t y, size_t width, size_t height, uint16_t color = 0x0000) override {
-    auto region = transform_region(apply_offset({.xs = static_cast<int>(x),
-                                                 .ys = static_cast<int>(y),
-                                                 .xe = static_cast<int>(x + width),
-                                                 .ye = static_cast<int>(y + height)}));
-
     std::array<uint16_t, 1024> color_words;
     color_words.fill(color);
+    // Same wire byte order as fill() sends LVGL's RGB565 pixels in.
+    preprocess_color_map(reinterpret_cast<uint8_t *>(color_words.data()), color_words.size());
 
     std::scoped_lock lock(io_mutex_);
     if (uses_panel_io()) {
       config_.panel_io->wait();
     }
-    write_window(region);
-
-    auto total_pixels = width * height;
-    for (size_t written = 0; written < total_pixels; written += color_words.size()) {
-      auto chunk_pixels = std::min(total_pixels - written, color_words.size());
+    // One window + memory write per chunk of whole rows: the memory write
+    // command (RAMWR) restarts at its window's start, so a region larger than
+    // the color buffer cannot be sent as several RAMWRs into one window (only
+    // the first chunk's pixels would be filled, over and over).
+    for_each_fill_chunk(x, y, width, height, color_words.size(), [&](const Region &chunk) {
+      write_window(transform_region(apply_offset(chunk)));
+      auto chunk_pixels = static_cast<size_t>(chunk.xe - chunk.xs + 1) *
+                          static_cast<size_t>(chunk.ye - chunk.ys + 1);
       write_command(protocol_.memory_write_command,
                     {reinterpret_cast<const uint8_t *>(color_words.data()), chunk_pixels * 2}, 0);
+    });
+  }
+
+  /// @brief Write pixel data as-is into a raw panel window, serialized with
+  ///        LVGL's flush, fill() and clear().
+  /// @details Unlike fill(), the coordinates are panel (controller memory)
+  ///          coordinates: no offset or controller transform is applied, and
+  ///          the data is sent without color preprocessing (byte swap). The
+  ///          window and memory-write commands are issued under the same lock
+  ///          as the LVGL flush, so a draw from another task cannot interleave
+  ///          with them. With a <tt>PanelIo</tt> transport the transfer is
+  ///          queued after the transfers in flight completed and this returns
+  ///          without waiting for it: @p data must stay valid until the
+  ///          transport finished (<tt>PanelIo::wait()</tt>), and @p flags reach
+  ///          the transport's post-transaction callback. With the legacy
+  ///          <tt>lcd_send_lines</tt> callback it is forwarded to it (which
+  ///          must not call back into this function); otherwise the write is
+  ///          blocking.
+  /// @param xs Starting column (inclusive).
+  /// @param ys Starting row (inclusive).
+  /// @param xe Ending column (inclusive).
+  /// @param ye Ending row (inclusive).
+  /// @param data Pixel payload bytes, in the panel's wire format.
+  /// @param size Payload size in bytes.
+  /// @param flags Optional transport/user flags.
+  void write_lines(int xs, int ys, int xe, int ye, const uint8_t *data, size_t size,
+                   uint32_t flags = 0) {
+    Region region{.xs = xs, .ys = ys, .xe = xe, .ye = ye};
+    if (uses_panel_io()) {
+      std::scoped_lock lock(io_mutex_);
+      config_.panel_io->wait();
+      queue_window(region);
+      config_.panel_io->queue_command(protocol_.memory_write_command);
+      config_.panel_io->queue_pixels(data, size, flags);
+      return;
     }
+    if (config_.lcd_send_lines) {
+      config_.lcd_send_lines(xs, ys, xe, ye, data, flags);
+      return;
+    }
+    std::scoped_lock lock(io_mutex_);
+    write_window(region);
+    write_command(protocol_.memory_write_command, {data, size}, flags);
   }
 
 protected:

@@ -23,6 +23,7 @@
 #include "ft5x06.hpp"
 #include "i2c.hpp"
 #include "interrupt.hpp"
+#include "lcd_transfer_gate.hpp"
 #include "led.hpp"
 #include "sdcard.hpp"
 #include "st7796.hpp"
@@ -210,8 +211,13 @@ public:
   /// \param ye Inclusive end Y coordinate.
   /// \param data Pointer to pixel payload data.
   /// \param user_data Opaque user data passed by the caller.
-  /// \note This method queues the panel transfer asynchronously and may return
-  ///       before the write has completed.
+  /// \note Blocks until the panel finished reading \p data, so the caller may
+  ///       reuse or free it on return. Serialized with the LVGL flush: an LVGL
+  ///       flush in flight completes first, and this draw never releases
+  ///       LVGL's flush. (Only the LVGL flush, which reaches this through the
+  ///       display driver with the FLUSH bit in \p user_data, is left in
+  ///       flight.)
+  /// \note Must not be called from an ISR.
   void write_lcd_lines(int xs, int ys, int xe, int ye, const uint8_t *data, uint32_t user_data);
 
   /// How initialize_audio() sets the audio system up: the application's side
@@ -443,6 +449,17 @@ protected:
   TouchpadData touchpad_data_;
   touch_callback_t touch_callback_{nullptr};
 
+  // Serializes the panel's draws (the LVGL flush and write_lcd_lines()) and
+  // attributes each i80 color-transfer-done callback to the draw that issued
+  // it, so only LVGL's own flush completion calls lv_display_flush_ready().
+  // Declared before display_ (and everything else that can call into it) so
+  // it is destroyed after them: the LVGL task and a late transfer-done ISR
+  // must never see its mutex / semaphore deleted.
+  LcdTransferGate lcd_transfer_gate_{
+      [](void *disp) { lv_display_flush_ready(static_cast<lv_display_t *>(disp)); }};
+  // The LVGL display being flushed, recorded by the flush callback (the
+  // display driver hands write_lcd_lines() only a FLUSH flag, not the display).
+  std::atomic<lv_display_t *> flush_display_{nullptr};
   std::shared_ptr<Display<Pixel>> display_;
   std::shared_ptr<DisplayDriver> display_driver_{static_cast<DisplayDriver *>(nullptr)};
   std::shared_ptr<Led> backlight_;

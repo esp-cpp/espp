@@ -1,6 +1,7 @@
 #include "ws-s3-touch.hpp"
 
 #include <array>
+#include <atomic>
 
 using namespace espp;
 
@@ -14,9 +15,19 @@ using namespace espp;
 static constexpr int FLUSH_BIT = (1 << (int)espp::display_drivers::Flags::FLUSH_BIT);
 static constexpr int DC_LEVEL_BIT = (1 << (int)espp::display_drivers::Flags::DC_LEVEL_BIT);
 
+// The LVGL display whose flush queued the in-flight FLUSH transaction,
+// recorded by the flush callback in initialize_display(). The SPI
+// post-transaction callback releases exactly this display, not
+// lv_display_get_default(): an application that creates another LVGL display
+// (and makes it the default) would otherwise have that one released instead,
+// and this display would wait on its flush forever.
+static std::atomic<lv_display_t *> flush_display{nullptr};
+
 static void IRAM_ATTR lcd_spi_flush_ready(uint32_t) {
-  lv_display_t *disp = lv_display_get_default();
-  lv_display_flush_ready(disp);
+  lv_display_t *disp = flush_display.load(std::memory_order_acquire);
+  if (disp != nullptr) {
+    lv_display_flush_ready(disp);
+  }
 }
 
 bool WsS3Touch::initialize_lcd() {
@@ -102,8 +113,11 @@ bool WsS3Touch::initialize_display(size_t pixel_buffer_size) {
     return false;
   }
   if (display_) {
-    logger_.warn("Display already initialized, not initializing again!");
-    return false;
+    // Same contract as the ESP32-P4 BSPs: the display exists, so report
+    // success, but never recreate it (or its draw buffers) under LVGL.
+    logger_.warn("Display already initialized; ignoring re-initialization request (the pixel "
+                 "buffer size cannot be changed after the first call)");
+    return true;
   }
   logger_.info("Initializing display with pixel buffer size: {}", pixel_buffer_size);
   // initialize the display / lvgl
@@ -115,6 +129,7 @@ bool WsS3Touch::initialize_display(size_t pixel_buffer_size) {
           .flush_callback =
               [this](lv_display_t *disp, const lv_area_t *area, uint8_t *color_map) {
                 if (display_driver_) {
+                  flush_display.store(disp, std::memory_order_release);
                   display_driver_->flush(disp, area, color_map);
                 }
               },
@@ -175,7 +190,7 @@ void WsS3Touch::write_lcd_frame(const uint16_t xs, const uint16_t ys, const uint
 
 void WsS3Touch::write_lcd_lines(int xs, int ys, int xe, int ye, const uint8_t *data,
                                 uint32_t user_data) {
-  if (!lcd_) {
+  if (!display_driver_) {
     return;
   }
   if (data == nullptr) {
@@ -189,25 +204,10 @@ void WsS3Touch::write_lcd_lines(int xs, int ys, int xe, int ye, const uint8_t *d
   size_t width = static_cast<size_t>(xe - xs + 1);
   size_t height = static_cast<size_t>(ye - ys + 1);
   size_t length = width * height * lcd_bytes_per_pixel;
-  lcd_->wait();
-  std::array<uint8_t, 4> window = {
-      static_cast<uint8_t>((xs >> 8) & 0xff),
-      static_cast<uint8_t>(xs & 0xff),
-      static_cast<uint8_t>((xe >> 8) & 0xff),
-      static_cast<uint8_t>(xe & 0xff),
-  };
-  lcd_->queue_command(static_cast<uint8_t>(DisplayDriver::Command::caset));
-  lcd_->queue_data(window);
-  window = {
-      static_cast<uint8_t>((ys >> 8) & 0xff),
-      static_cast<uint8_t>(ys & 0xff),
-      static_cast<uint8_t>((ye >> 8) & 0xff),
-      static_cast<uint8_t>(ye & 0xff),
-  };
-  lcd_->queue_command(static_cast<uint8_t>(DisplayDriver::Command::raset));
-  lcd_->queue_data(window);
-  lcd_->queue_command(static_cast<uint8_t>(DisplayDriver::Command::ramwr));
-  lcd_->queue_pixels(data, length, user_data);
+  // Through the display driver, under the lock its LVGL flush holds: the
+  // window and memory-write commands of a draw from another task cannot
+  // interleave with LVGL's.
+  display_driver_->write_lines(xs, ys, xe, ye, data, length, user_data);
 }
 
 WsS3Touch::Pixel *WsS3Touch::vram0() const {
@@ -242,9 +242,12 @@ float WsS3Touch::brightness() const {
 }
 
 size_t WsS3Touch::rotated_display_width() const {
-  auto *display = lv_display_get_default();
-  auto rotation = display ? lv_display_get_rotation(display) : LV_DISPLAY_ROTATION_0;
-  switch (rotation) {
+  // Rotation of the BSP's own display, not lv_display_get_default() (an app
+  // may create another LVGL display and make it the default); before
+  // initialize_display(), the rotation it will be created with.
+  auto rot = display_ ? lv_display_get_rotation(display_->get_lvgl_display())
+                      : static_cast<lv_display_rotation_t>(rotation);
+  switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
     return lcd_height_;
@@ -256,9 +259,12 @@ size_t WsS3Touch::rotated_display_width() const {
 }
 
 size_t WsS3Touch::rotated_display_height() const {
-  auto *display = lv_display_get_default();
-  auto rotation = display ? lv_display_get_rotation(display) : LV_DISPLAY_ROTATION_0;
-  switch (rotation) {
+  // Rotation of the BSP's own display, not lv_display_get_default() (an app
+  // may create another LVGL display and make it the default); before
+  // initialize_display(), the rotation it will be created with.
+  auto rot = display_ ? lv_display_get_rotation(display_->get_lvgl_display())
+                      : static_cast<lv_display_rotation_t>(rotation);
+  switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
     return lcd_width_;

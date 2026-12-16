@@ -38,6 +38,7 @@
 #include "i2c.hpp"
 #include "ili9881.hpp"
 #include "interrupt.hpp"
+#include "lcd_transfer_gate.hpp"
 #include "led.hpp"
 #include "sdcard.hpp"
 #include "task.hpp"
@@ -222,7 +223,17 @@ public:
   const std::shared_ptr<DisplayDriver> &display_driver() const { return display_driver_; }
 
   /// Write lines to the LCD
-  /// \note This method queues the panel transfer asynchronously.
+  /// \param xs Start column (inclusive)
+  /// \param ys Start row (inclusive)
+  /// \param xe End column (inclusive)
+  /// \param ye End row (inclusive)
+  /// \param data RGB565 pixels of the region, row-major and tightly packed
+  /// \param user_data Unused
+  /// \note Blocks until the panel finished reading \p data (the copy into the
+  ///       frame buffer completed), so the caller may reuse or free it on
+  ///       return. Serialized with the LVGL flush: an LVGL flush in flight
+  ///       completes first, and this draw never releases LVGL's flush.
+  /// \note Must not be called from the LVGL flush or from an ISR.
   void write_lcd_lines(int xs, int ys, int xe, int ye, const uint8_t *data, uint32_t user_data);
 
   /////////////////////////////////////////////////////////////////////////////
@@ -707,7 +718,22 @@ protected:
 #endif
 
   // Display state
+  // Serializes the panel's draws (the LVGL flush and write_lcd_lines()) and
+  // attributes each DPI transfer-done callback to the draw that issued it, so
+  // only LVGL's own flush completion calls lv_display_flush_ready() on the
+  // flushed display.
+  // Declared before display_ (and everything else that can call into it) so
+  // it is destroyed after them: the LVGL task and a late transfer-done ISR
+  // must never see its mutex / semaphore deleted.
+  LcdTransferGate lcd_transfer_gate_{
+      [](void *disp) { lv_display_flush_ready(static_cast<lv_display_t *>(disp)); }};
   std::shared_ptr<Display<Pixel>> display_;
+  // Rotation scratch buffer used by flush(). Allocated exactly once, in
+  // initialize_display() BEFORE display_ is created (and therefore before any
+  // GUI/LVGL task can invoke flush()), and never freed or reallocated after
+  // that (see initialize_display()'s re-initialization contract).
+  uint16_t *rotation_buffer_{nullptr};
+  size_t rotation_buffer_px_{0}; // allocated capacity of rotation_buffer_, in pixels
   std::shared_ptr<DisplayDriver> display_driver_{static_cast<DisplayDriver *>(nullptr)};
   std::shared_ptr<Led> backlight_;
   std::vector<Led::ChannelConfig> backlight_channel_configs_;
@@ -719,6 +745,10 @@ protected:
   DisplayController display_controller_{DisplayController::UNKNOWN};
 
   void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
+  // Rotation of the BSP-managed LVGL display (NOT lv_display_get_default(),
+  // which may be a different display if the app created its own); falls back to
+  // the configured default rotation before initialize_display().
+  lv_display_rotation_t current_display_rotation() const;
   static bool notify_lvgl_flush_ready(esp_lcd_panel_handle_t panel,
                                       esp_lcd_dpi_panel_event_data_t *edata, void *user_ctx);
 

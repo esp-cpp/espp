@@ -307,8 +307,8 @@ bool Esp32P4Wifi6DevKit::initialize_display(size_t pixel_buffer_size) {
   }
   // Re-initialization contract: the LVGL display, its draw buffers, and the
   // rotation scratch buffer are created exactly once. Once display_ exists a
-  // GUI/LVGL task may already be calling flush(), which reads
-  // rotation_buffer_ without locking, so nothing may be freed / reallocated /
+  // GUI/LVGL task may already be calling flush(), and a DMA2D copy may still
+  // be reading the scratch buffer, so nothing may be freed / reallocated /
   // resized here after that point - refuse re-init instead. (LVGL's draw
   // buffers are also fixed at first init, so a different pixel_buffer_size
   // could not take effect anyway.)
@@ -319,15 +319,13 @@ bool Esp32P4Wifi6DevKit::initialize_display(size_t pixel_buffer_size) {
   }
   logger_.info("Initializing LVGL display with pixel buffer size: {} pixels", pixel_buffer_size);
 
-  // Rotation scratch buffer (only used when the display is rotated). Allocate
-  // it BEFORE creating display_: flush() can only run once display_ exists, so
-  // this ordering (plus the re-init guard above) guarantees flush() never
-  // observes the buffer changing. An allocation failure fails display
-  // initialization outright: rotation can be enabled at any time later via
-  // lv_display_set_rotation() (there is no way to lock it off at the LVGL
-  // level), and without this buffer flush() would have to either send
-  // unrotated pixels at rotated coordinates (garbage on screen) or silently
-  // drop every flush - neither is an acceptable "working" display.
+  // Rotation scratch buffer (only used when the display is rotated), sized to
+  // the LVGL draw buffer. Allocate it BEFORE creating display_: flush() can
+  // only run once display_ exists, so this ordering (plus the re-init guard
+  // above) guarantees flush() never observes the buffer changing. An
+  // allocation failure fails display initialization outright: rotation can be
+  // enabled at any time later via lv_display_set_rotation(), and without this
+  // buffer flush() could only drop every rotated flush.
   if (rotation_buffer_ == nullptr) {
     rotation_buffer_ = (uint16_t *)heap_caps_malloc(pixel_buffer_size * sizeof(uint16_t),
                                                     MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -407,9 +405,19 @@ void Esp32P4Wifi6DevKit::write_lcd_lines(int xs, int ys, int xe, int ye, const u
     logger_.error("write_lcd_lines: Bad region: ({},{}) to ({},{})", xs, ys, xe, ye);
     return;
   }
-  esp_err_t err = esp_lcd_panel_draw_bitmap(lcd_handles_.panel, xs, ys, xe + 1, ye + 1, data);
+  // Serialized with the LVGL flush and blocking: the draw is issued once the
+  // transfer in flight (e.g. LVGL's DMA2D copy) completed, and this returns
+  // once the panel finished reading data, so the caller may reuse it. Its
+  // completion never releases LVGL's flush (see LcdTransferGate).
+  esp_err_t err = ESP_OK;
+  bool drawn = lcd_transfer_gate_.draw_and_wait([&]() {
+    err = esp_lcd_panel_draw_bitmap(lcd_handles_.panel, xs, ys, xe + 1, ye + 1, data);
+    return err == ESP_OK;
+  });
   if (err != ESP_OK) {
     logger_.error("write_lcd_lines: esp_lcd_panel_draw_bitmap failed: {}", esp_err_to_name(err));
+  } else if (!drawn) {
+    logger_.warn_rate_limited("write_lcd_lines: the panel transfer did not complete");
   }
 }
 
@@ -478,6 +486,7 @@ void Esp32P4Wifi6DevKit::flush(lv_display_t *disp, const lv_area_t *area, uint8_
   auto rot = lv_display_get_rotation(disp);
   int32_t ww = lv_area_get_width(area);
   int32_t hh = lv_area_get_height(area);
+  lv_color_format_t cf = lv_display_get_color_format(disp);
   if (rot > LV_DISPLAY_ROTATION_0) {
     // The scratch buffer was sized to the LVGL draw-buffer pixel count (and
     // initialize_display() fails if it cannot be allocated), so any flushed
@@ -487,32 +496,12 @@ void Esp32P4Wifi6DevKit::flush(lv_display_t *disp, const lv_area_t *area, uint8_
     // unrotated pixels at rotated coordinates would draw garbage.
     if (rotation_buffer_ == nullptr ||
         static_cast<size_t>(ww) * static_cast<size_t>(hh) > rotation_buffer_px_) {
-      static uint32_t rotation_drop_count = 0;
-      if ((rotation_drop_count++ % 100) == 0) {
-        logger_.error(
-            "flush: cannot rotate a {}x{} area (scratch buffer holds {} px); dropping the "
-            "flush (occurrence {})",
-            ww, hh, rotation_buffer_px_, rotation_drop_count);
-      }
+      logger_.error_rate_limited(
+          "flush: cannot rotate a {}x{} area (scratch buffer holds {} px); dropping the flush", ww,
+          hh, rotation_buffer_px_);
       lv_display_flush_ready(disp);
       return;
     }
-    lv_color_format_t cf = lv_display_get_color_format(disp);
-    uint32_t w_stride = lv_draw_buf_width_to_stride(ww, cf);
-    uint32_t h_stride = lv_draw_buf_width_to_stride(hh, cf);
-    if (rot == LV_DISPLAY_ROTATION_180) {
-      // 180° keeps the source dimensions (unlike 90/270), so pass ww/hh and the
-      // width-based stride for both source and destination.
-      lv_draw_sw_rotate(px_map, rotation_buffer_, ww, hh, w_stride, w_stride,
-                        LV_DISPLAY_ROTATION_180, cf);
-    } else if (rot == LV_DISPLAY_ROTATION_90) {
-      lv_draw_sw_rotate(px_map, rotation_buffer_, ww, hh, w_stride, h_stride,
-                        LV_DISPLAY_ROTATION_90, cf);
-    } else if (rot == LV_DISPLAY_ROTATION_270) {
-      lv_draw_sw_rotate(px_map, rotation_buffer_, ww, hh, w_stride, h_stride,
-                        LV_DISPLAY_ROTATION_270, cf);
-    }
-    px_map = reinterpret_cast<uint8_t *>(rotation_buffer_);
     // Rotate a local copy of the area; LVGL provides a const area* and mutating
     // it via const_cast would be undefined behavior.
     lv_area_t rotated = *area;
@@ -523,38 +512,77 @@ void Esp32P4Wifi6DevKit::flush(lv_display_t *disp, const lv_area_t *area, uint8_
     offsety2 = rotated.y2;
   }
 
-  esp_err_t err = esp_lcd_panel_draw_bitmap(lcd_handles_.panel, offsetx1, offsety1, offsetx2 + 1,
-                                            offsety2 + 1, px_map);
+  // Serialized with write_lcd_lines() through the transfer gate: the rotation
+  // into the scratch buffer and the draw run once the transfer in flight
+  // completed, and only this flush's own completion (notify_lvgl_flush_ready)
+  // releases LVGL - a direct write_lcd_lines() completion never does. A draw
+  // that fails never generates a completion, so the gate releases LVGL at
+  // once instead of leaving it waiting forever.
+  esp_err_t err = ESP_OK;
+  auto result = lcd_transfer_gate_.flush(disp, [&]() {
+    if (rot > LV_DISPLAY_ROTATION_0) {
+      uint32_t w_stride = lv_draw_buf_width_to_stride(ww, cf);
+      uint32_t h_stride = lv_draw_buf_width_to_stride(hh, cf);
+      if (rot == LV_DISPLAY_ROTATION_180) {
+        // 180 degrees keeps the source dimensions (unlike 90/270), so pass
+        // ww/hh and the width-based stride for both source and destination.
+        lv_draw_sw_rotate(px_map, rotation_buffer_, ww, hh, w_stride, w_stride,
+                          LV_DISPLAY_ROTATION_180, cf);
+      } else if (rot == LV_DISPLAY_ROTATION_90) {
+        lv_draw_sw_rotate(px_map, rotation_buffer_, ww, hh, w_stride, h_stride,
+                          LV_DISPLAY_ROTATION_90, cf);
+      } else if (rot == LV_DISPLAY_ROTATION_270) {
+        lv_draw_sw_rotate(px_map, rotation_buffer_, ww, hh, w_stride, h_stride,
+                          LV_DISPLAY_ROTATION_270, cf);
+      }
+      px_map = reinterpret_cast<uint8_t *>(rotation_buffer_);
+    }
+    err = esp_lcd_panel_draw_bitmap(lcd_handles_.panel, offsetx1, offsety1, offsetx2 + 1,
+                                    offsety2 + 1, px_map);
+    return err == ESP_OK;
+  });
   if (err != ESP_OK) {
-    logger_.error("flush: esp_lcd_panel_draw_bitmap failed: {}", esp_err_to_name(err));
-    // A failed draw never generates the on_color_trans_done callback, so mark
-    // the flush ready here; otherwise LVGL would wait on this flush forever
-    // and rendering would stall.
-    lv_display_flush_ready(disp);
+    logger_.error_rate_limited("flush: esp_lcd_panel_draw_bitmap failed: {}", esp_err_to_name(err));
+  } else if (result == LcdTransferGate::FlushResult::DROPPED) {
+    logger_.warn_rate_limited("flush: the previous panel transfer did not complete; dropping "
+                              "the flush");
   }
 }
 
 // NOTE: this DPI on_color_trans_done callback runs in one of two contexts
 // (see esp_lcd_panel_dpi.c): directly from esp_lcd_panel_draw_bitmap() in the
-// calling task (CPU-copy path, ILI9881C/EK79007), or from the DMA2D
-// transfer-done ISR (JD9365, where DMA2D is enabled). It must therefore be
-// ISR-safe: the only work done here is a couple of null checks and
-// Display::notify_flush_ready() -> lv_display_flush_ready(), which just clears
-// the display's `flushing` flag (no locking/allocation/logging; LVGL provides
-// LV_ATTRIBUTE_FLUSH_READY for exactly this use). It is kept IRAM_ATTR so it
-// still satisfies the esp_ptr_in_iram() check esp_lcd performs on registration
-// when CONFIG_LCD_DSI_ISR_CACHE_SAFE is enabled. No task is woken here, so the
-// correct "yield required" return value is always false.
+// calling task (CPU-copy path), or from the DMA2D transfer-done ISR (where
+// DMA2D is enabled). It fires for EVERY draw, LVGL's flush or a direct
+// write_lcd_lines(), and cannot tell them apart: LcdTransferGate::complete()
+// releases LVGL only if the completed transfer was LVGL's flush, and wakes the
+// task waiting for it. It is ISR-safe (an atomic exchange,
+// lv_display_flush_ready(), which only clears the display's flushing flags,
+// and a semaphore give) but NOT cache-safe: LcdTransferGate::complete() is an
+// inline header function and lv_display_flush_ready() lives in flash, so
+// neither is in IRAM even though this function is IRAM_ATTR. It must never
+// run while the flash cache is disabled; refuse the configurations that would
+// make the DSI / 2D-DMA ISRs run in that state (both off by default) rather
+// than ship a firmware that hard-faults on the first SPI-flash write during a
+// flush (with CONFIG_LCD_DSI_ISR_CACHE_SAFE, registering this callback would
+// still pass esp_lcd's esp_ptr_in_iram() check).
+#if defined(CONFIG_LCD_DSI_ISR_CACHE_SAFE) && CONFIG_LCD_DSI_ISR_CACHE_SAFE
+#error                                                                                             \
+    "esp32-p4-wifi6-dev-kit: CONFIG_LCD_DSI_ISR_CACHE_SAFE runs the DSI transfer-done callback with the flash cache disabled, but it calls lv_display_flush_ready() (in flash); disable it"
+#endif
+#if defined(CONFIG_DMA2D_ISR_IRAM_SAFE) && CONFIG_DMA2D_ISR_IRAM_SAFE
+#error                                                                                             \
+    "esp32-p4-wifi6-dev-kit: CONFIG_DMA2D_ISR_IRAM_SAFE runs the DPI transfer-done callback (from the 2D-DMA ISR) with the flash cache disabled, but it calls lv_display_flush_ready() (in flash); disable it"
+#endif
 bool IRAM_ATTR Esp32P4Wifi6DevKit::notify_lvgl_flush_ready(esp_lcd_panel_handle_t panel,
                                                            esp_lcd_dpi_panel_event_data_t *edata,
                                                            void *user_ctx) {
   (void)panel;
   (void)edata;
   auto *board = static_cast<espp::Esp32P4Wifi6DevKit *>(user_ctx);
-  if (board && board->display_) {
-    board->display_->notify_flush_ready();
+  if (board == nullptr) {
+    return false;
   }
-  return false; // no high-priority task was woken
+  return board->lcd_transfer_gate_.complete();
 }
 
 void Esp32P4Wifi6DevKit::dsi_write_command(uint8_t cmd, std::span<const uint8_t> params,
