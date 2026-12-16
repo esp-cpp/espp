@@ -336,29 +336,29 @@ UsbHost::~UsbHost() {
   }
 }
 
-UsbHost::HidDevice::Info UsbHost::read_info(hid_host_device_handle_t handle) {
-  HidDevice::Info info;
+bool UsbHost::read_info(hid_host_device_handle_t handle, HidDevice::Info &info) {
   hid_host_dev_info_t dev_info{};
-  if (hid_host_get_device_info(handle, &dev_info) == ESP_OK) {
-    info.vid = dev_info.VID;
-    info.pid = dev_info.PID;
-    info.manufacturer = wchars_to_utf8(dev_info.iManufacturer);
-    info.product = wchars_to_utf8(dev_info.iProduct);
-    info.serial_number = wchars_to_utf8(dev_info.iSerialNumber);
+  if (hid_host_get_device_info(handle, &dev_info) != ESP_OK) {
+    return false;
   }
-  return info;
+  info.vid = dev_info.VID;
+  info.pid = dev_info.PID;
+  info.manufacturer = wchars_to_utf8(dev_info.iManufacturer);
+  info.product = wchars_to_utf8(dev_info.iProduct);
+  info.serial_number = wchars_to_utf8(dev_info.iSerialNumber);
+  return true;
 }
 
-UsbHost::HidDevice::Params UsbHost::read_params(hid_host_device_handle_t handle) {
-  HidDevice::Params params;
+bool UsbHost::read_params(hid_host_device_handle_t handle, HidDevice::Params &params) {
   hid_host_dev_params_t dev_params{};
-  if (hid_host_device_get_params(handle, &dev_params) == ESP_OK) {
-    params.address = dev_params.addr;
-    params.interface_number = dev_params.iface_num;
-    params.sub_class = dev_params.sub_class;
-    params.protocol = dev_params.proto;
+  if (hid_host_device_get_params(handle, &dev_params) != ESP_OK) {
+    return false;
   }
-  return params;
+  params.address = dev_params.addr;
+  params.interface_number = dev_params.iface_num;
+  params.sub_class = dev_params.sub_class;
+  params.protocol = dev_params.proto;
+  return true;
 }
 
 bool UsbHost::initialize(std::error_code &ec) {
@@ -861,7 +861,16 @@ bool UsbHost::hid_task_fn(std::mutex & /*m*/, std::condition_variable & /*cv*/) 
   // driver has an event, so this only bounds how quickly stop_hid_task() is
   // noticed (and the idle wakeup rate), not event latency.
   static constexpr auto kPumpWait = pdMS_TO_TICKS(100);
-  const esp_err_t err = hid_host_handle_events(kPumpWait);
+  // Let a PumpPause (dispatch task) in between two pump calls: it waits for the
+  // pump to come back out of the driver, which takes at most kPumpWait.
+  while (pump_pause_requests_.load() > 0 && hid_task_run_.load()) {
+    std::this_thread::sleep_for(1ms);
+  }
+  esp_err_t err = ESP_OK;
+  {
+    std::lock_guard<std::mutex> lk(pump_mutex_);
+    err = hid_host_handle_events(kPumpWait);
+  }
   if (err == ESP_FAIL) {
     hid_task_run_.store(false);
   } else if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
@@ -873,6 +882,17 @@ bool UsbHost::hid_task_fn(std::mutex & /*m*/, std::condition_variable & /*cv*/) 
     }
   }
   return !hid_task_run_.load(); // true = stop the task
+}
+
+UsbHost::PumpPause::PumpPause(UsbHost &h)
+    : host(h) {
+  host.pump_pause_requests_.fetch_add(1);
+  host.pump_mutex_.lock();
+}
+
+UsbHost::PumpPause::~PumpPause() {
+  host.pump_mutex_.unlock();
+  host.pump_pause_requests_.fetch_sub(1);
 }
 
 void UsbHost::stop_hid_task() {
@@ -925,6 +945,11 @@ void UsbHost::release_tracked_device(hid_host_device_handle_t handle) {
   if (empty) {
     tracked_cv_.notify_all();
   }
+}
+
+bool UsbHost::is_tracked(hid_host_device_handle_t handle) const {
+  std::lock_guard<std::mutex> lk(tracked_mutex_);
+  return driver_tracked_.count(handle) != 0;
 }
 
 void UsbHost::clear_tracked_devices() {
@@ -1137,8 +1162,36 @@ void UsbHost::handle_new_device(hid_host_device_handle_t handle) {
   // Identity + interface parameters are readable before the interface is
   // opened (the driver has already enumerated the device); snapshot them now,
   // they are static for the life of the connection.
-  HidDevice::Info info = read_info(handle);
-  HidDevice::Params params = read_params(handle);
+  //
+  // Read them with the pump paused. Until hid_host_device_open() gives the
+  // interface a callback, a disconnect processed on the pump frees the
+  // interface and its device outright (no DISCONNECTED reaches us, and the
+  // interface is not in the tracked set yet), and the driver's getters only
+  // check that the interface is listed before using it -- so unplugging during
+  // an unpaused read is a use-after-free. With the pump paused no disconnect
+  // is processed: an interface the driver still lists (get_params succeeds)
+  // stays valid, its device included, until the pause ends. Neither read makes
+  // a USB transfer, so they need no pump to complete (the report-descriptor
+  // fetch below is the one that does, and runs unpaused).
+  HidDevice::Info info;
+  HidDevice::Params params;
+  bool info_ok = false;
+  {
+    PumpPause pause(*this);
+    if (!read_params(handle, params)) {
+      // Already gone (the driver processed the disconnect before we got here);
+      // the driver freed it, so there is nothing to open or release.
+      logger_.debug("HID interface gone before it could be opened");
+      return;
+    }
+    info_ok = read_info(handle, info);
+  }
+  if (!info_ok) {
+    // The interface is still there, so this is the device descriptor / string
+    // lookup failing rather than an unplug: carry on with an empty identity,
+    // as before.
+    logger_.warn("could not read HID device info; continuing without VID/PID/strings");
+  }
   logger_.info("HID device connected: VID={:#06x} PID={:#06x} iface={} proto={}", info.vid,
                info.pid, params.interface_number, params.protocol);
 
@@ -1179,13 +1232,30 @@ void UsbHost::handle_new_device(hid_host_device_handle_t handle) {
   }
 
   // Snapshot the report descriptor (driver-owned memory, valid only while the
-  // interface is open) into the device object.
+  // interface is open) into the device object. A device unplugged while we get
+  // here has its descriptor freed by the driver's own disconnect teardown, on
+  // the pump task and before our DISCONNECTED callback runs (so registering the
+  // device earlier would not help): copy it only with the pump paused, after
+  // checking that the disconnect has not been processed yet.
+  //  1) Fetch: the driver requests the descriptor with a control transfer that
+  //     the pump completes, so this must run with the pump going. The driver
+  //     caches the result on the interface.
+  //  2) Copy: with the pump paused no disconnect can be processed, so an
+  //     interface still tracked has its cached descriptor (the second call
+  //     only returns that pointer, it makes no transfer) and it stays valid
+  //     until the pause ends.
   std::vector<uint8_t> descriptor;
   {
     size_t len = 0;
-    uint8_t *desc = hid_host_get_report_descriptor(handle, &len);
-    if (desc && len > 0) {
-      descriptor.assign(desc, desc + len);
+    if (hid_host_get_report_descriptor(handle, &len) != nullptr && len > 0) {
+      PumpPause pause(*this);
+      if (is_tracked(handle)) {
+        len = 0;
+        const uint8_t *desc = hid_host_get_report_descriptor(handle, &len);
+        if (desc && len > 0) {
+          descriptor.assign(desc, desc + len);
+        }
+      }
     }
   }
 

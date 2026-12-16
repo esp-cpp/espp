@@ -418,6 +418,12 @@ public:
    * @note MSC media are released too: an application-owned medium's `base_path`
    *       is unmounted, flash partitions are unmounted from wear levelling, and
    *       an SD card is left initialized (the caller owns it) but not mounted.
+   * @warning Never destroy a UsbDevice from a USB callback (a receive, MSC or
+   *          descriptor callback, or anything else running on the TinyUSB
+   *          task): uninstalling the driver deletes that task, so it cannot be
+   *          done from it. The destructor detects this, logs an error and
+   *          leaks the driver and its state instead (no later UsbDevice can
+   *          install the driver).
    */
   ~UsbDevice();
 
@@ -798,7 +804,7 @@ protected:
   /// @brief Internal: tear down the MSC media (storage objects, wear levelling,
   ///        MSC driver). Safe to call when none were set up. Call it while no
   ///        TinyUSB task is running (before the driver is installed, or after
-  ///        quiesce_msc_before_uninstall() + tinyusb_driver_uninstall()). A
+  ///        quiesce_tinyusb_before_uninstall() + tinyusb_driver_uninstall()). A
   ///        storage object with host writes still queued cannot be deleted;
   ///        resources behind it are left in place, not freed.
   /// @return true if every medium and the MSC driver were released.
@@ -815,11 +821,15 @@ protected:
   void clean_up_failed_msc_format(size_t index, uint8_t pdrv);
 
   /// @brief Internal: detach from the host and wait until the TinyUSB task has
-  ///        run everything already queued (deferred MSC writes, a detach /
-  ///        auto-hand-over callback), so the MSC media can be deleted once the
-  ///        task is stopped. Call before tinyusb_driver_uninstall(). @return false
-  ///        if the task did not get through its queue in time.
-  bool quiesce_msc_before_uninstall();
+  ///        finished the callback it is running and everything already queued
+  ///        (receive callbacks, deferred MSC writes, a detach / auto-hand-over
+  ///        callback), so the CDC-ACM object and the MSC media can be freed and
+  ///        the task stopped (esp_tinyusb vTaskDelete()s it) without killing a
+  ///        callback mid-way. Call before tinyusb_cdcacm_deinit() and
+  ///        tinyusb_driver_uninstall(), with the instance already detached from
+  ///        the global callback routing. @return false if the task did not get
+  ///        through its queue in time.
+  bool quiesce_tinyusb_before_uninstall();
 
   /// @brief Internal: the singleton instance handling the global USB callbacks.
   static UsbDevice *instance();
