@@ -80,7 +80,7 @@ size_t FileSystem::get_used_space() const {
 
 std::string FileSystem::human_readable(size_t bytes) {
   int i{};
-  float mantissa = bytes;
+  float mantissa = static_cast<float>(bytes);
   for (; mantissa >= 1024.0f; mantissa /= 1024.0f, ++i) {
   }
   mantissa = ceilf(mantissa * 10.0f) / 10.0f;
