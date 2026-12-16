@@ -37,8 +37,9 @@ using namespace switch2;
 
 /// Characteristic callbacks that (a) trace everything the console does — reads,
 /// writes, notification subscriptions — for debugging bring-up, and (b) for the
-/// two command channels, dispatch writes into the owner. role: 0 = passive
-/// (log only), 1 = command channel 0x0014, 2 = vibration+command 0x0016.
+/// two command channels and the vibration channel, dispatch writes into the
+/// owner. role: 0 = passive (log only), 1 = command channel 0x0014,
+/// 2 = vibration+command 0x0016, 3 = vibration 0x0012.
 class ChannelCallbacks : public NimBLECharacteristicCallbacks {
 public:
   ChannelCallbacks(Switch2Pro *owner, const char *name, int role)
@@ -49,8 +50,8 @@ public:
   void onWrite(NimBLECharacteristic *characteristic, NimBLEConnInfo & /*conn*/) override {
     auto value = characteristic->getValue();
     // Command channels log their own decoded hex in on_command_write; only log
-    // a raw dump here for the passive channels (role 0) to avoid duplication.
-    if (role_ == 0) {
+    // a raw dump here for the other channels (roles 0 and 3) to avoid duplication.
+    if (role_ == 0 || role_ == 3) {
       owner_->logger_.debug("WRITE {} ({} bytes)", name_, value.size());
       owner_->log_hex(name_, value.data(), value.size());
     }
@@ -58,6 +59,9 @@ public:
       owner_->on_command_write(/*via_vibration_command=*/false, value.data(), value.size());
     else if (role_ == 2)
       owner_->on_command_write(/*via_vibration_command=*/true, value.data(), value.size());
+    // After the command, so that the application's callback cannot delay the reply.
+    if (role_ == 2 || role_ == 3)
+      owner_->on_rumble_write({value.data(), value.size()});
   }
   void onRead(NimBLECharacteristic * /*c*/, NimBLEConnInfo & /*conn*/) override {
     owner_->logger_.info("READ  {}", name_);
@@ -498,7 +502,7 @@ bool Switch2Pro::build_gatt() {
   attach(pro2_input_, "pro2_input(0x000e)", 0);
   add_desc(pro2_input_, REPORT_RATE_DESC_UUID);
   attach(svc2->createCharacteristic(NimBLEUUID(VIBRATION_UUID), NIMBLE_PROPERTY::WRITE_NR),
-         "vibration(0x0012)", 0);
+         "vibration(0x0012)", 3);
   command_ = svc2->createCharacteristic(NimBLEUUID(COMMAND_UUID), NIMBLE_PROPERTY::WRITE_NR);
   attach(command_, "command(0x0014)", 1);
   vibration_command_ =
@@ -762,6 +766,13 @@ void Switch2Pro::send_ack(bool via_vibration_command, uint8_t cmd, uint8_t trans
 // ---------------------------------------------------------------------------
 // Command dispatch
 // ---------------------------------------------------------------------------
+
+void Switch2Pro::on_rumble_write(std::span<const uint8_t> data) {
+  if (!callbacks_.on_rumble)
+    return;
+  if (const auto rumble = decode_rumble(data))
+    callbacks_.on_rumble(*rumble);
+}
 
 void Switch2Pro::on_command_write(bool via_vibration_command, const uint8_t *data, size_t len) {
   log_hex(via_vibration_command ? "cmd<-0x0016" : "cmd<-0x0014", data, len);

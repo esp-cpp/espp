@@ -516,6 +516,7 @@ INPUT = \
   $(PROJECT_PATH)/components/switch2_pro/include/switch2_pro_pairing.hpp \
   $(PROJECT_PATH)/components/switch2_pro/include/switch2_pro_protocol.hpp \
   $(PROJECT_PATH)/components/switch2_pro/include/switch2_pro_report.hpp \
+  $(PROJECT_PATH)/components/switch2_pro/include/switch2_pro_rumble.hpp \
   $(PROJECT_PATH)/components/switch_pro/include/switch_pro.hpp \
   $(PROJECT_PATH)/components/switch_pro/include/switch_pro_host.hpp \
   $(PROJECT_PATH)/components/sx126x/include/sx126x.hpp \
