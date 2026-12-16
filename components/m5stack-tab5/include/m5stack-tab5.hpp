@@ -662,6 +662,12 @@ public:
   /// \note The internal I2C bus must be initialized first (the sensor is on it);
   ///       initialize_io_expanders() must also have run (camera reset is on an
   ///       IO expander). The callback runs in the camera task's context.
+  /// \note After a stop_camera() from the frame callback (or a fatal capture
+  ///       error) the camera task tears the pipeline down itself before it
+  ///       exits; calling this from another context waits for that teardown
+  ///       and then initializes afresh. Because that teardown (including
+  ///       esp_video_deinit()) runs on the camera task, \p task_config must
+  ///       leave stack room for it as well as for the callback.
   bool initialize_camera(const camera_frame_callback_t &callback,
                          const espp::Task::BaseConfig &task_config = {.name = "tab5_camera",
                                                                       .stack_size_bytes = 6 * 1024,
@@ -669,6 +675,16 @@ public:
                                                                       .core_id = 0});
 
   /// Stop the camera stream and release the camera pipeline.
+  /// \note Safe to call from any context, including from within the camera
+  ///       frame callback itself. The camera task cannot join itself, so in
+  ///       that case the stop is deferred: the frame's \c data stays valid
+  ///       until the callback returns, no further frames are delivered, and the
+  ///       task tears the pipeline down and exits right after the callback
+  ///       returns. The exited task object is cleaned up by the next
+  ///       stop_camera() or initialize_camera() call from another context,
+  ///       which first waits for that teardown to finish. To restart the
+  ///       camera, call initialize_camera() from another context; calling it
+  ///       from the callback after stop_camera() fails.
   void stop_camera();
 
   /// Get the width of the captured camera frames, in pixels
@@ -1172,15 +1188,34 @@ protected:
 
   // Camera (MIPI-CSI via esp_video / V4L2)
   bool camera_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified);
+  // Tear down the capture pipeline and reset the camera state. Idempotent; does
+  // NOT touch camera_task_, so it is safe to call from the camera task itself
+  // (Task::stop() there would self-join).
+  void teardown_camera_pipeline();
+  // Stop from the camera task itself: mark the stop pending
+  // (camera_stop_requested_) and tear the pipeline down; the caller then
+  // returns true from camera_task_callback() to exit the task.
+  void stop_camera_from_task();
   std::atomic<bool> camera_initialized_{false};
   camera_frame_callback_t camera_callback_{nullptr};
   std::unique_ptr<espp::Task> camera_task_{nullptr};
+  // Set while the camera task is stopping on its own: by stop_camera() called
+  // from the frame callback (the task cannot join itself, so the task callback
+  // observes the flag after the frame callback returns), or by
+  // stop_camera_from_task() on a fatal capture error. Either way the camera
+  // task tears the pipeline down and exits. The flag stays set until
+  // stop_camera() or initialize_camera() from another context has waited for
+  // that teardown and reaped the task, so neither acts on the stale state.
+  std::atomic<bool> camera_stop_requested_{false};
   int camera_fd_{-1};                // MIPI-CSI capture device (/dev/video0)
   bool camera_video_inited_{false};  // esp_video_init() succeeded (needs deinit)
   bool camera_logs_silenced_{false}; // ISP log tags muted (restore on stop)
   int camera_prev_log_levels_[4]{};  // their prior levels (esp_log_level_t)
-  uint16_t camera_width_{0};
-  uint16_t camera_height_{0};
+  // atomic: read by camera_width()/camera_height() from other tasks while the
+  // camera task can concurrently reset them in teardown_camera_pipeline()
+  // after a deferred (in-callback) stop_camera()
+  std::atomic<uint16_t> camera_width_{0};
+  std::atomic<uint16_t> camera_height_{0};
   static constexpr int CAMERA_BUFFER_COUNT = 2;
   void *camera_buffers_[CAMERA_BUFFER_COUNT]{nullptr, nullptr};
   size_t camera_buffer_sizes_[CAMERA_BUFFER_COUNT]{0, 0};

@@ -39,6 +39,31 @@ bool M5StackTab5::camera_reset(bool assert_reset) {
 bool M5StackTab5::initialize_camera(const camera_frame_callback_t &callback,
                                     const espp::Task::BaseConfig &task_config) {
   logger_.info("Initializing camera (MIPI-CSI, SC202CS)");
+  // Settle a camera task that is stopping on its own first - after a deferred
+  // (in-callback) stop_camera() or a fatal capture error - so the checks below
+  // see the real state: until that task has torn the pipeline down,
+  // camera_initialized_ and camera_callback_ still describe the pipeline that
+  // is going away (and its teardown would clear the new callback).
+  if (camera_stop_requested_) {
+    if (camera_task_ && espp::Task::get_current_id() == camera_task_->get_id()) {
+      // The frame callback called stop_camera() and then this: the teardown
+      // only runs after the callback returns, so it cannot be waited for here.
+      logger_.error("Cannot re-initialize the camera from its frame callback after "
+                    "stop_camera(); call initialize_camera() from another task");
+      return false;
+    }
+    // Wait for the camera task to finish the teardown (which runs on the
+    // camera task itself, so its stack must fit esp_video_deinit() and the
+    // logging - see the task_config default) and exit, then destroy it. If it
+    // is still running, stop() joins it; if it already exited, stop() returns
+    // early (it only acts on a started task) and the join happens in ~Task via
+    // reset().
+    if (camera_task_) {
+      camera_task_->stop();
+      camera_task_.reset();
+    }
+    camera_stop_requested_ = false;
+  }
   if (camera_initialized_) {
     logger_.warn("Camera already initialized");
     return false;
@@ -161,7 +186,7 @@ bool M5StackTab5::initialize_camera(const camera_frame_callback_t &callback,
   }
   camera_width_ = static_cast<uint16_t>(format.fmt.pix.width);
   camera_height_ = static_cast<uint16_t>(format.fmt.pix.height);
-  logger_.info("Camera format: {}x{} RGB565", camera_width_, camera_height_);
+  logger_.info("Camera format: {}x{} RGB565", camera_width_.load(), camera_height_.load());
 
   // Request and memory-map the capture buffers. REQBUFS may hand back fewer
   // buffers than requested; use the count it actually allocated (and require at
@@ -279,12 +304,17 @@ bool M5StackTab5::initialize_camera(const camera_frame_callback_t &callback,
       .callback = std::bind(&M5StackTab5::camera_task_callback, this, _1, _2, _3),
       .task_config = task_config,
   });
+  // Publish the initialized state BEFORE starting the task: Task::start()
+  // launches the worker immediately, and a stop_camera() from the very first
+  // frame callback tears the pipeline down on the camera task (clearing this
+  // flag) - an assignment after start() could overwrite that clear and report
+  // a released pipeline as initialized.
+  camera_initialized_ = true;
   if (!camera_task_->start()) {
     logger_.error("Could not start the camera task");
-    stop_camera();
+    stop_camera(); // also clears camera_initialized_
     return false;
   }
-  camera_initialized_ = true;
   return true;
 }
 
@@ -375,8 +405,21 @@ bool M5StackTab5::camera_task_callback(std::mutex &m, std::condition_variable &c
   buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
   buf.memory = V4L2_MEMORY_MMAP;
   if (ioctl(camera_fd_, VIDIOC_DQBUF, &buf) == 0) {
-    if (camera_callback_ && buf.index < CAMERA_BUFFER_COUNT && camera_buffers_[buf.index] &&
-        camera_ppa_client_ && camera_preview_buffer_) {
+    // Validate the dequeued index against the RUNTIME buffer count before it
+    // indexes the mmap arrays: VIDIOC_REQBUFS may have granted fewer buffers
+    // than CAMERA_BUFFER_COUNT, so entries past camera_buffer_count_ were
+    // never mapped. An out-of-range index means the driver and our
+    // bookkeeping disagree - treat it as a fatal capture error (there is no
+    // valid mapping to hand to the callback or to requeue).
+    if (buf.index >= static_cast<uint32_t>(camera_buffer_count_)) {
+      logger_.error("VIDIOC_DQBUF returned out-of-range buffer index {} (only {} buffers "
+                    "allocated); stopping the camera",
+                    buf.index, camera_buffer_count_);
+      stop_camera_from_task();
+      return true; // stop the task
+    }
+    if (camera_callback_ && camera_buffers_[buf.index] && camera_ppa_client_ &&
+        camera_preview_buffer_) {
       // Rotate the frame to match the current display orientation. The camera is
       // fixed to the tablet, so as the display is rotated the captured scene
       // tilts; rotating here keeps the scene upright in the (rotated) UI. Two
@@ -435,20 +478,30 @@ bool M5StackTab5::camera_task_callback(std::mutex &m, std::condition_variable &c
         camera_callback_(camera_preview_buffer_, out_w, out_h, preview_len);
       }
     }
+    // Honor a stop_camera() issued from within the frame callback: it could
+    // not join this task from its own context, so it deferred by setting this
+    // flag. Tear the pipeline down and exit the task (skipping the requeue -
+    // the pipeline is going away).
+    if (camera_stop_requested_) {
+      stop_camera_from_task();
+      return true; // stop the task
+    }
     // Requeue the buffer. If this fails the capture queue drains and the stream
-    // stalls, so treat it as fatal to the task rather than spinning silently.
+    // stalls, so treat it as fatal rather than spinning silently.
     if (ioctl(camera_fd_, VIDIOC_QBUF, &buf) != 0) {
-      logger_.error("VIDIOC_QBUF failed (errno {}); stopping the camera task", errno);
-      return true; // stop the task; the owner can stop_camera() / re-init
+      logger_.error("VIDIOC_QBUF failed (errno {}); stopping the camera", errno);
+      stop_camera_from_task();
+      return true; // stop the task; the owner can re-init via initialize_camera()
     }
   } else if (errno == EAGAIN) {
     // No frame ready yet on the non-blocking fd; wait briefly and retry.
     vTaskDelay(pdMS_TO_TICKS(5));
   } else {
-    // A real capture error (device/stream/driver): surface it and stop the task
-    // instead of spinning forever with no diagnostics.
-    logger_.error("VIDIOC_DQBUF failed (errno {}); stopping the camera task", errno);
-    return true;
+    // A real capture error (device/stream/driver): surface it and stop instead
+    // of spinning forever with no diagnostics.
+    logger_.error("VIDIOC_DQBUF failed (errno {}); stopping the camera", errno);
+    stop_camera_from_task();
+    return true; // stop the task; the owner can re-init via initialize_camera()
   }
   // honor a stop request per the Task contract: check/clear notified under m
   std::unique_lock<std::mutex> lock(m);
@@ -460,10 +513,43 @@ bool M5StackTab5::camera_task_callback(std::mutex &m, std::condition_variable &c
 }
 
 void M5StackTab5::stop_camera() {
+  // A stop from within the camera task itself (the frame callback runs in that
+  // context) must not stop()/reset() the task here: Task::stop() deliberately
+  // skips joining the current thread, so camera_task_.reset() would destroy a
+  // still-joinable std::thread and terminate the program, and tearing the
+  // pipeline down here would free the frame the callback is still reading.
+  // Defer instead: camera_task_callback() observes the flag right after the
+  // frame callback returns, tears the pipeline down and exits the task. The
+  // exited (but not yet joined) Task object is reaped by the next
+  // stop_camera() or initialize_camera() call from another context.
+  if (camera_task_ && espp::Task::get_current_id() == camera_task_->get_id()) {
+    camera_stop_requested_ = true;
+    return;
+  }
+  // Stop the task first so nothing is using the fd/buffers during teardown. If
+  // the task is stopping on its own (a deferred in-callback stop or a fatal
+  // capture error, both of which tear the pipeline down on the camera task),
+  // this waits for that teardown: stop() joins a task that is still running,
+  // and ~Task (via reset()) joins one that already exited (stop() returns
+  // early on it). The teardown below is then a no-op.
   if (camera_task_) {
     camera_task_->stop();
     camera_task_.reset();
   }
+  teardown_camera_pipeline();
+  camera_stop_requested_ = false;
+}
+
+void M5StackTab5::stop_camera_from_task() {
+  // Mark the stop as pending BEFORE tearing down, so an initialize_camera() or
+  // stop_camera() from another task that runs concurrently waits for this task
+  // to finish the teardown and exit instead of acting on the stale state. The
+  // flag stays set until that call has reaped the task.
+  camera_stop_requested_ = true;
+  teardown_camera_pipeline();
+}
+
+void M5StackTab5::teardown_camera_pipeline() {
   if (camera_fd_ >= 0) {
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     ioctl(camera_fd_, VIDIOC_STREAMOFF, &type);

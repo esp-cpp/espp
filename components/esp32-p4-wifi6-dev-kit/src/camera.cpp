@@ -29,6 +29,31 @@ namespace espp {
 bool Esp32P4Wifi6DevKit::initialize_camera(const camera_frame_callback_t &callback,
                                            const espp::Task::BaseConfig &task_config) {
   logger_.info("Initializing camera (MIPI-CSI, OV5647)");
+  // Settle a camera task that is stopping on its own first - after a deferred
+  // (in-callback) stop_camera() or a fatal capture error - so the checks below
+  // see the real state: until that task has torn the pipeline down,
+  // camera_initialized_ and camera_callback_ still describe the pipeline that
+  // is going away (and its teardown would clear the new callback).
+  if (camera_stop_requested_) {
+    if (camera_task_ && espp::Task::get_current_id() == camera_task_->get_id()) {
+      // The frame callback called stop_camera() and then this: the teardown
+      // only runs after the callback returns, so it cannot be waited for here.
+      logger_.error("Cannot re-initialize the camera from its frame callback after "
+                    "stop_camera(); call initialize_camera() from another task");
+      return false;
+    }
+    // Wait for the camera task to finish the teardown (which runs on the
+    // camera task itself, so its stack must fit esp_video_deinit() and the
+    // logging - see the task_config default) and exit, then destroy it. If it
+    // is still running, stop() joins it; if it already exited, stop() returns
+    // early (it only acts on a started task) and the join happens in ~Task via
+    // reset().
+    if (camera_task_) {
+      camera_task_->stop();
+      camera_task_.reset();
+    }
+    camera_stop_requested_ = false;
+  }
   if (camera_initialized_) {
     // Idempotent, matching the other initialize_* methods: calling again is
     // harmless, so warn and report success.
@@ -210,7 +235,6 @@ bool Esp32P4Wifi6DevKit::initialize_camera(const camera_frame_callback_t &callba
   // error the task tears the pipeline down itself (clearing this flag), and if
   // the flag were only set after start() a very early failure could be
   // overwritten by this assignment, leaving stale "initialized" state.
-  camera_stop_requested_ = false;
   camera_initialized_ = true;
   if (!camera_task_->start()) {
     logger_.error("Could not start the camera task");
@@ -241,7 +265,7 @@ bool Esp32P4Wifi6DevKit::camera_task_callback(std::mutex &m, std::condition_vari
       logger_.error("VIDIOC_DQBUF returned out-of-range buffer index {} (only {} buffers "
                     "allocated); stopping the camera",
                     buf.index, camera_buffer_count_);
-      teardown_camera_pipeline();
+      stop_camera_from_task();
       return true; // stop the task; the owner can re-init via initialize_camera()
     }
     if (camera_callback_ && camera_buffers_[buf.index]) {
@@ -264,13 +288,14 @@ bool Esp32P4Wifi6DevKit::camera_task_callback(std::mutex &m, std::condition_vari
         len = buf_size;
       }
       camera_callback_(static_cast<const uint8_t *>(camera_buffers_[buf.index]), w, h, len);
-      // If the callback itself called stop_camera(), that call already tore
-      // the pipeline down (fd closed, buffers unmapped) and set this flag
-      // instead of joining this task (which would self-join). Exit without
-      // touching the torn-down fd.
-      if (camera_stop_requested_.exchange(false)) {
-        return true; // stop the task
-      }
+    }
+    // Honor a stop_camera() issued from within the frame callback: it could
+    // not join this task from its own context, so it deferred by setting this
+    // flag. Tear the pipeline down and exit the task (skipping the requeue -
+    // the pipeline is going away).
+    if (camera_stop_requested_) {
+      stop_camera_from_task();
+      return true; // stop the task
     }
     // Requeue the buffer. If this fails the capture queue drains and the stream
     // stalls, so treat it as fatal to the task rather than spinning silently.
@@ -281,9 +306,9 @@ bool Esp32P4Wifi6DevKit::camera_task_callback(std::mutex &m, std::condition_vari
       // someone calls stop_camera(); this also lets initialize_camera() be
       // called again to recover. Only the pipeline is torn down - calling
       // stop_camera()/Task::stop() here would self-join the task, so the task
-      // exits via `return true` instead. A later stop_camera() is still safe:
-      // the teardown is idempotent and stop() on an exited task just joins it.
-      teardown_camera_pipeline();
+      // exits via `return true` instead and is reaped by the next
+      // stop_camera()/initialize_camera() from another context.
+      stop_camera_from_task();
       return true; // stop the task; the owner can re-init via initialize_camera()
     }
   } else if (errno == EAGAIN) {
@@ -294,7 +319,7 @@ bool Esp32P4Wifi6DevKit::camera_task_callback(std::mutex &m, std::condition_vari
     // instead of spinning forever with no diagnostics, tearing down the
     // pipeline (see above) so the device is released for a later re-init.
     logger_.error("VIDIOC_DQBUF failed (errno {}); stopping the camera", errno);
-    teardown_camera_pipeline();
+    stop_camera_from_task();
     return true;
   }
   // honor a stop request per the Task contract: check/clear notified under m
@@ -307,26 +332,40 @@ bool Esp32P4Wifi6DevKit::camera_task_callback(std::mutex &m, std::condition_vari
 }
 
 void Esp32P4Wifi6DevKit::stop_camera() {
-  // Called from within the camera task itself (i.e. from the frame callback)?
-  // Task::stop() would then self-join and deadlock/abort, so mirror the
-  // fatal-capture-error path instead: tear down only the pipeline here and
-  // signal the task to exit on its own right after the callback returns (see
-  // camera_task_callback). The exited-but-not-joined task object is reaped by
-  // the next stop_camera() or initialize_camera() from another context; both
-  // are safe (stop()/destruction of an exited task just joins it).
+  // A stop from within the camera task itself (the frame callback runs in that
+  // context) must not stop()/reset() the task here: Task::stop() deliberately
+  // skips joining the current thread, so camera_task_.reset() would destroy a
+  // still-joinable std::thread and terminate the program. It must not tear the
+  // pipeline down here either: that would unmap the frame the callback is still
+  // reading and destroy camera_callback_ (and its captures) while it runs.
+  // Defer instead: camera_task_callback() observes the flag right after the
+  // frame callback returns, tears the pipeline down and exits the task. The
+  // exited (but not yet joined) Task object is reaped by the next
+  // stop_camera() or initialize_camera() call from another context.
   if (camera_task_ && espp::Task::get_current_id() == camera_task_->get_id()) {
     camera_stop_requested_ = true;
-    teardown_camera_pipeline();
     return;
   }
   // Normal (cross-task) path: stop the task first so nothing is using the
-  // fd/buffers during teardown. If the task already exited on a fatal capture
-  // error (and tore the pipeline down itself), stop() just joins the exited
-  // task and the teardown below is a no-op.
+  // fd/buffers during teardown. If the task is stopping on its own (a deferred
+  // in-callback stop or a fatal capture error, both of which tear the pipeline
+  // down on the camera task), this waits for that teardown: stop() joins a task
+  // that is still running, and ~Task (via reset()) joins one that already
+  // exited (stop() returns early on it). The teardown below is then a no-op.
   if (camera_task_) {
     camera_task_->stop();
     camera_task_.reset();
   }
+  teardown_camera_pipeline();
+  camera_stop_requested_ = false;
+}
+
+void Esp32P4Wifi6DevKit::stop_camera_from_task() {
+  // Mark the stop as pending BEFORE tearing down, so an initialize_camera() or
+  // stop_camera() from another task that runs concurrently waits for this task
+  // to finish the teardown and exit instead of acting on the stale state. The
+  // flag stays set until that call has reaped the task.
+  camera_stop_requested_ = true;
   teardown_camera_pipeline();
 }
 

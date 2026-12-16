@@ -533,6 +533,12 @@ public:
   ///       handles CSI/ISP/LDO). Unlike the M5Stack Tab5 there is no IO expander
   ///       to pulse the camera reset. The callback runs in the camera task's
   ///       context.
+  /// \note After a stop_camera() from the frame callback (or a fatal capture
+  ///       error) the camera task tears the pipeline down itself before it
+  ///       exits; calling this from another context waits for that teardown
+  ///       and then initializes afresh. Because that teardown (including
+  ///       esp_video_deinit()) runs on the camera task, \p task_config must
+  ///       leave stack room for it as well as for the callback.
   bool initialize_camera(const camera_frame_callback_t &callback,
                          const espp::Task::BaseConfig &task_config = {.name = "p4mdk_camera",
                                                                       .stack_size_bytes = 6144,
@@ -540,11 +546,16 @@ public:
                                                                       .core_id = 0});
 
   /// Stop the camera stream and release the camera pipeline.
-  /// \note Safe to call from the camera frame callback itself: the capture
-  ///       task cannot join itself, so in that context the stop is deferred -
-  ///       the task tears the pipeline down and exits right after the callback
-  ///       returns, and the exited task object is cleaned up by the next
-  ///       stop_camera() or initialize_camera() call from another context.
+  /// \note Safe to call from any context, including from within the camera
+  ///       frame callback itself. The camera task cannot join itself, so in
+  ///       that case the stop is deferred: the frame's \c data stays valid
+  ///       until the callback returns, no further frames are delivered, and the
+  ///       task tears the pipeline down and exits right after the callback
+  ///       returns. The exited task object is cleaned up by the next
+  ///       stop_camera() or initialize_camera() call from another context,
+  ///       which first waits for that teardown to finish. To restart the
+  ///       camera, call initialize_camera() from another context; calling it
+  ///       from the callback after stop_camera() fails.
   void stop_camera();
 
   /// Get the width of the captured camera frames, in pixels
@@ -808,13 +819,20 @@ protected:
   // is safe to call from the camera task itself on a fatal capture error
   // (Task::stop() there would self-join).
   void teardown_camera_pipeline();
+  // Stop from the camera task itself: mark the stop pending
+  // (camera_stop_requested_) and tear the pipeline down; the caller then
+  // returns true from camera_task_callback() to exit the task.
+  void stop_camera_from_task();
   std::atomic<bool> camera_initialized_{false};
   camera_frame_callback_t camera_callback_{nullptr};
   std::unique_ptr<espp::Task> camera_task_{nullptr};
-  // Set by stop_camera() when called from the camera task itself (i.e. from
-  // the frame callback, which cannot join its own task); the task callback
-  // observes it after the frame callback returns, tears down the pipeline,
-  // and exits the task.
+  // Set while the camera task is stopping on its own: by stop_camera() called
+  // from the frame callback (the task cannot join itself, so the task callback
+  // observes the flag after the frame callback returns), or by
+  // stop_camera_from_task() on a fatal capture error. Either way the camera
+  // task tears the pipeline down and exits. The flag stays set until
+  // stop_camera() or initialize_camera() from another context has waited for
+  // that teardown and reaped the task, so neither acts on the stale state.
   std::atomic<bool> camera_stop_requested_{false};
   int camera_fd_{-1};               // MIPI-CSI capture device (/dev/video0)
   bool camera_video_inited_{false}; // esp_video_init() succeeded (needs deinit)
