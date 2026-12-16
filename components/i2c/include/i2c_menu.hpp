@@ -39,7 +39,7 @@ public:
     // set the log verbosity for the i2c bus
     i2c_menu->Insert(
         "log", {"verbosity"},
-        [this](std::ostream &out, const std::string &verbosity) -> void {
+        [*this](std::ostream &out, const std::string &verbosity) -> void {
           set_log_level(out, verbosity);
         },
         "Set the log verbosity for the I2c bus.");
@@ -50,13 +50,13 @@ public:
     // noticeable time depending on the configured bus timeout and any missing
     // pullups or disconnected devices.
     i2c_menu->Insert(
-        "scan", [this](std::ostream &out) -> void { scan_bus(out); },
+        "scan", [*this](std::ostream &out) -> void { scan_bus(out); },
         "Scan the I2c bus for devices.");
 
     // probe for a device (hex or decimal address string)
     i2c_menu->Insert(
         "probe", {"address (hex/dec)"},
-        [this](std::ostream &out, const std::string &address_string) -> void {
+        [*this](std::ostream &out, const std::string &address_string) -> void {
           // convert address_string to a uint8_t
           uint8_t address = std::stoi(address_string, nullptr, 0);
           probe_device(out, address);
@@ -66,7 +66,7 @@ public:
     // read from a device
     i2c_menu->Insert(
         "read", {"address (hex/dec)", "register"},
-        [this](std::ostream &out, const std::string &address_string, uint8_t reg) -> void {
+        [*this](std::ostream &out, const std::string &address_string, uint8_t reg) -> void {
           // convert address_string to a uint8_t
           uint8_t address = std::stoi(address_string, nullptr, 0);
           read_device(out, address, reg, 1);
@@ -76,8 +76,8 @@ public:
     // read from a device
     i2c_menu->Insert(
         "read", {"address (hex/dec)", "register", "length (number of bytes to read)"},
-        [this](std::ostream &out, const std::string &address_string, uint8_t reg,
-               uint8_t len) -> void {
+        [*this](std::ostream &out, const std::string &address_string, uint8_t reg,
+                uint8_t len) -> void {
           // convert address_string to a uint8_t
           uint8_t address = std::stoi(address_string, nullptr, 0);
           read_device(out, address, reg, len);
@@ -87,8 +87,8 @@ public:
     // write to a device
     i2c_menu->Insert(
         "write", {"address (hex/dec)", "register", "data byte"},
-        [this](std::ostream &out, const std::string &address_string, uint8_t reg,
-               uint8_t data) -> void {
+        [*this](std::ostream &out, const std::string &address_string, uint8_t reg,
+                uint8_t data) -> void {
           // convert address_string to a uint8_t
           uint8_t address = std::stoi(address_string, nullptr, 0);
           std::vector<uint8_t> data_vector = {reg, data};
@@ -101,7 +101,7 @@ public:
         "write",
         {"address (hex/dec)", "register (hex/dec)", "data byte (hex/dec)", "data byte (hex/dec)",
          "..."},
-        [this](std::ostream &out, const std::vector<std::string> &args) -> void {
+        [*this](std::ostream &out, const std::vector<std::string> &args) -> void {
           // parse the args into address, reg, and data
           if (args.size() < 3) {
             out << "Not enough arguments.\n";
@@ -125,7 +125,7 @@ protected:
   /// @brief Set the log level for the I2c bus.
   /// @param out The output stream to write to.
   /// @param verbosity The verbosity level to set.
-  void set_log_level(std::ostream &out, const std::string &verbosity) {
+  void set_log_level(std::ostream &out, const std::string &verbosity) const {
     if (verbosity == "debug") {
       i2c_.get().set_log_level(espp::Logger::Verbosity::DEBUG);
     } else if (verbosity == "info") {
@@ -147,7 +147,7 @@ protected:
   /// @param out The output stream to write to.
   /// @note This probes the full 7-bit address space, so it can still take a
   ///       while depending on the configured timeout and bus conditions.
-  void scan_bus(std::ostream &out) {
+  void scan_bus(std::ostream &out) const {
     out << "Scanning I2c bus. This may take a while.\n";
     std::vector<uint8_t> found_addresses;
     for (uint8_t address = 1; address < 128; address++) {
@@ -166,7 +166,7 @@ protected:
   /// @brief Probe for a device at a specific address.
   /// @param out The output stream to write to.
   /// @param address The address to probe for.
-  void probe_device(std::ostream &out, uint8_t address) {
+  void probe_device(std::ostream &out, uint8_t address) const {
     if (i2c_.get().probe_device(address)) {
       out << fmt::format("Device found at address {:#02x}.\n", address);
     } else {
@@ -179,7 +179,7 @@ protected:
   /// @param address The address to read from.
   /// @param reg The register to read from.
   /// @param len The number of bytes to read.
-  void read_device(std::ostream &out, uint8_t address, uint8_t reg, uint8_t len) {
+  void read_device(std::ostream &out, uint8_t address, uint8_t reg, uint8_t len) const {
     std::vector<uint8_t> data(len);
     std::string log;
     if (i2c_.get().read_at_register_vector(address, reg, data)) {
@@ -196,7 +196,7 @@ protected:
   /// @param address The address to write to.
   /// @param data The data to write. Should include any register address as the
   ///             first byte(s).
-  void write_device(std::ostream &out, uint8_t address, std::vector<uint8_t> data) {
+  void write_device(std::ostream &out, uint8_t address, std::vector<uint8_t> data) const {
     std::string log;
     if (i2c_.get().write_vector(address, data)) {
       log = fmt::format("Wrote {} bytes to address {:#02x}: {::#02x}", data.size(), address, data);

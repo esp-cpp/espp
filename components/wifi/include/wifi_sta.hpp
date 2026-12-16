@@ -106,14 +106,19 @@ public:
     connected_ = false;
     disconnecting_ = true;
     attempts_ = 0;
-    config_.on_connected = nullptr;
-    config_.on_disconnected = nullptr;
-    config_.on_got_ip = nullptr;
 
-    // unregister our event handlers
+    // unregister our event handlers first: unregistering waits for a handler
+    // that is running (it takes the event loop's lock), and the handler copies
+    // the callbacks below, so clearing them before was a data race
     logger_.debug("Unregistering event handlers");
     if (!unregister_event_handlers()) {
       logger_.error("Could not unregister event handlers");
+    }
+    {
+      std::lock_guard<std::recursive_mutex> lock(config_mutex_);
+      config_.on_connected = nullptr;
+      config_.on_disconnected = nullptr;
+      config_.on_got_ip = nullptr;
     }
 
     // NOTE: Deinit phase

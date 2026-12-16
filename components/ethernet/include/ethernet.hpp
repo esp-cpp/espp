@@ -100,9 +100,15 @@ public:
 
   /// Pre-built-driver escape hatch: the caller creates the MAC+PHY for any chip
   /// and hands them over. The component takes ownership from initialize() on:
-  /// they are freed by esp_eth_driver_uninstall on teardown, and deleted by
-  /// initialize() itself if it fails at any point after taking them, so the
-  /// caller never frees them.
+  /// deinitialize() (and the destructor) uninstalls the driver and then
+  /// deletes them, and initialize() deletes them itself if it fails at any
+  /// point after taking them, so the caller never frees them.
+  ///
+  /// A DriverConfig is therefore single-use: the first initialize() consumes
+  /// the MAC and PHY, so initialize() after deinitialize() (or after a failed
+  /// initialize()) on the same Ethernet fails with
+  /// std::errc::operation_not_permitted. To bring the interface up again,
+  /// create a new MAC and PHY and construct a new Ethernet with them.
   struct DriverConfig {
     esp_eth_mac_t *mac{nullptr}; ///< Caller-created MAC (ownership transfers on initialize()).
     esp_eth_phy_t *phy{nullptr}; ///< Caller-created PHY (ownership transfers on initialize()).
@@ -143,6 +149,8 @@ public:
 
   /// @brief Bring up the interface (create driver, attach netif, register
   ///        events, apply IP/hostname/MAC, start). Idempotent.
+  /// @note With a DriverConfig this works once per Ethernet object (see
+  ///       DriverConfig): the MAC and PHY are consumed by the first call.
   /// @param ec Set to a specific error on failure; cleared on success.
   /// @return true on success (interface started).
   bool initialize(std::error_code &ec);
@@ -186,6 +194,8 @@ public:
   esp_netif_t *netif() const { return eth_netif_; }
 
 protected:
+  // Uninstall the driver, then delete its MAC and PHY (which uninstall does not).
+  void uninstall_driver();
   /// Create the interface-specific MAC + PHY per config_.interface.
   bool create_mac_phy(esp_eth_mac_t **mac, esp_eth_phy_t **phy, bool &needs_isr,
                       bool &needs_mac_assign, std::error_code &ec);
@@ -206,6 +216,7 @@ protected:
   esp_eth_netif_glue_handle_t eth_glue_{nullptr};
   esp_netif_t *eth_netif_{nullptr};
   bool handlers_registered_{false};
+  bool driver_config_consumed_{false}; ///< A DriverConfig's mac/phy were taken (single-use).
   bool client_ip_handler_registered_{false};
   esp_netif_ip_info_t server_ip_info_{}; ///< Resolved static/server IP (SERVER mode).
 };

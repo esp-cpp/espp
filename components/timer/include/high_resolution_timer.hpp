@@ -114,6 +114,21 @@ protected:
 
   void handle_timer_callback();
 
+  // Wait until no callback is running (except one on the calling task: the
+  // destructor may be called from the callback itself).
+  void wait_for_callback();
+
+  // Set while handle_timer_callback() runs, so the destructor can wait for a
+  // callback esp_timer_stop() does not stop (it does not wait for one already
+  // running, and a running one-shot timer is no longer "active").
+  std::atomic<bool> in_callback_{false};
+  // The task running the callback (ESP_TIMER_TASK dispatch), or nullptr.
+  std::atomic<void *> callback_task_{nullptr};
+  // While a (task-dispatched) callback runs: a flag on handle_timer_callback()'s
+  // stack that the destructor sets when the callback destroys this timer. Only
+  // used from the callback's task.
+  bool *destroyed_flag_{nullptr};
+
   esp_task_wdt_user_handle_t wdt_handle_{nullptr};
   bool skip_unhandled_events_{false};
   esp_timer_dispatch_t dispatch_method_{ESP_TIMER_TASK};

@@ -92,6 +92,14 @@ public:
    */
   ~Led();
 
+  // Each channel's fade-end interrupt holds one of this object's semaphores
+  // (deleted by the destructor): a copy would delete them twice, and a move
+  // would leave the interrupt with the moved-from object's semaphores.
+  Led(const Led &) = delete;
+  Led &operator=(const Led &) = delete;
+  Led(Led &&) = delete;
+  Led &operator=(Led &&) = delete;
+
   /**
    * @brief Uninstall the fade service. This should be called if you want to
    *       stop the fade service and free up the ISR.

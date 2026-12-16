@@ -27,7 +27,10 @@ member (`std::variant`):
 
 - `Ethernet::RmiiConfig{ .mdc_gpio, .mdio_gpio, .phy_addr, .phy_reset_gpio, ... }`
 - `Ethernet::SpiConfig{ .host, .cs_gpio, .int_gpio, .reset_gpio, .chip }`
-- `Ethernet::DriverConfig{ .mac, .phy }`
+- `Ethernet::DriverConfig{ .mac, .phy }` — caller-created MAC + PHY for any
+  chip. The component owns them from `initialize()` on and deletes them on
+  teardown, so a `DriverConfig` is single-use: to initialize again after
+  `deinitialize()`, construct a new `Ethernet` with a new MAC and PHY.
 
 The rest of `Config` (DHCP `mode`, static `ip_info`, `hostname`, `mac_address`,
 and the `on_link_up` / `on_link_down` / `on_got_ip` / `on_lost_ip` /

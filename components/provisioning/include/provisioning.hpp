@@ -4,7 +4,9 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "base_component.hpp"
@@ -77,6 +79,11 @@ public:
 
   /**
    * @brief Stop the provisioning process
+   * @details Synchronous: returns once the HTTP server and the AP are torn
+   *          down, also when the auto-shutdown (Config::auto_shutdown_ap)
+   *          is already doing it on its own thread.
+   * @note Do not call this from the on_provisioned callback: that runs on the
+   *       HTTP server's task, which stopping the server waits for.
    */
   void stop();
 
@@ -116,6 +123,7 @@ protected:
   bool start_server();
   void stop_server();
   void stop_ap();
+  void join_shutdown_thread();
 
   // HTTP handlers
   static esp_err_t root_handler(httpd_req_t *req);
@@ -148,5 +156,14 @@ protected:
   std::atomic<bool> is_completed_{false};
   std::string provisioned_ssid_;
   std::string provisioned_password_;
+  // Runs the auto-shutdown after "Complete Setup": the HTTP handler cannot stop
+  // the server it runs on (httpd_stop waits for the server task to exit).
+  // Guarded by shutdown_thread_mutex_ (written by the handler, joined by
+  // start() and the destructor).
+  std::thread shutdown_thread_;
+  std::mutex shutdown_thread_mutex_;
+  // Serializes the teardown in stop(), so every stop() returns only once it is
+  // done. Never held by an HTTP handler (stop() waits for them in httpd_stop).
+  std::mutex stop_mutex_;
 };
 } // namespace espp

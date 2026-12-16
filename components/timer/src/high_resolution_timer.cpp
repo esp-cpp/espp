@@ -1,5 +1,13 @@
 #include "high_resolution_timer.hpp"
 
+#include <esp_idf_version.h>
+#ifndef ESP_IDF_VERSION_VAL
+#define ESP_IDF_VERSION_VAL(major, minor, patch) (((major) << 16) | ((minor) << 8) | (patch))
+#endif
+#ifndef ESP_IDF_VERSION
+#define ESP_IDF_VERSION ESP_IDF_VERSION_VAL(0, 0, 0)
+#endif
+
 using namespace espp;
 
 HighResolutionTimer::HighResolutionTimer(const Config &config)
@@ -14,11 +22,41 @@ HighResolutionTimer::HighResolutionTimer(const Config &config)
 }
 
 HighResolutionTimer::~HighResolutionTimer() {
-  stop_watchdog();
+  // destroyed from its own callback: tell handle_timer_callback() (further up
+  // this task's stack) not to touch this object once the callback returns.
+  // Check the (atomic) task first: destroyed_flag_ is only ever touched on the
+  // callback's task, so another task must not read it.
+  if (callback_task_.load() == xTaskGetCurrentTaskHandle() && destroyed_flag_ != nullptr) {
+    *destroyed_flag_ = true;
+  }
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+  // disarm and wait for a callback that is running or already dispatched
+  // (returns at once when called from this timer's own callback)
+  if (timer_handle_) {
+    esp_timer_stop_blocking(timer_handle_, portMAX_DELAY);
+  }
+#endif
   stop();
+  // esp_timer_stop() does not wait for a callback that is already running: it
+  // would keep using this object (and the callback's captures) after it is
+  // freed, so wait for it before tearing down. (Before ESP-IDF 6.1, without
+  // esp_timer_stop_blocking(), a callback dispatched but not yet in
+  // handle_timer_callback() is not seen.)
+  wait_for_callback();
+  stop_watchdog();
   if (timer_handle_) {
     esp_timer_delete(timer_handle_);
     timer_handle_ = nullptr;
+  }
+}
+
+void HighResolutionTimer::wait_for_callback() {
+  // the destructor (or stop) called from this timer's own callback: it cannot
+  // wait for itself
+  if (callback_task_.load() != nullptr && callback_task_.load() == xTaskGetCurrentTaskHandle())
+    return;
+  while (in_callback_.load()) {
+    vTaskDelay(1);
   }
 }
 
@@ -160,13 +198,28 @@ void HighResolutionTimer::timer_callback(void *arg) {
 }
 
 void HighResolutionTimer::handle_timer_callback() {
+  // set by the destructor if the callback destroys this timer
+  bool destroyed = false;
+  in_callback_ = true;
+  // (in ISR dispatch there is no task to record: an ISR cannot destroy its timer)
+  if (dispatch_method_ == ESP_TIMER_TASK) {
+    callback_task_ = xTaskGetCurrentTaskHandle();
+    destroyed_flag_ = &destroyed;
+  }
   logger_.debug_rate_limited("Timer expired, calling callback");
   if (callback_) {
     callback_();
   }
+  if (destroyed) {
+    // the callback destroyed this timer: its members are gone
+    return;
+  }
+  destroyed_flag_ = nullptr;
 #if CONFIG_ESP_TASK_WDT_EN
   if (wdt_handle_) {
     esp_task_wdt_reset_user(wdt_handle_);
   }
 #endif // CONFIG_ESP_TASK_WDT_EN
+  callback_task_ = nullptr;
+  in_callback_ = false;
 }

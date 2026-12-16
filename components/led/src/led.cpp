@@ -88,12 +88,18 @@ Led::Led(const Config &config) noexcept
 }
 
 Led::~Led() {
-  // clean up the semaphores
+  // take each semaphore, so a fade in progress (whose end interrupt gives it)
+  // has finished and no one is blocked on it
   for (auto &sem : fade_semaphores_) {
-    // take the semaphore (so that we don't delete it until no one is
-    // blocked on it)
     xSemaphoreTake(sem, portMAX_DELAY);
-    // and delete it
+  }
+  // unregister the fade-end callbacks before deleting the semaphores they
+  // were given: a later fade on the channel must not give a deleted semaphore
+  ledc_cbs_t no_callbacks = {.fade_cb = nullptr};
+  for (int i = 0; i < channels_.size() && i < fade_semaphores_.size(); i++) {
+    ledc_cb_register(channels_[i].speed_mode, channels_[i].channel, &no_callbacks, nullptr);
+  }
+  for (auto &sem : fade_semaphores_) {
     vSemaphoreDelete(sem);
   }
 }
