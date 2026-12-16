@@ -52,7 +52,7 @@ TEST_CASE("every strength survives, whatever the frequencies") {
   int wrong = 0;
   for (uint16_t v = 0; v < 1024; v++) {
     const auto other = static_cast<uint16_t>(1023 - v);
-    for (uint16_t freq : {0x000, 0x155, 0x3ff}) {
+    for (uint16_t freq : std::array<uint16_t, 3>{0x000, 0x155, 0x3ff}) {
       std::vector<uint8_t> write(42, 0);
       put_side(write, kLeft, {group(v, other, freq, freq)});
       put_side(write, kRight, {group(other, v, freq, freq)});
