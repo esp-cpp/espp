@@ -446,12 +446,16 @@ extern "C" void app_main(void) {
               },
           .log_level = espp::Logger::Verbosity::DEBUG,
       });
-      participant->add_writer({
-          .topic = topic,
-          .type_name = rtps_type,
-      });
+      // add the writer once the participant is started (add_writer() fails on a
+      // participant that is not started)
       if (!participant->start()) {
         logger.error("Failed to start participant (is multicast networking available?)");
+        participant.reset();
+      } else if (!participant->add_writer({
+                     .topic = topic,
+                     .type_name = rtps_type,
+                 })) {
+        logger.error("Failed to add the RTPS writer for '{}'", topic);
         participant.reset();
       }
       value = 0;
