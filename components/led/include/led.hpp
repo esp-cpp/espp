@@ -76,7 +76,12 @@ public:
         LEDC_TIMER_13_BIT}; /**< The resolution of the duty cycle for these LEDs. @note this is
                                inversely related to the frequency configuration. */
     ledc_clk_cfg_t clock_config{
-        LEDC_AUTO_CLK}; /**< The LEDC clock configuration you want for these LED channels. */
+        LEDC_AUTO_CLK}; /**< The LEDC clock configuration you want for these LED channels.
+                           @note On chips whose LEDC timers all share one clock source
+                           (ESP32-C6, H2, P4, ...), LEDC_AUTO_CLK can pick different
+                           sources for timers at different frequencies, and the timer
+                           configured second then fails ("timer clock conflict"): give
+                           every Led the same explicit clock_config there. */
     ledc_mode_t speed_mode{
         LEDC_LOW_SPEED_MODE}; /**< The LEDC speed mode you want for these LED channels. */
     Logger::Verbosity log_level{Logger::Verbosity::WARN}; /**< Log verbosity for the task.  */
@@ -85,12 +90,25 @@ public:
   /**
    * @brief Initialize the LEDC subsystem according to the configuration.
    * @param config The configuration structure for the LEDC subsystem.
+   * @note If the timer cannot be configured (e.g. an unreachable frequency /
+   *       resolution, or a clock conflict, see Config::clock_config), the
+   *       error is logged and every call that changes the LEDs fails (returns
+   *       false): see is_valid().
    */
   explicit Led(const Config &config) noexcept;
 
   /**
+   * @brief Whether the LEDC timer was configured.
+   * @return True if the constructor configured the timer; false if it failed,
+   *         in which case every call that changes the LEDs fails.
+   */
+  bool is_valid() const { return timer_configured_; }
+
+  /**
    * @brief Stop the LEDs and release their pins.
-   * @details Waits for any fade in progress, then stops each channel's PWM at
+   * @details Waits for any fade in progress (up to its expected end plus a
+   *          second: a fade that has not ended by then, e.g. because its timer
+   *          was paused, is stopped and logged), then stops each channel's PWM at
    *          the off level (duty 0, after the channel's output_invert) and
    *          releases its pin: the pin's output is disabled and its
    *          reservation returned, so that the pin is no longer driven by the
@@ -252,6 +270,11 @@ protected:
   // duty register only takes a new duty at the next PWM period, so reading it
   // back right after setting it returns the old duty
   std::vector<std::atomic<uint32_t>> target_duties_;
+  // when each channel's last fade is expected to end (esp_timer time, us);
+  // written by set_fade_with_time() while it holds the channel's semaphore
+  std::vector<int64_t> fade_end_us_;
+  // whether the constructor configured the timer (see is_valid())
+  bool timer_configured_{false};
 };
 } // namespace espp
 

@@ -8,6 +8,7 @@
 #endif
 
 #include <driver/gpio.h> // gpio_set_pull_mode, gpio_reset_pin
+#include <esp_timer.h>
 
 using namespace espp;
 
@@ -31,7 +32,8 @@ Led::Led(const Config &config) noexcept
     , duty_resolution_(config.duty_resolution)
     , max_raw_duty_((uint32_t)(std::powf(2, (int)duty_resolution_) - 1))
     , channels_(config.channels)
-    , target_duties_(config.channels.size()) {
+    , target_duties_(config.channels.size())
+    , fade_end_us_(config.channels.size(), 0) {
 
   logger_.info("Initializing timer");
   ledc_timer_config_t ledc_timer;
@@ -41,7 +43,17 @@ Led::Led(const Config &config) noexcept
   ledc_timer.speed_mode = config.speed_mode;
   ledc_timer.timer_num = config.timer;
   ledc_timer.clk_cfg = config.clock_config;
-  ledc_timer_config(&ledc_timer);
+  esp_err_t timer_err = ledc_timer_config(&ledc_timer);
+  timer_configured_ = timer_err == ESP_OK;
+  if (!timer_configured_) {
+    // the channels are still set up (so the destructor's release of their
+    // pins is the same either way), but nothing can change them: a fade on an
+    // unconfigured timer would never end
+    logger_.error("Failed to configure LEDC timer {} ({} Hz, {}-bit): {}. On chips whose "
+                  "LEDC timers share one clock source, give every Led the same clock_config.",
+                  (int)config.timer, config.frequency_hz, (int)duty_resolution_,
+                  esp_err_to_name(timer_err));
+  }
 
   logger_.info("Initializing channels");
   for (int i = 0; i < channels_.size(); i++) {
@@ -101,9 +113,19 @@ Led::Led(const Config &config) noexcept
 
 Led::~Led() {
   // take each semaphore, so a fade in progress (whose end interrupt gives it)
-  // has finished and no one is blocked on it
-  for (auto &sem : fade_semaphores_) {
-    xSemaphoreTake(sem, portMAX_DELAY);
+  // has finished and no one is blocked on it. Bounded: a fade that has not
+  // ended a second after it should have (its timer paused or stopped by other
+  // code) would otherwise block forever, so stop it instead.
+  for (int i = 0; i < fade_semaphores_.size(); i++) {
+    const int64_t wait_us =
+        std::max<int64_t>(fade_end_us_[i] - esp_timer_get_time(), 0) + 1'000'000;
+    if (xSemaphoreTake(fade_semaphores_[i], pdMS_TO_TICKS(wait_us / 1000) + 1) == pdTRUE) {
+      continue;
+    }
+    logger_.error("Fade on channel {} did not end; stopping it", channels_[i].channel);
+#if SOC_LEDC_SUPPORT_FADE_STOP
+    ledc_fade_stop(channels_[i].speed_mode, channels_[i].channel);
+#endif
   }
   // unregister the fade-end callbacks before deleting the semaphores they
   // were given: a later fade on the channel must not give a deleted semaphore.
@@ -195,7 +217,7 @@ std::optional<float> Led::get_duty(ledc_channel_t channel) const {
 
 bool Led::set_duty(ledc_channel_t channel, float duty_percent) {
   int index = get_channel_index(channel);
-  if (index == -1) {
+  if (index == -1 || !timer_configured_) {
     return false;
   }
   auto conf = channels_[index];
@@ -233,7 +255,7 @@ std::optional<size_t> Led::get_frequency(ledc_channel_t channel) const {
 
 bool Led::set_frequency(ledc_channel_t channel, size_t frequency_hz) {
   int index = get_channel_index(channel);
-  if (index == -1) {
+  if (index == -1 || !timer_configured_) {
     return false;
   }
   auto conf = channels_[index];
@@ -252,7 +274,7 @@ bool Led::set_frequency(ledc_channel_t channel, size_t frequency_hz) {
 
 bool Led::set_pwm(ledc_channel_t channel, size_t frequency_hz, float duty_percent) {
   int index = get_channel_index(channel);
-  if (index == -1) {
+  if (index == -1 || !timer_configured_) {
     return false;
   }
   auto conf = channels_[index];
@@ -287,7 +309,7 @@ bool Led::set_pwm(ledc_channel_t channel, size_t frequency_hz, float duty_percen
 
 bool Led::set_fade_with_time(ledc_channel_t channel, float duty_percent, uint32_t fade_time_ms) {
   int index = get_channel_index(channel);
-  if (index == -1) {
+  if (index == -1 || !timer_configured_) {
     return false;
   }
   auto conf = channels_[index];
@@ -304,6 +326,7 @@ bool Led::set_fade_with_time(ledc_channel_t channel, float duty_percent, uint32_
   // where the fade ends (get_duty reports the hardware's duty until it does).
   // Stored before the fade starts, since a short fade may end at once.
   uint32_t previous_duty = target_duties_[index].exchange(actual_duty);
+  fade_end_us_[index] = esp_timer_get_time() + static_cast<int64_t>(fade_time_ms) * 1000;
   err = ledc_fade_start(conf.speed_mode, conf.channel, LEDC_FADE_NO_WAIT);
   if (err != ESP_OK) {
     logger_.error("Failed to start fade for channel {}: {}", conf.channel, esp_err_to_name(err));
