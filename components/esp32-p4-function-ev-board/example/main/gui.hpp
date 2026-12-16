@@ -18,24 +18,24 @@
 ///   member functions - one per logical piece of the UI.
 /// * The class owns the task which calls lv_task_handler(), and a recursive
 ///   mutex which guards every LVGL call. Public methods lock that mutex, so
-///   other tasks (touch callbacks, status tasks, etc.) can safely call them.
+///   other tasks (touch callbacks, status tasks, the camera task, etc.) can
+///   safely call them.
 /// * LVGL event callbacks are registered with `this` as the user-data and
 ///   dispatched through a single static trampoline (event_callback) into
 ///   member functions, keeping all UI logic inside the class.
 ///
-/// For this example the Gui shows:
-/// * A title label at the top of the screen
-/// * A status label showing live subsystem state (panel, touch, SD, Ethernet,
-///   RTPS, and system memory/uptime), updated via set_status_text()
 /// The UI is organized as a tabview so each subsystem gets its own
 /// uncrowded page:
-/// * "Status" tab: title + live subsystem state (panel, touch, SD,
+/// * "Status" tab: title + live subsystem state (panel, touch, SD, camera,
 ///   Ethernet, RTPS, memory/uptime) and the rotate / clear buttons.
 ///   Touching the screen while this tab is active draws circles (on a
 ///   transparent overlay).
 /// * "Audio" tab: record / play buttons (wired to the example via
 ///   callbacks) and speaker / microphone volume buttons (acting directly on
 ///   the BSP), with labels showing the audio state and current volumes.
+/// * "Camera" tab: a live view of the MIPI-CSI camera. Each RGB565 frame handed
+///   to set_camera_frame() is copied (downscaled to fit the tab if needed) into
+///   a PSRAM canvas buffer and shown.
 class Gui {
 public:
   /// Callback invoked when the record / play buttons are pressed
@@ -68,6 +68,14 @@ public:
   /// @param y The y coordinate (screen space)
   /// @param radius The radius of the circle
   void draw_circle(int x, int y, int radius);
+
+  /// Show a camera frame on the Camera tab. Thread-safe.
+  /// @param rgb565 The frame pixel data (RGB565, w*h*2 bytes)
+  /// @param w The frame width in pixels
+  /// @param h The frame height in pixels
+  /// @note The data is copied, so it need not outlive the call. A frame larger
+  ///       than the tab is downscaled by the smallest integer factor that fits.
+  void set_camera_frame(const uint8_t *rgb565, int w, int h);
 
   /// Clear all circles from the screen. Thread-safe.
   void clear_circles();
@@ -126,6 +134,7 @@ protected:
   void init_buttons();
   void init_audio_controls();
   void init_circle_layer();
+  void init_camera_tab();
 
   // update the audio volume label from the BSP's current volumes; called
   // with the mutex held
@@ -152,6 +161,7 @@ protected:
   lv_obj_t *tabview_{nullptr};
   lv_obj_t *status_tab_{nullptr};
   lv_obj_t *audio_tab_{nullptr};
+  lv_obj_t *camera_tab_{nullptr};
   lv_obj_t *title_label_{nullptr};
   lv_obj_t *status_label_{nullptr};
   lv_obj_t *rotate_button_{nullptr};
@@ -171,6 +181,17 @@ protected:
   int last_mic_volume_{-1};
   lv_obj_t *audio_status_label_{nullptr};
   lv_obj_t *circle_layer_{nullptr};
+
+  // Camera-feed widgets: a canvas bound to a PSRAM RGB565 buffer, (re)allocated
+  // on the first frame (or a size change) once the true frame size is known.
+  lv_obj_t *camera_canvas_{nullptr};
+  lv_obj_t *camera_label_{nullptr};
+  uint8_t *camera_buf_{nullptr};
+  int camera_w_{0}; // canvas (displayed) size, after any downscale
+  int camera_h_{0};
+  // True between init_ui() and deinit_ui(). Guards set_camera_frame() (called
+  // from the camera task) against touching the LVGL tree after teardown.
+  bool ui_ready_{false};
 
   audio_button_callback_t record_callback_{nullptr};
   audio_button_callback_t play_callback_{nullptr};

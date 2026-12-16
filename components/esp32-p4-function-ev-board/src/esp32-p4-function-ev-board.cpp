@@ -47,12 +47,4 @@ bool Esp32P4FunctionEvBoard::button_state() const {
   return gpio_get_level(button_io) == 0;
 }
 
-bool Esp32P4FunctionEvBoard::initialize_camera() {
-  // The MIPI-CSI camera (SC2336/OV5647, SCCB on the internal I2C bus, RST/XCLK
-  // not connected) is wired in this BSP's pin map, but the esp_video capture
-  // pipeline is not implemented yet. See the README for the camera status.
-  logger_.warn("Camera (MIPI-CSI) is not yet implemented in this BSP");
-  return false;
-}
-
 } // namespace espp

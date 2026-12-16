@@ -58,3 +58,20 @@ CONFIG_LV_THEME_DEFAULT_TRANSITION_TIME=30
 CONFIG_ESP_P4_EV_BOARD_INTERRUPT_STACK_SIZE=8192
 CONFIG_ESP_P4_EV_BOARD_TOUCH_TASK_STACK_SIZE=8192
 CONFIG_ESP_P4_EV_BOARD_AUDIO_TASK_STACK_SIZE=8192
+
+# espp I2C: use the new ESP-IDF master/slave bus API. Required for
+# internal_i2c_.native_bus_handle(), which the camera SCCB shares (this is the
+# Kconfig default, but set explicitly so the camera bring-up always compiles).
+CONFIG_ESPP_I2C_USE_NEW_API=y
+
+# MIPI-CSI camera: esp_video (V4L2) capture pipeline + the SC2336 sensor module
+# sold with this board. Enabling the MIPI-CSI video device auto-selects the ISP
+# (RAW -> RGB565). esp_video probes every enabled sensor and uses the first that
+# answers (each one that does not logs probe errors), so only the fitted sensor
+# is enabled here; for a different sensor (e.g. an OV5647) enable it instead.
+CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE=y
+CONFIG_CAMERA_SC2336=y
+CONFIG_CAMERA_SC2336_AUTO_DETECT_MIPI_INTERFACE_SENSOR=y
+# Enable the ISP pipeline controller (isp_task): auto exposure / white balance.
+# Without it the ISP runs with static gains and the feed has a heavy color cast.
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y

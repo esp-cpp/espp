@@ -58,13 +58,14 @@ initializes and exposes the board's peripherals:
   `microphone_volume()`).
 - **10/100 Ethernet** (EMAC + IP101 RMII PHY) with DHCP.
 - **microSD card** (4-bit SDMMC, powered via the on-chip LDO).
-- **MIPI-CSI camera** (SC2336/OV5647) — pins/SCCB wired, capture pipeline is a
-  stub (see Camera below).
+- **MIPI-CSI camera** — `esp_video` (V4L2) capture pipeline delivering RGB565
+  frames to a callback via `initialize_camera()`; the SC2336 module sold with
+  the board by default (see Camera below).
 - **BOOT button**.
 
 All on-board control lines are direct ESP32-P4 GPIOs (this board has no I/O
-expander). The display, touch, and audio codec share a single I2C bus
-(`SDA=GPIO7`, `SCL=GPIO8`).
+expander). The display touch, audio codec, and camera SCCB share a single I2C
+bus (`SDA=GPIO7`, `SCL=GPIO8`).
 
 ## Display panel selection
 
@@ -101,27 +102,36 @@ expose the INT pin, so you can wire it to a free GPIO and switch to
 ## Example
 
 See the [example](./example). It initializes the display + touch, shows a live
-on-screen status read-out (panel, touch coordinates, SD, Ethernet IP), and brings
-up the SD card, audio, Ethernet, and BOOT button.
+on-screen status read-out (panel, touch coordinates, SD, camera, Ethernet IP),
+shows the live camera feed on its Camera tab, and brings up the SD card, audio,
+Ethernet, and BOOT button.
 
 ## Peripheral status / notes
 
 - **Ethernet**: uses the ESP-IDF internal EMAC with the **generic 802.3 PHY
   driver** (`esp_eth_phy_new_generic`) for the IP101. The dedicated
   `esp_eth_phy_ip101` driver is a separate registry component on ESP-IDF v6+, and
-  this BSP builds with the component manager disabled, so the generic 802.3 driver
-  is used instead — it drives the IP101 on this board. The RMII pinout is the
+  this BSP does not pull it in, so the generic 802.3 driver is used instead — it
+  drives the IP101 on this board. The RMII pinout is the
   ESP-IDF ESP32-P4 default (MDC=31, MDIO=52, REF_CLK in=50, TX_EN=49, TXD0=34,
   TXD1=35, CRS_DV=28, RXD0=29, RXD1=30; PHY reset=51, addr=1).
 - **BOOT button**: GPIO35 is shared with Ethernet **RMII TXD1**, so the button
   cannot be used as a runtime input while Ethernet is enabled — claiming the pin
   would take down Ethernet TX. `initialize_button()` refuses (returns `false`)
   while Ethernet is active.
-- **Camera**: the SC2336/OV5647 MIPI-CSI sensor's pins are documented (SCCB on
-  the internal I2C bus at 0x30, reset/XCLK not connected), but the `esp_video`
-  capture pipeline is **not yet implemented**; `initialize_camera()` returns
-  false. Contributions welcome.
-- This BSP requires PSRAM for the MIPI-DSI frame buffers (see the example's
+- **Camera**: `initialize_camera(callback)` brings up the MIPI-CSI receiver, ISP
+  and sensor through `esp_video` and streams RGB565 frames (the largest the
+  sensor offers up to 1280 wide; 1280x720 at ~30 fps with the SC2336) to the
+  callback on a camera task. The sensor SCCB shares the internal I2C bus (the
+  BSP hands `esp_video` its bus handle); reset/power-down are not connected.
+  The sensor is chosen in the esp_cam_sensor Kconfig: the example enables the
+  SC2336; enable a different one (e.g. `CONFIG_CAMERA_OV5647`) for another
+  module. `stop_camera()` is safe to call from the frame callback (the stop is
+  deferred until the callback returns). The camera uses the `esp_video` and
+  `esp_cam_sensor` registry components, so projects using this BSP need the
+  component manager enabled.
+- This BSP requires PSRAM for the MIPI-DSI frame buffers and the camera capture
+  buffers (see the example's
   `sdkconfig.defaults`).
 - The Ethernet RMII pinout comes from the ESP-IDF ESP32-P4 software defaults
   (corroborated by the board docs) rather than a parsed schematic — verify

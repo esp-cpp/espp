@@ -3,9 +3,10 @@
  * @brief ESP32-P4 Function EV Board BSP example
  *
  * Demonstrates the BSP: MIPI-DSI display + GT911 touch (draw circles and play a
- * click sound wherever you touch), microSD, audio (ES8311), Ethernet (IP101)
- * with an RTPS publisher, and the BOOT button. Shows a live on-screen status
- * read-out (panel, touch, SD, Ethernet, RTPS, and system memory/uptime).
+ * click sound wherever you touch), microSD, audio (ES8311), the MIPI-CSI camera
+ * (live feed on the Camera tab), Ethernet (IP101) with an RTPS publisher, and
+ * the BOOT button. Shows a live on-screen status read-out (panel, touch, SD,
+ * camera, Ethernet, RTPS, and system memory/uptime).
  */
 
 #include <atomic>
@@ -179,7 +180,11 @@ extern "C" void app_main(void) {
             std::to_string(touch_x.load()) + ", " + std::to_string(touch_y.load()) + ")\n" +
             "SD card:  " +
             (sd_card_mounted ? std::to_string(sd_card_size_mb.load()) + " MB" : "none") + "\n" +
-            "Ethernet: " + eth_text + "\n" + "RTPS:     " + rtps_text + "\n" +
+            "Camera:   " +
+            (board.camera_width() ? std::to_string(board.camera_width()) + "x" +
+                                        std::to_string(board.camera_height())
+                                  : std::string("off")) +
+            "\n" + "Ethernet: " + eth_text + "\n" + "RTPS:     " + rtps_text + "\n" +
             "System:   " + std::to_string(free_internal) + " KB int, " +
             std::to_string(free_psram) + " KB psram free, up " + std::to_string(uptime_s) + " s";
         gui.set_status_text(status);
@@ -346,6 +351,16 @@ extern "C" void app_main(void) {
     have_ip = true;
     logger.info("Ethernet IP: {}", ip_str);
   });
+
+  // Camera (MIPI-CSI) — stream each RGB565 frame to the Camera tab. The BSP runs
+  // the capture task and hands every frame to this callback, which copies it into
+  // the thread-safe GUI. Non-fatal: the rest of the example still runs if no
+  // camera is attached.
+  logger.info("Initializing camera...");
+  if (!board.initialize_camera(
+          [&](const uint8_t *data, int w, int h, size_t) { gui.set_camera_frame(data, w, h); })) {
+    logger.warn("Failed to initialize camera; the Camera tab will stay blank");
+  }
 
   // BOOT button — clears the drawn circles
   //
