@@ -1,0 +1,19 @@
+menu "led"
+
+    config ESPP_HW_TEST_LED_GPIO
+        int "PWM output GPIO"
+        default 18
+        help
+            Pin the LED tests drive with LEDC PWM; its input is read back to
+            measure the duty cycle and frequency, so it needs no wiring, but
+            nothing that minds a PWM signal should be attached (default: A0 on
+            a QtPy ESP32-S3).
+
+    config ESPP_HW_TEST_LED_GPIO_2
+        int "Second PWM output GPIO (-1: skip the two-channel tests)"
+        default 17
+        help
+            A second free pin for the tests with two channels / two Led
+            objects (default: A1 on a QtPy ESP32-S3).
+
+endmenu

@@ -1,0 +1,24 @@
+# ESP32-P4-Function-EV-Board (v1.x chip, 16 MB flash, 32 MB PSRAM), flashed and
+# monitored through its USB-UART port. Free header pins (nothing attached):
+# LEDC PWM on GPIO 21 / 22, GPIO interrupts on GPIO 32 / 22 (GPIO 33 is not free:
+# it sees edges the test does not make). Avoid the pins the board uses: I2C 7/8,
+# I2S 9-13, C6 SDIO 14-19 + 54, USB 24-27, Ethernet 28-31/34/35/49-52, SD 39-44,
+# PA 53, and the strapping pins 34-38. The spi tests' default pins (13 / 14) are
+# I2S and SDIO pins here, so the spi tests are not set up for this board.
+#
+#   PORT=/dev/cu.usbserial-... BOARD=esp32-p4-function-ev-board TARGET=esp32p4 \
+#     test/hardware/run_on_hardware.sh led interrupt timer nvs file_system
+CONFIG_IDF_TARGET="esp32p4"
+# ESP-IDF >= 6.0 defaults to chip revision v3; this board has a v1.x chip
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_ESP_TIMER_TASK_STACK_SIZE=6144
+
+CONFIG_ESPP_HW_TEST_LED_GPIO=21
+CONFIG_ESPP_HW_TEST_LED_GPIO_2=22
+CONFIG_ESPP_HW_TEST_INTERRUPT_GPIO=32
+CONFIG_ESPP_HW_TEST_INTERRUPT_GPIO_2=22

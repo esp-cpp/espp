@@ -1,0 +1,23 @@
+menu "led_strip"
+
+    config ESPP_HW_TEST_LED_STRIP_GPIO
+        int "WS2812 strip: data GPIO (-1: no strip attached)"
+        default 8
+        help
+            Data pin of a WS2812-style (GRB) strip that the tests drive through
+            an espp::Rmt (default: a 5x5 Neopixel BFF on a QtPy ESP32-S3, A3 =
+            GPIO 8). -1 skips the tests that drive a strip.
+
+    config ESPP_HW_TEST_LED_STRIP_NUM_LEDS
+        int "WS2812 strip: number of LEDs"
+        default 25
+
+    config ESPP_HW_TEST_LED_STRIP_SHOW_PATTERNS
+        bool "Show color patterns to check by eye"
+        default y
+        help
+            Also light the LEDs in a sequence (a rainbow, one LED running along
+            the strip, off) with log lines saying what should be visible. The
+            automated checks do not depend on it.
+
+endmenu

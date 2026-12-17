@@ -1,0 +1,28 @@
+# ESP32-S3-BOX-3 (16 MB flash, 16 MB octal PSRAM). The esp-box tests use its
+# own LCD, touch controller, audio codec and IMU; nothing needs to be wired.
+#
+# A reset through its USB-Serial/JTAG lines can land it in download mode (the
+# boot strap reads low), so the runner resets it with the RTC watchdog:
+# reset: watchdog
+#
+#   PORT=... BOARD=esp-box-3 test/hardware/run_on_hardware.sh esp-box spi
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+CONFIG_ESP_TIMER_TASK_STACK_SIZE=6144
+CONFIG_ESP_BOX_INTERRUPT_STACK_SIZE=8192
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
+
+CONFIG_LV_DEF_REFR_PERIOD=16
+
+# spi tests: transmit-only on two PMOD pins (nothing needs to be attached)
+CONFIG_ESPP_HW_TEST_SPI_SCLK_GPIO=13
+CONFIG_ESPP_HW_TEST_SPI_MOSI_GPIO=14

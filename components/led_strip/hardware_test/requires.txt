@@ -1,0 +1,2 @@
+# the tests drive the strip through an espp::Rmt
+rmt

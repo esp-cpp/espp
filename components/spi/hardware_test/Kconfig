@@ -1,0 +1,19 @@
+menu "spi"
+
+    config ESPP_HW_TEST_SPI_SCLK_GPIO
+        int "SPI clock GPIO"
+        default 13
+        help
+            Clock pin of the spare SPI host the tests transmit on. Only
+            transmitted, never read back: it needs nothing attached, but
+            nothing that minds a 1 MHz clock should be (default: a PMOD pin on
+            an ESP32-S3-BOX-3).
+
+    config ESPP_HW_TEST_SPI_MOSI_GPIO
+        int "SPI data (MOSI) GPIO"
+        default 14
+        help
+            Data pin of the spare SPI host the tests transmit on (default: a
+            PMOD pin on an ESP32-S3-BOX-3).
+
+endmenu
