@@ -112,8 +112,9 @@ inline constexpr uint8_t ACK_MARKER = 0x78; ///< seen in header byte 5 of replie
 
 /// The vibration+command channel (0x0016) carries a fixed-size vibration payload
 /// BEFORE the command, so every command written to it is preceded by this many
-/// 0x00 bytes (verified: all init-sequence writes on 0x0016 have a 33-byte
-/// prefix). The command-only channel (0x0014) has no prefix.
+/// bytes: all 0x00 without rumble (verified: all init-sequence writes on 0x0016
+/// have a 33-byte zero prefix), else rumble data (see decode_rumble()). The
+/// command-only channel (0x0014) has no prefix.
 inline constexpr size_t VIBRATION_COMMAND_PREFIX_SIZE = 33;
 /// The command-response channel (0x001e) likewise prefixes every response with a
 /// fixed 14-byte (zero) report header before the 8-byte response header.

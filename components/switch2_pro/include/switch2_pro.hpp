@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,7 @@
 #include "switch2_pro_pairing.hpp"
 #include "switch2_pro_protocol.hpp"
 #include "switch2_pro_report.hpp"
+#include "switch2_pro_rumble.hpp"
 
 namespace espp {
 
@@ -49,10 +51,10 @@ namespace espp {
 /// \snippet switch2_pro_example.cpp switch2_pro example
 class Switch2Pro : public BaseComponent {
 public:
-  /// Optional application callbacks for the connection/pairing lifecycle. All
-  /// are optional; leave any null to ignore it. They mirror the polling getters
-  /// (is_connected / is_paired / is_input_streaming) for an application that
-  /// would rather be notified than poll from its IO tick.
+  /// Optional application callbacks for the connection/pairing lifecycle and for
+  /// rumble. All are optional; leave any null to ignore it. The lifecycle ones
+  /// mirror the polling getters (is_connected / is_paired / is_input_streaming)
+  /// for an application that would rather be notified than poll from its IO tick.
   /// @note Every callback is invoked from the NimBLE host-task context. Keep
   ///       them short and non-blocking, and never destroy this Switch2Pro from
   ///       one (teardown deinitialises NimBLE from within its own callback).
@@ -69,6 +71,12 @@ public:
     /// input characteristic on an encrypted link (reports are flowing), false
     /// when that stops (e.g. on disconnect).
     std::function<void(bool)> on_input_streaming{nullptr};
+    /// The console sent rumble data. Called for every write that carries it, zero
+    /// strength included (up to ~200 per second), so dedupe or rate-limit
+    /// downstream as needed. The console ends a rumble with zero strength, but
+    /// nothing is sent if the link drops first: stop your motors from
+    /// on_disconnected too, or time out when this goes quiet.
+    std::function<void(const switch2::Pro2Rumble &rumble)> on_rumble{nullptr};
   };
 
   /// Configuration for the controller.
@@ -114,7 +122,7 @@ public:
     /// this to factory-reset the emulated controller at boot without the
     /// load-bond / advertise-reconnect / clear / advertise-discovery flicker.
     bool start_fresh{false};
-    /// Optional lifecycle callbacks (see Callbacks). Default: none (poll instead).
+    /// Optional lifecycle and rumble callbacks (see Callbacks). Default: none (poll instead).
     Callbacks callbacks{};
     Logger::Verbosity log_level{Logger::Verbosity::INFO}; ///< Verbosity of the logger.
   };
@@ -298,6 +306,9 @@ protected:
   /// writes on 0x0014 which reply on 0x001a. Parses the 8-byte header and
   /// dispatches, notifying a response.
   void on_command_write(bool via_vibration_command, const uint8_t *data, size_t len);
+  /// Decode the rumble data in a write on 0x0012 or 0x0016 and, if it carries any,
+  /// pass it to callbacks_.on_rumble.
+  void on_rumble_write(std::span<const uint8_t> data);
   void handle_pairing(bool via_vibration_command, uint8_t transport, switch2::PairingSub sub,
                       const uint8_t *payload, size_t len);
   void handle_command(bool via_vibration_command, switch2::Command cmd, uint8_t transport,
@@ -413,7 +424,7 @@ protected:
   uint32_t
       continuous_stream_divisor_; ///< see Config::continuous_stream_divisor (rate-halving probe)
   bool start_fresh_;              ///< see Config::start_fresh (erase any bond in init())
-  Callbacks callbacks_;           ///< application lifecycle callbacks (see Config::callbacks)
+  Callbacks callbacks_;           ///< application callbacks (see Config::callbacks)
   /// Last is_input_streaming() value reported through callbacks_.on_input_streaming,
   /// so the callback fires only on an actual edge. Written/read from the NimBLE
   /// callback thread(s).
