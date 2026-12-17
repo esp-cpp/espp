@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <cstring>
 #include <utility>
+
+#include <esp_heap_caps.h>
 
 #include "gui.hpp"
 
@@ -12,6 +15,8 @@ void Gui::init_ui() {
   init_buttons();
   init_audio_controls();
   init_circle_layer();
+  init_camera_tab();
+  ui_ready_ = true;
 }
 
 void Gui::init_tabview() {
@@ -24,6 +29,8 @@ void Gui::init_tabview() {
                   lv_display_get_vertical_resolution(lv_display_get_default()));
   status_tab_ = lv_tabview_add_tab(tabview_, "Status");
   audio_tab_ = lv_tabview_add_tab(tabview_, "Audio");
+  camera_tab_ = lv_tabview_add_tab(tabview_, "Camera");
+  lv_obj_clear_flag(camera_tab_, LV_OBJ_FLAG_SCROLLABLE);
   // switching tabs is done with the tab buttons only: disable swipe
   // scrolling of the content so drawing on the Draw tab cannot accidentally
   // change pages
@@ -34,7 +41,96 @@ void Gui::init_tabview() {
 
 void Gui::deinit_ui() {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
+  // Mark the UI down first so a camera frame arriving mid-teardown (the camera
+  // task runs independently) is dropped rather than touching freed objects.
+  ui_ready_ = false;
   lv_obj_clean(lv_screen_active());
+  // lv_obj_clean() deleted every object under the screen; null the camera
+  // pointers we hold, and free the canvas's PSRAM buffer (a member we own,
+  // which lv_obj_clean() does not free).
+  camera_tab_ = nullptr;
+  camera_canvas_ = nullptr;
+  camera_label_ = nullptr;
+  if (camera_buf_) {
+    heap_caps_free(camera_buf_);
+    camera_buf_ = nullptr;
+  }
+  camera_w_ = 0;
+  camera_h_ = 0;
+}
+
+void Gui::init_camera_tab() {
+  // Center the camera feed; show a placeholder label until the first frame
+  // arrives. The canvas that displays the live feed is created lazily in
+  // set_camera_frame() once the true frame size is known.
+  lv_obj_set_flex_flow(camera_tab_, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(camera_tab_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_all(camera_tab_, 0, 0);
+  camera_label_ = lv_label_create(camera_tab_);
+  lv_label_set_text(camera_label_, "Waiting for camera...");
+}
+
+void Gui::set_camera_frame(const uint8_t *rgb565, int w, int h) {
+  if (!rgb565 || w <= 0 || h <= 0) {
+    return;
+  }
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  // The camera task may still deliver a frame after the UI is torn down; drop it
+  // rather than create objects under a freed camera_tab_.
+  if (!ui_ready_ || !camera_tab_) {
+    return;
+  }
+  // Downscale by the smallest integer factor that fits the tab (nearest
+  // neighbor: cheap, and enough for a preview). The tab's size follows the
+  // display rotation, so this is re-evaluated every frame.
+  const int avail_w = std::max<int>(1, lv_obj_get_content_width(camera_tab_));
+  const int avail_h = std::max<int>(1, lv_obj_get_content_height(camera_tab_));
+  const int step = std::max({1, (w + avail_w - 1) / avail_w, (h + avail_h - 1) / avail_h});
+  const int out_w = w / step;
+  const int out_h = h / step;
+  // (Re)allocate the canvas buffer and (re)create the canvas on the first frame
+  // or whenever the displayed size changes. The buffer must outlive the canvas,
+  // so it is a member kept in PSRAM.
+  if (camera_buf_ == nullptr || out_w != camera_w_ || out_h != camera_h_) {
+    // Allocate the new buffer BEFORE freeing the old one / deleting the canvas,
+    // so that on OOM we keep showing the previous frame instead of blanking the
+    // tab.
+    const size_t bytes = static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 2;
+    auto *new_buf =
+        static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!new_buf) {
+      return; // out of memory; keep the current canvas / preview
+    }
+    if (camera_canvas_) {
+      lv_obj_del(camera_canvas_);
+      camera_canvas_ = nullptr;
+    }
+    if (camera_buf_) {
+      heap_caps_free(camera_buf_);
+    }
+    camera_buf_ = new_buf;
+    camera_w_ = out_w;
+    camera_h_ = out_h;
+    camera_canvas_ = lv_canvas_create(camera_tab_);
+    lv_canvas_set_buffer(camera_canvas_, camera_buf_, out_w, out_h, LV_COLOR_FORMAT_RGB565);
+    if (camera_label_) {
+      lv_obj_add_flag(camera_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+  if (step == 1) {
+    std::memcpy(camera_buf_, rgb565, static_cast<size_t>(w) * static_cast<size_t>(h) * 2);
+  } else {
+    const auto *src = reinterpret_cast<const uint16_t *>(rgb565);
+    auto *dst = reinterpret_cast<uint16_t *>(camera_buf_);
+    for (int y = 0; y < out_h; ++y) {
+      const uint16_t *row = src + static_cast<size_t>(y) * step * w;
+      for (int x = 0; x < out_w; ++x) {
+        *dst++ = row[x * step];
+      }
+    }
+  }
+  lv_obj_invalidate(camera_canvas_);
 }
 
 void Gui::init_labels() {

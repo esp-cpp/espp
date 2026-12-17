@@ -54,15 +54,15 @@ namespace espp {
 /// - ES8311 audio codec (+ NS4150B speaker amplifier) over I2S
 /// - 10/100 Ethernet (EMAC + IP101 RMII PHY)
 /// - microSD card (4-bit SDMMC)
-/// - MIPI-CSI camera (SC2336/OV5647) - pins wired, capture pipeline is a stub
+/// - MIPI-CSI camera (esp_video / V4L2 capture pipeline; the kit's SC2336 by default)
 ///
 /// \note The BOOT button cannot be used simultaneously with the ethernet PHY,
 ///       since the BOOT button is connected to the PHY's RMII_TXD1 pin. If you
 ///       need to use the BOOT button, you must disable the ethernet PHY.
 ///
 /// All on-board control lines are direct ESP32-P4 GPIOs (this board has no I/O
-/// expander). The display, touch, and audio codec share a single I2C bus
-/// (SDA=GPIO7, SCL=GPIO8). The touch interrupt is not routed to the ESP32-P4 on
+/// expander). The display touch, audio codec, and camera SCCB share a single I2C
+/// bus (SDA=GPIO7, SCL=GPIO8). The touch interrupt is not routed to the ESP32-P4 on
 /// this board, so touch is polled.
 ///
 /// The class is a singleton and can be accessed using the get() method.
@@ -508,15 +508,64 @@ public:
 #endif // CONFIG_ESP_P4_EV_BOARD_ETHERNET || defined(_DOXYGEN_)
 
   /////////////////////////////////////////////////////////////////////////////
-  // Camera (MIPI-CSI) - pins wired, capture pipeline is a stub
+  // Camera (MIPI-CSI)
   /////////////////////////////////////////////////////////////////////////////
 
-  /// Initialize the MIPI-CSI camera (SC2336/OV5647).
-  /// \return True if successful
-  /// \note Not yet implemented - the camera pins/SCCB are documented in this
-  ///       BSP but the esp_video capture pipeline is not wired up. This always
-  ///       returns false for now.
-  bool initialize_camera();
+  /// Alias for the camera frame callback. Called from the camera task with each
+  /// captured frame: \p data is the pixel buffer (RGB565, \p width x \p height),
+  /// valid only for the duration of the callback, and \p length is its size in
+  /// bytes. Copy the data if it needs to outlive the call.
+  using camera_frame_callback_t =
+      std::function<void(const uint8_t *data, int width, int height, size_t length)>;
+
+  /// Initialize the MIPI-CSI camera and start streaming frames.
+  ///
+  /// Brings up the ESP32-P4 camera pipeline (MIPI-CSI receiver + ISP + sensor)
+  /// through esp_video (V4L2) and starts a task that delivers each captured
+  /// RGB565 frame to \p callback. The sensor is whichever of the sensors
+  /// enabled in the esp_cam_sensor Kconfig answers first (the SC2336 module
+  /// sold with this board, an OV5647, ...). Its SCCB shares the internal I2C
+  /// bus (SDA=7/SCL=8), so no second I2C master is created on those pins.
+  ///
+  /// \param callback Function called from the camera task with each RGB565
+  ///        frame (see camera_frame_callback_t). Keep it quick and non-blocking.
+  /// \param task_config The configuration for the camera task
+  /// \return true if the camera was successfully initialized and streaming
+  /// \note The camera reset / power-down lines are not connected to the
+  ///       ESP32-P4 on this board; the sensor comes up on power. The callback
+  ///       runs in the camera task's context.
+  /// \note After a stop_camera() from the frame callback (or a fatal capture
+  ///       error) the camera task tears the pipeline down itself before it
+  ///       exits; calling this from another context waits for that teardown
+  ///       and then initializes afresh. Because that teardown (including
+  ///       esp_video_deinit()) runs on the camera task, \p task_config must
+  ///       leave stack room for it as well as for the callback.
+  bool initialize_camera(const camera_frame_callback_t &callback,
+                         const espp::Task::BaseConfig &task_config = {.name = "p4_ev_camera",
+                                                                      .stack_size_bytes = 6144,
+                                                                      .priority = 5,
+                                                                      .core_id = 0});
+
+  /// Stop the camera stream and release the camera pipeline.
+  /// \note Safe to call from any context, including from within the camera
+  ///       frame callback itself. The camera task cannot join itself, so in
+  ///       that case the stop is deferred: the frame's \c data stays valid
+  ///       until the callback returns, no further frames are delivered, and the
+  ///       task tears the pipeline down and exits right after the callback
+  ///       returns. The exited task object is cleaned up by the next
+  ///       stop_camera() or initialize_camera() call from another context,
+  ///       which first waits for that teardown to finish. To restart the
+  ///       camera, call initialize_camera() from another context; calling it
+  ///       from the callback after stop_camera() fails.
+  void stop_camera();
+
+  /// Get the width of the captured camera frames, in pixels
+  /// \return The camera frame width (0 if the camera is not initialized)
+  uint16_t camera_width() const;
+
+  /// Get the height of the captured camera frames, in pixels
+  /// \return The camera frame height (0 if the camera is not initialized)
+  uint16_t camera_height() const;
 
   /////////////////////////////////////////////////////////////////////////////
   // Button (BOOT)
@@ -636,9 +685,11 @@ protected:
   static constexpr gpio_num_t sd_d3_io = GPIO_NUM_42;
 
   /////////////////////////////////////////////////////////////////////////////
-  // Camera (MIPI-CSI) - SCCB shares the internal I2C bus; reset/xclk not connected
+  // Camera (MIPI-CSI) - SCCB shares the internal I2C bus; reset/pwdn/xclk not
+  // connected (the sensor module has its own clock)
   /////////////////////////////////////////////////////////////////////////////
   static constexpr gpio_num_t camera_reset_io = GPIO_NUM_NC;
+  static constexpr gpio_num_t camera_pwdn_io = GPIO_NUM_NC;
   static constexpr gpio_num_t camera_xclk_io = GPIO_NUM_NC;
 
   // USB OTG (documented; USB stack not initialized by the BSP)
@@ -716,6 +767,38 @@ protected:
   // (this BSP just supplies the board-specific pins / PHY).
   std::unique_ptr<espp::Ethernet> ethernet_;
 #endif
+
+  // Camera (MIPI-CSI via esp_video / V4L2). Sensor SCCB shares internal_i2c_.
+  bool camera_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified);
+  // Tear down the capture pipeline and reset the camera state. Idempotent; does
+  // NOT touch camera_task_, so it is safe to call from the camera task itself
+  // (unlike stop_camera()).
+  void teardown_camera_pipeline();
+  // Stop from the camera task itself: mark the stop pending
+  // (camera_stop_requested_) and tear the pipeline down; the caller then
+  // returns true from camera_task_callback() to exit the task.
+  void stop_camera_from_task();
+  std::atomic<bool> camera_initialized_{false};
+  camera_frame_callback_t camera_callback_{nullptr};
+  std::unique_ptr<espp::Task> camera_task_{nullptr};
+  // Set while the camera task is stopping on its own: by stop_camera() called
+  // from within the frame callback (it cannot join its own task), or by
+  // stop_camera_from_task() on a fatal capture error. Either way the camera
+  // task tears the pipeline down and exits, and the flag stays set until a
+  // stop_camera() or initialize_camera() from another context has waited for
+  // that and reaped the task.
+  std::atomic<bool> camera_stop_requested_{false};
+  int camera_fd_{-1};               // MIPI-CSI capture device (/dev/video0)
+  bool camera_video_inited_{false}; // esp_video_init() succeeded (needs deinit)
+  // atomic: read by camera_width()/camera_height() from other tasks while the
+  // camera task can concurrently reset them in teardown_camera_pipeline()
+  // after a deferred (in-callback) stop_camera()
+  std::atomic<uint16_t> camera_width_{0};
+  std::atomic<uint16_t> camera_height_{0};
+  static constexpr int CAMERA_BUFFER_COUNT = 2;
+  void *camera_buffers_[CAMERA_BUFFER_COUNT]{nullptr, nullptr};
+  size_t camera_buffer_sizes_[CAMERA_BUFFER_COUNT]{0, 0};
+  int camera_buffer_count_{0}; // buffers VIDIOC_REQBUFS actually allocated
 
   // Display state
   // Serializes the panel's draws (the LVGL flush and write_lcd_lines()) and

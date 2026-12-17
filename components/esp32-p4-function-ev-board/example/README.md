@@ -12,8 +12,10 @@ It:
 - draws an LVGL UI that lets you **draw circles wherever you touch** and plays a
   **click sound** on each touch (press the BOOT button to clear the drawing),
 - shows a live on-screen status read-out: display panel, touch coordinates, SD
-  card size, Ethernet IP, **RTPS publisher** status, and **system** info (free
-  internal/PSRAM heap and uptime),
+  card size, camera resolution, Ethernet IP, **RTPS publisher** status, and
+  **system** info (free internal/PSRAM heap and uptime),
+- streams the MIPI-CSI camera (the SC2336 module sold with the board) to the
+  **Camera** tab, downscaled to fit,
 - mounts the microSD card (if inserted),
 - initializes the ES8311 audio codec (and loads an embedded `click.wav`);
   the on-screen audio row (bottom-left) records from the onboard microphone
