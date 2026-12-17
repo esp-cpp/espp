@@ -86,9 +86,6 @@ TEST_CASE("a periodic HighResolutionTimer calls back at its period") {
   std::this_thread::sleep_for(200ms);
   const int c1 = log.calls.load();
   const int64_t t1 = now_us();
-  // (the timer's callbacks count up log.calls between the two reads; cppcheck
-  // takes both reads for the same value)
-  // cppcheck-suppress duplicateExpression
   const int calls_1khz = c1 - c0;
   const int64_t expected = (t1 - t0) / 1000;
   MESSAGE("1 kHz: " << calls_1khz << " callbacks in " << (t1 - t0) << " us (expected " << expected
@@ -104,7 +101,6 @@ TEST_CASE("a periodic HighResolutionTimer calls back at its period") {
   std::this_thread::sleep_for(200ms);
   const int c3 = log.calls.load();
   const int64_t t3 = now_us();
-  // cppcheck-suppress duplicateExpression
   const int calls_500hz = c3 - c2;
   MESSAGE("500 Hz: " << calls_500hz << " callbacks in " << (t3 - t2) << " us");
   CHECK(std::abs(calls_500hz - (t3 - t2) / 2000) <= 3);
