@@ -65,18 +65,20 @@ TEST_CASE("every strength survives, whatever the frequencies") {
   CHECK(wrong == 0);
 }
 
-TEST_CASE("reports the strongest of the groups in use") {
+TEST_CASE("reports the strongest group in use, without mixing groups") {
   std::vector<uint8_t> write(42, 0);
   put_side(write, kLeft, {group(10, 300), group(200, 20)});
   put_side(write, kRight, {group(1, 2), group(3, 4), group(500, 600)});
   const auto rumble = decode_rumble(write);
   REQUIRE(rumble);
-  CHECK(rumble->left == Pro2Rumble::Side{.low = 200, .high = 300});
+  CHECK(rumble->left == Pro2Rumble::Side{.low = 10, .high = 300});
   CHECK(rumble->right == Pro2Rumble::Side{.low = 500, .high = 600});
 
   SUBCASE("and ignores bytes past them") {
     write[kRight] = 0x50; // only the first group is in use
-    CHECK(decode_rumble(write)->right == Pro2Rumble::Side{.low = 1, .high = 2});
+    const auto first_only = decode_rumble(write);
+    REQUIRE(first_only);
+    CHECK(first_only->right == Pro2Rumble::Side{.low = 1, .high = 2});
   }
 }
 
@@ -98,6 +100,22 @@ TEST_CASE("a stop is reported as zero strength, not as missing data") {
   const auto rumble = decode_rumble(write);
   REQUIRE(rumble);
   CHECK(*rumble == Pro2Rumble{});
+}
+
+TEST_CASE("to_levels() scales the stronger side of each band to 0..255") {
+  using Levels = Pro2Rumble::Levels;
+  CHECK(Pro2Rumble{}.to_levels() == Levels{});
+  CHECK(Pro2Rumble{.left = {.low = 1023, .high = 4}, .right = {.low = 100, .high = 1023}}
+            .to_levels() == Levels{.strong = 255, .weak = 255});
+  CHECK(Pro2Rumble{.left = {.low = 400, .high = 40}, .right = {.low = 8, .high = 80}}.to_levels() ==
+        Levels{.strong = 100, .weak = 20});
+}
+
+TEST_CASE("a header with no groups is missing data, not a stop") {
+  std::vector<uint8_t> write(42, 0);
+  put_side(write, kLeft, {});     // 0x40
+  put_side(write, kRight, {}, 7); // 0x47
+  CHECK_FALSE(decode_rumble(write));
 }
 
 TEST_CASE("writes without rumble data are ignored") {

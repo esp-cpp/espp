@@ -81,8 +81,9 @@ espp::Switch2Pro controller({
 It runs on the NimBLE host task for every rumble write (up to ~200 per second,
 zero strength included), so only store or queue the value there. The frequencies
 are not reported, and when a write carries several groups of values it reports
-the strongest. The console's built-in buzzes (command `0x0a`) are acknowledged
-but not reported.
+the strongest. For two ordinary motors, `rumble.to_levels()` gives the stronger
+side of each band as 0..255 `strong` / `weak` levels. The console's built-in
+buzzes (command `0x0a`) are acknowledged but not reported.
 
 ## The 5 ms connection interval (required for sustained input, reconnect & wake)
 
