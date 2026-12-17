@@ -81,27 +81,33 @@ TEST_CASE("a periodic HighResolutionTimer calls back at its period") {
   CHECK(timer.get_period() == 1000);
 
   std::this_thread::sleep_for(20ms); // settle
-  const int c0 = log.calls;
+  const int c0 = log.calls.load();
   const int64_t t0 = now_us();
   std::this_thread::sleep_for(200ms);
-  const int c1 = log.calls;
+  const int c1 = log.calls.load();
   const int64_t t1 = now_us();
+  // (the timer's callbacks count up log.calls between the two reads; cppcheck
+  // takes both reads for the same value)
+  // cppcheck-suppress duplicateExpression
+  const int calls_1khz = c1 - c0;
   const int64_t expected = (t1 - t0) / 1000;
-  MESSAGE("1 kHz: " << (c1 - c0) << " callbacks in " << (t1 - t0) << " us (expected " << expected
+  MESSAGE("1 kHz: " << calls_1khz << " callbacks in " << (t1 - t0) << " us (expected " << expected
                     << "), longest interval " << log.max_interval_us.load() << " us");
-  CHECK(std::abs((c1 - c0) - expected) <= 3);
+  CHECK(std::abs(calls_1khz - expected) <= 3);
 
   // a new period applies to the running timer
   timer.set_period(2000);
   CHECK(timer.get_period() == 2000);
   std::this_thread::sleep_for(20ms);
-  const int c2 = log.calls;
+  const int c2 = log.calls.load();
   const int64_t t2 = now_us();
   std::this_thread::sleep_for(200ms);
-  const int c3 = log.calls;
+  const int c3 = log.calls.load();
   const int64_t t3 = now_us();
-  MESSAGE("500 Hz: " << (c3 - c2) << " callbacks in " << (t3 - t2) << " us");
-  CHECK(std::abs((c3 - c2) - (t3 - t2) / 2000) <= 3);
+  // cppcheck-suppress duplicateExpression
+  const int calls_500hz = c3 - c2;
+  MESSAGE("500 Hz: " << calls_500hz << " callbacks in " << (t3 - t2) << " us");
+  CHECK(std::abs(calls_500hz - (t3 - t2) / 2000) <= 3);
 
   // stopped: no more callbacks
   timer.stop();

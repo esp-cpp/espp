@@ -40,7 +40,7 @@ lv_display_t *display() {
 }
 
 // Wait until LVGL's last flush of `disp` has been released.
-bool wait_flushed(lv_display_t *disp, std::chrono::milliseconds timeout) {
+bool wait_flushed(const lv_display_t *disp, std::chrono::milliseconds timeout) {
   const auto deadline = std::chrono::steady_clock::now() + timeout;
   while (disp->flushing) {
     if (std::chrono::steady_clock::now() > deadline)

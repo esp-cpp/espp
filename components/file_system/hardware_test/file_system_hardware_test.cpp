@@ -137,15 +137,21 @@ TEST_CASE("files can be written, read back, listed, sized and removed") {
     const auto b = test_dir() / "b.txt";
     FILE *file = std::fopen(b.c_str(), "w");
     REQUIRE(file != nullptr);
-    CHECK(std::fputs("hello littlefs\n", file) >= 0);
-    CHECK(std::fclose(file) == 0);
+    if (file) {
+      const int written = std::fputs("hello littlefs\n", file);
+      const int closed = std::fclose(file);
+      CHECK(written >= 0);
+      CHECK(closed == 0);
+    }
     CHECK(read_file(b) == "hello littlefs\n");
 
     // appending
-    file = std::fopen(b.c_str(), "a");
-    REQUIRE(file != nullptr);
-    std::fputs("more\n", file);
-    std::fclose(file);
+    FILE *appended = std::fopen(b.c_str(), "a");
+    REQUIRE(appended != nullptr);
+    if (appended) {
+      std::fputs("more\n", appended);
+      std::fclose(appended);
+    }
     CHECK(read_file(b) == "hello littlefs\nmore\n");
 
     // a sub directory
@@ -204,7 +210,10 @@ TEST_CASE("missing paths are reported, not crashed on") {
   ec.clear();
   CHECK(f->get_files_in_path(missing).empty());
   CHECK(f->list_directory(missing, {}).empty());
-  CHECK(std::fopen(missing.c_str(), "r") == nullptr);
+  FILE *missing_file = std::fopen(missing.c_str(), "r");
+  CHECK(missing_file == nullptr);
+  if (missing_file)
+    std::fclose(missing_file);
   // a file is not a directory
   write_file(test_dir() / "file", "x");
   CHECK(f->get_files_in_path(test_dir() / "file").empty());

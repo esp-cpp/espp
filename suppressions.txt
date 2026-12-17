@@ -27,3 +27,10 @@ redundantAssignment:components/wdi/test/wdi_host_host_test.cpp
 // empty (and the fake's send as always succeeding).
 knownConditionTrueFalse:components/switch_pro/test/switch_pro_host_test.cpp
 containerOutOfBounds:components/switch_pro/test/switch_pro_host_test.cpp
+
+// The led_strip hardware test captures what each strip writes through its
+// `write` callback (a lambda that fills CaptureStrip::frame); cppcheck can't
+// trace that write, so it reports the frame as always empty and every
+// comparison against it as always false.
+knownConditionTrueFalse:components/led_strip/hardware_test/led_strip_hardware_test.cpp
+knownEmptyContainer:components/led_strip/hardware_test/led_strip_hardware_test.cpp
