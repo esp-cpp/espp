@@ -1,0 +1,18 @@
+menu "interrupt"
+
+    config ESPP_HW_TEST_INTERRUPT_GPIO
+        int "Interrupt GPIO (driven by the test)"
+        default 9
+        help
+            Pin the interrupt tests watch. The test drives it itself (input and
+            output enabled), so it needs no wiring, but nothing that drives it
+            should be attached (default: A2 on a QtPy ESP32-S3).
+
+    config ESPP_HW_TEST_INTERRUPT_GPIO_2
+        int "Second interrupt GPIO (-1: skip the two-pin tests)"
+        default 16
+        help
+            A second free pin, for the tests with two pins / two Interrupt
+            objects (default: RX = GPIO 16 on a QtPy ESP32-S3).
+
+endmenu

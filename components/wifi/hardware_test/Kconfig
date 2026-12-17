@@ -1,0 +1,17 @@
+menu "wifi"
+
+    config ESPP_HW_TEST_WIFI_SSID
+        string "Access point to connect to (empty: skip the connection test)"
+        default ""
+        help
+            SSID of a reachable access point for the test that connects a
+            station, gets an IP address and scans while connected. The other
+            Wi-Fi tests need no access point (they scan, start and stop
+            stations and access points, and connect to an SSID that does not
+            exist). Empty skips the connection test.
+
+    config ESPP_HW_TEST_WIFI_PASSWORD
+        string "Password of that access point (empty: open network)"
+        default ""
+
+endmenu
