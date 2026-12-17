@@ -1,0 +1,14 @@
+## IDF Component Manager Manifest File - example project overrides.
+##
+## This file only affects THIS example build, not the published
+## m5stack-tab5 component (whose own manifest keeps a clean
+## `espp/camera: ">=1.0"`).
+dependencies:
+  # The BSP depends on espp/camera, which is not yet published to the ESP
+  # component registry. This example enables the component manager (for the
+  # managed camera components), so the version solver would otherwise fail to
+  # find espp/camera in the registry. Override it to the in-repo component for
+  # the example build. Remove this override once espp/camera is published.
+  espp/camera:
+    version: "*"
+    override_path: "../../../camera"

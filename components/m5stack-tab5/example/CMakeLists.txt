@@ -4,8 +4,8 @@ cmake_minimum_required(VERSION 3.20)
 
 # The component manager is needed to pull the managed camera components
 # (espressif/esp_video + espressif/esp_cam_sensor). They are declared as
-# dependencies of the m5stack-tab5 BSP (components/m5stack-tab5/idf_component.yml)
-# and fetched transitively, so they do not need to be listed here. The espp
+# dependencies of espp's camera component (components/camera/idf_component.yml),
+# which the BSP depends on, and fetched transitively, so they do not need to be listed here. The espp
 # components are provided locally via EXTRA_COMPONENT_DIRS below.
 #
 # Enable the component manager explicitly so this example configures even if the
@@ -22,6 +22,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/battery"
   # "../../../components/ble_gatt_server"
   "../../../components/bmi270"
+  "../../../components/camera"
   # "../../../components/esp-nimble-cpp"
   "../../../components/format"
   "../../../components/logger"

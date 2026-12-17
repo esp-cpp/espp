@@ -23,11 +23,16 @@ The `espp::M5StackTab5` component provides a singleton hardware abstraction for 
   `deinitialize_audio()`, and `audio()` returns the `espp::Audio` instance
 
 ### Camera
-- MIPI-CSI camera (SC202CS) brought up via Espressif's `esp_video` (V4L2)
-  pipeline (CSI receiver + ISP), with the ISP converting the sensor's RAW8
-  output to RGB565
+- MIPI-CSI camera (SC202CS) brought up with espp's [`camera`](../camera)
+  component (Espressif's `esp_video` / V4L2 pipeline: CSI receiver + ISP), with
+  the ISP converting the sensor's RAW8 output to RGB565
 - `initialize_camera(callback)` streams frames to the callback from a capture
-  task; the sensor's SCCB shares the internal I2C bus
+  task, each one downscaled, rotated to the display and mirrored / flipped by
+  the PPA (`set_camera_controls()`); the sensor's SCCB shares the internal I2C
+  bus and its reset is on the IO expander
+- For the sensor's own frames or other formats (YUV, RAW, ...), change
+  `camera_config(on_frame)` and pass it to `initialize_camera(config)`;
+  `camera()` returns the `espp::Camera`
 - See the example's Camera tab for a live-feed display
 
 ### Sensors & IMU
