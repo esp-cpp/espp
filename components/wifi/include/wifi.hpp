@@ -476,7 +476,8 @@ public:
   /// @brief Switch to a different registered AP configuration.
   /// @param name The name of the AP configuration to switch to.
   /// @return True if the switch was successful, false otherwise.
-  /// @note This will stop any active STA interface.
+  /// @note This will stop any active STA interface: WiFi runs in AP mode
+  ///       (not APSTA) after the switch.
   bool switch_to_ap(const std::string &name) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     return switch_to_ap_internal(name);
@@ -485,7 +486,8 @@ public:
   /// @brief Switch to a different registered STA configuration.
   /// @param name The name of the STA configuration to switch to.
   /// @return True if the switch was successful, false otherwise.
-  /// @note This will stop any active AP interface.
+  /// @note This will stop any active AP interface: WiFi runs in STA mode
+  ///       (not APSTA) after the switch.
   bool switch_to_sta(const std::string &name) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     return switch_to_sta_internal(name);
@@ -595,6 +597,8 @@ public:
 
   /// @brief Stop the currently active interface (AP or STA).
   /// @return True if an interface was stopped, false if none was active.
+  /// @note The interface is removed from the WiFi mode; with no other
+  ///       interface enabled, WiFi is stopped and left in WIFI_MODE_NULL.
   bool stop() {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     return stop_internal();
@@ -653,8 +657,12 @@ protected:
       logger_.info("Stopping active STA '{}'", active_sta_name_);
       // stop(), not only disconnect(): the station is kept (with its event
       // handlers) for the next switch_to_sta(), and must not auto-connect when
-      // something else starts the station interface meanwhile (Wifi::scan())
+      // something else starts the station interface meanwhile (Wifi::scan()).
+      // Then remove the station from the WiFi mode: only disconnecting left it
+      // enabled, so the AP switched to next came up in APSTA mode instead of AP
+      // mode
       sta_->stop();
+      sta_->remove_interface();
       active_sta_name_.clear();
       stopped = true;
     }
