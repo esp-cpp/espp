@@ -92,11 +92,8 @@ extern "C" void app_main(void) {
     //! [breathing led example]
   }
 
-  // now uninstall the fade service to free up the ISR, since we have no LEDs
-  // using it anymore
-  logger.info("Uninstalling LED ISR...");
-  espp::Led::uninstall_isr();
-
+  // destroying the last Led stopped its PWM, released its pin (pulled to the
+  // off level) and uninstalled the LEDC fade service, freeing its ISR
   logger.info("LED example complete!");
 
   while (true) {

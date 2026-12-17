@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <optional>
@@ -75,7 +76,12 @@ public:
         LEDC_TIMER_13_BIT}; /**< The resolution of the duty cycle for these LEDs. @note this is
                                inversely related to the frequency configuration. */
     ledc_clk_cfg_t clock_config{
-        LEDC_AUTO_CLK}; /**< The LEDC clock configuration you want for these LED channels. */
+        LEDC_AUTO_CLK}; /**< The LEDC clock configuration you want for these LED channels.
+                           @note On chips whose LEDC timers all share one clock source
+                           (ESP32-C6, H2, P4, ...), LEDC_AUTO_CLK can pick different
+                           sources for timers at different frequencies, and the timer
+                           configured second then fails ("timer clock conflict"): give
+                           every Led the same explicit clock_config there. */
     ledc_mode_t speed_mode{
         LEDC_LOW_SPEED_MODE}; /**< The LEDC speed mode you want for these LED channels. */
     Logger::Verbosity log_level{Logger::Verbosity::WARN}; /**< Log verbosity for the task.  */
@@ -84,11 +90,49 @@ public:
   /**
    * @brief Initialize the LEDC subsystem according to the configuration.
    * @param config The configuration structure for the LEDC subsystem.
+   * @note If the timer cannot be configured (e.g. an unreachable frequency /
+   *       resolution, or a clock conflict, see Config::clock_config), the
+   *       error is logged and every call that changes the LEDs fails (returns
+   *       false): see is_valid().
    */
   explicit Led(const Config &config) noexcept;
 
   /**
-   * @brief Stop the LEDC subsystem and free memory.
+   * @brief Whether the LEDC timer was configured.
+   * @return True if the constructor configured the timer; false if it failed,
+   *         in which case every call that changes the LEDs fails.
+   */
+  bool is_valid() const { return timer_configured_; }
+
+  /**
+   * @brief Stop the LEDs and release their pins.
+   * @details Waits for any fade in progress (up to its expected end plus a
+   *          second: a fade that has not ended by then, e.g. because its timer
+   *          was paused, is stopped and logged), then stops each channel's PWM at
+   *          the off level (duty 0, after the channel's output_invert) and
+   *          releases its pin: the pin's output is disabled and its
+   *          reservation returned, so that the pin is no longer driven by the
+   *          LEDC and can be used again (as a plain GPIO, by another
+   *          peripheral, or by a new Led). Since the pin is then no longer
+   *          driven, its internal pull is set to the off level (pull-down, or
+   *          pull-up if output_invert) so that an LED driver, backlight enable
+   *          or MOSFET gate on it stays off rather than floating. The timer is
+   *          left running, since other channels may share it. The last Led to
+   *          be destroyed also uninstalls the LEDC fade service, if a Led
+   *          installed it.
+   * @note On ESP-IDF >= 6.0 each channel is de-configured; before that (the
+   *       LEDC driver cannot de-configure a channel) each pin is released with
+   *       gpio_reset_pin(), which enables the pin's pull-up, so on a
+   *       non-inverted channel the pin briefly pulls high before its pull is
+   *       set to pull-down.
+   * @note The internal pulls are weak (tens of kOhm): a load that needs a
+   *       defined level should have its own external pull resistor.
+   * @warning A fade service that a Led installed (the first Led created
+   *          while none was installed) is uninstalled when the last Led is
+   *          destroyed, even if other code has since started using it. Code
+   *          that uses the LEDC fade functions directly should install the
+   *          fade service itself (ledc_fade_func_install) before creating any
+   *          Led: a Led then uses it and never uninstalls it.
    */
   ~Led();
 
@@ -101,10 +145,17 @@ public:
   Led &operator=(Led &&) = delete;
 
   /**
-   * @brief Uninstall the fade service. This should be called if you want to
-   *       stop the fade service and free up the ISR.
-   * @note This function should only be called if you are sure that no other
-   *       Led objects are using the fade service.
+   * @brief Uninstall the fade service, if a Led installed it and no Led
+   *        exists.
+   * @details Does nothing while any Led exists: uninstalling the fade service
+   *          frees every channel's fade state, including the fade-end
+   *          callback each Led registered, so a live Led's next fade would
+   *          never finish and its next call (or its destructor) would block
+   *          forever, even if the fade service were installed again.
+   * @note The last Led to be destroyed already uninstalls the fade service
+   *       (if a Led installed it), so this is not needed; it is kept for
+   *       compatibility. Likewise, do not call ledc_fade_func_uninstall()
+   *       directly while any Led exists.
    */
   static void uninstall_isr();
 
@@ -119,6 +170,11 @@ public:
 
   /**
    * @brief Get the current duty cycle this channel has.
+   * @details This is the duty cycle last set (by the config, set_duty(),
+   *          set_pwm() or a finished fade), quantized to the duty resolution,
+   *          even before the hardware applies it at the start of the next PWM
+   *          period. While a fade is in progress it is instead the duty the
+   *          fade has reached so far.
    * @param channel The channel in question
    * @return The duty percentage [0.0f, 100.0f] if the channel is managed,
    *         std::nullopt otherwise
@@ -178,7 +234,8 @@ public:
 
 protected:
   static std::mutex fade_service_mutex;
-  static bool fade_service_installed;
+  static bool fade_service_installed; ///< installed by a Led (which may uninstall it)
+  static size_t num_leds;             ///< Led objects alive, guarded by fade_service_mutex
 
   /**
    * @brief Get the index of channel in channels_, -1 if not found.
@@ -190,6 +247,11 @@ protected:
    */
   int get_channel_index(ledc_channel_t channel) const;
 
+  /// Convert a duty percentage (clamped to [0, 100]) to the raw LEDC duty.
+  uint32_t to_raw_duty(float duty_percent) const;
+  /// Convert a raw LEDC duty to a duty percentage.
+  float to_duty_percent(uint32_t raw_duty) const;
+
   /**
    * This callback function will be called when fade operation has ended
    * Use callback only if you are aware it is being called inside an ISR
@@ -200,7 +262,19 @@ protected:
   ledc_timer_bit_t duty_resolution_;
   uint32_t max_raw_duty_;
   std::vector<SemaphoreHandle_t> fade_semaphores_;
+  // whether each channel's fade-end callback was registered (the fade service
+  // was installed), so that the destructor only unregisters those
+  std::vector<bool> callbacks_registered_;
   std::vector<ChannelConfig> channels_;
+  // the raw duty each channel was last set to (or is fading to): the LEDC
+  // duty register only takes a new duty at the next PWM period, so reading it
+  // back right after setting it returns the old duty
+  std::vector<std::atomic<uint32_t>> target_duties_;
+  // when each channel's last fade is expected to end (esp_timer time, us);
+  // written by set_fade_with_time() while it holds the channel's semaphore
+  std::vector<int64_t> fade_end_us_;
+  // whether the constructor configured the timer (see is_valid())
+  bool timer_configured_{false};
 };
 } // namespace espp
 
