@@ -301,10 +301,29 @@ public:
   /// @param max_aps Maximum number of APs to return (default 20).
   /// @param show_hidden Whether to show hidden SSIDs (default false).
   /// @return Vector of wifi_ap_record_t structures, empty on error.
-  /// @note This creates a temporary WifiSta instance to perform the scan.
-  /// @note The scan will temporarily put WiFi in APSTA mode if in AP mode.
+  /// @note The scan runs on the WiFi that is running and leaves it as it
+  ///       was: a connected station stays connected, and no station is
+  ///       created or destroyed (destroying a temporary WifiSta stopped WiFi
+  ///       under the active station).
+  /// @note In AP mode, the station interface is enabled (APSTA) for the scan
+  ///       and the AP mode restored after it. If WiFi is not started, it is
+  ///       started (in STA mode if no mode is set) for the scan and stopped
+  ///       again after it. Starting the station interface this way does not
+  ///       make a stopped station connect: a WifiSta only auto-connects on
+  ///       the station start event while it is active (started and not
+  ///       stopped, see WifiSta::stop()), and the singleton stops its station
+  ///       when it switches to an AP or stop() is called.
+  /// @note While the station is connecting, the scan waits for the attempt to
+  ///       finish, see WifiSta::scan_networks().
+  /// @note WiFi stack must be initialized via init() before calling this.
   std::vector<wifi_ap_record_t> scan(uint16_t max_aps = 20, bool show_hidden = false) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
     std::vector<wifi_ap_record_t> results;
+
+    if (!initialized_) {
+      logger_.error("WiFi subsystem not initialized");
+      return results;
+    }
 
     // Save current mode
     wifi_mode_t current_mode = WIFI_MODE_NULL;
@@ -314,17 +333,50 @@ public:
       return results;
     }
 
-    // Create a temporary WifiSta instance for scanning
-    {
-      WifiSta::Config scan_config{.ssid = "", .password = "", .auto_connect = false};
-      WifiSta temp_sta(scan_config);
-      results = temp_sta.scan(max_aps, show_hidden);
+    // Scanning needs the station interface
+    wifi_mode_t scan_mode = current_mode;
+    if (current_mode == WIFI_MODE_AP) {
+      scan_mode = WIFI_MODE_APSTA;
+    } else if (current_mode == WIFI_MODE_NULL) {
+      scan_mode = WIFI_MODE_STA;
+    }
+    if (scan_mode != current_mode) {
+      err = esp_wifi_set_mode(scan_mode);
+      if (err != ESP_OK) {
+        logger_.error("Failed to set WiFi mode for the scan: {}", esp_err_to_name(err));
+        return results;
+      }
     }
 
-    // Restore previous mode
-    err = esp_wifi_set_mode(current_mode);
+    bool started_for_scan = false;
+    err = WifiSta::scan_networks(results, max_aps, show_hidden);
+    if (err == ESP_ERR_WIFI_NOT_STARTED) {
+      // nothing is running: start WiFi for the scan only
+      logger_.debug("WiFi not started, starting it for the scan");
+      err = esp_wifi_start();
+      if (err == ESP_OK) {
+        started_for_scan = true;
+        err = WifiSta::scan_networks(results, max_aps, show_hidden);
+      }
+    }
     if (err != ESP_OK) {
-      logger_.warn("Failed to restore WiFi mode after scan: {}", esp_err_to_name(err));
+      logger_.error("WiFi scan failed: {}", esp_err_to_name(err));
+    } else {
+      logger_.info("Found {} networks", results.size());
+    }
+
+    // Stop only what the scan started, then restore the previous mode
+    if (started_for_scan) {
+      err = esp_wifi_stop();
+      if (err != ESP_OK) {
+        logger_.warn("Failed to stop WiFi after scan: {}", esp_err_to_name(err));
+      }
+    }
+    if (scan_mode != current_mode) {
+      err = esp_wifi_set_mode(current_mode);
+      if (err != ESP_OK) {
+        logger_.warn("Failed to restore WiFi mode after scan: {}", esp_err_to_name(err));
+      }
     }
 
     return results;
@@ -599,7 +651,10 @@ protected:
 
     if (!active_sta_name_.empty() && sta_) {
       logger_.info("Stopping active STA '{}'", active_sta_name_);
-      sta_->disconnect();
+      // stop(), not only disconnect(): the station is kept (with its event
+      // handlers) for the next switch_to_sta(), and must not auto-connect when
+      // something else starts the station interface meanwhile (Wifi::scan())
+      sta_->stop();
       active_sta_name_.clear();
       stopped = true;
     }

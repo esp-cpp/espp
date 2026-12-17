@@ -13,6 +13,7 @@
 
 #include <driver/spi_master.h>
 #include <esp_eth.h>
+#include <esp_event.h>
 #include <esp_netif.h>
 
 #include "base_component.hpp"
@@ -194,6 +195,8 @@ public:
   esp_netif_t *netif() const { return eth_netif_; }
 
 protected:
+  // Unregister whichever event handler instances are registered.
+  void unregister_event_handlers();
   // Uninstall the driver, then delete its MAC and PHY (which uninstall does not).
   void uninstall_driver();
   /// Create the interface-specific MAC + PHY per config_.interface.
@@ -215,9 +218,13 @@ protected:
   esp_eth_handle_t eth_handle_{nullptr};
   esp_eth_netif_glue_handle_t eth_glue_{nullptr};
   esp_netif_t *eth_netif_{nullptr};
-  bool handlers_registered_{false};
   bool driver_config_consumed_{false}; ///< A DriverConfig's mac/phy were taken (single-use).
-  bool client_ip_handler_registered_{false};
+  // Event handler instances (nullptr when not registered). Instances, not the
+  // legacy per-function registration, so several Ethernet objects coexist.
+  esp_event_handler_instance_t eth_event_instance_{nullptr};
+  esp_event_handler_instance_t got_ip_instance_{nullptr};
+  esp_event_handler_instance_t lost_ip_instance_{nullptr};
+  esp_event_handler_instance_t client_ip_instance_{nullptr};
   esp_netif_ip_info_t server_ip_info_{}; ///< Resolved static/server IP (SERVER mode).
 };
 } // namespace espp

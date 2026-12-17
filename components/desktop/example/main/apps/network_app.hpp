@@ -537,14 +537,15 @@ struct NetworkState {
       set_status("disconnected");
   }
 
-  /// Scan: stop the station first (WifiSta::scan() would otherwise drop the
-  /// link with a bare esp_wifi_disconnect() that its DISCONNECTED handler
-  /// answers with a retry while the scan starts), scan, publish the rows for
-  /// every window, then restore the desired state with a fresh attempt.
+  /// Scan: stop the station first (WifiSta::scan() keeps an established
+  /// link, but while a connection attempt or one of WifiSta's retries is in
+  /// progress it has to wait, up to WifiSta::SCAN_BUSY_TIMEOUT, for the
+  /// attempt to end), scan, publish the rows for every window, then restore
+  /// the desired state with a fresh attempt.
   void scan_job() {
     const bool intent = want_connected;
     if (!stop_and_wait())
-      return; // aborted: scan() would drop the link with a bare disconnect
+      return; // aborted: the station could not be stopped
     set_status("scanning");
     const auto aps = wifi->scan(20);
     std::vector<std::string> rows, ssids;
