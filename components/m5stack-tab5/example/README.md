@@ -19,13 +19,13 @@ This example demonstrates the comprehensive functionality of the M5Stack Tab5 de
   tell a silent capture (peak near 0) from a playback issue.
 - **BMI270 6-axis IMU**: Real-time motion sensing
 - **MIPI-CSI Camera (SC202CS)**: The **Camera** tab shows the live camera feed.
-  The BSP brings up the camera via Espressif's `esp_video` (V4L2) pipeline
-  (CSI + ISP, RAW8 -> RGB565) and streams frames to a capture task; each frame is
+  The BSP brings up the camera with espp's `camera` component (Espressif's
+  `esp_video` / V4L2 pipeline: CSI + ISP, RAW8 -> RGB565) and streams frames to a capture task; each frame is
   downscaled and rotated to the current display orientation by the PPA, then the
   example copies it into an `lv_canvas` on the Camera tab. The managed
   `espressif/esp_video` + `espressif/esp_cam_sensor` components are declared as
-  dependencies of the `m5stack-tab5` BSP (see
-  `components/m5stack-tab5/idf_component.yml`) and fetched transitively, so this
+  dependencies of the `camera` component (see
+  `components/camera/idf_component.yml`) and fetched transitively, so this
   example builds with the IDF component manager enabled. The ISP pipeline
   controller (auto exposure / white balance) is enabled so the feed is correctly
   white-balanced.

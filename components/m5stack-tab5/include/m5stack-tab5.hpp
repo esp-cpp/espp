@@ -33,6 +33,7 @@
 #include "audio.hpp"
 #include "base_component.hpp"
 #include "battery_lion.hpp"
+#include "camera.hpp"
 // #include "ble_gatt_server.hpp"
 #include "bmi270.hpp"
 #include "display.hpp"
@@ -62,7 +63,7 @@ namespace espp {
 ///   revision: ILI9881C + GT911 touch, ST7123 TDDI, or ST7121 TDDI)
 /// - Dual audio codecs (ES8388 + ES7210 AEC)
 /// - BMI270 6-axis IMU sensor
-/// - MIPI-CSI camera (SC202CS) via the esp_video (V4L2) pipeline
+/// - MIPI-CSI camera (SC202CS) via espp::Camera (esp_video / V4L2)
 /// - ESP32-C6 wireless module (Wi-Fi 6, Thread, ZigBee)
 /// - USB-A Host and USB-C OTG ports
 /// - RS-485 industrial interface (not yet implemented)
@@ -650,15 +651,18 @@ public:
   /// Initialize the on-board MIPI-CSI camera and start streaming frames.
   ///
   /// Brings up the ESP32-P4 camera pipeline (MIPI-CSI receiver + ISP + sensor)
-  /// via the esp_video (V4L2) framework, configures the ISP to output RGB565,
-  /// and starts a task that delivers each captured frame to \p callback. The
-  /// camera sensor's SCCB shares the internal I2C bus.
+  /// with espp::Camera (esp_video / V4L2) in RGB565, and starts a task that
+  /// runs each captured frame through the PPA (downscaled, rotated to match the
+  /// display and mirrored / flipped as set by set_camera_controls()) and
+  /// delivers the result to \p callback. The camera sensor's SCCB shares the
+  /// internal I2C bus. For the sensor's own frames (and other pixel formats),
+  /// use initialize_camera(const espp::Camera::Config &) instead.
   ///
   /// \param callback Function called from the camera task with each RGB565
   ///        frame (see camera_frame_callback_t). Keep it quick and non-blocking.
   /// \param task_config The configuration for the camera task
   /// \return true if the camera was successfully initialized and streaming
-  ///         started, false otherwise
+  ///         started (also if it already was), false otherwise
   /// \note The internal I2C bus must be initialized first (the sensor is on it);
   ///       initialize_io_expanders() must also have run (camera reset is on an
   ///       IO expander). The callback runs in the camera task's context.
@@ -728,6 +732,31 @@ public:
   /// Get the current (last requested) camera controls.
   /// \return The camera controls
   CameraControls camera_controls() const;
+
+  /// The camera configuration for this board: the SC202CS's SCCB on the
+  /// internal I2C bus at 400 kHz, its reset through the IO expander (see
+  /// camera_reset()), RGB565 frames. Change what the application needs (pixel
+  /// format, frame size, buffer count, task) and pass it to
+  /// initialize_camera(const espp::Camera::Config &).
+  /// \param on_frame Function receiving each frame (see espp::Camera::Frame)
+  /// \return The camera configuration
+  espp::Camera::Config camera_config(const espp::Camera::frame_callback_t &on_frame);
+
+  /// Initialize the camera with a configuration from camera_config(), and
+  /// start streaming. The frames reach \c on_frame as the sensor delivers them
+  /// (e.g. 1280x720, in the configured pixel format): the PPA preview and
+  /// set_camera_controls() only apply to initialize_camera(callback).
+  /// \param config The camera configuration
+  /// \return true if the camera is streaming (also if it already was)
+  /// \note initialize_io_expanders() must have run (the reset is on one).
+  bool initialize_camera(const espp::Camera::Config &config);
+
+  /// The camera, for its image controls (set_control(), ...) and frame
+  /// information. nullptr before the first initialize_camera().
+  /// \note The SC202CS rejects the sensor flip controls; use
+  ///       set_camera_controls() (PPA mirror / flip) instead.
+  /// \return Pointer to the camera, or nullptr
+  espp::Camera *camera() { return camera_.get(); }
 
   /////////////////////////////////////////////////////////////////////////////
   // IMU & Sensors
@@ -1186,67 +1215,52 @@ protected:
   std::atomic<float> mic_volume_{70.0f};
   std::atomic<bool> mute_{false};
 
-  // Camera (MIPI-CSI via esp_video / V4L2)
-  bool camera_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified);
-  // Tear down the capture pipeline and reset the camera state. Idempotent; does
-  // NOT touch camera_task_, so it is safe to call from the camera task itself
-  // (Task::stop() there would self-join).
-  void teardown_camera_pipeline();
-  // Stop from the camera task itself: mark the stop pending
-  // (camera_stop_requested_) and tear the pipeline down; the caller then
-  // returns true from camera_task_callback() to exit the task.
-  void stop_camera_from_task();
-  std::atomic<bool> camera_initialized_{false};
-  camera_frame_callback_t camera_callback_{nullptr};
-  std::unique_ptr<espp::Task> camera_task_{nullptr};
-  // Set while the camera task is stopping on its own: by stop_camera() called
-  // from the frame callback (the task cannot join itself, so the task callback
-  // observes the flag after the frame callback returns), or by
-  // stop_camera_from_task() on a fatal capture error. Either way the camera
-  // task tears the pipeline down and exits. The flag stays set until
-  // stop_camera() or initialize_camera() from another context has waited for
-  // that teardown and reaped the task, so neither acts on the stale state.
-  std::atomic<bool> camera_stop_requested_{false};
-  int camera_fd_{-1};                // MIPI-CSI capture device (/dev/video0)
-  bool camera_video_inited_{false};  // esp_video_init() succeeded (needs deinit)
+  // Camera (MIPI-CSI via espp::Camera): camera_ (below) owns the capture
+  // pipeline and its task.
+  //
+  // initialize_camera(callback) runs each frame through the PPA (Pixel
+  // Processing Accelerator) on the camera task, in one hardware pass: downscale
+  // (a full-resolution frame is expensive to re-render every frame), rotate to
+  // the display orientation and mirror / flip. The callback receives this
+  // preview buffer, not the raw frame.
+  void process_camera_preview(const espp::Camera::Frame &frame,
+                              const camera_frame_callback_t &callback);
+  bool ensure_camera_preview_buffer(uint16_t frame_width, uint16_t frame_height);
+  void apply_camera_controls();
+  // Free the PPA client and the preview buffer; only while no preview runs
+  void release_camera_preview();
+  void silence_camera_logs();
+  void restore_camera_logs();
+  std::mutex camera_logs_mutex_;
   bool camera_logs_silenced_{false}; // ISP log tags muted (restore on stop)
   int camera_prev_log_levels_[4]{};  // their prior levels (esp_log_level_t)
-  // atomic: read by camera_width()/camera_height() from other tasks while the
-  // camera task can concurrently reset them in teardown_camera_pipeline()
-  // after a deferred (in-callback) stop_camera()
-  std::atomic<uint16_t> camera_width_{0};
-  std::atomic<uint16_t> camera_height_{0};
-  static constexpr int CAMERA_BUFFER_COUNT = 2;
-  void *camera_buffers_[CAMERA_BUFFER_COUNT]{nullptr, nullptr};
-  size_t camera_buffer_sizes_[CAMERA_BUFFER_COUNT]{0, 0};
-  int camera_buffer_count_{0}; // buffers VIDIOC_REQBUFS actually allocated
-  // Each captured frame is run through the PPA (Pixel Processing Accelerator)
-  // in one hardware pass to downscale it (a full-resolution frame is expensive
-  // to re-render every frame) and rotate it to match the current display
-  // orientation. The callback receives this preview buffer, not the raw frame.
+  // set while the preview callback runs: stop_camera() from it keeps the
+  // preview buffer the callback is reading
+  std::atomic<bool> camera_in_preview_callback_{false};
   ppa_client_handle_t camera_ppa_client_{nullptr};
+  bool camera_ppa_failed_{false}; // registration failed: no preview until re-init
   uint8_t *camera_preview_buffer_{nullptr};
   size_t camera_preview_bytes_{0};
   uint16_t camera_preview_width_{0};
   uint16_t camera_preview_height_{0};
   // Adjustable controls: the GUI (any thread) posts a desired state here; the
-  // camera task applies it on its next iteration so all V4L2 ioctls, the PPA
-  // scale and the preview-buffer (re)allocation happen in one thread.
+  // camera task applies it to its next frame, so the PPA settings and the
+  // preview-buffer (re)allocation happen in one thread.
   mutable std::mutex camera_controls_mutex_;
   CameraControls camera_controls_{};
   bool camera_controls_dirty_{false};
   bool camera_scale_alloc_warned_{false}; // rate-limit the OOM-on-scale warning
-  CameraScale camera_active_scale_{CameraScale::HALF};
-  // Mirror / flip are done in the PPA pass; the task reads these when building
-  // the PPA operation.
+  CameraScale camera_requested_scale_{CameraScale::HALF};
+  // Mirror / flip are done in the PPA pass
   bool camera_active_hmirror_{false};
   bool camera_active_vflip_{false};
   // Current display rotation (LVGL enum value 0..3), cached by the display
   // flush (which runs on the GUI thread and already reads it) so the camera
   // task can read the rotation without calling LVGL from its own thread.
   std::atomic<uint8_t> camera_display_rotation_{0};
-  void apply_camera_controls();
-  bool allocate_camera_preview_buffer(CameraScale scale);
+  // Created on the first initialize_camera(). Declared after everything its
+  // frame callback uses, so it is destroyed (stopping its task) first.
+  std::unique_ptr<espp::Camera> camera_;
 
   // Power management
   std::atomic<bool> battery_monitoring_initialized_{false};
