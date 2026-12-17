@@ -174,6 +174,8 @@ public:
   explicit Device(Logger::Verbosity log_level, const DeviceConfig &config);
 
   /// @brief Remove the device from the SPI bus on destruction.
+  /// @details See remove_device(): transactions still queued are waited for
+  ///          and their results discarded first.
   ~Device();
 
   Device(const Device &) = delete;
@@ -194,8 +196,27 @@ public:
   const DeviceConfig &config() const;
 
   /// @brief Remove this device from the SPI bus.
+  /// @details ESP-IDF refuses to remove a device that has transactions
+  ///          queued, in flight, or whose results were not collected. This
+  ///          first waits for the transactions queued with
+  ///          queue_transaction() and collects (discards) their results, so
+  ///          the buffers they use may be freed once it returns. It gives up,
+  ///          leaving the device attached, if no transaction completes for
+  ///          remove_timeout_ms(), so it blocks for at most about
+  ///          (queued transactions + 1) x remove_timeout_ms(): up to
+  ///          remove_timeout_ms() for each transaction queued with
+  ///          queue_transaction() (at most the device's queue_size), then up
+  ///          to remove_timeout_ms() more retrying the removal.
+  /// @note Transactions queued directly on handle() are not counted: their
+  ///       finished results are discarded too, but one still in flight is
+  ///       only waited for by retrying the removal.
   /// @param ec Error code populated on failure.
   void remove_device(std::error_code &ec);
+
+  /// @brief How long remove_device() waits for each queued transaction to
+  ///        complete (and then for the removal to succeed) before it gives up.
+  /// @return The timeout, in milliseconds.
+  static constexpr uint32_t remove_timeout_ms() { return 1000; }
 
   /// @brief Submit a blocking SPI transaction.
   /// @param transaction Transaction to execute.
@@ -217,7 +238,10 @@ public:
   bool queue_transaction(spi_transaction_t &transaction, TickType_t timeout, std::error_code &ec);
 
   /// @brief Wait for a queued SPI transaction to complete.
-  /// @param transaction Filled with the completed transaction pointer.
+  /// @param transaction Filled with the completed transaction pointer. It is
+  ///                    also filled when the transaction completed with a
+  ///                    DMA error (and false is returned); it is nullptr only
+  ///                    if no transaction completed.
   /// @param timeout Wait timeout in FreeRTOS ticks.
   /// @param ec Error code populated on failure.
   /// @return True on success.
@@ -256,8 +280,11 @@ public:
 private:
   friend class Spi;
 
+  esp_err_t remove_from_bus_locked();
+
   DeviceConfig config_;
   spi_device_handle_t handle_{nullptr};
+  size_t queued_transactions_{0}; ///< queued with queue_transaction(), results not collected
   std::shared_ptr<BusLockState> bus_lock_state_{};
   mutable std::recursive_mutex mutex_;
 };

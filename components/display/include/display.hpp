@@ -16,6 +16,32 @@
 
 namespace espp {
 
+namespace detail {
+/**
+ * @brief Wait for a flush of the LVGL display still in progress, if any, as
+ *        LVGL does before flushing again: with the display's flush wait
+ *        callback if it has one (which blocks until the flush is done, with
+ *        no timeout, as in LVGL), else until lv_display_flush_ready() clears
+ *        the display's flushing flag.
+ * @note Implemented in display.cpp, which reads the display's flushing state
+ *       from LVGL's private display header (LVGL has no public getter).
+ * @param disp The LVGL display.
+ * @param timeout_ms How long to wait for the flushing flag to clear.
+ * @return True if no flush is in progress any more.
+ */
+bool lvgl_wait_for_flush(lv_display_t *disp, uint32_t timeout_ms);
+
+/**
+ * @brief Detach an LVGL display that cannot be deleted (a flush is still in
+ *        progress) from its owner, so it can be leaked safely: LVGL stops
+ *        refreshing it, its flush callback only marks the flush ready, its
+ *        user data is cleared, and another display, if any, becomes the
+ *        default one. The caller removes its own event callbacks.
+ * @param disp The LVGL display.
+ */
+void lvgl_detach_display(lv_display_t *disp);
+} // namespace detail
+
 /**
  *  @brief Possible orientations of the display.
  */
@@ -217,14 +243,67 @@ public:
   }
 
   /**
-   * @brief Frees the display buffer memory.
+   * @brief Delete the LVGL display, then free the display buffer memory.
+   * @details Waits (up to flush_timeout_ms()) for a flush that is still in
+   *          progress, since the transfer reads the display buffers and its
+   *          completion calls lv_display_flush_ready() on the LVGL display.
+   *          Then deletes the LVGL display (and with it its screens and the
+   *          objects on them, its event callbacks and its user data pointing
+   *          to this object), so LVGL never uses this object or the buffers
+   *          again; another display, if any, becomes the default display.
+   *
+   *          If the flush does not finish in time, the LVGL display and the
+   *          buffers are leaked instead, since the transfer may still read
+   *          the buffers and its completion may still write the display
+   *          (possibly through lv_display_get_default()). The leaked display
+   *          is detached from this object: LVGL no longer refreshes it, its
+   *          flush and event callbacks and user data no longer point here,
+   *          and another display, if any, becomes the default display.
+   * @note If the display has a flush wait callback (lv_display_set_flush_wait_cb()),
+   *       it is called as LVGL calls it, with no timeout.
+   * @warning Stop whatever runs the LVGL timer handler (lv_timer_handler())
+   *          for this display, and delete the LVGL objects you hold pointers
+   *          to (or stop using them), before destroying the Display. Also
+   *          stop the flushes (let the last transfer complete, and stop the
+   *          code that completes them) first: a completion that arrives after
+   *          the timeout leaks the display.
    */
   ~Display() {
+    if (display_ != nullptr) {
+      if (!detail::lvgl_wait_for_flush(display_, flush_timeout_ms())) {
+        logger_.error("Flush still in progress after {} ms: leaking the LVGL display and its "
+                      "buffers. Stop the flushes before destroying the Display.",
+                      flush_timeout_ms());
+        lv_display_remove_event_cb_with_user_data(display_, event_cb, this);
+        detail::lvgl_detach_display(display_);
+        display_ = nullptr;
+        vram_0_ = nullptr;
+        vram_1_ = nullptr;
+        return;
+      }
+      lv_display_delete(display_);
+      display_ = nullptr;
+    }
     if (created_vram_) {
       heap_caps_free(vram_0_);
       heap_caps_free(vram_1_);
     }
+    vram_0_ = nullptr;
+    vram_1_ = nullptr;
   }
+
+  // LVGL holds a pointer to this object (the display's user data and event
+  // callback), and the object owns the display buffers.
+  Display(const Display &) = delete;
+  Display &operator=(const Display &) = delete;
+  Display(Display &&) = delete;
+  Display &operator=(Display &&) = delete;
+
+  /**
+   * @brief How long the destructor waits for a flush still in progress.
+   * @return The timeout, in milliseconds.
+   */
+  static constexpr uint32_t flush_timeout_ms() { return 1000; }
 
   /**
    * @brief Return the configured width of the display in pixels.
@@ -513,7 +592,7 @@ protected:
   bool created_vram_{false};
   std::vector<Led::ChannelConfig> led_channel_configs_;
   std::unique_ptr<Led> backlight_{nullptr};
-  lv_display_t *display_;
+  lv_display_t *display_{nullptr};
   set_brightness_fn set_brightness_{nullptr};
   get_brightness_fn get_brightness_{nullptr};
 };

@@ -20,6 +20,7 @@ SpiPanelIo::SpiPanelIo(const Config &config)
   auto queue_depth = static_cast<size_t>(config_.device_config.queue_size);
   transactions_.resize(queue_depth);
   contexts_.resize(queue_depth);
+  data_buffers_.resize(queue_depth);
   if (!config_.spi) {
     logger_.error("missing SPI bus");
     return;
@@ -63,7 +64,8 @@ void SpiPanelIo::write_command(uint8_t command, std::span<const uint8_t> paramet
     return;
   }
 
-  queue_data_locked(parameters, user_flags | config_.data_command_bit_mask);
+  // (no copy: the transfer is waited for before returning)
+  queue_data_locked(parameters, user_flags | config_.data_command_bit_mask, false);
   wait_locked();
 }
 
@@ -85,7 +87,7 @@ void SpiPanelIo::queue_data(std::span<const uint8_t> data, uint32_t user_flags) 
   if (data.empty()) {
     return;
   }
-  queue_data_locked(data, user_flags | config_.data_command_bit_mask);
+  queue_data_locked(data, user_flags | config_.data_command_bit_mask, true);
 }
 
 void SpiPanelIo::queue_pixels(const uint8_t *data, size_t size, uint32_t user_flags,
@@ -150,12 +152,18 @@ void SpiPanelIo::queue_command_locked(uint8_t command, uint32_t user_flags) {
   queue_transaction_locked(index);
 }
 
-void SpiPanelIo::queue_data_locked(std::span<const uint8_t> data, uint32_t user_flags) {
+void SpiPanelIo::queue_data_locked(std::span<const uint8_t> data, uint32_t user_flags, bool copy) {
   auto index = prepare_transaction(user_flags);
   transactions_[index].length = data.size() * 8;
   if (data.size() <= sizeof(transactions_[index].tx_data)) {
     std::memcpy(transactions_[index].tx_data, data.data(), data.size());
     transactions_[index].flags = SPI_TRANS_USE_TXDATA;
+  } else if (copy) {
+    // The transfer runs after this returns: keep a copy until it completes
+    // (the slot is reused only after wait_locked() collected it). The SPI
+    // driver bounces it through DMA-capable memory if it needs to.
+    data_buffers_[index].assign(data.begin(), data.end());
+    transactions_[index].tx_buffer = data_buffers_[index].data();
   } else {
     transactions_[index].tx_buffer = data.data();
   }
@@ -193,13 +201,19 @@ void SpiPanelIo::wait_locked() {
   // before giving up on the queued transactions, so a wedged bus cannot hang
   // a caller (or the destructor) forever.
   static constexpr auto max_failure_duration = std::chrono::seconds(1);
-  spi_transaction_t *completed = nullptr;
   bool logged_failure = false;
   auto failing_since = std::chrono::steady_clock::time_point{};
   while (queued_transactions_ > 0) {
+    spi_transaction_t *completed = nullptr;
     std::error_code ec;
     if (device_ && device_->get_transaction_result(&completed, timeout_ticks(), ec)) {
-      (void)completed;
+      queued_transactions_--;
+      logged_failure = false;
+      continue;
+    }
+    if (completed != nullptr) {
+      // completed with a (DMA) error: it is no longer queued
+      logger_.error("queued SPI transaction failed: {}", ec.message());
       queued_transactions_--;
       logged_failure = false;
       continue;
