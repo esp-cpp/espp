@@ -21,7 +21,6 @@ idf_component_register(
     "esp_driver_sdmmc"
     "sdcard"
     "sdmmc"
-    "esp_video"
-    "esp_cam_sensor"
+    "camera"
   REQUIRED_IDF_TARGETS "esp32p4"
   )

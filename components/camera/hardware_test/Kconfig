@@ -1,0 +1,26 @@
+menu "camera"
+
+    config ESPP_HW_TEST_CAMERA_SDA_GPIO
+        int "Sensor SCCB (I2C) SDA GPIO"
+        default 7
+        help
+            SDA of the I2C bus the camera sensor is on (default: the ESP32-P4
+            Function EV Board). The sensor itself is chosen with the
+            esp_cam_sensor options (e.g. CONFIG_CAMERA_SC2336) in the board
+            file, together with CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE.
+
+    config ESPP_HW_TEST_CAMERA_SCL_GPIO
+        int "Sensor SCCB (I2C) SCL GPIO"
+        default 8
+        help
+            SCL of the I2C bus the camera sensor is on.
+
+    config ESPP_HW_TEST_CAMERA_RESET_GPIO
+        int "Sensor reset GPIO (-1: not connected)"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_PWDN_GPIO
+        int "Sensor power-down GPIO (-1: not connected)"
+        default -1
+
+endmenu

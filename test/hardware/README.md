@@ -89,6 +89,16 @@ in [boards/](boards/) should list them for each board people test on.
   `components/<name>/hardware_test/requires.txt`, one name per line (`#`
   starts a comment). Do not add `REQUIRES` to `main/CMakeLists.txt`: see the
   comment there.
+- Components that need packages from the ESP component registry (e.g.
+  `camera`, on `espressif/esp_video`) build with the component manager on:
+  the app then only adds the espp components the tests need (the tested ones,
+  their `requires.txt`, and the `espp/<name>` dependencies in each one's
+  `idf_component.yml`, recursively), so those manifests must list every espp
+  component the code uses.
+- A component whose manifest limits its `targets` (e.g. `camera`, ESP32-P4
+  only) is only built for those targets; CI builds the tests for the ESP32-S3
+  and, for the components that do not build for it, for the ESP32-P4
+  ([components_for_target.sh](components_for_target.sh)).
 - No `main()`: the app's `main/main.cpp` runs every registered test case, then
   prints `ESPP_HARDWARE_TESTS: PASS` or `ESPP_HARDWARE_TESTS: FAIL`.
 - Test what needs the hardware: lifetimes (create / use / destroy in a loop,

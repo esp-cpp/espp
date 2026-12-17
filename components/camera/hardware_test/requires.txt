@@ -1,0 +1,2 @@
+# the tests create the sensor's SCCB bus with an espp::I2c
+i2c

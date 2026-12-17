@@ -74,11 +74,25 @@ jobs:
         shell: bash
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
-          components=$(ls -d components/*/hardware_test | cut -d/ -f2 | tr '\n' ';')
+          components=$(test/hardware/components_for_target.sh esp32s3 | tr '\n' ';')
           components="${components%;}"
-          echo "components with hardware tests: $components"
+          echo "components with hardware tests for the esp32s3: $components"
           # absolute paths: a relative SDKCONFIG is taken relative to the project (-C)
           build="$PWD/test/hardware/build_esp32s3"
           idf.py -C test/hardware -B "$build" \
             -DSDKCONFIG="$build/sdkconfig" -DIDF_TARGET=esp32s3 \
             -DESPP_HARDWARE_TESTS="$components" build
+
+      # The tests of components that do not build for the esp32s3 (e.g. the
+      # MIPI-CSI camera), with a board that has their hardware
+      - name: Build the hardware tests (esp32p4 only)
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          components=$(comm -13 <(test/hardware/components_for_target.sh esp32s3) \
+                                <(test/hardware/components_for_target.sh esp32p4) | tr '\n' ' ')
+          echo "components with hardware tests for the esp32p4 only: $components"
+          if [ -n "$components" ]; then
+            BUILD_ONLY=1 TARGET=esp32p4 BOARD=esp32-p4-function-ev-board \
+              test/hardware/run_on_hardware.sh $components
+          fi
