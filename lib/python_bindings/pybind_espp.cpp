@@ -696,9 +696,13 @@ void py_init_module_espp(py::module &m) {
           "*\n * @brief Container representing a 2 dimensional vector.\n *\n * Provides "
           "getters/setters, index operator, and vector / scalar math\n * utilities.\n *\n * "
           "\\section vector_ex1 Example\n * \\snippet math_example.cpp vector2d example\n")
-          .def(py::init<int, int>(), py::arg("x") = 0, py::arg("y") = 0,
-               "*\n   * @brief Constructor for the vector, defaults to 0,0.\n   * @param x The "
-               "starting X value.\n   * @param y The starting Y value.\n")
+          .def(
+              py::init<>(),
+              "*\n   * @brief Constructor for the vector (0, 0). Unlike the one from values, not\n "
+              "  *        explicit, so {} and a Config that leaves a Vector2d out compile.\n")
+          .def(py::init<int, int>(), py::arg("x"), py::arg("y") = 0,
+               "*\n   * @brief Constructor for the vector.\n   * @param x The starting X value.\n  "
+               " * @param y The starting Y value.\n")
           .def(py::init<const espp::Vector2d<int> &>(), py::arg("other"),
                "*\n   * @brief Vector copy constructor.\n   * @param other Vector to copy.\n")
           .def("magnitude", &espp::Vector2d<int>::magnitude,
@@ -839,9 +843,13 @@ void py_init_module_espp(py::module &m) {
           "*\n * @brief Container representing a 2 dimensional vector.\n *\n * Provides "
           "getters/setters, index operator, and vector / scalar math\n * utilities.\n *\n * "
           "\\section vector_ex1 Example\n * \\snippet math_example.cpp vector2d example\n")
-          .def(py::init<float, float>(), py::arg("x") = 0, py::arg("y") = 0,
-               "*\n   * @brief Constructor for the vector, defaults to 0,0.\n   * @param x The "
-               "starting X value.\n   * @param y The starting Y value.\n")
+          .def(
+              py::init<>(),
+              "*\n   * @brief Constructor for the vector (0, 0). Unlike the one from values, not\n "
+              "  *        explicit, so {} and a Config that leaves a Vector2d out compile.\n")
+          .def(py::init<float, float>(), py::arg("x"), py::arg("y") = 0,
+               "*\n   * @brief Constructor for the vector.\n   * @param x The starting X value.\n  "
+               " * @param y The starting Y value.\n")
           .def(py::init<const espp::Vector2d<float> &>(), py::arg("other"),
                "*\n   * @brief Vector copy constructor.\n   * @param other Vector to copy.\n")
           .def("magnitude", &espp::Vector2d<float>::magnitude,

@@ -14,6 +14,7 @@
 
 #include "format.hpp"
 #include "quaternion.hpp"
+#include "vector2d.hpp"
 #include "vector3d.hpp"
 
 using espp::Quaternion;
@@ -277,15 +278,18 @@ TEST_CASE("Quaternion in float") {
   CHECK(fmt::format("{}", Qf::identity()) == "(1,0,0,0)");
 }
 
-TEST_CASE("Vector3d and Quaternion default-initialize from {}") {
+TEST_CASE("Vector2d, Vector3d and Quaternion default-initialize from {}") {
   // designated-initializer configs leave them out, or give them as {}
   // (copy-list-initialization from {}, which an explicit default constructor rejects)
   struct Config {
     espp::Vector3f offset = {};
     espp::Quaternionf attitude = {};
+    espp::Vector2f point = {};
     int a = 0;
   };
   Config c{.a = 1};
+  CHECK(c.point == espp::Vector2f(0, 0));
+  CHECK(espp::Vector2f(3) == espp::Vector2f(3, 0));
   auto zero = []() -> espp::Vector3f { return {}; };
   CHECK(zero() == espp::Vector3f::zero());
   CHECK(c.offset == espp::Vector3f(0, 0, 0));

@@ -18,11 +18,19 @@ namespace espp {
 template <typename T> class Vector2d {
 public:
   /**
-   * @brief Constructor for the vector, defaults to 0,0.
+   * @brief Constructor for the vector (0, 0). Unlike the one from values, not
+   *        explicit, so {} and a Config that leaves a Vector2d out compile.
+   */
+  Vector2d()
+      : x_(0)
+      , y_(0) {}
+
+  /**
+   * @brief Constructor for the vector.
    * @param x The starting X value.
    * @param y The starting Y value.
    */
-  explicit Vector2d(T x = 0, T y = 0)
+  explicit Vector2d(T x, T y = 0)
       : x_(x)
       , y_(y) {}
 

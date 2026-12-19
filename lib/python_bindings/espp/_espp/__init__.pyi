@@ -1198,10 +1198,17 @@ class Vector2d_int:
            * @return Resultant scaled vector.
         """
     @typing.overload
-    def __init__(self, x: typing.SupportsInt | typing.SupportsIndex = 0, y: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
+    def __init__(self) -> None:
         """
         *
-           * @brief Constructor for the vector, defaults to 0,0.
+           * @brief Constructor for the vector (0, 0). Unlike the one from values, not
+           *        explicit, so {} and a Config that leaves a Vector2d out compile.
+        """
+    @typing.overload
+    def __init__(self, x: typing.SupportsInt | typing.SupportsIndex, y: typing.SupportsInt | typing.SupportsIndex = 0) -> None:
+        """
+        *
+           * @brief Constructor for the vector.
            * @param x The starting X value.
            * @param y The starting Y value.
         """
@@ -1411,10 +1418,17 @@ class Vector2d_float:
            * @return Resultant scaled vector.
         """
     @typing.overload
-    def __init__(self, x: typing.SupportsFloat | typing.SupportsIndex = 0, y: typing.SupportsFloat | typing.SupportsIndex = 0) -> None:
+    def __init__(self) -> None:
         """
         *
-           * @brief Constructor for the vector, defaults to 0,0.
+           * @brief Constructor for the vector (0, 0). Unlike the one from values, not
+           *        explicit, so {} and a Config that leaves a Vector2d out compile.
+        """
+    @typing.overload
+    def __init__(self, x: typing.SupportsFloat | typing.SupportsIndex, y: typing.SupportsFloat | typing.SupportsIndex = 0) -> None:
+        """
+        *
+           * @brief Constructor for the vector.
            * @param x The starting X value.
            * @param y The starting Y value.
         """
