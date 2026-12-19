@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include "gamepad_state.hpp"
 
@@ -24,12 +26,24 @@ namespace espp {
  *            ABS_Z / ABS_RZ (Xbox, PlayStation, Switch Pro and most pads the
  *            kernel has a driver for).
  *          - Generic: the right stick on ABS_Z / ABS_RZ and the triggers on
+ *            ABS_RX / ABS_RY (DualShock-style pads on hid-generic) or on
  *            ABS_BRAKE / ABS_GAS (generic HID gamepads).
- *          - Joystick: a flight-style or assistive joystick: the stick on
- *            ABS_X / ABS_Y, a twist on ABS_RZ as the right stick's X, a
- *            throttle (ABS_THROTTLE or ABS_Z) as the right stick's Y, and its
- *            buttons (BTN_TRIGGER, BTN_THUMB, ...) on the face buttons, the
- *            bumpers and the triggers in order.
+ *          - Joystick: a flight-style or assistive joystick, or a twin-stick
+ *            pad with no gamepad buttons: the stick on ABS_X / ABS_Y, ABS_Z
+ *            (else a throttle, ABS_THROTTLE) as the right stick's X and ABS_RZ
+ *            (else a rudder, ABS_RUDDER) as its Y, as Windows' joystick API
+ *            numbers them (Z, R), and its buttons (BTN_TRIGGER, BTN_THUMB, ...)
+ *            on the face buttons, the bumpers and the triggers in order.
+ *          detect_layout() picks one from what the device reports; a device
+ *          it misreads can be given its layout.
+ *
+ *          Buttons with no GamepadState position of their own go to the
+ *          paddles: BTN_C and 0x13f (a generic pad's 3rd and 16th buttons), a
+ *          joystick's 13th to 16th, and BTN_TRIGGER_HAPPY1..4. On the Gamepad
+ *          layout BTN_TRIGGER_HAPPY1..4 are the d-pad instead (left, right, up,
+ *          down: xpad's dpad_to_buttons) and BTN_TRIGGER_HAPPY5..8 the
+ *          paddles (xpad's Elite paddles). KEY_RECORD (the Xbox Series Share
+ *          button) and BTN_Z are Capture.
  *
  *          Each axis is scaled from its reported range to GamepadState's
  *          (-32767..32767 for sticks, Y down as evdev reports it; 0..32767 for
@@ -94,31 +108,57 @@ public:
     static constexpr uint16_t DPAD_LEFT = 0x222;
     static constexpr uint16_t DPAD_RIGHT = 0x223;
     static constexpr uint16_t TRIGGER_HAPPY1 = 0x2c0; ///< extra buttons (paddles)
+    static constexpr uint16_t RECORD = 0xa7;          ///< KEY_RECORD: the Xbox Series Share button
   };
 
   /// How the device's analog axes map to GamepadState (see the class notes).
   enum class Layout : uint8_t {
     Gamepad,  ///< right stick Abs::RX / Abs::RY, triggers Abs::Z / Abs::RZ
-    Generic,  ///< right stick Abs::Z / Abs::RZ, triggers Abs::BRAKE / Abs::GAS
-    Joystick, ///< stick Abs::X / Abs::Y, twist Abs::RZ, throttle Abs::THROTTLE or Abs::Z
+    Generic,  ///< right stick Abs::Z / Abs::RZ, triggers Abs::RX / Abs::RY or Abs::BRAKE / Abs::GAS
+    Joystick, ///< stick Abs::X / Abs::Y, right stick Abs::Z (or Abs::THROTTLE) / Abs::RZ (or
+              ///< Abs::RUDDER)
+  };
+
+  /// @brief What a device reports about one absolute axis (EVIOCGBIT(Ev::ABS)
+  ///        and EVIOCGABS), for detect_layout().
+  struct AxisInfo {
+    bool present{false}; ///< the device has the axis
+    int32_t minimum{0};  ///< absinfo.minimum
+    int32_t maximum{0};  ///< absinfo.maximum
+    int32_t value{0};    ///< absinfo.value: where it is now (at rest, just after opening)
   };
 
   /**
    * @brief The layout a device most likely uses, from what it reports.
-   * @param has_abs Whether the device reports each absolute axis (EVIOCGBIT(Ev::ABS)).
+   * @param axes Each absolute axis: whether the device has it, its range and
+   *        its value now. Read them when the device has just been opened, with
+   *        its controls at rest.
    * @param has_gamepad_buttons Whether it reports Btn::GAMEPAD (Btn::SOUTH).
-   * @return Joystick without gamepad buttons; Gamepad with Abs::RX and Abs::RY;
-   *         Generic otherwise.
+   * @return Joystick without gamepad buttons. With Abs::RX and Abs::RY:
+   *         Generic if Abs::Z and Abs::RZ are there too and only Abs::RX and
+   *         Abs::RY rest at their minimum, as triggers do (a DualShock-style
+   *         pad on hid-generic: its right stick rests mid-range on Abs::Z /
+   *         Abs::RZ), else Gamepad. Generic without them.
+   * @note A trigger held while the device is opened can make a DualShock-style
+   *       pad read as Gamepad; give HostGamepad its layout if that matters.
    */
-  static constexpr Layout detect_layout(const std::array<bool, Abs::COUNT> &has_abs,
+  static constexpr Layout detect_layout(const std::array<AxisInfo, Abs::COUNT> &axes,
                                         bool has_gamepad_buttons) {
     if (!has_gamepad_buttons) {
       return Layout::Joystick;
     }
-    if (has_abs[Abs::RX] && has_abs[Abs::RY]) {
-      return Layout::Gamepad;
+    if (!(axes[Abs::RX].present && axes[Abs::RY].present)) {
+      return Layout::Generic;
     }
-    return Layout::Generic;
+    if (axes[Abs::Z].present && axes[Abs::RZ].present) {
+      // two pairs: the triggers are the pair resting at its minimum
+      const bool rx_ry_rest_low = rests_low(axes[Abs::RX]) && rests_low(axes[Abs::RY]);
+      const bool z_rz_rest_low = rests_low(axes[Abs::Z]) && rests_low(axes[Abs::RZ]);
+      if (rx_ry_rest_low && !z_rz_rest_low) {
+        return Layout::Generic;
+      }
+    }
+    return Layout::Gamepad;
   }
 
   /// @brief A decoder for a layout; set each axis' range before its events arrive.
@@ -129,18 +169,26 @@ public:
   constexpr Layout layout() const { return layout_; }
 
   /**
-   * @brief Set an axis' range (EVIOCGABS: absinfo.minimum / maximum).
+   * @brief Set an axis' range (EVIOCGABS: absinfo.minimum / maximum), which
+   *        also says the device has the axis.
    * @param code The ABS_ code.
    * @param minimum The smallest value it reports.
    * @param maximum The largest value it reports.
-   * @note Without a range (or with maximum <= minimum) the axis' values are
-   *       taken as already in GamepadState's range.
+   * @note Set it for every axis the device has, and only for those: resync()
+   *       reads only these axes, and the Joystick layout uses a throttle or a
+   *       rudder only when the device has no Abs::Z or Abs::RZ. Without a range
+   *       (or with maximum <= minimum) an axis' values are taken as already in
+   *       GamepadState's range.
    */
   constexpr void set_axis_range(uint16_t code, int32_t minimum, int32_t maximum) {
     if (code < Abs::COUNT) {
       ranges_[code] = {minimum, maximum};
+      present_[code] = true;
     }
   }
+
+  /// @brief Whether the device has an axis (set_axis_range() was called for it).
+  constexpr bool has_axis(uint16_t code) const { return code < Abs::COUNT && present_[code]; }
 
   /**
    * @brief Take one event.
@@ -167,8 +215,40 @@ public:
   /// @brief The state so far.
   constexpr const GamepadState &state() const { return state_; }
 
-  /// @brief Replace the state (after Syn::DROPPED, from a fresh read of the device).
+  /// @brief Replace the state.
   constexpr void set_state(const GamepadState &s) { state_ = s; }
+
+  /**
+   * @brief Replace the state with the device's whole state at once: after
+   *        opening it (evdev sends no events for where its controls already
+   *        are) and after Syn::DROPPED.
+   * @param key_down Called with each key code the decoder knows: whether it is
+   *        down (EVIOCGKEY's bit; false for a key the device does not have).
+   * @param axis_value Called with each axis the device has (has_axis()): its
+   *        value (EVIOCGABS's absinfo.value), or nullopt if it can't be read.
+   * @note Axes the device lacks are not read, so one cannot clear a control
+   *       another code maps to (a missing Abs::HAT0Y the d-pad buttons, say),
+   *       and a button is pressed if any code that maps to it is down.
+   */
+  template <typename KeyDown, typename AxisValue>
+  constexpr void resync(KeyDown &&key_down, AxisValue &&axis_value) {
+    state_ = GamepadState{};
+    for (uint16_t code = 0; code < Abs::COUNT; code++) {
+      if (present_[code]) {
+        const std::optional<int32_t> v = axis_value(code);
+        if (v) {
+          on_abs(code, *v);
+        }
+      }
+    }
+    for (const auto &[first, last] : KEY_RANGES) {
+      for (uint16_t code = first; code <= last; code++) {
+        if (key_down(code)) {
+          on_key(code, true);
+        }
+      }
+    }
+  }
 
   /**
    * @brief An axis value scaled to GamepadState's range.
@@ -183,14 +263,31 @@ public:
     }
     const int64_t lo = ranges_[code].minimum, hi = ranges_[code].maximum;
     const int64_t m = GamepadState::AXIS_MAX;
+    // clamped in 64 bits: a value outside its range must not wrap in the cast
     if (trigger) {
-      return static_cast<int32_t>((static_cast<int64_t>(value) - lo) * m / (hi - lo));
+      return static_cast<int32_t>(
+          std::clamp<int64_t>((static_cast<int64_t>(value) - lo) * m / (hi - lo), 0, m));
     }
     // centre at the middle of the range: (2v - lo - hi) / (hi - lo) in -1..1
-    return static_cast<int32_t>((2 * static_cast<int64_t>(value) - lo - hi) * m / (hi - lo));
+    return static_cast<int32_t>(
+        std::clamp<int64_t>((2 * static_cast<int64_t>(value) - lo - hi) * m / (hi - lo), -m, m));
   }
 
 protected:
+  /// The key codes on_key() knows, as inclusive ranges (for resync()).
+  static constexpr std::array<std::array<uint16_t, 2>, 4> KEY_RANGES{{
+      {Btn::RECORD, Btn::RECORD},
+      {Btn::JOYSTICK, Btn::GAMEPAD + 0x0f}, // BTN_TRIGGER .. 0x13f
+      {Btn::DPAD_UP, Btn::DPAD_RIGHT},
+      {Btn::TRIGGER_HAPPY1, Btn::TRIGGER_HAPPY1 + 7},
+  }};
+
+  /// Whether an axis rests in the bottom quarter of its range, as a trigger does.
+  static constexpr bool rests_low(const AxisInfo &a) {
+    return a.maximum > a.minimum && static_cast<int64_t>(a.value) - a.minimum <=
+                                        (static_cast<int64_t>(a.maximum) - a.minimum) / 4;
+  }
+
   struct Range {
     int32_t minimum{0};
     int32_t maximum{0};
@@ -237,33 +334,47 @@ protected:
         set_axis(A::RightX, code, value);
       else if (code == Abs::RZ)
         set_axis(A::RightY, code, value);
-      else if (code == Abs::BRAKE)
+      else if (code == Abs::RX || code == Abs::BRAKE)
         set_axis(A::LeftTrigger, code, value);
-      else if (code == Abs::GAS)
+      else if (code == Abs::RY || code == Abs::GAS)
         set_axis(A::RightTrigger, code, value);
       break;
     case Layout::Joystick:
-      if (code == Abs::RZ || code == Abs::RUDDER)
+      // as Windows' joystick API (WinMM) numbers them: Z, else a throttle, then
+      // R (RZ), else a rudder
+      if (code == Abs::Z || (code == Abs::THROTTLE && !present_[Abs::Z]))
         set_axis(A::RightX, code, value);
-      else if (code == Abs::THROTTLE || code == Abs::Z)
+      else if (code == Abs::RZ || (code == Abs::RUDDER && !present_[Abs::RZ]))
         set_axis(A::RightY, code, value);
       break;
     }
   }
 
+  static constexpr GamepadState::Button paddle(int i) {
+    return static_cast<GamepadState::Button>(static_cast<uint8_t>(GamepadState::Button::Paddle1) +
+                                             i);
+  }
+
   constexpr void on_key(uint16_t code, bool down) {
     using B = GamepadState::Button;
     // a joystick's buttons, in order: trigger, thumb, thumb2, top, top2,
-    // pinkie, base..base6
-    if (code >= Btn::JOYSTICK && code < Btn::JOYSTICK + 12) {
-      constexpr B order[] = {B::South, B::East, B::West, B::North, B::L1,     B::R1,
-                             B::L2,    B::R2,   B::Select, B::Start, B::L3, B::R3};
+    // pinkie, base..base6, then three unnamed and BTN_DEAD on the paddles
+    if (code >= Btn::JOYSTICK && code < Btn::JOYSTICK + 16) {
+      constexpr B order[] = {B::South,   B::East,    B::West,    B::North,  B::L1, B::R1,
+                             B::L2,      B::R2,      B::Select,  B::Start,  B::L3, B::R3,
+                             B::Paddle1, B::Paddle2, B::Paddle3, B::Paddle4};
       state_.set(order[code - Btn::JOYSTICK], down);
       return;
     }
-    if (code >= Btn::TRIGGER_HAPPY1 && code < Btn::TRIGGER_HAPPY1 + 4) {
-      state_.set(static_cast<B>(static_cast<uint8_t>(B::Paddle1) + (code - Btn::TRIGGER_HAPPY1)),
-                 down);
+    if (code >= Btn::TRIGGER_HAPPY1 && code < Btn::TRIGGER_HAPPY1 + 8) {
+      const int i = code - Btn::TRIGGER_HAPPY1;
+      if (layout_ == Layout::Gamepad) {
+        // xpad: the d-pad as buttons (left, right, up, down), then the paddles
+        constexpr B dpad[] = {B::Left, B::Right, B::Up, B::Down};
+        state_.set(i < 4 ? dpad[i] : paddle(i - 4), down);
+      } else if (i < 4) {
+        state_.set(paddle(i), down);
+      }
       return;
     }
     switch (code) {
@@ -319,7 +430,14 @@ protected:
       state_.set(B::Right, down);
       break;
     case Btn::Z:
+    case Btn::RECORD:
       state_.set(B::Capture, down);
+      break;
+    case Btn::C:
+      state_.set(B::Paddle1, down);
+      break;
+    case Btn::GAMEPAD + 0x0f: // 0x13f: a generic pad's 16th button
+      state_.set(B::Paddle2, down);
       break;
     default:
       break;
@@ -328,6 +446,7 @@ protected:
 
   Layout layout_;
   std::array<Range, Abs::COUNT> ranges_{};
+  std::array<bool, Abs::COUNT> present_{};
   GamepadState state_{};
 };
 

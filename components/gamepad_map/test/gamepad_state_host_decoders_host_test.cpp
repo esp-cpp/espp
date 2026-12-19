@@ -6,6 +6,7 @@
 //   ./run_host_tests.sh gamepad_state_host_decoders_host_test
 
 #include <cstdlib>
+#include <optional>
 
 #include <doctest/doctest.h>
 
@@ -23,14 +24,165 @@ using Abs = EvdevGamepadDecoder::Abs;
 using Btn = EvdevGamepadDecoder::Btn;
 using Syn = EvdevGamepadDecoder::Syn;
 
+using Layout = EvdevGamepadDecoder::Layout;
+using AxisInfo = EvdevGamepadDecoder::AxisInfo;
+
 TEST_CASE("evdev: the layout from what a device reports") {
-  std::array<bool, Abs::COUNT> has{};
-  has[Abs::X] = has[Abs::Y] = true;
-  CHECK(EvdevGamepadDecoder::detect_layout(has, false) == EvdevGamepadDecoder::Layout::Joystick);
-  has[Abs::Z] = has[Abs::RZ] = true;
-  CHECK(EvdevGamepadDecoder::detect_layout(has, true) == EvdevGamepadDecoder::Layout::Generic);
-  has[Abs::RX] = has[Abs::RY] = true;
-  CHECK(EvdevGamepadDecoder::detect_layout(has, true) == EvdevGamepadDecoder::Layout::Gamepad);
+  std::array<AxisInfo, Abs::COUNT> axes{};
+  const AxisInfo stick{true, -32768, 32767, 0}; // resting mid-range
+  const AxisInfo trigger{true, 0, 255, 0};      // resting at its minimum
+  const AxisInfo stick_u8{true, 0, 255, 128};   // a 0..255 stick, centred
+  axes[Abs::X] = axes[Abs::Y] = stick;
+  CHECK(EvdevGamepadDecoder::detect_layout(axes, false) == Layout::Joystick);
+  // Z / RZ, no RX / RY: a generic pad's right stick
+  axes[Abs::Z] = axes[Abs::RZ] = stick_u8;
+  CHECK(EvdevGamepadDecoder::detect_layout(axes, true) == Layout::Generic);
+  // all six, the triggers on Z / RZ: the kernel's gamepad mapping (xpad, hid-playstation)
+  axes[Abs::Z] = axes[Abs::RZ] = trigger;
+  axes[Abs::RX] = axes[Abs::RY] = stick;
+  CHECK(EvdevGamepadDecoder::detect_layout(axes, true) == Layout::Gamepad);
+  // all six, the triggers on RX / RY: a DualShock-style pad on hid-generic
+  axes[Abs::Z] = axes[Abs::RZ] = stick_u8;
+  axes[Abs::RX] = axes[Abs::RY] = trigger;
+  CHECK(EvdevGamepadDecoder::detect_layout(axes, true) == Layout::Generic);
+  // nothing to go by (every one mid-range): the kernel's mapping
+  axes[Abs::RX] = axes[Abs::RY] = stick_u8;
+  CHECK(EvdevGamepadDecoder::detect_layout(axes, true) == Layout::Gamepad);
+  // RX / RY without Z / RZ: a right stick
+  axes[Abs::Z] = axes[Abs::RZ] = AxisInfo{};
+  CHECK(EvdevGamepadDecoder::detect_layout(axes, true) == Layout::Gamepad);
+}
+
+TEST_CASE("evdev: a DualShock-style pad on hid-generic (Generic layout)") {
+  EvdevGamepadDecoder d(Layout::Generic);
+  for (uint16_t a : {Abs::X, Abs::Y, Abs::Z, Abs::RZ, Abs::RX, Abs::RY}) {
+    d.set_axis_range(a, 0, 255);
+  }
+  // at rest: sticks centred, triggers released
+  d.handle(Ev::ABS, Abs::Z, 128);
+  d.handle(Ev::ABS, Abs::RZ, 128);
+  d.handle(Ev::ABS, Abs::RX, 0);
+  d.handle(Ev::ABS, Abs::RY, 0);
+  d.handle(Ev::SYN, Syn::REPORT, 0);
+  CHECK(std::abs(d.state().axis(A::RightX)) < 200);
+  CHECK(std::abs(d.state().axis(A::RightY)) < 200);
+  CHECK(d.state().axis(A::LeftTrigger) == 0);
+  CHECK(d.state().axis(A::RightTrigger) == 0);
+  d.handle(Ev::ABS, Abs::RX, 255);
+  d.handle(Ev::ABS, Abs::Z, 255);
+  d.handle(Ev::SYN, Syn::REPORT, 0);
+  CHECK(d.state().axis(A::LeftTrigger) == 32767);
+  CHECK(d.state().axis(A::RightX) == 32767);
+}
+
+TEST_CASE("evdev: a twin-stick pad with no gamepad buttons (Joystick layout)") {
+  // cheap "USB Joystick" pads: BTN_TRIGGER and up, the right stick on Z (X) and RZ (Y)
+  EvdevGamepadDecoder d(Layout::Joystick);
+  for (uint16_t a : {Abs::X, Abs::Y, Abs::Z, Abs::RZ}) {
+    d.set_axis_range(a, 0, 255);
+  }
+  d.handle(Ev::ABS, Abs::Z, 255);
+  d.handle(Ev::ABS, Abs::RZ, 128);
+  d.handle(Ev::SYN, Syn::REPORT, 0);
+  CHECK(d.state().axis(A::RightX) == 32767);
+  CHECK(std::abs(d.state().axis(A::RightY)) < 200);
+  // as WinMM decodes the same pad (Z, R)
+  WinmmJoystick j;
+  j.z = 65535;
+  CHECK(espp::to_gamepad_state(j).axis(A::RightX) == 32767);
+}
+
+TEST_CASE("evdev: resync reads only the axes the device has") {
+  // a twist (RZ) and the d-pad as buttons; no rudder, no hat
+  EvdevGamepadDecoder d(Layout::Joystick);
+  d.set_axis_range(Abs::X, -127, 127);
+  d.set_axis_range(Abs::Y, -127, 127);
+  d.set_axis_range(Abs::RZ, -127, 127);
+  CHECK(d.has_axis(Abs::RZ));
+  CHECK_FALSE(d.has_axis(Abs::RUDDER));
+  CHECK_FALSE(d.has_axis(Abs::HAT0Y));
+  int asked_absent = 0;
+  d.resync([](uint16_t code) { return code == Btn::DPAD_UP || code == Btn::JOYSTICK; },
+           [&](uint16_t code) -> std::optional<int32_t> {
+             if (code == Abs::RZ)
+               return 127;
+             if (code == Abs::X || code == Abs::Y)
+               return 0;
+             ++asked_absent; // the kernel would answer with 0
+             return 0;
+           });
+  CHECK(asked_absent == 0);
+  CHECK(d.state().axis(A::RightY) == 32767); // RZ, not cleared by an absent rudder
+  CHECK(d.state().pressed(B::Up));           // not cleared by an absent hat
+  CHECK(d.state().pressed(B::South));
+  CHECK_FALSE(d.state().pressed(B::Down));
+  // a fresh snapshot: what is no longer down is released
+  d.resync([](uint16_t) { return false; }, [](uint16_t) -> std::optional<int32_t> { return 0; });
+  CHECK_FALSE(d.state().pressed(B::Up));
+  CHECK(d.state().axis(A::RightY) == 0);
+}
+
+TEST_CASE("evdev: resync gives the starting state (a throttle at full, a button held)") {
+  EvdevGamepadDecoder d(Layout::Joystick);
+  d.set_axis_range(Abs::X, 0, 1023);
+  d.set_axis_range(Abs::Y, 0, 1023);
+  d.set_axis_range(Abs::THROTTLE, 0, 255);
+  d.resync(
+      [](uint16_t code) { return code == Btn::JOYSTICK + 1; },
+      [](uint16_t code) -> std::optional<int32_t> { return code == Abs::THROTTLE ? 255 : 512; });
+  CHECK(d.state().axis(A::RightX) == 32767); // a throttle (no Z) is the right stick's X
+  CHECK(d.state().pressed(B::East));
+  CHECK(std::abs(d.state().axis(A::LeftX)) < 100);
+  // an axis that can't be read is left alone
+  d.resync([](uint16_t) { return false; },
+           [](uint16_t code) -> std::optional<int32_t> {
+             if (code == Abs::THROTTLE)
+               return std::nullopt;
+             return 512;
+           });
+  CHECK(d.state().axis(A::RightX) == 0);
+}
+
+TEST_CASE("evdev: buttons with no position of their own") {
+  // the Gamepad layout: xpad's d-pad as buttons, then its paddles; the Share button
+  EvdevGamepadDecoder g(Layout::Gamepad);
+  g.handle(Ev::KEY, Btn::TRIGGER_HAPPY1, 1);
+  g.handle(Ev::KEY, Btn::TRIGGER_HAPPY1 + 3, 1);
+  g.handle(Ev::KEY, Btn::TRIGGER_HAPPY1 + 4, 1);
+  g.handle(Ev::KEY, Btn::RECORD, 1);
+  CHECK(g.state().pressed(B::Left));
+  CHECK(g.state().pressed(B::Down));
+  CHECK(g.state().pressed(B::Paddle1));
+  CHECK(g.state().pressed(B::Capture));
+  CHECK_FALSE(g.state().pressed(B::Paddle4));
+  // a generic pad's 3rd and 16th buttons; extra buttons on the paddles
+  EvdevGamepadDecoder p(Layout::Generic);
+  p.handle(Ev::KEY, Btn::C, 1);
+  p.handle(Ev::KEY, Btn::GAMEPAD + 0x0f, 1);
+  p.handle(Ev::KEY, Btn::TRIGGER_HAPPY1 + 3, 1);
+  CHECK(p.state().pressed(B::Paddle1));
+  CHECK(p.state().pressed(B::Paddle2));
+  CHECK(p.state().pressed(B::Paddle4));
+  CHECK_FALSE(p.state().pressed(B::Down));
+  // a joystick's 13th to 16th buttons
+  EvdevGamepadDecoder j(Layout::Joystick);
+  j.handle(Ev::KEY, Btn::JOYSTICK + 12, 1);
+  j.handle(Ev::KEY, Btn::JOYSTICK + 15, 1);
+  CHECK(j.state().pressed(B::Paddle1));
+  CHECK(j.state().pressed(B::Paddle4));
+}
+
+TEST_CASE("evdev: values outside an axis' range clamp, never wrap") {
+  EvdevGamepadDecoder d(Layout::Gamepad);
+  d.set_axis_range(Abs::X, 0, 1);
+  d.set_axis_range(Abs::Z, 0, 1);
+  CHECK(d.scale(Abs::X, 100000, false) == 32767);
+  CHECK(d.scale(Abs::X, -100000, false) == -32767);
+  CHECK(d.scale(Abs::Z, 100000, true) == 32767);
+  CHECK(d.scale(Abs::Z, -5, true) == 0);
+  d.set_axis_range(Abs::Y, INT32_MIN, INT32_MAX);
+  CHECK(d.scale(Abs::Y, INT32_MAX, false) == 32767);
+  CHECK(d.scale(Abs::Y, INT32_MIN, false) == -32767);
 }
 
 TEST_CASE("evdev: an Xbox-style pad (Gamepad layout)") {
@@ -109,15 +261,15 @@ TEST_CASE("evdev: an assistive joystick (Joystick layout)") {
   d.set_axis_range(Abs::RZ, -127, 127);
   d.set_axis_range(Abs::THROTTLE, 0, 255);
   d.handle(Ev::ABS, Abs::Y, 0);      // pushed forward (up)
-  d.handle(Ev::ABS, Abs::RZ, 127);   // twisted right
-  d.handle(Ev::ABS, Abs::THROTTLE, 255);
+  d.handle(Ev::ABS, Abs::RZ, 127);   // twisted right: the right stick's Y (WinMM's R)
+  d.handle(Ev::ABS, Abs::THROTTLE, 0);     // throttle back: its X (WinMM's Z, as there is no Z)
   d.handle(Ev::KEY, Btn::JOYSTICK, 1);     // trigger -> south
   d.handle(Ev::KEY, Btn::JOYSTICK + 4, 1); // top2 -> L1
   d.handle(Ev::KEY, Btn::JOYSTICK + 11, 1); // base6 -> R3
   d.handle(Ev::SYN, Syn::REPORT, 0);
   const auto &s = d.state();
   CHECK(s.axis(A::LeftY) == -32767);
-  CHECK(s.axis(A::RightX) == 32767);
+  CHECK(s.axis(A::RightX) == -32767);
   CHECK(s.axis(A::RightY) == 32767);
   CHECK(s.pressed(B::South));
   CHECK(s.pressed(B::L1));
@@ -125,6 +277,10 @@ TEST_CASE("evdev: an assistive joystick (Joystick layout)") {
   // extra buttons are paddles
   d.handle(Ev::KEY, Btn::TRIGGER_HAPPY1 + 2, 1);
   CHECK(d.state().pressed(B::Paddle3));
+  // a rudder is used only with no RZ: this one has RZ
+  d.set_axis_range(Abs::RUDDER, -127, 127);
+  d.handle(Ev::ABS, Abs::RUDDER, -127);
+  CHECK(d.state().axis(A::RightY) == 32767);
   // an unknown key or event type changes nothing
   GamepadState before = d.state();
   d.handle(Ev::KEY, 0x2ff, 1);
@@ -172,7 +328,7 @@ TEST_CASE("WinMM: ranges, buttons and the POV hat") {
   j.y = 65535;
   j.u = 0;
   j.buttons = 0b1000'0000'0001; // buttons 1 and 12
-  j.pov = 4500;                 // up-right
+  j.pov = 4500;                 // up-right (only with JOY_RETURNPOVCTS)
   s = espp::to_gamepad_state(j);
   CHECK(s.axis(A::LeftX) == -32767);
   CHECK(s.axis(A::LeftY) == 32767); // down
@@ -192,9 +348,57 @@ TEST_CASE("WinMM: ranges, buttons and the POV hat") {
   CHECK_FALSE(s.pressed(B::Up));
   // a device reporting 0..1023
   WinmmJoystick small;
-  small.range_max = 1023;
+  small.ranges.fill({0, 1023});
   small.x = 1023;
   small.y = 0;
   CHECK(espp::to_gamepad_state(small).axis(A::LeftX) == 32767);
   CHECK(espp::to_gamepad_state(small).axis(A::LeftY) == -32767);
+}
+
+TEST_CASE("WinMM: each axis its own range; what the device lacks stays centred") {
+  WinmmJoystick j;
+  j.ranges[WinmmJoystick::X] = {0, 1023};
+  j.ranges[WinmmJoystick::Z] = {0, 255};
+  j.x = 1023;
+  j.z = 255;
+  j.y = 32767;
+  GamepadState s = espp::to_gamepad_state(j);
+  CHECK(s.axis(A::LeftX) == 32767);
+  CHECK(s.axis(A::RightX) == 32767);
+  // a two-axis stick with no hat: absent axes read 0, and dwPOV 0 is not "up"
+  WinmmJoystick two;
+  two.has = {true, true, false, false, false, false};
+  two.has_pov = false;
+  two.z = two.r = two.u = two.v = 0;
+  two.pov = 0;
+  s = espp::to_gamepad_state(two);
+  CHECK(s.axis(A::RightX) == 0);
+  CHECK(s.axis(A::RightY) == 0);
+  CHECK(s.axis(A::LeftTrigger) == 0);
+  CHECK_FALSE(s.pressed(B::Up));
+  // out of range clamps
+  WinmmJoystick wild;
+  wild.ranges[WinmmJoystick::X] = {100, 200};
+  wild.x = 65535;
+  CHECK(espp::to_gamepad_state(wild).axis(A::LeftX) == 32767);
+}
+
+TEST_CASE("WinMM: a hat reporting continuous angles") {
+  auto pressed = [](uint32_t pov) {
+    WinmmJoystick j;
+    j.pov = pov;
+    GamepadState s = espp::to_gamepad_state(j);
+    return std::array<bool, 4>{s.pressed(B::Up), s.pressed(B::Right), s.pressed(B::Down),
+                               s.pressed(B::Left)};
+  };
+  using P = std::array<bool, 4>;
+  CHECK(pressed(0) == P{true, false, false, false});
+  CHECK(pressed(1500) == P{true, false, false, false}); // 15 degrees: still up
+  CHECK(pressed(4400) == P{true, true, false, false});  // near the diagonal
+  CHECK(pressed(9000) == P{false, true, false, false});
+  CHECK(pressed(13500) == P{false, true, true, false});
+  CHECK(pressed(18000) == P{false, false, true, false});
+  CHECK(pressed(31500) == P{true, false, false, true});
+  CHECK(pressed(35900) == P{true, false, false, false});
+  CHECK(pressed(WinmmJoystick::POV_CENTERED) == P{false, false, false, false});
 }

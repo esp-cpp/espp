@@ -9,6 +9,7 @@
 
 #include "base_component.hpp"
 #include "gamepad_state.hpp"
+#include "gamepad_state_evdev.hpp"
 
 namespace espp {
 
@@ -20,10 +21,12 @@ namespace espp {
  *          plugged back in:
  *          - **Linux:** evdev (`/dev/input/event*`), through
  *            EvdevGamepadDecoder. Reading needs permission on the device:
- *            membership of the `input` group, or a udev rule.
+ *            membership of the `input` group, or a udev rule (the first
+ *            attempt to open a controller warns when one was there but could
+ *            not be read).
  *          - **Windows:** XInput (Xbox-compatible controllers, slots 0..3),
  *            then the multimedia joystick API (WinMM) for other HID gamepads
- *            and joysticks.
+ *            and joysticks (an XInput controller is not listed again there).
  *          - **macOS:** not supported yet: list() is empty and nothing opens.
  *
  *          The state is GamepadState's: sticks -32767..32767 with Y down,
@@ -38,7 +41,11 @@ class HostGamepad : public BaseComponent {
 public:
   /// @brief A controller the computer can read.
   struct DeviceInfo {
-    std::string id;     ///< how to open it: "evdev:/dev/input/event5", "xinput:0", "winmm:1"
+    /// How to open it: "evdev:/dev/input/by-id/usb-...-event-joystick" (the
+    /// event node, "evdev:/dev/input/event5", for a device with no by-id link,
+    /// such as a Bluetooth one, whose number can change when it reconnects),
+    /// "xinput:0", "winmm:1".
+    std::string id;
     std::string name;   ///< what the system calls it
     bool gamepad{true}; ///< false for a joystick (no gamepad buttons: a stick and numbered buttons)
   };
@@ -46,10 +53,16 @@ public:
   /// @brief Configuration.
   struct Config {
     /// The controller: an id from list(), or part of its name (any case).
-    /// Empty: the first one found (XInput before WinMM on Windows).
+    /// Empty: the first one found (XInput before WinMM on Windows). When the
+    /// open controller goes away, poll() reopens the same one if it comes back
+    /// and, by a name or empty, takes another that matches if it does not.
     std::string device{};
     /// While no controller is open, how often poll() looks for one.
     std::chrono::milliseconds reconnect_period{1000};
+    /// Linux: how the controller's axes map (EvdevGamepadDecoder::Layout), for
+    /// one EvdevGamepadDecoder::detect_layout() misreads; unset to detect it.
+    /// Ignored on Windows.
+    std::optional<EvdevGamepadDecoder::Layout> layout{};
     espp::Logger::Verbosity log_level{espp::Logger::Verbosity::WARN}; ///< log verbosity
   };
 
@@ -95,6 +108,8 @@ protected:
   void close();
 
   Config config_;
+  std::string last_id_{}; ///< the controller last open, preferred when reconnecting
+  bool warned_denied_{false};
   mutable std::recursive_mutex mutex_;
   std::unique_ptr<Backend> backend_;
   std::optional<DeviceInfo> device_;

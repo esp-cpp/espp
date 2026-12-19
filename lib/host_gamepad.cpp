@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <linux/input.h>
+#include <map>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -110,21 +111,63 @@ std::vector<std::string> event_nodes() {
   return nodes;
 }
 
+/// The /dev/input/by-id links (stable across replugging, unlike eventN), by
+/// the event node each points at.
+std::map<std::string, std::string> by_id_links() {
+  std::map<std::string, std::string> links;
+  std::error_code ec;
+  for (const auto &entry : std::filesystem::directory_iterator("/dev/input/by-id", ec)) {
+    const std::string link = entry.path().string();
+    if (link.find("-event-") == std::string::npos) {
+      continue; // the joystick API's jsN links
+    }
+    std::error_code ec2;
+    const auto node = std::filesystem::canonical(entry.path(), ec2);
+    if (ec2) {
+      continue;
+    }
+    // a node with several links (one per interface): the shortest
+    std::string &slot = links[node.string()];
+    if (slot.empty() || link.size() < slot.size()) {
+      slot = link;
+    }
+  }
+  return links;
+}
+
 class EvdevBackend : public HostGamepad::Backend {
 public:
-  EvdevBackend(int fd, const EvdevCaps &caps)
+  EvdevBackend(int fd, const EvdevCaps &caps, std::optional<EvdevGamepadDecoder::Layout> layout)
       : fd_(fd) {
-    std::array<bool, EvdevGamepadDecoder::Abs::COUNT> has{};
-    for (size_t code = 0; code < has.size(); code++) {
-      has[code] = test_bit<ABS_CNT>(caps.abs, code);
+    // each axis the device has, with its range and where it rests now
+    std::array<EvdevGamepadDecoder::AxisInfo, EvdevGamepadDecoder::Abs::COUNT> axes{};
+    for (size_t code = 0; code < axes.size(); code++) {
+      input_absinfo info{};
+      if (test_bit<ABS_CNT>(caps.abs, code) && ioctl(fd_, EVIOCGABS(code), &info) == 0) {
+        axes[code] = {true, info.minimum, info.maximum, info.value};
+      }
     }
-    decoder_ = rebuilt(EvdevGamepadDecoder::detect_layout(has, caps.gamepad), has);
+    decoder_ = EvdevGamepadDecoder(
+        layout.value_or(EvdevGamepadDecoder::detect_layout(axes, caps.gamepad)));
+    for (size_t code = 0; code < axes.size(); code++) {
+      if (axes[code].present) {
+        decoder_.set_axis_range(static_cast<uint16_t>(code), axes[code].minimum,
+                                axes[code].maximum);
+      }
+    }
     resync();
   }
 
   ~EvdevBackend() override { ::close(fd_); }
 
   bool read(GamepadState &state, bool &changed) override {
+    if (publish_) {
+      // where the controls were at open (a throttle at full, a button held):
+      // evdev sends no events for that
+      publish_ = false;
+      changed = changed || decoder_.state() != state;
+      state = decoder_.state();
+    }
     input_event events[64];
     while (true) {
       const ssize_t n = ::read(fd_, events, sizeof(events));
@@ -166,58 +209,55 @@ public:
   }
 
 private:
-  /// A decoder for the layout, with the ranges already set.
-  EvdevGamepadDecoder rebuilt(EvdevGamepadDecoder::Layout layout,
-                              const std::array<bool, EvdevGamepadDecoder::Abs::COUNT> &has) {
-    EvdevGamepadDecoder d(layout);
-    for (size_t code = 0; code < has.size(); code++) {
-      input_absinfo info{};
-      if (has[code] && ioctl(fd_, EVIOCGABS(code), &info) == 0) {
-        d.set_axis_range(static_cast<uint16_t>(code), info.minimum, info.maximum);
-      }
-    }
-    return d;
-  }
-
-  /// The device's whole state now: after opening and after SYN_DROPPED.
+  /// The device's whole state now: after opening and after SYN_DROPPED. Only
+  /// the axes it has are read: the kernel answers EVIOCGABS for the others
+  /// too, with zeros, which would clear the controls they share a mapping with.
   void resync() {
     std::array<unsigned long, bits_to_longs(KEY_CNT)> keys{};
-    if (ioctl(fd_, EVIOCGKEY(sizeof(keys)), keys.data()) >= 0) {
-      for (uint16_t code = BTN_JOYSTICK; code < BTN_TRIGGER_HAPPY1 + 4; code++) {
-        decoder_.handle(EV_KEY, code, test_bit<KEY_CNT>(keys, code) ? 1 : 0);
-      }
-    }
-    for (uint16_t code = 0; code < EvdevGamepadDecoder::Abs::COUNT; code++) {
-      input_absinfo info{};
-      if (ioctl(fd_, EVIOCGABS(code), &info) == 0) {
-        decoder_.handle(EV_ABS, code, info.value);
-      }
-    }
-    decoder_.handle(EV_SYN, SYN_REPORT, 0);
+    const bool have_keys = ioctl(fd_, EVIOCGKEY(sizeof(keys)), keys.data()) >= 0;
+    decoder_.resync([&](uint16_t code) { return have_keys && test_bit<KEY_CNT>(keys, code); },
+                    [&](uint16_t code) -> std::optional<int32_t> {
+                      input_absinfo info{};
+                      if (ioctl(fd_, EVIOCGABS(code), &info) == 0) {
+                        return info.value;
+                      }
+                      return std::nullopt;
+                    });
   }
 
   int fd_;
   EvdevGamepadDecoder decoder_;
   bool dropped_{false};
+  bool publish_{true}; ///< the first read() publishes the state resync() read at open
 };
 } // namespace
 
-static std::vector<HostGamepad::DeviceInfo> list_devices() {
+static std::vector<HostGamepad::DeviceInfo> list_devices(size_t *denied) {
   std::vector<HostGamepad::DeviceInfo> out;
+  const auto links = by_id_links();
   for (const auto &node : event_nodes()) {
     const int fd = ::open(node.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
-      continue; // no permission (not in the input group), or gone
+      if ((errno == EACCES || errno == EPERM) && denied) {
+        ++*denied; // not in the input group (or no udev rule for it)
+      }
+      continue;
     }
     if (auto caps = probe(fd)) {
-      out.push_back({"evdev:" + node, caps->name, caps->gamepad});
+      const auto link = links.find(node);
+      out.push_back(
+          {"evdev:" + (link != links.end() ? link->second : node), caps->name, caps->gamepad});
     }
     ::close(fd);
   }
   return out;
 }
 
-static std::unique_ptr<HostGamepad::Backend> open_device(const HostGamepad::DeviceInfo &d) {
+static std::unique_ptr<HostGamepad::Backend>
+open_device(const HostGamepad::DeviceInfo &d, std::optional<EvdevGamepadDecoder::Layout> layout) {
+  if (d.id.rfind("evdev:", 0) != 0) {
+    return nullptr;
+  }
   const std::string node = d.id.substr(std::string("evdev:").size());
   const int fd = ::open(node.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) {
@@ -228,7 +268,7 @@ static std::unique_ptr<HostGamepad::Backend> open_device(const HostGamepad::Devi
     ::close(fd);
     return nullptr;
   }
-  return std::make_unique<EvdevBackend>(fd, *caps);
+  return std::make_unique<EvdevBackend>(fd, *caps, layout);
 }
 
 #elif defined(_WIN32)
@@ -256,11 +296,59 @@ XInputGetStateFn xinput_get_state() {
         if (auto plain = GetProcAddress(m, "XInputGetState")) {
           return reinterpret_cast<XInputGetStateFn>(plain);
         }
+        FreeLibrary(m); // neither export: try the next one
       }
     }
     return nullptr;
   }();
   return fn;
+}
+
+/// A HID device as Raw Input lists it.
+struct HidDevice {
+  uint16_t vid{0};
+  uint16_t pid{0};
+  uint16_t usage_page{0}; ///< its top-level collection's
+  uint16_t usage{0};      ///< 4: joystick, 5: gamepad (usage page 1)
+  bool xinput{false};     ///< XInput drives it ("IG_" in its device path)
+};
+
+std::vector<HidDevice> hid_devices() {
+  std::vector<HidDevice> out;
+  UINT n = 0;
+  if (GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST)) != 0 || n == 0) {
+    return out;
+  }
+  std::vector<RAWINPUTDEVICELIST> list(n);
+  const UINT got = GetRawInputDeviceList(list.data(), &n, sizeof(RAWINPUTDEVICELIST));
+  if (got == static_cast<UINT>(-1)) {
+    return out;
+  }
+  list.resize(got);
+  for (const auto &d : list) {
+    if (d.dwType != RIM_TYPEHID) {
+      continue;
+    }
+    RID_DEVICE_INFO info{};
+    info.cbSize = sizeof(info);
+    UINT size = sizeof(info);
+    if (GetRawInputDeviceInfoA(d.hDevice, RIDI_DEVICEINFO, &info, &size) == static_cast<UINT>(-1)) {
+      continue;
+    }
+    UINT len = 0;
+    std::string path;
+    if (GetRawInputDeviceInfoA(d.hDevice, RIDI_DEVICENAME, nullptr, &len) == 0 && len > 0) {
+      path.resize(len);
+      if (GetRawInputDeviceInfoA(d.hDevice, RIDI_DEVICENAME, path.data(), &len) ==
+          static_cast<UINT>(-1)) {
+        path.clear();
+      }
+    }
+    out.push_back({static_cast<uint16_t>(info.hid.dwVendorId),
+                   static_cast<uint16_t>(info.hid.dwProductId), info.hid.usUsagePage,
+                   info.hid.usUsage, lower(path).find("ig_") != std::string::npos});
+  }
+  return out;
 }
 
 class XInputBackend : public HostGamepad::Backend {
@@ -293,19 +381,41 @@ private:
 
 class WinmmBackend : public HostGamepad::Backend {
 public:
-  WinmmBackend(UINT id, UINT range_min, UINT range_max)
-      : id_(id)
-      , min_(range_min)
-      , max_(range_max) {}
+  WinmmBackend(UINT id, const JOYCAPSA &caps)
+      : id_(id) {
+    // only what the device has, each axis with its own range; the hat in
+    // hundredths of a degree when it can (else only its four directions)
+    flags_ = JOY_RETURNALL | ((caps.wCaps & JOYCAPS_POVCTS) ? JOY_RETURNPOVCTS : 0);
+    base_.ranges = {{{caps.wXmin, caps.wXmax},
+                     {caps.wYmin, caps.wYmax},
+                     {caps.wZmin, caps.wZmax},
+                     {caps.wRmin, caps.wRmax},
+                     {caps.wUmin, caps.wUmax},
+                     {caps.wVmin, caps.wVmax}}};
+    base_.has = {true,
+                 true,
+                 (caps.wCaps & JOYCAPS_HASZ) != 0,
+                 (caps.wCaps & JOYCAPS_HASR) != 0,
+                 (caps.wCaps & JOYCAPS_HASU) != 0,
+                 (caps.wCaps & JOYCAPS_HASV) != 0};
+    base_.has_pov = (caps.wCaps & JOYCAPS_HASPOV) != 0;
+  }
   bool read(GamepadState &state, bool &changed) override {
     JOYINFOEX info{};
     info.dwSize = sizeof(info);
-    info.dwFlags = JOY_RETURNALL;
+    info.dwFlags = flags_;
     if (joyGetPosEx(id_, &info) != JOYERR_NOERROR) {
       return false;
     }
-    WinmmJoystick j{info.dwXpos, info.dwYpos, info.dwZpos, info.dwRpos, info.dwUpos,
-                    info.dwVpos, info.dwButtons, info.dwPOV, min_,         max_};
+    WinmmJoystick j = base_;
+    j.x = info.dwXpos;
+    j.y = info.dwYpos;
+    j.z = info.dwZpos;
+    j.r = info.dwRpos;
+    j.u = info.dwUpos;
+    j.v = info.dwVpos;
+    j.buttons = info.dwButtons;
+    j.pov = info.dwPOV;
     GamepadState s = to_gamepad_state(j);
     changed = changed || s != state;
     state = s;
@@ -314,22 +424,24 @@ public:
 
 private:
   UINT id_;
-  UINT min_;
-  UINT max_;
+  DWORD flags_{JOY_RETURNALL};
+  WinmmJoystick base_{}; ///< the ranges and what the device has
 };
 } // namespace
 
-static std::vector<HostGamepad::DeviceInfo> list_devices() {
+static std::vector<HostGamepad::DeviceInfo> list_devices(size_t *) {
   std::vector<HostGamepad::DeviceInfo> out;
   if (XInputGetStateFn get = xinput_get_state()) {
     for (DWORD slot = 0; slot < 4; slot++) {
       XInputStateRaw raw{};
       if (get(slot, &raw) == ERROR_SUCCESS) {
+        // named so that "xbox" finds it, as it would the WinMM name
         out.push_back({"xinput:" + std::to_string(slot),
-                       "XInput controller " + std::to_string(slot), true});
+                       "Xbox controller (XInput " + std::to_string(slot) + ")", true});
       }
     }
   }
+  const std::vector<HidDevice> hids = hid_devices();
   const UINT count = joyGetNumDevs();
   for (UINT id = 0; id < count; id++) {
     JOYINFOEX info{};
@@ -339,43 +451,56 @@ static std::vector<HostGamepad::DeviceInfo> list_devices() {
       continue;
     }
     JOYCAPSA caps{};
-    std::string name = "joystick " + std::to_string(id);
-    if (joyGetDevCapsA(id, &caps, sizeof(caps)) == JOYERR_NOERROR && caps.szPname[0]) {
-      name = caps.szPname;
+    if (joyGetDevCapsA(id, &caps, sizeof(caps)) != JOYERR_NOERROR) {
+      continue;
     }
-    out.push_back({"winmm:" + std::to_string(id), name, caps.wNumButtons >= 4});
+    // an XInput controller also shows up here, with its triggers combined on
+    // one axis: it is listed (and read) through XInput instead
+    auto same = [&](const HidDevice &h) { return h.vid == caps.wMid && h.pid == caps.wPid; };
+    if (std::any_of(hids.begin(), hids.end(),
+                    [&](const HidDevice &h) { return h.xinput && same(h); })) {
+      continue;
+    }
+    const std::string name = caps.szPname[0] ? caps.szPname : "joystick " + std::to_string(id);
+    // a gamepad by its HID usage; failing that, one with four buttons and a hat
+    const auto hid = std::find_if(hids.begin(), hids.end(), [&](const HidDevice &h) {
+      return same(h) && h.usage_page == 0x01 && (h.usage == 0x04 || h.usage == 0x05);
+    });
+    const bool gamepad = hid != hids.end() ? hid->usage == 0x05
+                                           : caps.wNumButtons >= 4 && (caps.wCaps & JOYCAPS_HASPOV);
+    out.push_back({"winmm:" + std::to_string(id), name, gamepad});
   }
   return out;
 }
 
-static std::unique_ptr<HostGamepad::Backend> open_device(const HostGamepad::DeviceInfo &d) {
+static std::unique_ptr<HostGamepad::Backend>
+open_device(const HostGamepad::DeviceInfo &d, std::optional<EvdevGamepadDecoder::Layout>) {
   if (d.id.rfind("xinput:", 0) == 0) {
     return std::make_unique<XInputBackend>(static_cast<DWORD>(std::stoul(d.id.substr(7))));
   }
   if (d.id.rfind("winmm:", 0) == 0) {
     const UINT id = static_cast<UINT>(std::stoul(d.id.substr(6)));
     JOYCAPSA caps{};
-    UINT lo = 0, hi = 65535;
-    if (joyGetDevCapsA(id, &caps, sizeof(caps)) == JOYERR_NOERROR && caps.wXmax > caps.wXmin) {
-      lo = caps.wXmin;
-      hi = caps.wXmax;
+    if (joyGetDevCapsA(id, &caps, sizeof(caps)) != JOYERR_NOERROR) {
+      return nullptr;
     }
-    return std::make_unique<WinmmBackend>(id, lo, hi);
+    return std::make_unique<WinmmBackend>(id, caps);
   }
   return nullptr;
 }
 
 #else // macOS and others: not supported yet
 
-static std::vector<HostGamepad::DeviceInfo> list_devices() { return {}; }
+static std::vector<HostGamepad::DeviceInfo> list_devices(size_t *) { return {}; }
 
-static std::unique_ptr<HostGamepad::Backend> open_device(const HostGamepad::DeviceInfo &) {
+static std::unique_ptr<HostGamepad::Backend>
+open_device(const HostGamepad::DeviceInfo &, std::optional<EvdevGamepadDecoder::Layout>) {
   return nullptr;
 }
 
 #endif
 
-std::vector<HostGamepad::DeviceInfo> HostGamepad::list() { return list_devices(); }
+std::vector<HostGamepad::DeviceInfo> HostGamepad::list() { return list_devices(nullptr); }
 
 HostGamepad::HostGamepad(const Config &config)
     : BaseComponent("HostGamepad", config.log_level)
@@ -391,16 +516,32 @@ HostGamepad::~HostGamepad() { close(); }
 
 bool HostGamepad::try_open() {
   next_try_ = std::chrono::steady_clock::now() + config_.reconnect_period;
-  for (const auto &d : list_devices()) {
-    if (!matches(d, config_.device)) {
-      continue;
+  size_t denied = 0;
+  const auto devices = list_devices(&denied);
+  // the controller that was open, if it is back; then any other that matches
+  std::vector<const DeviceInfo *> candidates;
+  for (const auto &d : devices) {
+    if (!last_id_.empty() && d.id == last_id_) {
+      candidates.insert(candidates.begin(), &d);
+    } else if (matches(d, config_.device)) {
+      candidates.push_back(&d);
     }
-    if (auto b = open_device(d)) {
+  }
+  for (const DeviceInfo *d : candidates) {
+    if (auto b = open_device(*d, config_.layout)) {
       backend_ = std::move(b);
-      device_ = d;
-      logger_.info("opened {} ({})", d.name, d.id);
+      device_ = *d;
+      last_id_ = d->id;
+      logger_.info("opened {} ({})", d->name, d->id);
       return true;
     }
+  }
+  if (denied > 0 && !warned_denied_) {
+    warned_denied_ = true;
+    logger_.warn("no controller found, and {} input device(s) could not be opened: permission "
+                 "denied. Add the user to the 'input' group (and log in again), or add a udev "
+                 "rule for the controller",
+                 denied);
   }
   logger_.debug("no controller matching '{}'", config_.device);
   return false;

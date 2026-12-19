@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 
 #include "gamepad_state.hpp"
@@ -87,21 +89,35 @@ inline GamepadState to_gamepad_state(const XInputGamepad &g) {
  *        for field: what generic HID joysticks and gamepads report on Windows
  *        when they are not XInput devices.
  *
- * @details Platform-free; espp::HostGamepad fills it from joyGetPosEx.
+ * @details Platform-free; espp::HostGamepad fills it from joyGetPosEx and the
+ *          device's capabilities (joyGetDevCaps).
  */
 struct WinmmJoystick {
   static constexpr uint32_t POV_CENTERED = 0xFFFF; ///< JOY_POVCENTERED
 
-  uint32_t x{32767}; ///< dwXpos, 0..65535 (Config::range_max), left to right
-  uint32_t y{32767}; ///< dwYpos, top to bottom
-  uint32_t z{32767}; ///< dwZpos
-  uint32_t r{32767}; ///< dwRpos (rudder / twist)
-  uint32_t u{32767}; ///< dwUpos
-  uint32_t v{32767}; ///< dwVpos
-  uint32_t buttons{0};          ///< dwButtons: bit n = button n + 1
-  uint32_t pov{POV_CENTERED};   ///< dwPOV: hundredths of a degree clockwise from up
-  uint32_t range_min{0};        ///< the axes' minimum (JOYCAPS wXmin...), usually 0
-  uint32_t range_max{65535};    ///< the axes' maximum (JOYCAPS wXmax...), usually 65535
+  /// @brief One axis' range (JOYCAPS wXmin / wXmax, wYmin / wYmax, ...).
+  struct Range {
+    uint32_t minimum{0};     ///< usually 0
+    uint32_t maximum{65535}; ///< usually 65535
+  };
+  /// @brief The axes, in JOYINFOEX's order.
+  enum Axis : uint8_t { X, Y, Z, R, U, V, AXIS_COUNT };
+
+  uint32_t x{32767};          ///< dwXpos, left to right
+  uint32_t y{32767};          ///< dwYpos, top to bottom
+  uint32_t z{32767};          ///< dwZpos (a throttle on a flight stick)
+  uint32_t r{32767};          ///< dwRpos (rudder / twist)
+  uint32_t u{32767};          ///< dwUpos
+  uint32_t v{32767};          ///< dwVpos
+  uint32_t buttons{0};        ///< dwButtons: bit n = button n + 1
+  uint32_t pov{POV_CENTERED}; ///< dwPOV: hundredths of a degree clockwise from up
+  /// Each axis' range, by Axis.
+  std::array<Range, AXIS_COUNT> ranges{};
+  /// Which axes the device has (JOYCAPS_HASZ, _HASR, _HASU, _HASV; it always
+  /// has X and Y), by Axis. An axis it lacks is left centred (or released).
+  std::array<bool, AXIS_COUNT> has{true, true, true, true, true, true};
+  /// Whether it has a POV hat (JOYCAPS_HASPOV). Without one, pov is ignored.
+  bool has_pov{true};
 };
 
 /**
@@ -112,7 +128,11 @@ struct WinmmJoystick {
  *          left stick, Z / R the right stick (R twists a flight-style
  *          joystick), U / V the triggers, and buttons 1..12 on the face
  *          buttons, the bumpers, the trigger buttons, Select / Start and the
- *          stick clicks. The POV hat is the d-pad. Use an espp::GamepadMap to
+ *          stick clicks. The POV hat is the d-pad in eight directions: each
+ *          of up, right, down and left covers 67.5 degrees either side of it,
+ *          so a hat reporting continuous angles (JOY_RETURNPOVCTS) gives a
+ *          diagonal in the 45 degrees around one. Axes and a hat the device
+ *          lacks are left centred and released. Use an espp::GamepadMap to
  *          rearrange a device that differs.
  * @param j The position.
  * @return The state.
@@ -121,32 +141,49 @@ inline GamepadState to_gamepad_state(const WinmmJoystick &j) {
   using B = GamepadState::Button;
   using A = GamepadState::Axis;
   GamepadState s;
-  const int64_t lo = j.range_min, hi = j.range_max > j.range_min ? j.range_max : j.range_min + 1;
-  auto stick = [&](uint32_t v) {
-    return static_cast<int32_t>((2 * static_cast<int64_t>(v) - lo - hi) * GamepadState::AXIS_MAX /
-                                (hi - lo));
+  // (GamepadState::set clamps; the arithmetic is 64-bit, so nothing wraps first)
+  auto from_min = [&](WinmmJoystick::Axis a, uint32_t v, int64_t &span) {
+    const int64_t lo = j.ranges[a].minimum;
+    const int64_t hi = j.ranges[a].maximum > j.ranges[a].minimum ? j.ranges[a].maximum : lo + 1;
+    span = hi - lo;
+    return static_cast<int64_t>(v) - lo;
   };
-  auto trigger = [&](uint32_t v) {
-    return static_cast<int32_t>((static_cast<int64_t>(v) - lo) * GamepadState::AXIS_MAX / (hi - lo));
+  auto stick = [&](A axis, WinmmJoystick::Axis a, uint32_t v) {
+    if (j.has[a]) {
+      int64_t span = 1;
+      const int64_t d = from_min(a, v, span);
+      s.set(axis, static_cast<int32_t>(
+                      std::clamp<int64_t>((2 * d - span) * GamepadState::AXIS_MAX / span,
+                                          -GamepadState::AXIS_MAX, GamepadState::AXIS_MAX)));
+    }
   };
-  s.set(A::LeftX, stick(j.x));
-  s.set(A::LeftY, stick(j.y));
-  s.set(A::RightX, stick(j.z));
-  s.set(A::RightY, stick(j.r));
-  s.set(A::LeftTrigger, trigger(j.u));
-  s.set(A::RightTrigger, trigger(j.v));
+  auto trigger = [&](A axis, WinmmJoystick::Axis a, uint32_t v) {
+    if (j.has[a]) {
+      int64_t span = 1;
+      const int64_t d = from_min(a, v, span);
+      s.set(axis, static_cast<int32_t>(std::clamp<int64_t>(d * GamepadState::AXIS_MAX / span, 0,
+                                                           GamepadState::AXIS_MAX)));
+    }
+  };
+  stick(A::LeftX, WinmmJoystick::X, j.x);
+  stick(A::LeftY, WinmmJoystick::Y, j.y);
+  stick(A::RightX, WinmmJoystick::Z, j.z);
+  stick(A::RightY, WinmmJoystick::R, j.r);
+  trigger(A::LeftTrigger, WinmmJoystick::U, j.u);
+  trigger(A::RightTrigger, WinmmJoystick::V, j.v);
   constexpr B order[] = {B::South, B::East, B::West,   B::North, B::L1, B::R1,
                          B::L2,    B::R2,   B::Select, B::Start, B::L3, B::R3};
   for (uint32_t i = 0; i < sizeof(order) / sizeof(order[0]); i++) {
     s.set(order[i], (j.buttons >> i) & 1u);
   }
-  if (j.pov != WinmmJoystick::POV_CENTERED && j.pov < 36000) {
-    // eight directions: up is 0, clockwise; a diagonal presses two
+  if (j.has_pov && j.pov != WinmmJoystick::POV_CENTERED && j.pov < 36000) {
+    // eight directions: up is 0, clockwise; each of the four covers 67.5
+    // degrees either side, so the 45 degrees around a diagonal press two
     const uint32_t d = j.pov;
-    s.set(B::Up, d >= 31500 || d <= 4500);
-    s.set(B::Right, d >= 4500 && d <= 13500);
-    s.set(B::Down, d >= 13500 && d <= 22500);
-    s.set(B::Left, d >= 22500 && d <= 31500);
+    s.set(B::Up, d < 6750 || d > 29250);
+    s.set(B::Right, d > 2250 && d < 15750);
+    s.set(B::Down, d > 11250 && d < 24750);
+    s.set(B::Left, d > 20250 && d < 33750);
   }
   return s;
 }

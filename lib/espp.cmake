@@ -384,13 +384,15 @@ if(MSVC)
 endif()
 
 # On Windows link against ws2_32 (sockets), winmm (timeBeginPeriod, used by the
-# TimerResolution helper in espp.hpp), and iphlpapi (GetAdaptersAddresses, used
-# by RtpsParticipant interface auto-detection). Centralizing these here keeps
+# TimerResolution helper in espp.hpp, and HostGamepad's joysticks), iphlpapi
+# (GetAdaptersAddresses, used by RtpsParticipant interface auto-detection) and
+# user32 (Raw Input, which HostGamepad uses to tell XInput pads in the joystick
+# list). Centralizing these here keeps
 # linkage consistent across the static library, tests, and the _espp module, and
 # works on all Windows toolchains (MSVC, MinGW, clang) rather than relying on
 # MSVC-only #pragma comment(lib, ...).
 if(WIN32)
-  set(ESPP_EXTERNAL_LIBS ws2_32 winmm iphlpapi)
+  set(ESPP_EXTERNAL_LIBS ws2_32 winmm iphlpapi user32)
 else()
   set(ESPP_EXTERNAL_LIBS pthread)
 endif()
