@@ -47,7 +47,7 @@ jobs:
           #       registry before they try to resolve it.
           #
           # Note: camera is intentionally listed (out of alphabetical order) ahead
-          #       of the BSPs that depend on espp/camera (esp32-p4-function-ev-board),
+          #       of the BSPs that depend on espp/camera (esp32-p4-function-ev-board, m5stack-tab5),
           #       so it is uploaded to the registry before they try to resolve it.
           #
           # Note: lilygo-t5-47 is intentionally listed (out of alphabetical order)

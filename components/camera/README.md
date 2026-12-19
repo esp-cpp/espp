@@ -80,9 +80,9 @@ others log probe errors), so enable only the sensors that may be connected.
 
 ## Board support packages
 
-The ESP32-P4 Function EV Board BSP describes its camera with a
-`Camera::Config` (`camera_config()`) and keeps its `initialize_camera()` /
-`stop_camera()` API on top of `espp::Camera`;
+The ESP32-P4 BSPs with a camera (the Function EV Board and the M5Stack Tab5)
+describe their camera with a `Camera::Config` (`camera_config()`) and keep their
+`initialize_camera()` / `stop_camera()` API on top of `espp::Camera`;
 `initialize_camera(const espp::Camera::Config &)` takes a modified configuration
 (another pixel format, frame size, ...) and `camera()` gives access to the
 image controls.
