@@ -133,6 +133,12 @@ public:
     gpio_num_t pwdn_pin{GPIO_NUM_NC};       ///< Sensor power-down GPIO, if it is on a GPIO
     /// JPEG quality, 0 - 63 (lower is better and larger): JPEG only
     uint8_t jpeg_quality{12};
+    /// The sensor's mounting: mirror (hmirror) and / or flip (vflip) its image,
+    /// applied at every start before the first frame (e.g. vflip for a sensor
+    /// mounted upside down). The HFLIP / VFLIP controls change them while
+    /// running.
+    bool hmirror{false};
+    bool vflip{false}; ///< See hmirror
   };
 
   /// The interface the sensor is connected through. Each chip supports one of
@@ -178,17 +184,29 @@ public:
     /// start() then fails. Leave empty when the reset is on a GPIO (set it in
     /// the interface config) or not connected.
     std::function<bool(bool assert_reset)> reset{nullptr};
-    PixelFormat format{PixelFormat::RGB565}; ///< Requested pixel format
+    /// Requested pixel format (the default is one every pipeline of this chip
+    /// delivers: RGB565 on the ESP32-P4, big-endian RGB565 from esp32-camera)
+#if CONFIG_IDF_TARGET_ESP32P4
+    PixelFormat format{PixelFormat::RGB565};
+#else
+    PixelFormat format{PixelFormat::RGB565_BE};
+#endif
     /// Requested frame width and height. 0 (either) picks the largest frame
     /// size the sensor offers in `format` that is at most `max_width` wide.
     /// The pipeline may adjust the request; width() / height() report what it
     /// chose.
     uint16_t width{0};
-    uint16_t height{0}; ///< Requested frame height (see width)
-    /// Widest frame size to pick when width/height are 0. On the ESP32 keep
-    /// the uncompressed formats at QVGA (320) or below: its capture DMA cannot
-    /// keep up with larger ones (JPEG is fine at any size the sensor offers).
+    /// Requested frame height (see width)
+    uint16_t height{0};
+    /// Widest frame size to pick when width/height are 0: 1280 on the
+    /// ESP32-P4, 320 (QVGA) on the ESP32 / ESP32-S3. On the ESP32 keep the
+    /// uncompressed formats at QVGA or below: its capture DMA cannot keep up
+    /// with larger ones (JPEG is fine at any size the sensor offers).
+#if CONFIG_IDF_TARGET_ESP32P4
     uint16_t max_width{1280};
+#else
+    uint16_t max_width{320};
+#endif
     /// Number of capture buffers (each one whole frame, allocated by the
     /// pipeline). 2 lets the sensor fill one while the callback reads the other.
     uint8_t buffer_count{2};

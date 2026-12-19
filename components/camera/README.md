@@ -107,7 +107,13 @@ camera.start();
 - **esp32-camera specifics (ESP32 / ESP32-S3).**
   - Its RGB565 is big-endian (`RGB565_BE`), and its YUV422 is `YUV422_YUYV`.
   - The frame sizes are its fixed list (QQVGA ... QSXGA): `width` / `height`
-    must be one of them, or `max_width` picks the largest landscape one.
+    must be one of them, or `max_width` (320 by default on these chips) picks
+    the largest landscape one. The default format is `RGB565_BE`.
+  - `DvpConfig::hmirror` / `vflip` set the sensor's mounting at every start,
+    before the first frame.
+  - The control ranges are each sensor driver's (e.g. contrast -2..2 on the
+    OV2640, -3..3 on the OV3660 / OV5640); some drivers stub a control out,
+    and `set_control()` then fails.
   - On the ESP32, keep the uncompressed formats at QVGA or below; JPEG is fine
     at any size the sensor offers.
   - On the ESP32-S3 the frames go into PSRAM by DMA (`esp32-camera`'s PSRAM
@@ -118,8 +124,6 @@ camera.start();
   - The SCCB clock is `CONFIG_SCCB_CLK_FREQ` (not `SccbConfig::frequency_hz`).
   - The XCLK uses an LEDC timer and channel (`DvpConfig::xclk_ledc_*`, 0 / 0
     by default): keep them apart from other LEDC users.
-  - A stop takes effect within 4 s even when the sensor delivers no frames (the
-    driver's frame timeout).
 
 ## Board support packages
 

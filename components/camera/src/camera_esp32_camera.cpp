@@ -6,6 +6,8 @@
 #include <driver/gpio.h>
 #include <driver/i2c_master.h>
 #include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <soc/soc_caps.h>
 
 #include "esp_camera.h"
@@ -13,6 +15,10 @@
 using namespace espp;
 
 namespace {
+
+// Longest the camera task waits for a frame before checking for a stop (as the
+// V4L2 backend's DQBUF timeout)
+constexpr auto FRAME_WAIT = std::chrono::milliseconds(100);
 
 // The V4L2 code of each format, for Frame::fourcc (as on the ESP32-P4)
 constexpr uint32_t fourcc(char a, char b, char c, char d) {
@@ -91,10 +97,48 @@ std::optional<framesize_t> framesize_for(uint16_t width, uint16_t height, uint16
   return best;
 }
 
-bool sensor_supports_jpeg(const sensor_t *sensor) {
+const camera_sensor_info_t *sensor_info(const sensor_t *sensor) {
   sensor_id_t id = sensor->id;
-  const camera_sensor_info_t *info = esp_camera_sensor_get_info(&id);
-  return info && info->support_jpeg;
+  return esp_camera_sensor_get_info(&id);
+}
+
+// esp32-camera leaves the XCLK (LEDC) and reset / power-down pins claimed when
+// it deinitializes (also after a failed init): release them so the next start
+// can configure them again.
+void release_pins(const Camera::DvpConfig &dvp) {
+  for (auto pin : {dvp.xclk_pin, dvp.reset_pin, dvp.pwdn_pin}) {
+    if (pin != GPIO_NUM_NC) {
+      gpio_reset_pin(pin);
+    }
+  }
+}
+
+// The range each sensor driver accepts for a control (they differ: the
+// OV3660 / OV5640 take wider ones than the OV2640). For other sensors, the
+// ranges esp32-camera documents in camera_status_t.
+std::optional<Camera::ControlRange> range_for(uint16_t pid, Camera::Control control) {
+  using C = Camera::Control;
+  using R = Camera::ControlRange;
+  const bool ov3660_5640 = pid == OV3660_PID || pid == OV5640_PID;
+  switch (control) {
+  case C::BRIGHTNESS:
+    return ov3660_5640 ? R{-3, 3, 1, 0} : R{-2, 2, 1, 0};
+  case C::CONTRAST:
+    return ov3660_5640 ? R{-3, 3, 1, 0} : R{-2, 2, 1, 0};
+  case C::SATURATION:
+    return ov3660_5640 ? R{-4, 4, 1, 0} : R{-2, 2, 1, 0};
+  case C::HFLIP:
+  case C::VFLIP:
+    return R{0, 1, 1, 0};
+  case C::EXPOSURE:
+    // the OV3660 / OV5640 clamp it to the frame length (VTS) of the mode
+    return ov3660_5640 ? R{0, 0xFFFF, 1, 0} : R{0, 1200, 1, 0};
+  case C::GAIN:
+    return ov3660_5640 ? R{0, 64, 1, 0} : R{0, 30, 1, 0};
+  case C::HUE:
+    break;
+  }
+  return std::nullopt;
 }
 
 } // namespace
@@ -107,7 +151,8 @@ std::vector<Camera::PixelFormat> Camera::supported_formats() const {
   std::vector<PixelFormat> formats{PixelFormat::RGB565_BE, PixelFormat::YUV422_YUYV,
                                    PixelFormat::GREY};
   const sensor_t *sensor = esp_camera_sensor_get();
-  if (sensor && sensor_supports_jpeg(sensor)) {
+  const auto *info = sensor ? sensor_info(sensor) : nullptr;
+  if (info && info->support_jpeg) {
     formats.push_back(PixelFormat::JPEG);
   }
   return formats;
@@ -190,9 +235,12 @@ bool Camera::open_pipeline() {
 
   esp_err_t err = esp_camera_init(&camera_config);
   if (err != ESP_OK) {
+    // (esp_camera_init() deinitializes the driver itself when it fails, e.g.
+    // ESP_ERR_NOT_SUPPORTED for JPEG from a sensor that does not encode it)
     logger_.error("esp_camera_init failed: {}; is the sensor connected and supported, and the "
                   "format available from it?",
                   esp_err_to_name(err));
+    release_pins(*dvp);
     return false;
   }
 
@@ -203,8 +251,10 @@ bool Camera::open_pipeline() {
     logger_.error("esp32-camera found no sensor");
     return false;
   }
-  if (config_.format == PixelFormat::JPEG && !sensor_supports_jpeg(sensor)) {
-    logger_.error("The sensor does not encode JPEG");
+  // the sensor's mounting, before the first frame
+  if ((dvp->hmirror && (!sensor->set_hmirror || sensor->set_hmirror(sensor, 1) != 0)) ||
+      (dvp->vflip && (!sensor->set_vflip || sensor->set_vflip(sensor, 1) != 0))) {
+    logger_.error("Could not set the sensor's mirror / flip (DvpConfig::hmirror / vflip)");
     return false;
   }
   // The driver lowers a frame size larger than the sensor's maximum: report
@@ -214,8 +264,8 @@ bool Camera::open_pipeline() {
   width_ = size.width;
   height_ = size.height;
   fourcc_ = fourcc_for(config_.format);
-  sensor_id_t id = sensor->id;
-  const camera_sensor_info_t *info = esp_camera_sensor_get_info(&id);
+  buffer_count_ = config_.buffer_count;
+  const camera_sensor_info_t *info = sensor_info(sensor);
   device_name_ = "DVP";
   sensor_mode_ = fmt::format("{} {}x{}", info ? info->name : "sensor", size.width, size.height);
   last_frame_time_ = std::chrono::steady_clock::now();
@@ -229,17 +279,12 @@ void Camera::close_backend() {
   if (driver_initialized_) {
     esp_camera_deinit();
     driver_initialized_ = false;
-    // esp32-camera leaves the XCLK (LEDC) and reset / power-down pins claimed:
-    // release them so the next start() can configure them again
     if (const auto *dvp = std::get_if<DvpConfig>(&config_.interface)) {
-      for (auto pin : {dvp->xclk_pin, dvp->reset_pin, dvp->pwdn_pin}) {
-        if (pin != GPIO_NUM_NC) {
-          gpio_reset_pin(pin);
-        }
-      }
+      release_pins(*dvp);
     }
   }
   fourcc_ = 0;
+  buffer_count_ = 0;
 }
 
 //////////////////////////////
@@ -248,14 +293,23 @@ void Camera::close_backend() {
 
 bool Camera::capture_frame() {
   // The pipeline is only torn down by this task itself or after it has been
-  // joined. esp_camera_fb_get() waits up to 4 s for a frame (the driver's
-  // fixed timeout), so a stop is seen within that even when no frames come.
+  // joined. esp_camera_fb_get() would wait up to 4 s (the driver's fixed
+  // timeout) for a frame: wait for one here for at most FRAME_WAIT
+  // instead, so a stop is seen promptly even when no frames come.
+  const auto deadline = std::chrono::steady_clock::now() + FRAME_WAIT;
+  while (!esp_camera_available_frames()) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= deadline) {
+      if (!stall_warned_ && now - last_frame_time_ > std::chrono::seconds(2)) {
+        logger_.warn("No frame from the camera for 2 s");
+        stall_warned_ = true;
+      }
+      return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(2));
+  }
   camera_fb_t *fb = esp_camera_fb_get();
   if (!fb) {
-    if (!stall_warned_) {
-      logger_.warn("No frame from the camera");
-      stall_warned_ = true;
-    }
     return false;
   }
   last_frame_time_ = std::chrono::steady_clock::now();
@@ -311,16 +365,24 @@ bool Camera::set_control(Control control, int32_t value) {
     result = sensor->set_vflip ? sensor->set_vflip(sensor, value) : -1;
     break;
   case Control::EXPOSURE:
-    // a manual exposure: turn the automatic exposure off first
+    // a manual exposure: turn the automatic exposure off first (and back on
+    // if the value is not accepted)
     if (sensor->set_exposure_ctrl && sensor->set_aec_value &&
         sensor->set_exposure_ctrl(sensor, 0) == 0) {
       result = sensor->set_aec_value(sensor, value);
+      if (result != 0) {
+        sensor->set_exposure_ctrl(sensor, 1);
+      }
     }
     break;
   case Control::GAIN:
-    // a manual gain: turn the automatic gain off first
+    // a manual gain: turn the automatic gain off first (and back on if the
+    // value is not accepted)
     if (sensor->set_gain_ctrl && sensor->set_agc_gain && sensor->set_gain_ctrl(sensor, 0) == 0) {
       result = sensor->set_agc_gain(sensor, value);
+      if (result != 0) {
+        sensor->set_gain_ctrl(sensor, 1);
+      }
     }
     break;
   case Control::HUE:
@@ -368,45 +430,36 @@ std::optional<Camera::ControlRange> Camera::control_range(Control control) const
   if (!sensor) {
     return std::nullopt;
   }
-  // esp32-camera's fixed ranges (the same for every sensor it drives)
+  // only the controls this sensor's driver has a setter for (some drivers fill
+  // in a stub that always fails: set_control() then reports the failure)
+  bool settable = false;
   switch (control) {
   case Control::BRIGHTNESS:
-    if (sensor->set_brightness) {
-      return ControlRange{.minimum = -2, .maximum = 2, .step = 1, .default_value = 0};
-    }
+    settable = sensor->set_brightness != nullptr;
     break;
   case Control::CONTRAST:
-    if (sensor->set_contrast) {
-      return ControlRange{.minimum = -2, .maximum = 2, .step = 1, .default_value = 0};
-    }
+    settable = sensor->set_contrast != nullptr;
     break;
   case Control::SATURATION:
-    if (sensor->set_saturation) {
-      return ControlRange{.minimum = -2, .maximum = 2, .step = 1, .default_value = 0};
-    }
+    settable = sensor->set_saturation != nullptr;
     break;
   case Control::HFLIP:
-    if (sensor->set_hmirror) {
-      return ControlRange{.minimum = 0, .maximum = 1, .step = 1, .default_value = 0};
-    }
+    settable = sensor->set_hmirror != nullptr;
     break;
   case Control::VFLIP:
-    if (sensor->set_vflip) {
-      return ControlRange{.minimum = 0, .maximum = 1, .step = 1, .default_value = 0};
-    }
+    settable = sensor->set_vflip != nullptr;
     break;
   case Control::EXPOSURE:
-    if (sensor->set_aec_value) {
-      return ControlRange{.minimum = 0, .maximum = 1200, .step = 1, .default_value = 0};
-    }
+    settable = sensor->set_aec_value != nullptr && sensor->set_exposure_ctrl != nullptr;
     break;
   case Control::GAIN:
-    if (sensor->set_agc_gain) {
-      return ControlRange{.minimum = 0, .maximum = 30, .step = 1, .default_value = 0};
-    }
+    settable = sensor->set_agc_gain != nullptr && sensor->set_gain_ctrl != nullptr;
     break;
   case Control::HUE:
     break;
   }
-  return std::nullopt;
+  if (!settable) {
+    return std::nullopt;
+  }
+  return range_for(sensor->id.PID, control);
 }

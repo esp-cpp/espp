@@ -92,12 +92,7 @@ espp::Camera::Config config(Seen &seen, PixelFormat format = NATIVE) {
             .pwdn_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_PWDN_GPIO),
         },
 #endif
-    .format = format,
-#if !CONFIG_IDF_TARGET_ESP32P4
-    // the ESP32's capture DMA cannot keep up with larger uncompressed frames
-        .max_width = 320,
-#endif
-    .on_frame = [&seen](const espp::Camera::Frame &frame) {
+    .format = format, .on_frame = [&seen](const espp::Camera::Frame &frame) {
       if (seen.frames > 0 && frame.sequence <= seen.last_sequence) {
         seen.sequence_increases = false;
       }
@@ -431,3 +426,27 @@ TEST_CASE("image controls report their range and accept values while running") {
   const int frames = seen.frames;
   CHECK(wait_until([&] { return seen.frames >= frames + 5; }, 2s));
 }
+
+#if !CONFIG_IDF_TARGET_ESP32P4
+TEST_CASE("the DVP sensor's mounting (mirror / flip) is applied at every start") {
+  using Control = espp::Camera::Control;
+  Seen seen;
+  auto cfg = config(seen);
+  auto &dvp = std::get<espp::Camera::DvpConfig>(cfg.interface);
+  dvp.hmirror = true;
+  dvp.vflip = true;
+  espp::Camera camera(cfg);
+  for (int i = 0; i < 2; ++i) {
+    CAPTURE(i);
+    REQUIRE(camera.start());
+    CHECK(camera.get_control(Control::HFLIP) == 1);
+    CHECK(camera.get_control(Control::VFLIP) == 1);
+    CHECK(wait_until([&] { return seen.frames >= 3; }, 2s));
+    // changed while running, then restored by the next start
+    CHECK(camera.set_control(Control::VFLIP, 0));
+    CHECK(camera.get_control(Control::VFLIP) == 0);
+    camera.stop();
+    seen.frames = 0;
+  }
+}
+#endif

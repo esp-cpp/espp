@@ -134,8 +134,9 @@ public:
   /////////////////////////////////////////////////////////////////////////////
 
   /// The camera configuration for this board: the OV3660 on the DVP
-  /// interface, its SCCB on the camera's own I2C bus (camera_i2c()), JPEG
-  /// frames up to VGA (640x480). Change what the application needs (pixel
+  /// interface (flipped vertically: it is mounted upside down), its SCCB on
+  /// the camera's own I2C bus (camera_i2c()), JPEG frames up to VGA
+  /// (640x480). Change what the application needs (pixel
   /// format, frame size, JPEG quality, task) and pass it to
   /// initialize_camera().
   /// \param on_frame Function receiving each frame (see espp::Camera::Frame)
@@ -146,8 +147,7 @@ public:
   espp::Camera::Config camera_config(const espp::Camera::frame_callback_t &on_frame);
 
   /// Initialize the camera with a configuration from camera_config(), and
-  /// start streaming. The image is flipped vertically (VFLIP = 1), as the
-  /// sensor is mounted upside down on this board.
+  /// start streaming.
   /// \param config The camera configuration
   /// \return true if the camera is streaming, also if it already was (its
   ///         callback and configuration are then kept: stop_camera() first to

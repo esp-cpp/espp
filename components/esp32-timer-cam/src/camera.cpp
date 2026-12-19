@@ -38,6 +38,8 @@ espp::Camera::Config EspTimerCam::camera_config(const espp::Camera::frame_callba
               .xclk_ledc_channel = 0,
               .reset_pin = camera_reset_pin,
               .jpeg_quality = 12,
+              // the sensor is mounted upside down on this board
+              .vflip = true,
           },
       .format = espp::Camera::PixelFormat::JPEG,
       .max_width = 640,
@@ -51,25 +53,19 @@ espp::Camera::Config EspTimerCam::camera_config(const espp::Camera::frame_callba
 
 bool EspTimerCam::initialize_camera(const espp::Camera::Config &config) {
   logger_.info("Initializing camera (DVP)");
-  bool started = false;
   if (!camera_) {
     camera_ = std::make_unique<espp::Camera>(config);
-    started = camera_->start();
-  } else if (camera_->is_running()) {
+    return camera_->start();
+  }
+  if (camera_->is_running()) {
     // Idempotent, like the other initialize_* methods: keep the running
     // camera (its callback and configuration). stop_camera() first to change
     // them.
     logger_.warn("Camera already initialized");
     return true;
-  } else {
-    // stopped (or stopping): start afresh with this configuration
-    started = camera_->start(config);
   }
-  if (started) {
-    // the sensor is mounted upside down on this board
-    camera_->set_control(espp::Camera::Control::VFLIP, 1);
-  }
-  return started;
+  // stopped (or stopping): start afresh with this configuration
+  return camera_->start(config);
 }
 
 void EspTimerCam::stop_camera() {

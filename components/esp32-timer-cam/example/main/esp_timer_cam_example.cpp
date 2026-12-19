@@ -229,7 +229,9 @@ bool start_rtsp_server(std::string_view server_address, int server_port) {
 
 // Runs on the camera task for every frame: send it to the RTSP server when
 // it has sessions, at most every target_stream_period (or what the server
-// recommends), and skip it while the DMA-capable heap is under pressure.
+// recommends), and skip it while the DMA-capable heap is under pressure. The
+// server mutex is held while sending, so a WiFi disconnect (which destroys the
+// server) waits for the send instead of the server being destroyed here.
 void on_camera_frame(const espp::Camera::Frame &frame) {
   static auto next_send = std::chrono::steady_clock::time_point{};
   static auto last_pressure_log = std::chrono::steady_clock::time_point{};
@@ -238,19 +240,16 @@ void on_camera_frame(const espp::Camera::Frame &frame) {
     return;
   }
 
-  std::shared_ptr<espp::RtspServer> server;
-  auto capture_period = std::chrono::duration_cast<std::chrono::milliseconds>(target_stream_period);
-  {
-    std::lock_guard<std::recursive_mutex> lock(server_mutex);
-    server = rtsp_server;
-    if (!server || !server->has_active_sessions()) {
-      return;
-    }
-    capture_period = std::max(capture_period, server->get_recommended_capture_period());
-    if (auto cooldown = server->get_capture_cooldown(); cooldown > 0ms) {
-      next_send = now + std::max(capture_period, cooldown);
-      return;
-    }
+  std::lock_guard<std::recursive_mutex> lock(server_mutex);
+  if (!rtsp_server || !rtsp_server->has_active_sessions()) {
+    return;
+  }
+  auto capture_period =
+      std::max(std::chrono::duration_cast<std::chrono::milliseconds>(target_stream_period),
+               rtsp_server->get_recommended_capture_period());
+  if (auto cooldown = rtsp_server->get_capture_cooldown(); cooldown > 0ms) {
+    next_send = now + std::max(capture_period, cooldown);
+    return;
   }
 
   auto dma_free = heap_caps_get_free_size(MALLOC_CAP_DMA);
@@ -270,7 +269,7 @@ void on_camera_frame(const espp::Camera::Frame &frame) {
   if (frame.size < 2 || frame.data[frame.size - 2] != 0xFF || frame.data[frame.size - 1] != 0xD9) {
     return;
   }
-  server->send_frame(std::span<const uint8_t>(frame.data, frame.size));
+  rtsp_server->send_frame(std::span<const uint8_t>(frame.data, frame.size));
   frames_streamed++;
   next_send = now + capture_period;
 }

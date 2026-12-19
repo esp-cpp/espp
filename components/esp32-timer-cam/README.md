@@ -14,7 +14,7 @@ The camera (an OV3660 on the parallel DVP interface) runs on
 bus, JPEG up to VGA), `initialize_camera()` starts it with that configuration
 or a modified one (another pixel format or frame size, JPEG quality, task), and
 `camera()` gives access to its image controls. The sensor is mounted upside
-down, so `initialize_camera()` turns on its vertical flip.
+down, so `camera_config()` flips it vertically (`DvpConfig::vflip`).
 
 ## Example
 

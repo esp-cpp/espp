@@ -28,8 +28,8 @@ Configuration
 - ``interface``: ``CsiConfig`` (ESP32-P4) with the sensor's reset / power-down
   GPIOs and whether the pipeline powers the MIPI D-PHY from the on-chip LDO, or
   ``DvpConfig`` (ESP32 / ESP32-S3) with the data, sync and clock pins, the XCLK
-  frequency and LEDC timer / channel, the reset / power-down GPIOs and the JPEG
-  quality.
+  frequency and LEDC timer / channel, the reset / power-down GPIOs, the JPEG
+  quality and the sensor's mounting (mirror / flip, applied at every start).
 - ``reset``: a callback that drives the sensor reset when it is not on a GPIO
   (e.g. on an IO expander).
 - ``format``, ``width`` / ``height`` / ``max_width``: the pixel format and frame
