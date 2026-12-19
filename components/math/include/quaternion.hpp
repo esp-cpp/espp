@@ -333,10 +333,13 @@ public:
   /// @brief The rotation matrix (row-major; columns are the rotated x, y and z axes).
   std::array<std::array<T, 3>, 3> to_rotation_matrix() const {
     Quaternion q = normalized();
-    T w = q.w_, x = q.x_, y = q.y_, z = q.z_;
-    return {{{T(1) - T(2) * (y * y + z * z), T(2) * (x * y - w * z), T(2) * (x * z + w * y)},
-             {T(2) * (x * y + w * z), T(1) - T(2) * (x * x + z * z), T(2) * (y * z - w * x)},
-             {T(2) * (x * z - w * y), T(2) * (y * z + w * x), T(1) - T(2) * (x * x + y * y)}}};
+    const T qw = q.w_, qx = q.x_, qy = q.y_, qz = q.z_;
+    return {{{T(1) - T(2) * (qy * qy + qz * qz), T(2) * (qx * qy - qw * qz),
+              T(2) * (qx * qz + qw * qy)},
+             {T(2) * (qx * qy + qw * qz), T(1) - T(2) * (qx * qx + qz * qz),
+              T(2) * (qy * qz - qw * qx)},
+             {T(2) * (qx * qz - qw * qy), T(2) * (qy * qz + qw * qx),
+              T(1) - T(2) * (qx * qx + qy * qy)}}};
   }
 
   /**
