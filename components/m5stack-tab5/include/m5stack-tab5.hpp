@@ -662,7 +662,7 @@ public:
   ///        frame (see camera_frame_callback_t). Keep it quick and non-blocking.
   /// \param task_config The configuration for the camera task
   /// \return true if the camera was successfully initialized and streaming
-  ///         started (also if it already was), false otherwise
+  ///         started, false otherwise (also if it was already running)
   /// \note The internal I2C bus must be initialized first (the sensor is on it);
   ///       initialize_io_expanders() must also have run (camera reset is on an
   ///       IO expander). The callback runs in the camera task's context.
@@ -747,7 +747,8 @@ public:
   /// (e.g. 1280x720, in the configured pixel format): the PPA preview and
   /// set_camera_controls() only apply to initialize_camera(callback).
   /// \param config The camera configuration
-  /// \return true if the camera is streaming (also if it already was)
+  /// \return true if the camera started streaming, false if it failed or was
+  ///         already running (stop_camera() first to change its configuration)
   /// \note initialize_io_expanders() must have run (the reset is on one).
   bool initialize_camera(const espp::Camera::Config &config);
 
