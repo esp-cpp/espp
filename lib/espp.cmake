@@ -288,10 +288,10 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/base_peripheral/include
   ${ESPP_COMPONENTS}/basicmicro/include
   ${ESPP_COMPONENTS}/battery/include
+  ${ESPP_COMPONENTS}/canopen/include
   ${ESPP_COMPONENTS}/cdr/include
   ${ESPP_COMPONENTS}/cdr/detail/cdr/include
   ${ESPP_COMPONENTS}/reflect_cpp/detail/reflect-cpp/include
-  ${ESPP_COMPONENTS}/canopen/include
   ${ESPP_COMPONENTS}/cobs/include
   ${ESPP_COMPONENTS}/color/include
   ${ESPP_COMPONENTS}/control_loop/include

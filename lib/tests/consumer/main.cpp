@@ -7,6 +7,11 @@
 // _USE_MATH_DEFINES to be defined before <cmath> - which the exported espp::espp
 // target must propagate as a PUBLIC usage requirement (see lib/CMakeLists.txt).
 // Including it here is what makes the windows matrix leg actually exercise that.
+//
+// espp.hpp includes every header the library installs, so this also checks that
+// the flattened install (one include directory) has no two headers with the same
+// name, and that each one compiles outside the espp tree.
+#include "espp.hpp"
 #include "fast_math.hpp"
 #include "logger.hpp"
 
