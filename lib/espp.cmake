@@ -293,6 +293,7 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/color/include
   ${ESPP_COMPONENTS}/csv/include
   ${ESPP_COMPONENTS}/dispatcher/include
+  ${ESPP_COMPONENTS}/drive_kinematics/include
   ${ESPP_COMPONENTS}/event_manager/include
   ${ESPP_COMPONENTS}/file_system/include
   ${ESPP_COMPONENTS}/filters/include

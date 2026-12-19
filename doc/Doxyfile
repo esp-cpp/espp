@@ -156,6 +156,7 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/lsm6dso/example/main/lsm6dso_example.cpp \
   $(PROJECT_PATH)/components/m5stack-cardputer/example/main/m5stack_cardputer_example.cpp \
   $(PROJECT_PATH)/components/m5stack-tab5/example/main/m5stack_tab5_example.cpp \
+  $(PROJECT_PATH)/components/drive_kinematics/example/main/drive_kinematics_example.cpp \
   $(PROJECT_PATH)/components/math/example/main/math_example.cpp \
   $(PROJECT_PATH)/components/matouch-rotary-display/example/main/matouch_rotary_display_example.cpp \
   $(PROJECT_PATH)/components/max1704x/example/main/max1704x_example.cpp \
@@ -423,6 +424,10 @@ INPUT = \
   $(PROJECT_PATH)/components/m5stack-cardputer/include/m5stack-cardputer.hpp \
   $(PROJECT_PATH)/components/m5stack-tab5/include/m5stack-tab5.hpp \
   $(PROJECT_PATH)/components/magnetic_encoder/include/magnetic_encoder_base.hpp \
+  $(PROJECT_PATH)/components/drive_kinematics/include/drive_kinematics_types.hpp \
+  $(PROJECT_PATH)/components/drive_kinematics/include/diff_drive_kinematics.hpp \
+  $(PROJECT_PATH)/components/drive_kinematics/include/omni_drive_kinematics.hpp \
+  $(PROJECT_PATH)/components/drive_kinematics/include/planar_odometry.hpp \
   $(PROJECT_PATH)/components/math/include/bezier.hpp \
   $(PROJECT_PATH)/components/math/include/fast_math.hpp \
   $(PROJECT_PATH)/components/math/include/gaussian.hpp \
