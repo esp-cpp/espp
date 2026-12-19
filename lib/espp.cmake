@@ -369,6 +369,7 @@ set(ESPP_SOURCES
   ${ESPP_COMPONENTS}/socket/src/udp_socket.cpp
   ${ESPP_COMPONENTS}/socket/src/socket_reactor.cpp
   ${CMAKE_CURRENT_LIST_DIR}/espp.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/host_gamepad.cpp
 )
 
 set(ESPP_INCLUDE_DIRS

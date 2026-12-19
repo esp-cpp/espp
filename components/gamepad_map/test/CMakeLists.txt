@@ -10,3 +10,6 @@ espp_add_component_test(virtual_gamepad_map_host_test
   DOCTEST
   SOURCES virtual_gamepad_map_host_test.cpp
   INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../virtual)
+espp_add_component_test(gamepad_state_host_decoders_host_test
+  DOCTEST
+  SOURCES gamepad_state_host_decoders_host_test.cpp)
