@@ -33,10 +33,11 @@ bool Esp32P4Nano::initialize_camera(const espp::Camera::Config &config) {
     return camera_->start();
   }
   if (camera_->is_running()) {
-    // Its callback and configuration stay in place: stop_camera() first to
-    // change them.
+    // Idempotent, matching the other initialize_* methods: keep the running
+    // camera (its callback and configuration) and report success. Call
+    // stop_camera() first to change them.
     logger_.warn("Camera already initialized");
-    return false;
+    return true;
   }
   // stopped (or stopping): start afresh with this configuration
   return camera_->start(config);
