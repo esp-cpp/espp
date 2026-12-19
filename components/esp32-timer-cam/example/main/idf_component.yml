@@ -4,8 +4,6 @@ dependencies:
   idf:
     version: '>=5.0'
   espressif/mdns: '>=1.8'
-  # 2.1.8 added camera_config_t::jpeg_buffer_size, which the example sets
-  espressif/esp32-camera: '>=2.1.8'
   espp/rtsp: '>=1.0'
   espp/wifi: '>=1.0'
   espp/monitor: '>=1.0'
@@ -13,3 +11,10 @@ dependencies:
   espp/nvs: '>=1.0'
   espp/task: '>=1.0'
   espp/esp32-timer-cam: '>=1.0'
+  # The BSP depends on espp/camera, which is not yet published to the ESP
+  # component registry, so the version solver would not find it there. Override
+  # it to the in-repo component for the example build. Remove this override
+  # once espp/camera is published.
+  espp/camera:
+    version: "*"
+    override_path: "../../../camera"

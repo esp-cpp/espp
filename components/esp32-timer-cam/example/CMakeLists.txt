@@ -7,6 +7,7 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # add the component directories that we want to use
 set(EXTRA_COMPONENT_DIRS
   "../../../components/base_component"
+  "../../../components/camera"
   "../../../components/cli"
   "../../../components/esp32-timer-cam"
   "../../../components/format"
@@ -23,7 +24,7 @@ set(EXTRA_COMPONENT_DIRS
 
 set(
   COMPONENTS
-  "main esptool_py esp32-camera esp32-timer-cam mdns monitor nvs rtsp socket task thread_pool wifi"
+  "main esptool_py camera esp32-timer-cam mdns monitor nvs rtsp socket task thread_pool wifi"
   CACHE STRING
   "List of components to include"
   )

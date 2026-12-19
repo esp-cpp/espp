@@ -7,10 +7,17 @@ blue LED, a real-time clock (RTC), and supports battery operation with battery
 voltage monitoring as well.
 
 The `espp::EspTimerCam` component provides a singleton hardware abstraction for
-initializing the I2C, LED, RTC, and ADC subsystems.
+initializing the I2C, LED, RTC, ADC and camera subsystems.
+
+The camera (an OV3660 on the parallel DVP interface) runs on
+[`espp::Camera`](../camera): `camera_config()` describes it (pins, its own SCCB
+bus, JPEG up to VGA), `initialize_camera()` starts it with that configuration
+or a modified one (another pixel format or frame size, JPEG quality, task), and
+`camera()` gives access to its image controls. The sensor is mounted upside
+down, so `initialize_camera()` turns on its vertical flip.
 
 ## Example
 
 The [example](./example) shows how to use the `espp::EspTimerCam` hardware
-abstraction component to automatically detect and initialize components on the
-ESP32-TimerCam.
+abstraction component to initialize the RTC, the LED and the camera on the
+ESP32-TimerCam, and streams the camera's JPEG frames over RTSP.

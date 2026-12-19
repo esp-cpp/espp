@@ -19,8 +19,6 @@
 #include "wifi_sta.hpp"
 #include "wifi_sta_menu.hpp"
 
-#include "esp_camera.h"
-
 #include "rtsp_server.hpp"
 
 using namespace std::chrono_literals;
@@ -28,7 +26,6 @@ using namespace std::chrono_literals;
 static espp::Logger logger({.tag = "Camera Streamer", .level = espp::Logger::Verbosity::INFO});
 
 namespace {
-constexpr auto idle_capture_poll_period = 250ms;
 constexpr auto dma_pressure_backoff = 250ms;
 constexpr auto target_stream_period = 100ms;
 constexpr size_t min_dma_free_bytes_for_streaming = 12 * 1024;
@@ -36,19 +33,17 @@ constexpr size_t min_dma_largest_block_for_streaming = 4 * 1024;
 } // namespace
 
 std::recursive_mutex server_mutex;
-std::unique_ptr<espp::Task> camera_task;
 std::unique_ptr<espp::Task> memory_monitor_task;
 std::unique_ptr<espp::TaskMonitor> task_monitor;
 std::shared_ptr<espp::RtspServer> rtsp_server;
 std::atomic<size_t> frames_streamed{0};
 
-esp_err_t initialize_camera(void);
+bool initialize_camera();
 bool start_rtsp_server(std::string_view server_address, int server_port);
-bool camera_task_fn(std::mutex &m, std::condition_variable &cv);
+void on_camera_frame(const espp::Camera::Frame &frame);
 bool memory_monitor_task_fn(std::mutex &m, std::condition_variable &cv, bool &task_notified);
 
 extern "C" void app_main(void) {
-  esp_err_t err;
   logger.info("Bootup");
 
   //! [esp timer cam example]
@@ -72,9 +67,8 @@ extern "C" void app_main(void) {
 
   // initialize camera
   logger.info("Initializing camera");
-  err = initialize_camera();
-  if (err != ESP_OK) {
-    logger.error("Could not initialize camera: {} '{}'", err, esp_err_to_name(err));
+  if (!initialize_camera()) {
+    logger.error("Could not initialize camera");
     return;
   }
 
@@ -109,8 +103,6 @@ extern "C" void app_main(void) {
              static auto &timer_cam = espp::EspTimerCam::get();
              timer_cam.set_led_breathing_period(disconnected_led_breathing_period);
              std::lock_guard<std::recursive_mutex> lock(server_mutex);
-             logger.info("Stopping camera task");
-             camera_task.reset();
              logger.info("Stopping RTSP server");
              rtsp_server.reset();
              logger.info("Deiniting MDNS");
@@ -123,16 +115,11 @@ extern "C" void app_main(void) {
              // create the camera and rtsp server, and the cv/m
              // they'll use to communicate
              std::lock_guard<std::recursive_mutex> lock(server_mutex);
+             // the camera streams from boot: its frames go to the server
+             // (while it has sessions) once it is up
              if (!start_rtsp_server(server_address, CONFIG_RTSP_SERVER_PORT)) {
-               logger.error("RTSP server failed to start, not starting camera task");
-               return;
+               logger.error("RTSP server failed to start");
              }
-             // initialize the camera
-             logger.info("Creating camera task");
-             camera_task = espp::Task::make_unique(
-                 espp::Task::Config{.callback = camera_task_fn,
-                                    .task_config = {.name = "Camera Task", .priority = 10}});
-             camera_task->start();
            }});
 
   if (esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK) {
@@ -169,75 +156,22 @@ extern "C" void app_main(void) {
   input.Start();
 }
 
-esp_err_t initialize_camera(void) {
-  /**
-   * @note display sizes supported:
-   * *  QVGA:  320x240
-   * *  WQVGA: 400x240
-   * *  HVGA:  480x320
-   * *  VGA:   640x480
-   * *  WVGA:  768x480
-   * *  FWVGA: 854x480
-   * *  SVGA:  800x600
-   * *  DVGA:  960x640
-   * *  WSVGA: 1024x600
-   * *  XGA:   1024x768
-   * *  WXGA:  1280x800
-   * *  WSXGA: 1440x900
-   * *  SXGA:  1280x1024
-   * *  UXGA:  1600x1200
-   */
-
+bool initialize_camera() {
+  //! [esp timer cam camera example]
+  // The BSP describes the camera (OV3660 on the DVP interface, JPEG): stream
+  // QVGA (320x240) JPEG frames, which RTSP / MJPEG carries well over WiFi.
   auto &timer_cam = espp::EspTimerCam::get();
-  static camera_config_t camera_config = {
-      .pin_pwdn = -1,
-      .pin_reset = timer_cam.get_camera_reset_pin(),
-      .pin_xclk = timer_cam.get_camera_xclk_pin(),
-      .pin_sccb_sda = timer_cam.get_camera_sda_pin(),
-      .pin_sccb_scl = timer_cam.get_camera_scl_pin(),
-
-      .pin_d7 = timer_cam.get_camera_d7_pin(),
-      .pin_d6 = timer_cam.get_camera_d6_pin(),
-      .pin_d5 = timer_cam.get_camera_d5_pin(),
-      .pin_d4 = timer_cam.get_camera_d4_pin(),
-      .pin_d3 = timer_cam.get_camera_d3_pin(),
-      .pin_d2 = timer_cam.get_camera_d2_pin(),
-      .pin_d1 = timer_cam.get_camera_d1_pin(),
-      .pin_d0 = timer_cam.get_camera_d0_pin(),
-      .pin_vsync = timer_cam.get_camera_vsync_pin(),
-      .pin_href = timer_cam.get_camera_href_pin(),
-      .pin_pclk = timer_cam.get_camera_pclk_pin(),
-
-      // EXPERIMENTAL: Set to 16MHz on ESP32-S2 or ESP32-S3 to enable EDMA mode
-      .xclk_freq_hz = timer_cam.get_camera_xclk_freq_hz(),
-      .ledc_timer = LEDC_TIMER_0,
-      .ledc_channel = LEDC_CHANNEL_0,
-
-      .pixel_format = PIXFORMAT_JPEG, // YUV422,GRAYSCALE,RGB565,JPEG
-      .frame_size = FRAMESIZE_QVGA,   // QVGA-UXGA, For ESP32, do not use sizes above QVGA when not
-                                      // JPEG. The performance of the ESP32-S series has improved a
-                                      // lot, but JPEG mode always gives better frame rates.
-
-      .jpeg_quality = 15, // 0-63, for OV series camera sensors, lower number means higher quality
-      .fb_count = 2, // When jpeg mode is used, if fb_count more than one, the driver will work in
-                     // continuous mode.
-      .fb_location = CAMERA_FB_IN_PSRAM,
-      .grab_mode =
-          CAMERA_GRAB_LATEST, // CAMERA_GRAB_WHEN_EMPTY // . Sets when buffers should be filled
-      .sccb_i2c_port = I2C_NUM_0,
-      .jpeg_buffer_size = 0, // esp32-camera >= 2.1.8: 0 = the driver's default JPEG buffer size
-  };
-  auto err = esp_camera_init(&camera_config);
-  if (err != ESP_OK) {
-    logger.error("Could not initialize camera: {} '{}'", err, esp_err_to_name(err));
-    return err;
+  auto config = timer_cam.camera_config(on_camera_frame);
+  config.max_width = 320;
+  std::get<espp::Camera::DvpConfig>(config.interface).jpeg_quality = 15;
+  if (!timer_cam.initialize_camera(config)) {
+    return false;
   }
-  // set the mirror and flip - specific to the ESP32-TimerCam!
-  logger.info("Enabling camera vflip");
-  sensor_t *s = esp_camera_sensor_get();
-  s->set_vflip(s, true);
-  s->set_hmirror(s, false);
-  return ESP_OK;
+  auto *camera = timer_cam.camera();
+  logger.info("Camera: {} ({} {}x{})", camera->sensor_mode(),
+              espp::Camera::to_string(camera->format()), camera->width(), camera->height());
+  //! [esp timer cam camera example]
+  return true;
 }
 
 bool start_rtsp_server(std::string_view server_address, int server_port) {
@@ -293,26 +227,29 @@ bool start_rtsp_server(std::string_view server_address, int server_port) {
   return true;
 }
 
-bool camera_task_fn(std::mutex &m, std::condition_variable &cv) {
-  auto start = std::chrono::high_resolution_clock::now();
-  auto wait_until = [&](auto deadline) {
-    std::unique_lock<std::mutex> lk(m);
-    cv.wait_until(lk, deadline);
-  };
-  std::shared_ptr<espp::RtspServer> server_snapshot;
+// Runs on the camera task for every frame: send it to the RTSP server when
+// it has sessions, at most every target_stream_period (or what the server
+// recommends), and skip it while the DMA-capable heap is under pressure.
+void on_camera_frame(const espp::Camera::Frame &frame) {
+  static auto next_send = std::chrono::steady_clock::time_point{};
+  static auto last_pressure_log = std::chrono::steady_clock::time_point{};
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next_send) {
+    return;
+  }
 
+  std::shared_ptr<espp::RtspServer> server;
+  auto capture_period = std::chrono::duration_cast<std::chrono::milliseconds>(target_stream_period);
   {
     std::lock_guard<std::recursive_mutex> lock(server_mutex);
-    server_snapshot = rtsp_server;
-    if (!server_snapshot || !server_snapshot->has_active_sessions()) {
-      wait_until(start + idle_capture_poll_period);
-      return false;
+    server = rtsp_server;
+    if (!server || !server->has_active_sessions()) {
+      return;
     }
-    auto recommended_capture_period = server_snapshot->get_recommended_capture_period();
-    auto capture_cooldown = server_snapshot->get_capture_cooldown();
-    if (capture_cooldown > 0ms) {
-      wait_until(start + std::max(recommended_capture_period, capture_cooldown));
-      return false;
+    capture_period = std::max(capture_period, server->get_recommended_capture_period());
+    if (auto cooldown = server->get_capture_cooldown(); cooldown > 0ms) {
+      next_send = now + std::max(capture_period, cooldown);
+      return;
     }
   }
 
@@ -320,65 +257,23 @@ bool camera_task_fn(std::mutex &m, std::condition_variable &cv) {
   auto dma_largest = heap_caps_get_largest_free_block(MALLOC_CAP_DMA);
   if (dma_free < min_dma_free_bytes_for_streaming ||
       dma_largest < min_dma_largest_block_for_streaming) {
-    static auto last_pressure_log = std::chrono::steady_clock::time_point{};
-    auto now = std::chrono::steady_clock::now();
     if (now - last_pressure_log >= 2s) {
-      logger.warn("Pausing capture to recover DMA pressure: free={} B, largest_block={} B",
+      logger.warn("Pausing streaming to recover DMA pressure: free={} B, largest_block={} B",
                   dma_free, dma_largest);
       last_pressure_log = now;
     }
-    wait_until(start + dma_pressure_backoff);
-    return false;
+    next_send = now + dma_pressure_backoff;
+    return;
   }
 
-  // take image
-  static camera_fb_t *fb = NULL;
-  static size_t _jpg_buf_len;
-  static uint8_t *_jpg_buf;
-
-  fb = esp_camera_fb_get();
-  if (!fb) {
-    logger.error("Camera capture failed");
-    return false;
+  // only whole JPEG images (ending with the EOI marker)
+  if (frame.size < 2 || frame.data[frame.size - 2] != 0xFF || frame.data[frame.size - 1] != 0xD9) {
+    return;
   }
-
-  _jpg_buf_len = fb->len;
-  _jpg_buf = fb->buf;
-
-  if (_jpg_buf_len < 2 || _jpg_buf[_jpg_buf_len - 2] != 0xFF ||
-      _jpg_buf[_jpg_buf_len - 1] != 0xD9) {
-    esp_camera_fb_return(fb);
-    return false;
-  }
-
-  {
-    std::lock_guard<std::recursive_mutex> lock(server_mutex);
-    server_snapshot = rtsp_server;
-  }
-  if (server_snapshot) {
-    std::span<const uint8_t> jpg_buf(_jpg_buf, _jpg_buf_len);
-    server_snapshot->send_frame(jpg_buf);
-    frames_streamed++;
-  }
-
-  esp_camera_fb_return(fb);
-
-  // sleep for a short period to target ~10 FPS to yield to other tasks.
-  {
-    auto capture_period = target_stream_period;
-    {
-      std::lock_guard<std::recursive_mutex> lock(server_mutex);
-      server_snapshot = rtsp_server;
-      if (server_snapshot) {
-        capture_period =
-            std::max(capture_period, server_snapshot->get_recommended_capture_period());
-      }
-    }
-    wait_until(start + capture_period);
-  }
-
-  return false;
-};
+  server->send_frame(std::span<const uint8_t>(frame.data, frame.size));
+  frames_streamed++;
+  next_send = now + capture_period;
+}
 
 bool memory_monitor_task_fn(std::mutex &m, std::condition_variable &cv, bool &task_notified) {
   auto start = std::chrono::high_resolution_clock::now();

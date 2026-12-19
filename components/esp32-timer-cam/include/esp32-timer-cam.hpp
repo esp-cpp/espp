@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@
 
 #include "base_component.hpp"
 #include "bm8563.hpp"
+#include "camera.hpp"
 #include "gaussian.hpp"
 #include "i2c.hpp"
 #include "interrupt.hpp"
@@ -31,7 +33,7 @@ namespace espp {
 /// - LED
 /// - Battery Voltage Measurement
 /// - RTC
-/// - Camera pin definition
+/// - Camera (espp::Camera on the OV3660, JPEG / RGB565 / YUV422 / greyscale)
 ///
 /// The class is a singleton and can be accessed using the get() method.
 ///
@@ -131,6 +133,42 @@ public:
   // Camera
   /////////////////////////////////////////////////////////////////////////////
 
+  /// The camera configuration for this board: the OV3660 on the DVP
+  /// interface, its SCCB on the camera's own I2C bus (camera_i2c()), JPEG
+  /// frames up to VGA (640x480). Change what the application needs (pixel
+  /// format, frame size, JPEG quality, task) and pass it to
+  /// initialize_camera().
+  /// \param on_frame Function receiving each frame (see espp::Camera::Frame)
+  /// \return The camera configuration
+  /// \note On the ESP32 keep the uncompressed formats (RGB565_BE, YUV422,
+  ///       GREY) at QVGA (320x240) or below: the capture DMA cannot keep up
+  ///       with larger frames.
+  espp::Camera::Config camera_config(const espp::Camera::frame_callback_t &on_frame);
+
+  /// Initialize the camera with a configuration from camera_config(), and
+  /// start streaming. The image is flipped vertically (VFLIP = 1), as the
+  /// sensor is mounted upside down on this board.
+  /// \param config The camera configuration
+  /// \return true if the camera is streaming, also if it already was (its
+  ///         callback and configuration are then kept: stop_camera() first to
+  ///         change them)
+  bool initialize_camera(const espp::Camera::Config &config);
+
+  /// Stop the camera stream and release the camera pipeline.
+  /// \note Safe to call from any context, including from within the frame
+  ///       callback (see espp::Camera::stop()).
+  void stop_camera();
+
+  /// The camera, for its image controls (set_control(), ...) and frame
+  /// information. nullptr before the first initialize_camera().
+  /// \return Pointer to the camera, or nullptr
+  espp::Camera *camera() { return camera_.get(); }
+
+  /// The I2C bus of the camera sensor's SCCB (SDA = 25, SCL = 23, I2C port
+  /// 1), created on first use.
+  /// \return A reference to the camera's I2C bus
+  I2c &camera_i2c();
+
   /// @brief Get the camera reset pin
   /// @return The camera reset pin
   static gpio_num_t get_camera_reset_pin() { return camera_reset_pin; }
@@ -228,6 +266,7 @@ protected:
   static constexpr gpio_num_t camera_href_pin = GPIO_NUM_26;
   static constexpr gpio_num_t camera_pclk_pin = GPIO_NUM_21;
   static constexpr int camera_xclk_freq = 10 * 1000 * 1000;
+  static constexpr auto camera_i2c_port = I2C_NUM_1;
 
   // TODO: allow core id configuration
   I2c internal_i2c_{{.port = internal_i2c_port,
@@ -270,6 +309,12 @@ protected:
   espp::OneshotAdc adc_{{.unit = battery_channel_.unit,
                          .channels = {battery_channel_},
                          .log_level = espp::Logger::Verbosity::WARN}};
+
+  // Camera: its SCCB bus (created on first use), then the camera. The camera
+  // is declared last so it is destroyed (its task stopped) first.
+  std::mutex camera_i2c_mutex_;
+  std::unique_ptr<I2c> camera_i2c_;
+  std::unique_ptr<espp::Camera> camera_;
 
 }; // class EspTimerCam
 } // namespace espp
