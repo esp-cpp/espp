@@ -2,9 +2,10 @@ cmake_minimum_required(VERSION 3.20)
 
 # The component manager is needed to pull the managed camera components
 # (espressif/esp_video + espressif/esp_cam_sensor). They are declared as
-# dependencies of the esp32-p4-eth BSP (components/esp32-p4-eth/idf_component.yml)
-# and fetched transitively. Enable it explicitly so this example configures even
-# if the build environment defaults it off (it is on by default in ESP-IDF).
+# dependencies of espp's camera component (components/camera/idf_component.yml),
+# which the BSP depends on, and fetched transitively. Enable it explicitly so
+# this example configures even if the build environment defaults it off (it is
+# on by default in ESP-IDF).
 set(ENV{IDF_COMPONENT_MANAGER} "1")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
@@ -18,6 +19,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/audio"
   "../../../components/base_component"
   "../../../components/base_peripheral"
+  "../../../components/camera"
   "../../../components/cli"
   "../../../components/codec"
   "../../../components/display"

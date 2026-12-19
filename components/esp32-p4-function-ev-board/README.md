@@ -58,8 +58,9 @@ initializes and exposes the board's peripherals:
   `microphone_volume()`).
 - **10/100 Ethernet** (EMAC + IP101 RMII PHY) with DHCP.
 - **microSD card** (4-bit SDMMC, powered via the on-chip LDO).
-- **MIPI-CSI camera** — `esp_video` (V4L2) capture pipeline delivering RGB565
-  frames to a callback via `initialize_camera()`; the SC2336 module sold with
+- **MIPI-CSI camera** — `espp::Camera` (esp_video / V4L2) delivering RGB565
+  (or YUV / RAW, via `camera_config()`) frames to a callback via
+  `initialize_camera()`; the SC2336 module sold with
   the board by default (see Camera below).
 - **BOOT button**.
 
@@ -120,14 +121,16 @@ Ethernet, and BOOT button.
   would take down Ethernet TX. `initialize_button()` refuses (returns `false`)
   while Ethernet is active.
 - **Camera**: `initialize_camera(callback)` brings up the MIPI-CSI receiver, ISP
-  and sensor through `esp_video` and streams RGB565 frames (the largest the
+  and sensor with `espp::Camera` (esp_video) and streams RGB565 frames (the largest the
   sensor offers up to 1280 wide; 1280x720 at ~30 fps with the SC2336) to the
   callback on a camera task. The sensor SCCB shares the internal I2C bus (the
-  BSP hands `esp_video` its bus handle); reset/power-down are not connected.
+  BSP hands the camera its bus handle); reset/power-down are not connected.
   The sensor is chosen in the esp_cam_sensor Kconfig: the example enables the
   SC2336; enable a different one (e.g. `CONFIG_CAMERA_OV5647`) for another
   module. `stop_camera()` is safe to call from the frame callback (the stop is
-  deferred until the callback returns). The camera uses the `esp_video` and
+  deferred until the callback returns). For other formats (YUV, RAW, ...) or
+  sizes, change `camera_config(on_frame)` and pass it to
+  `initialize_camera(config)`; `camera()` gives the image controls. The camera uses the `esp_video` and
   `esp_cam_sensor` registry components, so projects using this BSP need the
   component manager enabled.
 - This BSP requires PSRAM for the MIPI-DSI frame buffers and the camera capture

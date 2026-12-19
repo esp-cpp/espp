@@ -24,6 +24,7 @@
 
 #include "audio.hpp"
 #include "base_component.hpp"
+#include "camera.hpp"
 #include "display.hpp"
 #include "display_drivers.hpp"
 #include "ek79007.hpp"
@@ -569,9 +570,10 @@ public:
   /// Initialize the on-board MIPI-CSI camera and start streaming frames.
   ///
   /// Brings up the ESP32-P4 camera pipeline (MIPI-CSI receiver + ISP + sensor)
-  /// through esp_video (V4L2) and starts a task that delivers each captured
-  /// RGB565 frame to \p callback. The camera sensor's SCCB shares the internal
-  /// I2C bus (SDA=7/SCL=8), so no second I2C master is created on those pins.
+  /// with espp::Camera (esp_video / V4L2) and starts a task that delivers each
+  /// captured RGB565 frame to \p callback. The camera sensor's SCCB shares the
+  /// internal I2C bus (SDA=7/SCL=8), so no second I2C master is created on
+  /// those pins.
   ///
   /// \param callback Function called from the camera task with each RGB565
   ///        frame (see camera_frame_callback_t). Keep it quick and non-blocking.
@@ -614,6 +616,28 @@ public:
   /// Get the height of the captured camera frames, in pixels
   /// \return The camera frame height (0 if the camera is not initialized)
   uint16_t camera_height() const;
+
+  /// The camera configuration for this board: the sensor's SCCB on the internal
+  /// I2C bus at 100 kHz, no reset / power-down lines, RGB565 frames. Change
+  /// what the application needs (pixel format, frame size, buffer count, task)
+  /// and pass it to initialize_camera(const espp::Camera::Config &).
+  /// \param on_frame Function receiving each frame (see espp::Camera::Frame)
+  /// \return The camera configuration
+  espp::Camera::Config camera_config(const espp::Camera::frame_callback_t &on_frame);
+
+  /// Initialize the camera with a configuration from camera_config(), and
+  /// start streaming. Use this for formats other than RGB565 (YUV, RAW, ...)
+  /// or other frame sizes.
+  /// \param config The camera configuration
+  /// \return true if the camera is streaming, also if it already was (its
+  ///         callback and configuration are then kept: stop_camera() first to
+  ///         change them)
+  bool initialize_camera(const espp::Camera::Config &config);
+
+  /// The camera, for its image controls (set_control(), ...) and frame
+  /// information. nullptr before the first initialize_camera().
+  /// \return Pointer to the camera, or nullptr
+  espp::Camera *camera() { return camera_.get(); }
 
   /////////////////////////////////////////////////////////////////////////////
   // uSD / TF Card (4-bit SDMMC)
@@ -869,41 +893,11 @@ protected:
   DisplayController display_controller_{default_controller_};
 
   /////////////////////////////////////////////////////////////////////////////
-  // Camera (MIPI-CSI via esp_video / V4L2). Sensor SCCB shares internal_i2c_.
+  // Camera (MIPI-CSI via espp::Camera). Sensor SCCB shares internal_i2c_.
   /////////////////////////////////////////////////////////////////////////////
-  bool camera_task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified);
-  // Tear down the capture pipeline (STREAMOFF, munmap, close, esp_video_deinit)
-  // and reset the camera state. Idempotent; does NOT touch camera_task_, so it
-  // is safe to call from the camera task itself on a fatal capture error
-  // (Task::stop() there would self-join).
-  void teardown_camera_pipeline();
-  // Stop from the camera task itself: mark the stop pending
-  // (camera_stop_requested_) and tear the pipeline down; the caller then
-  // returns true from camera_task_callback() to exit the task.
-  void stop_camera_from_task();
-  std::atomic<bool> camera_initialized_{false};
-  camera_frame_callback_t camera_callback_{nullptr};
-  std::unique_ptr<espp::Task> camera_task_{nullptr};
-  // Set while the camera task is stopping on its own: by stop_camera() called
-  // from the frame callback (the task cannot join itself, so the task callback
-  // observes the flag after the frame callback returns), or by
-  // stop_camera_from_task() on a fatal capture error. Either way the camera
-  // task tears the pipeline down and exits. The flag stays set until
-  // stop_camera() or initialize_camera() from another context has waited for
-  // that teardown and reaped the task, so neither acts on the stale state.
-  std::atomic<bool> camera_stop_requested_{false};
-  int camera_fd_{-1};               // MIPI-CSI capture device (/dev/video0)
-  bool camera_video_inited_{false}; // esp_video_init() succeeded (needs deinit)
-  // Frame dimensions are atomic: they are written by the owner thread in
-  // initialize_camera() and cleared by teardown_camera_pipeline() (which can
-  // run on the camera task after a fatal capture error) while other threads
-  // read them via camera_width()/camera_height().
-  std::atomic<uint16_t> camera_width_{0};
-  std::atomic<uint16_t> camera_height_{0};
-  static constexpr int CAMERA_BUFFER_COUNT = 2;
-  void *camera_buffers_[CAMERA_BUFFER_COUNT]{nullptr, nullptr};
-  size_t camera_buffer_sizes_[CAMERA_BUFFER_COUNT]{0, 0};
-  int camera_buffer_count_{0}; // buffers VIDIOC_REQBUFS actually allocated
+  // Created on the first initialize_camera(); espp::Camera owns the capture
+  // pipeline and its task.
+  std::unique_ptr<espp::Camera> camera_;
 
   void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
   // Rotation of the BSP-managed LVGL display (NOT lv_display_get_default(),
