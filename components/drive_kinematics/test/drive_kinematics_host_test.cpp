@@ -5,8 +5,10 @@
 // From the repository root:
 //   ./run_host_tests.sh drive_kinematics_host_test
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 
 #include <doctest/doctest.h>
 
@@ -242,10 +244,8 @@ TEST_CASE("OmniDriveKinematics: a motor speed limit keeps the direction") {
   OmniDriveKinematics<4> k(cfg);
   Twist2d wanted{0.6f, 0.3f, 0.4f};
   auto m = k.motor_speeds(wanted);
-  float peak = 0.0f;
-  for (float v : m) {
-    peak = std::max(peak, std::abs(v));
-  }
+  const float peak = std::accumulate(m.begin(), m.end(), 0.0f,
+                                     [](float acc, float v) { return std::max(acc, std::abs(v)); });
   CHECK(peak == doctest::Approx(40.0f));
   Twist2d got = k.twist(m);
   CHECK(got.vy / got.vx == doctest::Approx(wanted.vy / wanted.vx));

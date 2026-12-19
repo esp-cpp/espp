@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numeric>
 
 #include "drive_kinematics_types.hpp"
 
@@ -186,18 +187,15 @@ public:
     if (!(std::isfinite(max_speed) && max_speed > 0.0f)) {
       return motors;
     }
-    float peak = 0.0f;
-    for (float m : motors) {
-      peak = std::max(peak, std::abs(m));
-    }
+    const float peak = std::accumulate(motors.begin(), motors.end(), 0.0f, [](float acc, float m) {
+      return std::max(acc, std::abs(m));
+    });
     if (peak <= max_speed) {
       return motors;
     }
-    MotorSpeeds out = motors;
+    MotorSpeeds out{};
     const float s = max_speed / peak;
-    for (float &m : out) {
-      m *= s;
-    }
+    std::transform(motors.begin(), motors.end(), out.begin(), [s](float m) { return m * s; });
     return out;
   }
 
