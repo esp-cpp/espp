@@ -6,8 +6,8 @@
 #include "fast_math.hpp"
 #include "gaussian.hpp"
 #include "logger.hpp"
-#include "range_mapper.hpp"
 #include "quaternion.hpp"
+#include "range_mapper.hpp"
 #include "vector2d.hpp"
 #include "vector3d.hpp"
 
@@ -335,7 +335,7 @@ extern "C" void app_main(void) {
     fmt::print("tilt:           {} rad\n", tilt.to_axis_angle().angle);
     // heading and tilt, separated
     auto st = q.swing_twist(V::unit_z());
-    fmt::print("heading:        {} rad\n", st.twist.to_axis_angle().angle);
+    fmt::print("heading:        {} rad\n", st.twist.to_euler().yaw);
     fmt::print("lean:           {} rad\n", st.swing.to_axis_angle().angle);
     // integrate a gyroscope's body rate: 0.5 rad/s about z for 1 s
     Q heading = Q::identity();

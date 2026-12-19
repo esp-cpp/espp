@@ -56,15 +56,19 @@ public:
     Quaternion twist; ///< The part about the direction.
   };
 
+  /// @brief The identity rotation. Not explicit, so a Quaternion member of a
+  ///        designated-initializer Config can be left out, or given as {}.
+  constexpr Quaternion() = default;
+
   /**
-   * @brief Constructor, defaults to the identity rotation.
+   * @brief Constructor from the four parts.
    * @param w The scalar part.
    * @param x The x part of the vector part.
    * @param y The y part of the vector part.
    * @param z The z part of the vector part.
    * @note The values are taken as given, not normalized.
    */
-  explicit constexpr Quaternion(T w = 1, T x = 0, T y = 0, T z = 0)
+  explicit constexpr Quaternion(T w, T x = 0, T y = 0, T z = 0)
       : w_(w)
       , x_(x)
       , y_(y)
@@ -131,8 +135,8 @@ public:
    * @param from The direction to turn; need not be unit length.
    * @param to The direction to turn it to; need not be unit length.
    * @return The rotation q with q.rotate(from) parallel to \p to. For opposite
-   *         directions, a half turn about an axis perpendicular to \p from. The
-   *         identity if either vector is zero.
+   *         directions (to within the type's precision), a half turn about an
+   *         axis perpendicular to \p from. The identity if either vector is zero.
    * @note With \p from the measured gravity direction in a body frame (the
    *       accelerometer at rest) and \p to the world's down, this is the body's
    *       tilt, with no yaw.
@@ -143,17 +147,26 @@ public:
     if (a.magnitude_squared() == T(0) || b.magnitude_squared() == T(0)) {
       return identity();
     }
-    T d = a.dot(b);
-    if (d < T(-1) + T(1e-6)) {
+    const T d = a.dot(b);
+    if (d >= T(0)) {
+      // up to a right angle: the half-way quaternion, accurate here
+      Vector c = a.cross(b);
+      return Quaternion(T(1) + d, c.x(), c.y(), c.z()).normalized();
+    }
+    // wider: the axis and angle directly. The axis is a x (b's part across a),
+    // which is perpendicular to a to the type's precision however nearly
+    // opposite the two are, so the rotation still takes a to b.
+    const Vector across = b - a * d;
+    const T s = across.magnitude(); // sin of the angle
+    if (s <= T(4) * std::numeric_limits<T>::epsilon()) {
       // opposite: a half turn about any axis perpendicular to a
       Vector axis = Vector::unit_x().cross(a);
-      if (axis.magnitude_squared() < T(1e-6)) {
+      if (axis.magnitude_squared() < T(0.5)) {
         axis = Vector::unit_y().cross(a);
       }
       return from_axis_angle(axis, std::numbers::pi_v<T>);
     }
-    Vector c = a.cross(b);
-    return Quaternion(T(1) + d, c.x(), c.y(), c.z()).normalized();
+    return from_axis_angle(a.cross(across / s), std::atan2(s, d));
   }
 
   /**
@@ -285,13 +298,15 @@ public:
    * @brief Roll, pitch and yaw (intrinsic Z-Y-X, as ROS's tf2 getRPY).
    * @return The angles: roll and yaw in [-pi, pi], pitch in [-pi/2, pi/2].
    * @note At pitch = +-pi/2 (gimbal lock) roll and yaw are not unique; roll is
-   *       then given as 0.
+   *       then given as 0. Only a pitch within a few ULPs of +-pi/2 is taken as
+   *       locked: pitch comes from atan2 of its sine and cosine, which stays
+   *       accurate right up to the lock.
    */
   Euler to_euler() const {
     Quaternion q = normalized();
     Euler e;
-    T sinp = T(2) * (q.w_ * q.y_ - q.z_ * q.x_);
-    if (std::abs(sinp) >= T(1) - T(1e-7)) {
+    const T sinp = T(2) * (q.w_ * q.y_ - q.z_ * q.x_);
+    if (std::abs(sinp) >= T(1) - T(16) * std::numeric_limits<T>::epsilon()) {
       e.pitch = std::copysign(std::numbers::pi_v<T> / T(2), sinp);
       e.roll = T(0);
       e.yaw = T(-2) * std::atan2(q.x_, q.w_) * (sinp > 0 ? T(1) : T(-1));
@@ -299,11 +314,14 @@ public:
       e.yaw = std::remainder(e.yaw, T(2) * std::numbers::pi_v<T>);
       return e;
     }
-    e.pitch = std::asin(sinp);
+    // the rotation matrix's first column is (cos p cos y, cos p sin y, -sin p):
+    // its first two entries give cos p, which asin(sinp) would lose near the lock
+    const T r00 = T(1) - T(2) * (q.y_ * q.y_ + q.z_ * q.z_);
+    const T r10 = T(2) * (q.w_ * q.z_ + q.x_ * q.y_);
+    e.pitch = std::atan2(sinp, std::hypot(r00, r10));
     e.roll = std::atan2(T(2) * (q.w_ * q.x_ + q.y_ * q.z_),
                         T(1) - T(2) * (q.x_ * q.x_ + q.y_ * q.y_));
-    e.yaw = std::atan2(T(2) * (q.w_ * q.z_ + q.x_ * q.y_),
-                       T(1) - T(2) * (q.y_ * q.y_ + q.z_ * q.z_));
+    e.yaw = std::atan2(r10, r00);
     return e;
   }
 
@@ -318,16 +336,25 @@ public:
     }
     Vector v = q.vec();
     T s = v.magnitude();
-    if (s < std::numeric_limits<T>::epsilon()) {
+    if (!(s > T(0))) {
       return AxisAngle{};
     }
     return AxisAngle{v / s, T(2) * std::atan2(s, q.w_)};
   }
 
   /// @brief The rotation vector: axis times angle (radians), the angle in [0, pi].
+  ///        Exact for small rotations too (no cut-off below some angle).
   Vector to_rotation_vector() const {
-    AxisAngle aa = to_axis_angle();
-    return aa.axis * aa.angle;
+    Quaternion q = normalized();
+    if (q.w_ < T(0)) {
+      q = -q;
+    }
+    Vector v = q.vec();
+    T s = v.magnitude();
+    if (!(s > T(0))) {
+      return Vector::zero();
+    }
+    return v * (T(2) * std::atan2(s, q.w_) / s);
   }
 
   /// @brief The rotation matrix (row-major; columns are the rotated x, y and z axes).
@@ -424,10 +451,10 @@ public:
   }
 
 protected:
-  T w_;
-  T x_;
-  T y_;
-  T z_;
+  T w_{1};
+  T x_{0};
+  T y_{0};
+  T z_{0};
 };
 
 typedef Quaternion<float> Quaternionf;    ///< Typedef for 32 bit floating point quaternions.

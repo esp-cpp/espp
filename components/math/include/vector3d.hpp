@@ -20,13 +20,17 @@ namespace espp {
  */
 template <typename T> class Vector3d {
 public:
+  /// @brief The vector (0, 0, 0). Not explicit, so a Vector3d member of a
+  ///        designated-initializer Config can be left out, or given as {}.
+  constexpr Vector3d() = default;
+
   /**
-   * @brief Constructor for the vector, defaults to 0,0,0.
+   * @brief Constructor from the three values.
    * @param x The starting X value.
    * @param y The starting Y value.
    * @param z The starting Z value.
    */
-  explicit constexpr Vector3d(T x = 0, T y = 0, T z = 0)
+  explicit constexpr Vector3d(T x, T y = 0, T z = 0)
       : values_{x, y, z} {}
 
   /**
@@ -117,14 +121,22 @@ public:
 
   /**
    * @brief Returns vector magnitude: ||v||.
-   * @return The magnitude.
+   * @return The magnitude. For a floating point vector, without overflow or
+   *         underflow in between (std::hypot). For an integer vector, the square
+   *         root truncated: Vector3i(1, 1, 1).magnitude() is 1.
    */
-  T magnitude() const { return static_cast<T>(std::sqrt(magnitude_squared())); }
+  T magnitude() const {
+    if constexpr (std::is_floating_point_v<T>) {
+      return std::hypot(x(), y(), z());
+    } else {
+      return static_cast<T>(std::sqrt(magnitude_squared()));
+    }
+  }
 
   /**
    * @brief Distance from this point to another.
    * @param other The other point.
-   * @return ||this - other||.
+   * @return ||this - other||, truncated for an integer vector (see magnitude()).
    */
   T distance(const Vector3d &other) const { return (*this - other).magnitude(); }
 
@@ -176,10 +188,14 @@ public:
    *       nearly parallel vectors (where acos of the dot product does not).
    */
   T angle(const Vector3d &other) const requires std::is_floating_point_v<T> {
-    if (magnitude_squared() == T(0) || other.magnitude_squared() == T(0)) {
+    // unit vectors first, so very large or very small ones neither overflow nor
+    // underflow in the products
+    const Vector3d a = normalized();
+    const Vector3d b = other.normalized();
+    if (a.magnitude_squared() == T(0) || b.magnitude_squared() == T(0)) {
       return T(0);
     }
-    return static_cast<T>(std::atan2(cross(other).magnitude(), dot(other)));
+    return std::atan2(a.cross(b).magnitude(), a.dot(b));
   }
 
   /**
@@ -307,12 +323,13 @@ public:
   friend constexpr Vector3d operator*(const T &s, const Vector3d &v) { return v * s; }
 
 protected:
-  std::array<T, 3> values_;
+  std::array<T, 3> values_{};
 };
 
 typedef Vector3d<float> Vector3f;    ///< Typedef for 32 bit floating point 3D vectors.
 typedef Vector3d<double> Vector3f64; ///< Typedef for 64 bit floating point 3D vectors.
-typedef Vector3d<int> Vector3i;      ///< Typedef for integer 3D vectors.
+/// Typedef for integer 3D vectors. Their magnitude() and distance() truncate.
+typedef Vector3d<int> Vector3i;
 } // namespace espp
 
 #include "vector3d_formatters.hpp"
