@@ -37,27 +37,42 @@ using namespace switch2;
 
 /// Characteristic callbacks that (a) trace everything the console does — reads,
 /// writes, notification subscriptions — for debugging bring-up, and (b) for the
-/// two command channels, dispatch writes into the owner. role: 0 = passive
-/// (log only), 1 = command channel 0x0014, 2 = vibration+command 0x0016.
+/// two command channels and the vibration channel, dispatch writes into the
+/// owner.
 class ChannelCallbacks : public NimBLECharacteristicCallbacks {
 public:
-  ChannelCallbacks(Switch2Pro *owner, const char *name, int role)
+  /// What to do with the console's writes to a characteristic.
+  enum class Role {
+    Passive,          ///< log only
+    Command,          ///< command channel 0x0014
+    VibrationCommand, ///< vibration+command channel 0x0016
+    Vibration,        ///< vibration channel 0x0012
+  };
+
+  ChannelCallbacks(Switch2Pro *owner, const char *name, Role role)
       : owner_(owner)
       , name_(name)
       , role_(role) {}
 
   void onWrite(NimBLECharacteristic *characteristic, NimBLEConnInfo & /*conn*/) override {
     auto value = characteristic->getValue();
-    // Command channels log their own decoded hex in on_command_write; only log
-    // a raw dump here for the passive channels (role 0) to avoid duplication.
-    if (role_ == 0) {
-      owner_->logger_.debug("WRITE {} ({} bytes)", name_, value.size());
-      owner_->log_hex(name_, value.data(), value.size());
-    }
-    if (role_ == 1)
+    switch (role_) {
+    case Role::Passive:
+      log_write(value);
+      break;
+    case Role::Command:
       owner_->on_command_write(/*via_vibration_command=*/false, value.data(), value.size());
-    else if (role_ == 2)
+      break;
+    case Role::VibrationCommand:
+      // Command first, so that the application's callback cannot delay the reply.
       owner_->on_command_write(/*via_vibration_command=*/true, value.data(), value.size());
+      owner_->on_rumble_write({value.data(), value.size()});
+      break;
+    case Role::Vibration:
+      log_write(value);
+      owner_->on_rumble_write({value.data(), value.size()});
+      break;
+    }
   }
   void onRead(NimBLECharacteristic * /*c*/, NimBLEConnInfo & /*conn*/) override {
     owner_->logger_.info("READ  {}", name_);
@@ -77,9 +92,15 @@ public:
   }
 
 private:
+  // The command channels don't need this: on_command_write logs their writes.
+  void log_write(const NimBLEAttValue &value) {
+    owner_->logger_.debug("WRITE {} ({} bytes)", name_, value.size());
+    owner_->log_hex(name_, value.data(), value.size());
+  }
+
   Switch2Pro *owner_;
   const char *name_;
-  int role_;
+  Role role_;
 };
 
 bool Switch2Pro::init() {
@@ -429,6 +450,9 @@ void Switch2Pro::configure_callbacks() {
 }
 
 void Switch2Pro::log_hex(const char *prefix, const uint8_t *data, size_t len) {
+  // Called for every console write, so don't build a string that won't be printed.
+  if (logger_.get_verbosity() > espp::Logger::Verbosity::DEBUG)
+    return;
   std::string hex;
   hex.reserve(len * 3);
   char tmp[4];
@@ -457,9 +481,9 @@ bool Switch2Pro::build_gatt() {
   server->registerAppServicesFirst(true);
 
   // Attach a tracing callback to every characteristic so bring-up logs show
-  // exactly what the console does. Roles: 1 = command 0x0014, 2 = vibration+
-  // command 0x0016, 0 = passive.
-  auto attach = [this](NimBLECharacteristic *c, const char *name, int role) {
+  // exactly what the console does.
+  using Role = ChannelCallbacks::Role;
+  auto attach = [this](NimBLECharacteristic *c, const char *name, Role role) {
     // We own the callback object (NimBLE only stores the raw pointer, never frees
     // it) so it is not leaked on teardown and outlives the characteristic.
     auto cb = std::make_unique<ChannelCallbacks>(this, name, role);
@@ -471,11 +495,11 @@ bool Switch2Pro::build_gatt() {
   // what the console observed from a real controller).
   auto *svc1 = server->createService(NimBLEUUID(SERVICE1_UUID));
   attach(svc1->createCharacteristic(NimBLEUUID(SERVICE1_CHR_281_UUID), NIMBLE_PROPERTY::READ),
-         "svc1.281", 0);
+         "svc1.281", Role::Passive);
   attach(svc1->createCharacteristic(NimBLEUUID(SERVICE1_CHR_282_UUID), NIMBLE_PROPERTY::WRITE),
-         "svc1.282", 0);
+         "svc1.282", Role::Passive);
   attach(svc1->createCharacteristic(NimBLEUUID(SERVICE1_CHR_283_UUID), NIMBLE_PROPERTY::READ),
-         "svc1.283", 0);
+         "svc1.283", Role::Passive);
 
   // Service 2 — the main HID-like service. The full characteristic + descriptor
   // set is replicated from a real Pro Controller 2 (bluetooth_interface.md GATT
@@ -491,55 +515,55 @@ bool Switch2Pro::build_gatt() {
 
   common_input_ = svc2->createCharacteristic(NimBLEUUID(COMMON_INPUT_UUID),
                                              NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-  attach(common_input_, "common_input(0x000a)", 0);
+  attach(common_input_, "common_input(0x000a)", Role::Passive);
   add_desc(common_input_, REPORT_RATE_DESC_UUID);
   pro2_input_ = svc2->createCharacteristic(NimBLEUUID(PRO2_INPUT_UUID),
                                            NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-  attach(pro2_input_, "pro2_input(0x000e)", 0);
+  attach(pro2_input_, "pro2_input(0x000e)", Role::Passive);
   add_desc(pro2_input_, REPORT_RATE_DESC_UUID);
   attach(svc2->createCharacteristic(NimBLEUUID(VIBRATION_UUID), NIMBLE_PROPERTY::WRITE_NR),
-         "vibration(0x0012)", 0);
+         "vibration(0x0012)", Role::Vibration);
   command_ = svc2->createCharacteristic(NimBLEUUID(COMMAND_UUID), NIMBLE_PROPERTY::WRITE_NR);
-  attach(command_, "command(0x0014)", 1);
+  attach(command_, "command(0x0014)", Role::Command);
   vibration_command_ =
       svc2->createCharacteristic(NimBLEUUID(VIBRATION_COMMAND_UUID), NIMBLE_PROPERTY::WRITE_NR);
-  attach(vibration_command_, "vib_command(0x0016)", 2);
+  attach(vibration_command_, "vib_command(0x0016)", Role::VibrationCommand);
   // Firmware-update output is WRITE-NO-RESPONSE on a real controller, not WRITE.
   attach(svc2->createCharacteristic(NimBLEUUID(FIRMWARE_UPDATE_UUID), NIMBLE_PROPERTY::WRITE_NR),
-         "firmware(0x0018)", 0);
+         "firmware(0x0018)", Role::Passive);
   command_response1_ =
       svc2->createCharacteristic(NimBLEUUID(COMMAND_RESPONSE1_UUID), NIMBLE_PROPERTY::NOTIFY);
-  attach(command_response1_, "resp1(0x001a)", 0);
+  attach(command_response1_, "resp1(0x001a)", Role::Passive);
   add_desc(command_response1_, CMD_RESPONSE_DESC_UUID);
   command_response2_ =
       svc2->createCharacteristic(NimBLEUUID(COMMAND_RESPONSE2_UUID), NIMBLE_PROPERTY::NOTIFY);
-  attach(command_response2_, "resp2(0x001e)", 0);
+  attach(command_response2_, "resp2(0x001e)", Role::Passive);
   add_desc(command_response2_, CMD_RESPONSE_DESC_UUID);
 
   // Additional attributes a real Pro Controller 2 exposes (purpose unknown);
   // replicated so the console's discovery sees the full characteristic set.
   auto *unknown_input1 =
       svc2->createCharacteristic(NimBLEUUID(UNKNOWN_INPUT1_UUID), NIMBLE_PROPERTY::NOTIFY);
-  attach(unknown_input1, "unk_input1(0x0022)", 0);
+  attach(unknown_input1, "unk_input1(0x0022)", Role::Passive);
   add_desc(unknown_input1, CMD_RESPONSE_DESC_UUID);
   auto *unknown_input2 = svc2->createCharacteristic(
       NimBLEUUID(UNKNOWN_INPUT2_UUID), NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-  attach(unknown_input2, "unk_input2(0x0026)", 0);
+  attach(unknown_input2, "unk_input2(0x0026)", Role::Passive);
   add_desc(unknown_input2, REPORT_RATE_DESC_UUID);
   attach(svc2->createCharacteristic(NimBLEUUID(UNKNOWN_OUTPUT_UUID), NIMBLE_PROPERTY::WRITE_NR),
-         "unk_output(0x002a)", 0);
+         "unk_output(0x002a)", Role::Passive);
 
   // Headset-audio attributes of an updated Pro Controller 2 — presence signals
   // fully-updated firmware so the console treats us as a genuine (not factory)
   // controller.
   attach(svc2->createCharacteristic(NimBLEUUID(AUDIO_OUTPUT_UUID), NIMBLE_PROPERTY::WRITE_NR),
-         "audio_output(0x002c)", 0);
+         "audio_output(0x002c)", Role::Passive);
   auto *audio_input = svc2->createCharacteristic(NimBLEUUID(AUDIO_INPUT_UUID),
                                                  NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
-  attach(audio_input, "audio_input(0x002e)", 0);
+  attach(audio_input, "audio_input(0x002e)", Role::Passive);
   add_desc(audio_input, REPORT_RATE_DESC_UUID);
   attach(svc2->createCharacteristic(NimBLEUUID(AUDIO_COMMAND_UUID), NIMBLE_PROPERTY::WRITE_NR),
-         "audio_command(0x0032)", 0);
+         "audio_command(0x0032)", Role::Passive);
 
   // services are started with the server (NimBLEService::start() is a deprecated no-op)
   return true;
@@ -763,12 +787,21 @@ void Switch2Pro::send_ack(bool via_vibration_command, uint8_t cmd, uint8_t trans
 // Command dispatch
 // ---------------------------------------------------------------------------
 
+void Switch2Pro::on_rumble_write(std::span<const uint8_t> data) {
+  if (!callbacks_.on_rumble)
+    return;
+  if (const auto rumble = decode_rumble(data))
+    callbacks_.on_rumble(*rumble);
+}
+
 void Switch2Pro::on_command_write(bool via_vibration_command, const uint8_t *data, size_t len) {
   log_hex(via_vibration_command ? "cmd<-0x0016" : "cmd<-0x0014", data, len);
   // On the vibration+command channel (0x0016) the 8-byte command header follows a
   // fixed 33-byte vibration payload; skip it so the command id/subcommand parse
   // from the right offset. The command-only channel (0x0014) has no such prefix.
   if (via_vibration_command) {
+    if (len == VIBRATION_COMMAND_PREFIX_SIZE)
+      return; // rumble only, no command: on_rumble_write() handles it
     if (len < VIBRATION_COMMAND_PREFIX_SIZE + COMMAND_HEADER_SIZE) {
       logger_.warn("short vibration+command write ({} bytes)", len);
       return;

@@ -61,6 +61,30 @@ a different console there are two ways in:
 - `clear_bond()` — forget the stored console now (NVS + NimBLE key record) and
   advertise for discovery; use it for a "forget" / factory-reset action.
 
+### Rumble
+
+Set `Callbacks::on_rumble` to receive the rumble the console asks for, as a low-
+and a high-frequency strength (0..1023) for each side:
+
+```cpp
+espp::Switch2Pro controller({
+    .device_name = "Pro Controller",
+    .callbacks = {
+        .on_disconnected = [](auto) { stop_motors(); },
+        .on_rumble = [](const espp::switch2::Pro2Rumble &rumble) {
+          set_motors(rumble.left.low, rumble.left.high, rumble.right.low, rumble.right.high);
+        },
+    },
+});
+```
+
+It runs on the NimBLE host task for every rumble write (up to ~200 per second,
+zero strength included), so only store or queue the value there. The frequencies
+are not reported, and when a write carries several groups of values it reports
+the strongest. For two ordinary motors, `rumble.to_levels()` gives the stronger
+side of each band as 0..255 `strong` / `weak` levels. The console's built-in
+buzzes (command `0x0a`) are acknowledged but not reported.
+
 ## The 5 ms connection interval (required for sustained input, reconnect & wake)
 
 The console chooses the connection interval **in its `CONNECT_IND`, based on
