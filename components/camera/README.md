@@ -110,6 +110,9 @@ camera.start();
     must be one of them, or `max_width` picks the largest landscape one.
   - On the ESP32, keep the uncompressed formats at QVGA or below; JPEG is fine
     at any size the sensor offers.
+  - On the ESP32-S3 the frames go into PSRAM by DMA (`esp32-camera`'s PSRAM
+    DMA mode): copying uncompressed frames with the CPU cannot keep up there,
+    and the driver would drop every one.
   - `supported_formats()` cannot enumerate: it reports the formats the driver
     can ask the detected sensor for.
   - The SCCB clock is `CONFIG_SCCB_CLK_FREQ` (not `SccbConfig::frequency_hz`).

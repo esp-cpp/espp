@@ -174,6 +174,14 @@ bool Camera::open_pipeline() {
   camera_config.fb_count = config_.buffer_count;
 #if CONFIG_SPIRAM
   camera_config.fb_location = CAMERA_FB_IN_PSRAM;
+#if CONFIG_IDF_TARGET_ESP32S3
+  // Let the DMA write the frames into PSRAM directly: copying uncompressed
+  // frames out of the DMA buffers with the CPU cannot keep up (the driver then
+  // drops every frame, "EV-VSYNC-OVF"). JPEG ignores the setting. Before
+  // esp_camera_init() this only sets the mode init uses (and reports
+  // ESP_ERR_INVALID_STATE).
+  esp_camera_set_psram_mode(true);
+#endif
 #else
   camera_config.fb_location = CAMERA_FB_IN_DRAM;
 #endif
