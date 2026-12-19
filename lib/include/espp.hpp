@@ -54,6 +54,7 @@ extern "C" {
 #include "odrive_native.hpp"
 #include "persistent_data.hpp"
 #include "pid.hpp"
+#include "quaternion.hpp"
 #include "range_mapper.hpp"
 #include "rtp_depacketizer.hpp"
 #include "rtp_packetizer.hpp"
@@ -75,6 +76,7 @@ extern "C" {
 // which it depends on.
 #include "socket_reactor.hpp"
 #include "vector2d.hpp"
+#include "vector3d.hpp"
 
 // state machine includes
 #include "deep_history_state.hpp"

@@ -427,7 +427,9 @@ INPUT = \
   $(PROJECT_PATH)/components/math/include/fast_math.hpp \
   $(PROJECT_PATH)/components/math/include/gaussian.hpp \
   $(PROJECT_PATH)/components/math/include/range_mapper.hpp \
+  $(PROJECT_PATH)/components/math/include/quaternion.hpp \
   $(PROJECT_PATH)/components/math/include/vector2d.hpp \
+  $(PROJECT_PATH)/components/math/include/vector3d.hpp \
   $(PROJECT_PATH)/components/matouch-rotary-display/include/matouch-rotary-display.hpp \
   $(PROJECT_PATH)/components/max1704x/include/max1704x.hpp \
   $(PROJECT_PATH)/components/monitor/include/heap_monitor.hpp \

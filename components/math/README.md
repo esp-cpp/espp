@@ -14,6 +14,8 @@ used math operations.
   - [Gaussian](#gaussian)
   - [Range Mapper](#range-mapper)
   - [Vector2d (2 Dimensional Vector)](#vector2d-2-dimensional-vector)
+  - [Vector3d (3 Dimensional Vector)](#vector3d-3-dimensional-vector)
+  - [Quaternion](#quaternion)
   - [Example](#example)
 
 <!-- markdown-toc end -->
@@ -64,6 +66,31 @@ input range to a standardized output range of [-1,1].
 
 The `Vector2d` provides a container for a 2-dimensional vector with associated
 math operations implemented.
+
+## Vector3d (3 Dimensional Vector)
+
+The `Vector3d` provides a container for a 3-dimensional vector: element access,
+arithmetic, dot and cross products, normalization, projection and the angle
+between two vectors.
+
+## Quaternion
+
+The `Quaternion` represents a rotation in 3D as a unit quaternion, with the
+conventions ROS uses (REP-103): Hamilton quaternions stored as (w, x, y, z), a
+right-handed frame, active rotations (`rotate(v)` computes q v q*), and roll,
+pitch and yaw applied as intrinsic Z-Y-X (as tf2's `setRPY` / `getRPY`).
+
+It converts to and from axis-angle, rotation vectors, Euler angles and rotation
+matrices, and provides:
+
+* `from_two_vectors`: the smallest rotation taking one direction to another,
+  e.g. a body's tilt from the gravity vector its accelerometer measures
+* `swing_twist`: a rotation split into a twist about a direction and a swing
+  that tilts it, e.g. heading and tilt
+* `integrated`: the rotation advanced by a body-frame angular velocity (a
+  gyroscope's reading) over a time step
+* `slerp`: spherical linear interpolation
+* `angle_to`: the angle between two rotations, whatever their signs
 
 ## Example
 
