@@ -34,7 +34,12 @@ namespace espp {
  *
  * For a mecanum wheel, theta_i is the direction its rollers let it push: the
  * wheel's heading plus or minus the roller angle (45 degrees, usually), and its
- * effective radius is the wheel radius divided by cos(roller angle).
+ * effective radius is the wheel radius multiplied by cos(roller angle). (The
+ * rollers let it slip across theta_i, so only its speed along theta_i is set:
+ * a wheel turning at omega pushes its contact point along theta_i at
+ * omega r cos(roller angle).) With 45 degree rollers that gives the usual
+ * mecanum inverse: for the front-left wheel of an X layout at (lx, ly),
+ * pushing along -45 degrees, omega = (vx - vy - (lx + ly) wz) / r.
  *
  * No allocation and no state beyond the configuration: safe on a
  * microcontroller's control loop.
@@ -91,8 +96,10 @@ public:
         valid_ = false;
       }
       // the wheel's ground speed per unit (vx, vy, wz): its row of the Jacobian
-      const double c = std::cos(w.roll_direction), s = std::sin(w.roll_direction);
-      rows_[i] = {c, s, w.x * s - w.y * c};
+      // (in double: std::cos of a float is a float)
+      const double th = w.roll_direction, x = w.x, y = w.y;
+      const double c = std::cos(th), s = std::sin(th);
+      rows_[i] = {c, s, x * s - y * c};
     }
     full_rank_ = valid_ && solve_normal({0.0, 0.0, 0.0}, nullptr);
   }
@@ -110,7 +117,8 @@ public:
    * @brief The motor speeds for a body velocity (inverse kinematics).
    * @param twist The body velocity.
    * @return Each motor's speed, scaled down together if one would pass
-   *         max_motor_speed; zero if the configuration is invalid.
+   *         max_motor_speed; zero if the configuration is invalid or the
+   *         twist is not finite.
    */
   MotorSpeeds motor_speeds(const Twist2d &twist) const {
     MotorSpeeds m{};
@@ -130,9 +138,63 @@ public:
    *        kinematics, least squares).
    * @param motors Each motor's speed, rad/s at its shaft.
    * @return The body velocity and the residual; zero if the configuration is
-   *         invalid or not full rank.
+   *         invalid or not full rank, or a speed is not finite.
    */
   Estimate estimate(const MotorSpeeds &motors) const {
+    std::array<double, N> m{};
+    std::copy(motors.begin(), motors.end(), m.begin());
+    return fit(m);
+  }
+
+  /// @brief The body velocity for the motor speeds (estimate() without the residual).
+  Twist2d twist(const MotorSpeeds &motors) const { return estimate(motors).twist; }
+
+  /**
+   * @brief The body's displacement over a step, from how far each motor turned.
+   * @param deltas Each motor's turn over the step, rad at its shaft.
+   * @return The displacement in the body's frame at the start of the step (m,
+   *         m, rad); integrate it with PlanarOdometry::integrate(). Zero if a
+   *         delta is not finite.
+   */
+  Twist2d displacement(const std::array<double, N> &deltas) const {
+    // in double until the end, as DiffDriveKinematics::displacement(): a step's
+    // turn is the difference of two large multiturn angles
+    return fit(deltas).twist;
+  }
+
+  /**
+   * @brief Scale motor speeds down together so none passes a limit.
+   * @param motors The speeds.
+   * @param max_speed The limit, rad/s; 0 (or less, or not finite) for none.
+   * @return The speeds, all scaled by one factor if any was over the limit.
+   *         Zero if any speed is not finite (NaN or inf), with or without a
+   *         limit: a command that is not a number stops the motors.
+   */
+  static MotorSpeeds desaturate(const MotorSpeeds &motors, float max_speed) {
+    if (!std::all_of(motors.begin(), motors.end(), [](float m) { return std::isfinite(m); })) {
+      return MotorSpeeds{};
+    }
+    if (!(std::isfinite(max_speed) && max_speed > 0.0f)) {
+      return motors;
+    }
+    const float peak = std::accumulate(motors.begin(), motors.end(), 0.0f, [](float acc, float m) {
+      return std::max(acc, std::abs(m));
+    });
+    if (peak <= max_speed) {
+      return motors;
+    }
+    MotorSpeeds out{};
+    const float s = max_speed / peak;
+    std::transform(motors.begin(), motors.end(), out.begin(), [s](float m) { return m * s; });
+    return out;
+  }
+
+protected:
+  static double sign(bool invert) { return invert ? -1.0 : 1.0; }
+
+  /// The least-squares fit of motor turns (or speeds) in double; zero if the
+  /// configuration is not full rank or a value is not finite.
+  Estimate fit(const std::array<double, N> &motors) const {
     Estimate e;
     if (!full_rank_) {
       return e;
@@ -141,6 +203,9 @@ public:
     for (size_t i = 0; i < N; i++) {
       const Wheel &w = config_.wheels[i];
       ground[i] = motors[i] * sign(w.invert) * w.radius / w.gear_ratio;
+      if (!std::isfinite(ground[i])) {
+        return e;
+      }
     }
     std::array<double, 3> atb{0.0, 0.0, 0.0};
     for (size_t i = 0; i < N; i++) {
@@ -159,48 +224,6 @@ public:
     e.residual = static_cast<float>(std::sqrt(sum / static_cast<double>(N)));
     return e;
   }
-
-  /// @brief The body velocity for the motor speeds (estimate() without the residual).
-  Twist2d twist(const MotorSpeeds &motors) const { return estimate(motors).twist; }
-
-  /**
-   * @brief The body's displacement over a step, from how far each motor turned.
-   * @param deltas Each motor's turn over the step, rad at its shaft.
-   * @return The displacement in the body's frame at the start of the step (m,
-   *         m, rad); integrate it with PlanarOdometry::integrate().
-   */
-  Twist2d displacement(const std::array<double, N> &deltas) const {
-    MotorSpeeds m{};
-    for (size_t i = 0; i < N; i++) {
-      m[i] = static_cast<float>(deltas[i]);
-    }
-    return twist(m);
-  }
-
-  /**
-   * @brief Scale motor speeds down together so none passes a limit.
-   * @param motors The speeds.
-   * @param max_speed The limit, rad/s; 0 (or less, or not finite) for none.
-   * @return The speeds, all scaled by one factor if any was over the limit.
-   */
-  static MotorSpeeds desaturate(const MotorSpeeds &motors, float max_speed) {
-    if (!(std::isfinite(max_speed) && max_speed > 0.0f)) {
-      return motors;
-    }
-    const float peak = std::accumulate(motors.begin(), motors.end(), 0.0f, [](float acc, float m) {
-      return std::max(acc, std::abs(m));
-    });
-    if (peak <= max_speed) {
-      return motors;
-    }
-    MotorSpeeds out{};
-    const float s = max_speed / peak;
-    std::transform(motors.begin(), motors.end(), out.begin(), [s](float m) { return m * s; });
-    return out;
-  }
-
-protected:
-  static double sign(bool invert) { return invert ? -1.0 : 1.0; }
 
   /// Solve (A^T A) t = atb by Gaussian elimination with partial pivoting.
   /// @return false if A^T A is (numerically) singular: the base is not full rank.

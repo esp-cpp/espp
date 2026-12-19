@@ -25,24 +25,28 @@ class PlanarOdometry {
 public:
   /**
    * @brief Odometry starting at a pose.
-   * @param start The starting pose; the origin by default.
+   * @param start The starting pose; the origin by default. Its yaw is wrapped
+   *        to [-pi, pi].
    */
   explicit PlanarOdometry(const Pose2d &start = {})
-      : pose_(start) {}
+      : pose_(wrapped(start)) {}
 
   /// @brief The pose now.
   const Pose2d &pose() const { return pose_; }
 
-  /// @brief Start again from a pose.
-  void reset(const Pose2d &pose = {}) { pose_ = pose; }
+  /// @brief Start again from a pose (its yaw wrapped to [-pi, pi]).
+  void reset(const Pose2d &pose = {}) { pose_ = wrapped(pose); }
 
   /**
    * @brief Move by a displacement in the body's frame.
    * @param d The displacement over the step: vx and vy in m, wz in rad, in the
    *          body's frame at the start of the step.
-   * @return The new pose.
+   * @return The new pose; unchanged if the displacement is not finite.
    */
   const Pose2d &integrate(const Twist2d &d) {
+    if (!(std::isfinite(d.vx) && std::isfinite(d.vy) && std::isfinite(d.wz))) {
+      return pose_;
+    }
     const double th = d.wz;
     double dx, dy;
     if (std::abs(th) < 1e-9) {
@@ -66,7 +70,7 @@ public:
    * @brief Move at a body velocity for a time step.
    * @param twist The body velocity (m/s, m/s, rad/s), constant over the step.
    * @param dt The step, s.
-   * @return The new pose.
+   * @return The new pose; unchanged if the twist or step is not finite.
    */
   const Pose2d &integrate(const Twist2d &twist, double dt) {
     return integrate(Twist2d{static_cast<float>(twist.vx * dt), static_cast<float>(twist.vy * dt),
@@ -74,6 +78,11 @@ public:
   }
 
 protected:
+  static Pose2d wrapped(Pose2d pose) {
+    pose.yaw = wrap_angle(pose.yaw);
+    return pose;
+  }
+
   Pose2d pose_;
 };
 
@@ -92,9 +101,14 @@ public:
   /**
    * @brief Odometry for a base, at the origin.
    * @param config The base's geometry and motor mounting.
+   * @param max_step_angle The most either motor may turn between two updates,
+   *        rad at its shaft; a bigger jump (a multiturn count that wrapped, a
+   *        controller that restarted) is taken as a resync, not as motion. 0
+   *        (or less, or not finite) for no limit.
    */
-  explicit DiffDriveOdometry(const DiffDriveKinematics::Config &config)
-      : kinematics_(config) {}
+  explicit DiffDriveOdometry(const DiffDriveKinematics::Config &config, double max_step_angle = 0.0)
+      : kinematics_(config)
+      , max_step_angle_(max_step_angle) {}
 
   /**
    * @brief Advance to new motor angles.
@@ -102,11 +116,21 @@ public:
    * @param right The right motor's shaft angle, multiturn, rad.
    * @return The pose.
    * @note The first update after construction or resync() only records the
-   *       angles; the pose moves from the next one on.
+   *       angles; the pose moves from the next one on. An update whose angles
+   *       are not finite is ignored (the pose and the recorded angles stay as
+   *       they were), and one that jumps further than max_step_angle only
+   *       records the new angles.
    */
   const Pose2d &update(double left, double right) {
+    if (!(std::isfinite(left) && std::isfinite(right))) {
+      return odometry_.pose();
+    }
     if (synced_) {
-      odometry_.integrate(kinematics_.displacement(left - last_left_, right - last_right_));
+      const double dl = left - last_left_, dr = right - last_right_;
+      const bool limited = std::isfinite(max_step_angle_) && max_step_angle_ > 0.0;
+      if (!limited || (std::abs(dl) <= max_step_angle_ && std::abs(dr) <= max_step_angle_)) {
+        odometry_.integrate(kinematics_.displacement(dl, dr));
+      }
     }
     synced_ = true;
     last_left_ = left;
@@ -134,6 +158,7 @@ public:
 
 protected:
   DiffDriveKinematics kinematics_;
+  double max_step_angle_{0.0};
   PlanarOdometry odometry_;
   bool synced_{false};
   double last_left_{0.0};

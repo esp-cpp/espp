@@ -74,7 +74,8 @@ public:
    * @brief The motor speeds for a body velocity (inverse kinematics).
    * @param twist The body velocity; vy is ignored.
    * @return The motor speeds, scaled down together if one would pass
-   *         max_motor_speed; zero if the geometry is invalid.
+   *         max_motor_speed; zero if the geometry is invalid or the twist is
+   *         not finite.
    */
   MotorSpeeds motor_speeds(const Twist2d &twist) const {
     if (!is_valid()) {
@@ -127,9 +128,14 @@ public:
    * @param motors The speeds.
    * @param max_speed The limit, rad/s; 0 (or less, or not finite) for none.
    * @return The speeds, both scaled by the same factor if one was over the
-   *         limit: their ratio, and so the path's curvature, is kept.
+   *         limit: their ratio, and so the path's curvature, is kept. Zero if
+   *         either speed is not finite (NaN or inf), with or without a limit:
+   *         a command that is not a number stops the motors.
    */
   static MotorSpeeds desaturate(const MotorSpeeds &motors, float max_speed) {
+    if (!std::isfinite(motors.left) || !std::isfinite(motors.right)) {
+      return {};
+    }
     if (!finite_positive(max_speed)) {
       return motors;
     }

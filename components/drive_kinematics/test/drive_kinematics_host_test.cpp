@@ -264,6 +264,159 @@ TEST_CASE("OmniDriveKinematics: odometry from motor turns") {
   CHECK(o.pose().y == doctest::Approx(1.0).epsilon(1e-5));
 }
 
+TEST_CASE("DiffDriveOdometry: a quarter turn left is +pi/2") {
+  DiffDriveOdometry odo(chair());
+  // turning left in place: the left wheel backward, the right forward, each by
+  // a quarter of the circle of the track's radius; the right motor is inverted
+  const double q = (kPi / 2) * 0.28 / 0.17 * 18.0;
+  odo.update(0.0, 0.0);
+  odo.update(-q, -q);
+  CHECK(odo.pose().yaw == doctest::Approx(kPi / 2).epsilon(1e-6));
+  CHECK(std::abs(odo.pose().x) < 1e-9);
+  CHECK(std::abs(odo.pose().y) < 1e-9);
+  // and back to the right
+  odo.update(0.0, 0.0);
+  CHECK(std::abs(odo.pose().yaw) < 1e-9);
+}
+
+TEST_CASE("DiffDriveOdometry: angles that are not finite are ignored") {
+  DiffDriveOdometry odo(chair());
+  odo.update(0.0, 0.0);
+  odo.update(NAN, 1.0);
+  CHECK(odo.pose() == Pose2d{});
+  odo.update(1.0, INFINITY);
+  CHECK(odo.pose() == Pose2d{});
+  odo.resync();
+  odo.update(0.0, 0.0);
+  const double turn = 18.0 / 0.17; // 1 m
+  odo.update(turn, -turn);
+  CHECK(odo.pose().x == doctest::Approx(1.0));
+  CHECK(std::isfinite(odo.pose().y));
+  CHECK(std::isfinite(odo.pose().yaw));
+  // a bad sample between two good ones: the next good one measures from the last good one
+  odo.update(NAN, NAN);
+  odo.update(2 * turn, -2 * turn);
+  CHECK(odo.pose().x == doctest::Approx(2.0));
+}
+
+TEST_CASE("DiffDriveOdometry: a jump past max_step_angle is a resync") {
+  const double turn = 18.0 / 0.17; // 1 m
+  DiffDriveOdometry odo(chair(), 2 * turn);
+  odo.update(0.0, 0.0);
+  odo.update(turn, -turn);
+  CHECK(odo.pose().x == doctest::Approx(1.0));
+  // the left motor's multiturn count wraps: taken as a restart, not a move
+  odo.update(turn - 65536.0, -turn);
+  CHECK(odo.pose().x == doctest::Approx(1.0));
+  odo.update(2 * turn - 65536.0, -2 * turn);
+  CHECK(odo.pose().x == doctest::Approx(2.0));
+}
+
+TEST_CASE("PlanarOdometry: steps that are not finite, and wrapped starting yaws") {
+  PlanarOdometry o(Pose2d{1.0, 2.0, 3 * kPi / 2});
+  CHECK(o.pose().yaw == doctest::Approx(-kPi / 2));
+  o.integrate(Twist2d{NAN, 0.0f, 0.0f});
+  o.integrate(Twist2d{1.0f, 0.0f, INFINITY});
+  o.integrate(Twist2d{1.0f, 0.0f, 0.0f}, NAN);
+  CHECK(o.pose().x == 1.0);
+  CHECK(o.pose().y == 2.0);
+  o.integrate(Twist2d{1.0f, 0.0f, 0.0f});
+  CHECK(o.pose().y == doctest::Approx(1.0)); // facing -y
+  o.reset(Pose2d{0.0, 0.0, 7.0});
+  CHECK(o.pose().yaw == doctest::Approx(7.0 - 2 * kPi));
+}
+
+TEST_CASE("desaturate: a speed that is not finite stops the motors") {
+  using M = DiffDriveKinematics::MotorSpeeds;
+  for (float limit : {10.0f, 0.0f}) {
+    CHECK(DiffDriveKinematics::desaturate(M{100.0f, NAN}, limit) == M{});
+    CHECK(DiffDriveKinematics::desaturate(M{NAN, 100.0f}, limit) == M{});
+    CHECK(DiffDriveKinematics::desaturate(M{INFINITY, 1.0f}, limit) == M{});
+    using O = OmniDriveKinematics<3>;
+    CHECK(O::desaturate({1.0f, NAN, 100.0f}, limit) == O::MotorSpeeds{});
+    CHECK(O::desaturate({-INFINITY, 1.0f, 2.0f}, limit) == O::MotorSpeeds{});
+  }
+  DiffDriveKinematics k(chair());
+  CHECK(k.motor_speeds({NAN, 0.0f, 0.0f}) == M{});
+  OmniDriveKinematics<3> k3(kiwi());
+  CHECK(k3.motor_speeds({0.0f, 0.0f, NAN}) == OmniDriveKinematics<3>::MotorSpeeds{});
+}
+
+TEST_CASE("OmniDriveKinematics: absolute wheel speeds, not just round trips") {
+  // kiwi: wheels at 0, 120 and 240 degrees, 0.2 m out, rolling tangentially (CCW)
+  OmniDriveKinematics<3> k(kiwi());
+  // turning CCW at 1 rad/s, every contact point moves 0.2 m/s along its roll direction
+  for (float m : k.motor_speeds({0.0f, 0.0f, 1.0f})) {
+    CHECK(m == doctest::Approx(0.2 / 0.05).epsilon(1e-6));
+  }
+  // forward at 0.3 m/s: the wheel at 0 deg rolls across it; the others at -+cos(30)
+  auto f = k.motor_speeds({0.3f, 0.0f, 0.0f});
+  CHECK(std::abs(f[0]) < 1e-6f);
+  CHECK(f[1] == doctest::Approx(-0.3 * std::sin(2 * kPi / 3) / 0.05).epsilon(1e-6));
+  CHECK(f[2] == doctest::Approx(0.3 * std::sin(2 * kPi / 3) / 0.05).epsilon(1e-6));
+  // and a quarter turn from the motors' turns is +pi/2
+  PlanarOdometry o;
+  const auto q = k.motor_speeds({0.0f, 0.0f, static_cast<float>(kPi / 2)});
+  o.integrate(k.displacement({q[0], q[1], q[2]}));
+  CHECK(o.pose().yaw == doctest::Approx(kPi / 2).epsilon(1e-6));
+}
+
+TEST_CASE("OmniDriveKinematics: mecanum against the closed form") {
+  // an X layout of mecanum wheels with 45 degree rollers: r = 0.05 m, the wheels
+  // lx = 0.2 m ahead or behind and ly = 0.15 m beside the centre. Each pushes
+  // along heading -+45 degrees, with the effective radius r cos(45 degrees).
+  const double r = 0.05, lx = 0.2, ly = 0.15;
+  const float d = static_cast<float>(kPi / 4);
+  const float re = static_cast<float>(r * std::cos(kPi / 4));
+  OmniDriveKinematics<4>::Config c;
+  c.wheels[0] = {.x = float(lx), .y = float(ly), .roll_direction = -d, .radius = re};   // FL
+  c.wheels[1] = {.x = float(lx), .y = float(-ly), .roll_direction = d, .radius = re};   // FR
+  c.wheels[2] = {.x = float(-lx), .y = float(ly), .roll_direction = d, .radius = re};   // RL
+  c.wheels[3] = {.x = float(-lx), .y = float(-ly), .roll_direction = -d, .radius = re}; // RR
+  OmniDriveKinematics<4> k(c);
+  REQUIRE(k.is_full_rank());
+  const double vx = 0.7, vy = 0.3, wz = 0.5;
+  const double closed[4] = {(vx - vy - (lx + ly) * wz) / r, (vx + vy + (lx + ly) * wz) / r,
+                            (vx + vy - (lx + ly) * wz) / r, (vx - vy + (lx + ly) * wz) / r};
+  CHECK(closed[0] == doctest::Approx(4.5));
+  CHECK(closed[1] == doctest::Approx(23.5));
+  CHECK(closed[2] == doctest::Approx(16.5));
+  CHECK(closed[3] == doctest::Approx(11.5));
+  auto m = k.motor_speeds({float(vx), float(vy), float(wz)});
+  for (int i = 0; i < 4; i++) {
+    CAPTURE(i);
+    CHECK(m[i] == doctest::Approx(closed[i]).epsilon(1e-6));
+  }
+  auto t = k.twist(m);
+  CHECK(t.vx == doctest::Approx(vx).epsilon(1e-6));
+  CHECK(t.vy == doctest::Approx(vy).epsilon(1e-6));
+  CHECK(t.wz == doctest::Approx(wz).epsilon(1e-6));
+}
+
+TEST_CASE("OmniDriveKinematics: displacement stays in double") {
+  // a kiwi whose origin is 100 m from its wheels: badly conditioned, so the
+  // float rounding of motor speeds shows in estimate(), but displacement() of
+  // double turns recovers the motion
+  auto c = kiwi();
+  for (auto &w : c.wheels) {
+    w.x += 100.0f;
+  }
+  OmniDriveKinematics<3> k(c);
+  REQUIRE(k.is_full_rank());
+  const double vx = 0.1, vy = 0.2, wz = 0.3;
+  std::array<double, 3> turns{};
+  for (int i = 0; i < 3; i++) {
+    const auto &w = c.wheels[i];
+    const double th = w.roll_direction, x = w.x, y = w.y;
+    turns[i] = (std::cos(th) * (vx - wz * y) + std::sin(th) * (vy + wz * x)) / w.radius;
+  }
+  auto t = k.displacement(turns);
+  CHECK(t.vx == doctest::Approx(vx).epsilon(1e-6));
+  CHECK(t.vy == doctest::Approx(vy).epsilon(1e-6));
+  CHECK(t.wz == doctest::Approx(wz).epsilon(1e-6));
+  CHECK(k.displacement({NAN, 0.0, 0.0}) == Twist2d{});
+}
+
 TEST_CASE("formatters") {
   CHECK(fmt::format("{}", Twist2d{1.0f, 0.0f, -0.5f}) ==
         "Twist2d {vx: 1 m/s, vy: 0 m/s, wz: -0.5 rad/s}");
