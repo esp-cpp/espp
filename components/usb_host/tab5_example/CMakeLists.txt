@@ -17,6 +17,7 @@ set(EXTRA_COMPONENT_DIRS
   "../../../components/base_component"
   "../../../components/base_peripheral"
   "../../../components/bmi270"
+  "../../../components/camera"
   "../../../components/cli"
   "../../../components/codec"
   "../../../components/display"
