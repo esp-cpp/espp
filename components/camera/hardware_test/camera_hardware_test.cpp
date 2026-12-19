@@ -148,9 +148,9 @@ TEST_CASE("a camera streams frames until it is stopped") {
 
   // the rate once frames flow (the sensor takes a moment to start)
   REQUIRE(wait_until([&] { return seen.frames > 0; }, 3s));
-  const int first = seen.frames;
+  const uint32_t first = camera.frame_count();
   std::this_thread::sleep_for(1s);
-  const int frames = seen.frames - first;
+  const int frames = static_cast<int>(camera.frame_count() - first);
   MESSAGE(frames, " frames in 1 s");
   CHECK(frames >= MIN_FPS);
   CHECK(seen.width == camera.width());
