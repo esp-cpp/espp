@@ -1,6 +1,6 @@
 ## IDF Component Manager Manifest File
 license: "MIT"
-description: "Camera capture component for ESP-IDF: sensor bring-up, frame streaming in RGB / YUV / RAW formats, image controls and a safe stop / restart lifecycle, on top of esp_video (V4L2)"
+description: "Camera capture component for ESP-IDF: sensor bring-up, frame streaming in RGB / YUV / RAW / JPEG formats, image controls and a safe stop / restart lifecycle, on top of esp_video (V4L2, ESP32-P4 MIPI-CSI) or esp32-camera (ESP32 / ESP32-S3 DVP)"
 url: "https://github.com/esp-cpp/espp/tree/main/components/camera"
 repository: "git://github.com/esp-cpp/espp.git"
 maintainers:
@@ -13,16 +13,36 @@ tags:
   - Component
   - Camera
   - MIPI-CSI
+  - DVP
   - V4L2
+  - ESP32
+  - ESP32S3
   - ESP32P4
 dependencies:
   idf: ">=5.4"
   espp/base_component: ">=1.0"
   espp/task: ">=1.0"
-  # esp_video provides the V4L2 capture framework (MIPI-CSI receiver + ISP) and
-  # esp_cam_sensor the sensor drivers. The pins match the camera BSPs.
-  espressif/esp_video: ">=2.0,<2.4" # 2.4.0 fails to compile against the CI IDF (ISP_LL_EVENT_ERROR_MASK undeclared)
-  espressif/esp_ipa: ">=2.0,<2.3" # prebuilt 2.3.0 illegal-instructions at runtime on P4
-  espressif/esp_cam_sensor: ">=2.0,<2.4"
+  # ESP32-P4: esp_video provides the V4L2 capture framework (MIPI-CSI receiver +
+  # ISP) and esp_cam_sensor the sensor drivers. The pins match the camera BSPs.
+  espressif/esp_video:
+    version: ">=2.0,<2.4" # 2.4.0 fails to compile against the CI IDF (ISP_LL_EVENT_ERROR_MASK undeclared)
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_ipa:
+    version: ">=2.0,<2.3" # prebuilt 2.3.0 illegal-instructions at runtime on P4
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_cam_sensor:
+    version: ">=2.0,<2.4"
+    rules:
+      - if: "target == esp32p4"
+  # ESP32 / ESP32-S3: esp32-camera drives DVP sensors, its SCCB on an existing
+  # I2C master bus (checked with 2.1.7).
+  espressif/esp32-camera:
+    version: ">=2.1.7"
+    rules:
+      - if: "target in [esp32, esp32s3]"
 targets:
+  - esp32
+  - esp32s3
   - esp32p4

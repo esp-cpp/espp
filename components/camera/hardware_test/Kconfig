@@ -5,9 +5,11 @@ menu "camera"
         default 7
         help
             SDA of the I2C bus the camera sensor is on (default: the ESP32-P4
-            Function EV Board). The sensor itself is chosen with the
-            esp_cam_sensor options (e.g. CONFIG_CAMERA_SC2336) in the board
-            file, together with CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE.
+            Function EV Board). On the ESP32-P4 the sensor itself is chosen
+            with the esp_cam_sensor options (e.g. CONFIG_CAMERA_SC2336) in the
+            board file, together with
+            CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE; on the ESP32 /
+            ESP32-S3, esp32-camera detects it (set the DVP pins below).
 
     config ESPP_HW_TEST_CAMERA_SCL_GPIO
         int "Sensor SCCB (I2C) SCL GPIO"
@@ -22,5 +24,61 @@ menu "camera"
     config ESPP_HW_TEST_CAMERA_PWDN_GPIO
         int "Sensor power-down GPIO (-1: not connected)"
         default -1
+
+    if !IDF_TARGET_ESP32P4
+        comment "DVP sensor (ESP32 / ESP32-S3, esp32-camera)"
+
+    config ESPP_HW_TEST_CAMERA_D0_GPIO
+        int "DVP D0 GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_D1_GPIO
+        int "DVP D1 GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_D2_GPIO
+        int "DVP D2 GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_D3_GPIO
+        int "DVP D3 GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_D4_GPIO
+        int "DVP D4 GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_D5_GPIO
+        int "DVP D5 GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_D6_GPIO
+        int "DVP D6 GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_D7_GPIO
+        int "DVP D7 GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_VSYNC_GPIO
+        int "DVP VSYNC GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_HREF_GPIO
+        int "DVP HREF GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_PCLK_GPIO
+        int "DVP PCLK GPIO"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_XCLK_GPIO
+        int "DVP XCLK GPIO (-1: the module has its own clock)"
+        default -1
+
+    config ESPP_HW_TEST_CAMERA_XCLK_FREQ_HZ
+        int "DVP XCLK frequency (Hz)"
+        default 20000000
+    endif
 
 endmenu

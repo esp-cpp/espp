@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -13,6 +14,8 @@
 #include <string_view>
 #include <variant>
 #include <vector>
+
+#include <sdkconfig.h>
 
 #include <driver/gpio.h>
 #include <driver/i2c_master.h>
@@ -32,21 +35,24 @@ namespace espp {
  * recovery after a capture error - so a board support package only has to say
  * how its camera is wired.
  *
- * The capture backend is Espressif's `esp_video` (V4L2) framework. This version
- * supports MIPI-CSI sensors on the ESP32-P4 (`CsiConfig`), with the frames in
- * any pixel format the pipeline offers - processed by the ISP (RGB565, RGB888,
- * YUV422, YUV420, greyscale) or straight from the sensor (RAW8 / RAW10 /
- * RAW12 Bayer). The interface is a `std::variant` so other connections can be
- * added beside it (see the README for the plan for DVP sensors on the
- * ESP32-S3 / -P4 and for the ESP32).
+ * The capture backend depends on the chip:
  *
- * The sensor driver comes from `esp_cam_sensor`: enable the sensors that may be
- * fitted in menuconfig (`Component config -> Espressif Camera Sensors
- * Configurations`), together with the capture device
- * (`CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE`). `esp_video` probes the
- * enabled sensors in turn and uses the first that answers.
+ * - **ESP32-P4: MIPI-CSI sensors (`CsiConfig`)** through Espressif's
+ *   `esp_video` (V4L2) framework, with the frames in any pixel format the
+ *   pipeline offers - processed by the ISP (RGB565, RGB888, YUV422, YUV420,
+ *   greyscale) or straight from the sensor (RAW8 / RAW10 / RAW12 Bayer). The
+ *   sensor driver comes from `esp_cam_sensor`: enable the sensors that may be
+ *   fitted in menuconfig (`Component config -> Espressif Camera Sensors
+ *   Configurations`), together with the capture device
+ *   (`CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE`). `esp_video` probes the
+ *   enabled sensors in turn and uses the first that answers.
+ * - **ESP32 and ESP32-S3: parallel (DVP) sensors (`DvpConfig`)** - OV2640,
+ *   OV3660, OV5640, GC0308, ... - through Espressif's `esp32-camera` driver,
+ *   which detects the sensor itself. The sensor delivers JPEG (if it encodes
+ *   it), RGB565 (big-endian: `RGB565_BE`), YUV422 or greyscale. The frame
+ *   sizes are the driver's fixed list (QVGA, VGA, HD, ...).
  *
- * Only one `Camera` can run at a time: `esp_video` keeps one global pipeline.
+ * Only one `Camera` can run at a time: both drivers keep one global pipeline.
  * start() on a second instance fails while the first is running.
  *
  * \section camera_ex1 Camera Example
@@ -93,7 +99,8 @@ public:
     /// sensor as a device on it; it does not create or delete the bus.
     i2c_master_bus_handle_t bus{nullptr};
     /// SCCB clock, in Hz. Many OmniVision / SmartSens sensors are unreliable
-    /// above 100 kHz while they are being probed.
+    /// above 100 kHz while they are being probed. The esp32-camera backend
+    /// (ESP32 / ESP32-S3) uses CONFIG_SCCB_CLK_FREQ instead.
     uint32_t frequency_hz{100'000};
   };
 
@@ -107,8 +114,36 @@ public:
     bool init_ldo{true};
   };
 
-  /// The interface the sensor is connected through.
-  using Interface = std::variant<CsiConfig>;
+  /// A sensor on the parallel (DVP) camera interface (ESP32 / ESP32-S3,
+  /// esp32-camera backend).
+  struct DvpConfig {
+    /// D0 - D7: the eight data lines, D0 first
+    std::array<gpio_num_t, 8> data_pins{GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC,
+                                        GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
+    gpio_num_t vsync_pin{GPIO_NUM_NC}; ///< Vertical sync (VSYNC)
+    gpio_num_t href_pin{GPIO_NUM_NC};  ///< Horizontal reference (HREF)
+    gpio_num_t pclk_pin{GPIO_NUM_NC};  ///< Pixel clock from the sensor (PCLK)
+    /// Clock to the sensor (XCLK), generated with LEDC; GPIO_NUM_NC when the
+    /// sensor module has its own oscillator.
+    gpio_num_t xclk_pin{GPIO_NUM_NC};
+    uint32_t xclk_frequency_hz{20'000'000}; ///< XCLK frequency (10 or 20 MHz typically)
+    uint8_t xclk_ledc_timer{0};             ///< LEDC timer generating XCLK
+    uint8_t xclk_ledc_channel{0};           ///< LEDC channel generating XCLK
+    gpio_num_t reset_pin{GPIO_NUM_NC};      ///< Sensor reset GPIO, if it is on a GPIO
+    gpio_num_t pwdn_pin{GPIO_NUM_NC};       ///< Sensor power-down GPIO, if it is on a GPIO
+    /// JPEG quality, 0 - 63 (lower is better and larger): JPEG only
+    uint8_t jpeg_quality{12};
+    /// The sensor's mounting: mirror (hmirror) and / or flip (vflip) its image,
+    /// applied at every start before the first frame (e.g. vflip for a sensor
+    /// mounted upside down). The HFLIP / VFLIP controls change them while
+    /// running.
+    bool hmirror{false};
+    bool vflip{false}; ///< See hmirror
+  };
+
+  /// The interface the sensor is connected through. Each chip supports one of
+  /// them: CsiConfig on the ESP32-P4, DvpConfig on the ESP32 / ESP32-S3.
+  using Interface = std::variant<CsiConfig, DvpConfig>;
 
   /// Image controls. Each is applied by whichever part of the pipeline
   /// implements it (the ISP or the sensor); one that neither implements is
@@ -135,23 +170,43 @@ public:
   /// Camera configuration.
   struct Config {
     SccbConfig sccb{}; ///< Where the sensor's control interface is
+    /// How the sensor is connected (the default is this chip's interface)
     Interface interface {
+#if CONFIG_IDF_TARGET_ESP32P4
       CsiConfig {}
-    }; ///< How the sensor is connected
+#else
+      DvpConfig {}
+#endif
+    };
     /// Drive the sensor's reset line when it is not on a GPIO (e.g. on an IO
     /// expander): called with true to assert reset, then false to release it,
     /// before the pipeline starts. Return false if the line could not be set;
     /// start() then fails. Leave empty when the reset is on a GPIO (set it in
     /// the interface config) or not connected.
     std::function<bool(bool assert_reset)> reset{nullptr};
-    PixelFormat format{PixelFormat::RGB565}; ///< Requested pixel format
+    /// Requested pixel format (the default is one every pipeline of this chip
+    /// delivers: RGB565 on the ESP32-P4, big-endian RGB565 from esp32-camera)
+#if CONFIG_IDF_TARGET_ESP32P4
+    PixelFormat format{PixelFormat::RGB565};
+#else
+    PixelFormat format{PixelFormat::RGB565_BE};
+#endif
     /// Requested frame width and height. 0 (either) picks the largest frame
     /// size the sensor offers in `format` that is at most `max_width` wide.
     /// The pipeline may adjust the request; width() / height() report what it
     /// chose.
     uint16_t width{0};
-    uint16_t height{0};       ///< Requested frame height (see width)
-    uint16_t max_width{1280}; ///< Widest frame size to pick when width/height are 0
+    /// Requested frame height (see width)
+    uint16_t height{0};
+    /// Widest frame size to pick when width/height are 0: 1280 on the
+    /// ESP32-P4, 320 (QVGA) on the ESP32 / ESP32-S3. On the ESP32 keep the
+    /// uncompressed formats at QVGA or below: its capture DMA cannot keep up
+    /// with larger ones (JPEG is fine at any size the sensor offers).
+#if CONFIG_IDF_TARGET_ESP32P4
+    uint16_t max_width{1280};
+#else
+    uint16_t max_width{320};
+#endif
     /// Number of capture buffers (each one whole frame, allocated by the
     /// pipeline). 2 lets the sensor fill one while the callback reads the other.
     uint8_t buffer_count{2};
@@ -215,12 +270,14 @@ public:
   /// \return The pixel format
   PixelFormat format() const;
 
-  /// Name of the capture device, e.g. "MIPI-CSI" (empty when not running).
+  /// Name of the capture device, e.g. "MIPI-CSI", or "DVP" on the ESP32 /
+  /// ESP32-S3 (empty when not running).
   /// \return The device name reported by the driver
   std::string device_name() const;
 
   /// The sensor's native output mode while running, as its driver names it,
-  /// e.g. "MIPI_2lane_24Minput_RAW10_1280x720_30fps" (empty when not running
+  /// e.g. "MIPI_2lane_24Minput_RAW10_1280x720_30fps"; on the ESP32 / ESP32-S3
+  /// the sensor and frame size, e.g. "OV3660 640x480" (empty when not running
   /// or not reported).
   /// \return The sensor mode name
   std::string sensor_mode() const;
@@ -230,6 +287,9 @@ public:
   uint32_t frame_count() const;
 
   /// Pixel formats the running pipeline can deliver (empty when not running).
+  /// esp32-camera (ESP32 / ESP32-S3) cannot enumerate them: there this is the
+  /// formats it can request from the detected sensor (JPEG only if the sensor
+  /// encodes it).
   /// \return The supported pixel formats
   std::vector<PixelFormat> supported_formats() const;
 
@@ -267,6 +327,11 @@ protected:
   bool choose_fourcc(uint32_t &fourcc);
   bool choose_frame_size(uint32_t fourcc, uint32_t &width, uint32_t &height);
   bool task_callback(std::mutex &m, std::condition_variable &cv, bool &task_notified);
+  // backend (camera_v4l2.cpp / camera_esp32_camera.cpp): wait for and deliver
+  // one frame, true when the task must exit; release the driver (with
+  // io_mutex_ held)
+  bool capture_frame();
+  void close_backend();
   bool is_camera_task() const;
   void stop_from_task();
   void teardown_pipeline();
@@ -298,9 +363,9 @@ protected:
   // frame callback, or a fatal capture error. A start() / stop() from another
   // task waits for that task to exit and clears it.
   std::atomic<bool> stop_requested_{false};
-  bool video_initialized_{false}; // esp_video_init() succeeded (needs deinit)
-  int fd_{-1};                    // capture device
-  mutable int isp_fd_{-1};        // ISP device, opened on the first ISP control
+  bool driver_initialized_{false}; // the capture driver is initialized (needs deinit)
+  int fd_{-1};                     // capture device
+  mutable int isp_fd_{-1};         // ISP device, opened on the first ISP control
   std::atomic<uint16_t> width_{0};
   std::atomic<uint16_t> height_{0};
   std::atomic<uint32_t> frame_count_{0};

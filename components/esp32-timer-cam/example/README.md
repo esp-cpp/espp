@@ -4,7 +4,11 @@ This example shows how to use the `espp::EspTimerCam` hardware abstraction
 component to automatically detect and initialize components on the
 ESP32-TimerCam.
 
-It initializes the LED, RTC, I2C, and ADC.
+It initializes the LED, RTC, I2C, and ADC, and the camera through the BSP
+(`camera_config()` / `initialize_camera()`, on `espp::Camera`): QVGA JPEG
+frames, which it streams over RTSP (`rtsp://<ip>:<port>/mjpeg/1`, advertised
+over mDNS) once WiFi is connected. Set the WiFi credentials and the RTSP port in
+menuconfig.
 
 https://github.com/user-attachments/assets/b0c0eb28-0ce1-466d-b6e5-debbc0e7f3f6
 
