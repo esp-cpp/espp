@@ -58,10 +58,11 @@ bool M5StackTab5::initialize_camera(const espp::Camera::Config &config) {
     camera_ = std::make_unique<espp::Camera>(config);
     started = camera_->start();
   } else if (camera_->is_running()) {
-    // Its callback and configuration stay in place: stop_camera() first to
-    // change them.
+    // Idempotent, matching the other initialize_* methods: keep the running
+    // camera (its callback and configuration) and report success. Call
+    // stop_camera() first to change them.
     logger_.warn("Camera already initialized");
-    return false;
+    return true;
   } else {
     // stopped (or stopping): start afresh with this configuration
     started = camera_->start(config);
