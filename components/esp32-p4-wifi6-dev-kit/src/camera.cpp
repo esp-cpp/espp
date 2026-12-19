@@ -34,6 +34,9 @@ bool Esp32P4Wifi6DevKit::initialize_camera(const espp::Camera::Config &config) {
     return camera_->start();
   }
   if (camera_->is_running()) {
+    // Idempotent, matching the other initialize_* methods: keep the running
+    // camera (its callback and configuration) and report success. Call
+    // stop_camera() first to change them.
     logger_.warn("Camera already initialized");
     return true;
   }

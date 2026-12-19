@@ -572,7 +572,8 @@ public:
   /// start streaming. Use this for formats other than RGB565 (YUV, RAW, ...)
   /// or other frame sizes.
   /// \param config The camera configuration
-  /// \return true if the camera is streaming (also if it already was)
+  /// \return true if the camera started streaming, false if it failed or was
+  ///         already running (stop_camera() first to change its configuration)
   bool initialize_camera(const espp::Camera::Config &config);
 
   /// The camera, for its image controls (set_control(), ...) and frame
