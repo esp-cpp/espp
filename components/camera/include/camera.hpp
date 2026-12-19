@@ -286,8 +286,11 @@ protected:
   // task_ (which another task may be replacing)
   std::atomic<Task::task_id_t> task_id_{};
   std::vector<uint32_t> device_fourccs_; // formats the capture device offers
-  // serializes the pipeline's file descriptors between the camera task
-  // (dequeue / requeue), the control calls and the teardown
+  // serializes the control calls against the teardown (which closes the file
+  // descriptors) and guards the pipeline description (device name, formats).
+  // The camera task's dequeue / requeue does not take it: only that task (or a
+  // task that has joined it) tears the pipeline down, and esp_video serializes
+  // its buffer queue against the control ioctls itself.
   mutable std::mutex io_mutex_;
   std::unique_ptr<Task> task_;
   std::atomic<bool> initialized_{false};

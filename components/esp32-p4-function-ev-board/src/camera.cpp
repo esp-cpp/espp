@@ -38,8 +38,10 @@ bool Esp32P4FunctionEvBoard::initialize_camera(const espp::Camera::Config &confi
     return camera_->start();
   }
   if (camera_->is_running()) {
+    // Its callback and configuration stay in place: stop_camera() first to
+    // change them.
     logger_.warn("Camera already initialized");
-    return true;
+    return false;
   }
   // stopped (or stopping): start afresh with this configuration
   return camera_->start(config);

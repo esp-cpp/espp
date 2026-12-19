@@ -104,7 +104,6 @@ TEST_CASE("a camera streams RGB565 frames until it is stopped") {
   const int frames = seen.frames;
   MESSAGE(frames, " frames in 1 s");
   CHECK(frames >= 10);
-  CHECK(camera.frame_count() == static_cast<uint32_t>(frames));
   CHECK(seen.width == camera.width());
   CHECK(seen.height == camera.height());
   CHECK(seen.format == static_cast<int>(PixelFormat::RGB565));
@@ -115,6 +114,8 @@ TEST_CASE("a camera streams RGB565 frames until it is stopped") {
   CHECK_FALSE(camera.is_running());
   CHECK(camera.width() == 0);
   CHECK(camera.device_name().empty());
+  // the task has been joined: every counted frame reached the callback
+  CHECK(camera.frame_count() == static_cast<uint32_t>(seen.frames));
   const int after_stop = seen.frames;
   std::this_thread::sleep_for(300ms);
   CHECK(seen.frames == after_stop);
@@ -293,6 +294,8 @@ TEST_CASE("start() right after a stop() from the callback waits for its teardown
   REQUIRE(camera->start());
   CHECK(wait_until([&] { return frames >= 5; }, 2s));
   CHECK(camera->is_running());
+  // the callback uses the locals above: stop the camera before they go
+  camera.reset();
 }
 
 TEST_CASE("start() from the frame callback after stop() fails, and start() elsewhere works") {
@@ -319,6 +322,31 @@ TEST_CASE("start() from the frame callback after stop() fails, and start() elsew
   frames = 0;
   REQUIRE(camera->start());
   CHECK(wait_until([&] { return frames >= 5; }, 2s));
+  // the callback uses the locals above: stop the camera before they go
+  camera.reset();
+}
+
+TEST_CASE("a start(config) that fails keeps the previous configuration") {
+  Seen seen;
+  espp::Camera camera(config(seen));
+  REQUIRE(camera.start());
+  const auto formats = camera.supported_formats();
+  camera.stop();
+  if (std::find(formats.begin(), formats.end(), PixelFormat::JPEG) != formats.end()) {
+    MESSAGE("this pipeline offers JPEG; nothing to test");
+    return;
+  }
+  Seen unused;
+  auto jpeg = config(unused);
+  jpeg.format = PixelFormat::JPEG;
+  CHECK_FALSE(camera.start(jpeg));
+  CHECK_FALSE(camera.is_running());
+  CHECK(camera.format() == PixelFormat::RGB565);
+  // a plain start() uses the configuration that was last accepted
+  REQUIRE(camera.start());
+  CHECK(wait_until([&] { return seen.frames >= 3; }, 2s));
+  CHECK(seen.format == static_cast<int>(PixelFormat::RGB565));
+  camera.stop();
 }
 
 TEST_CASE("image controls report their range and accept values while running") {

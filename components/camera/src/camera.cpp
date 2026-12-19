@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <span>
 
 #include <fcntl.h>
 #include <sys/ioctl.h>
@@ -29,31 +30,45 @@ std::atomic<Camera *> g_active_camera{nullptr};
 
 // The V4L2 formats that deliver each PixelFormat, in order of preference. RAW
 // comes in the sensor's Bayer order, so any of the four is a match.
-std::vector<uint32_t> fourccs_for(Camera::PixelFormat format) {
+std::span<const uint32_t> fourccs_for(Camera::PixelFormat format) {
   using PF = Camera::PixelFormat;
+  static constexpr uint32_t rgb565[] = {V4L2_PIX_FMT_RGB565};
+  static constexpr uint32_t rgb565_be[] = {V4L2_PIX_FMT_RGB565X};
+  static constexpr uint32_t rgb888[] = {V4L2_PIX_FMT_RGB24};
+  static constexpr uint32_t uyvy[] = {V4L2_PIX_FMT_UYVY};
+  static constexpr uint32_t yuyv[] = {V4L2_PIX_FMT_YUYV};
+  static constexpr uint32_t yuv420[] = {V4L2_PIX_FMT_YUV420};
+  static constexpr uint32_t grey[] = {V4L2_PIX_FMT_GREY};
+  static constexpr uint32_t raw8[] = {V4L2_PIX_FMT_SBGGR8, V4L2_PIX_FMT_SGBRG8, V4L2_PIX_FMT_SGRBG8,
+                                      V4L2_PIX_FMT_SRGGB8};
+  static constexpr uint32_t raw10[] = {V4L2_PIX_FMT_SBGGR10, V4L2_PIX_FMT_SGBRG10,
+                                       V4L2_PIX_FMT_SGRBG10, V4L2_PIX_FMT_SRGGB10};
+  static constexpr uint32_t raw12[] = {V4L2_PIX_FMT_SBGGR12, V4L2_PIX_FMT_SGBRG12,
+                                       V4L2_PIX_FMT_SGRBG12, V4L2_PIX_FMT_SRGGB12};
+  static constexpr uint32_t jpeg[] = {V4L2_PIX_FMT_JPEG};
   switch (format) {
   case PF::RGB565:
-    return {V4L2_PIX_FMT_RGB565};
+    return rgb565;
   case PF::RGB565_BE:
-    return {V4L2_PIX_FMT_RGB565X};
+    return rgb565_be;
   case PF::RGB888:
-    return {V4L2_PIX_FMT_RGB24};
+    return rgb888;
   case PF::YUV422_UYVY:
-    return {V4L2_PIX_FMT_UYVY};
+    return uyvy;
   case PF::YUV422_YUYV:
-    return {V4L2_PIX_FMT_YUYV};
+    return yuyv;
   case PF::YUV420:
-    return {V4L2_PIX_FMT_YUV420};
+    return yuv420;
   case PF::GREY:
-    return {V4L2_PIX_FMT_GREY};
+    return grey;
   case PF::RAW8:
-    return {V4L2_PIX_FMT_SBGGR8, V4L2_PIX_FMT_SGBRG8, V4L2_PIX_FMT_SGRBG8, V4L2_PIX_FMT_SRGGB8};
+    return raw8;
   case PF::RAW10:
-    return {V4L2_PIX_FMT_SBGGR10, V4L2_PIX_FMT_SGBRG10, V4L2_PIX_FMT_SGRBG10, V4L2_PIX_FMT_SRGGB10};
+    return raw10;
   case PF::RAW12:
-    return {V4L2_PIX_FMT_SBGGR12, V4L2_PIX_FMT_SGBRG12, V4L2_PIX_FMT_SGRBG12, V4L2_PIX_FMT_SRGGB12};
+    return raw12;
   case PF::JPEG:
-    return {V4L2_PIX_FMT_JPEG};
+    return jpeg;
   }
   return {};
 }
@@ -211,11 +226,20 @@ bool Camera::start_impl(const Config *new_config) {
     logger_.debug("Camera already running");
     return true;
   }
-  if (new_config) {
-    config_ = *new_config;
-    logger_.set_verbosity(config_.log_level);
+  if (!new_config) {
+    return start_locked();
   }
-  return start_locked();
+  // A failed start keeps the previous configuration, so that a later start()
+  // still uses the last one that was accepted.
+  Config previous = std::move(config_);
+  config_ = *new_config;
+  logger_.set_verbosity(config_.log_level);
+  if (start_locked()) {
+    return true;
+  }
+  config_ = std::move(previous);
+  logger_.set_verbosity(config_.log_level);
+  return false;
 }
 
 bool Camera::settle_pending_stop() {
@@ -277,6 +301,12 @@ bool Camera::start_locked() {
     return false;
   }
 
+  // Compose the log line now: once the task runs, a stop() from the first
+  // frame callback (or a capture error) clears these fields on that task.
+  const std::string streaming = fmt::format(
+      "Camera streaming: {} {}x{} {} ({} buffers; sensor mode {})", device_name_, width_.load(),
+      height_.load(), to_string(config_.format), buffer_count_, sensor_mode_);
+
   using namespace std::placeholders;
   task_ = Task::make_unique({
       .callback = std::bind(&Camera::task_callback, this, _1, _2, _3),
@@ -292,9 +322,7 @@ bool Camera::start_locked() {
     teardown_pipeline();
     return false;
   }
-  logger_.info("Camera streaming: {} {}x{} {} ({} buffers; sensor mode {})", device_name_,
-               width_.load(), height_.load(), to_string(config_.format), buffer_count_,
-               sensor_mode_);
+  logger_.info("{}", streaming);
   return true;
 }
 
@@ -325,6 +353,9 @@ void Camera::stop_from_task() {
   // being torn down. It stays set until that call has reaped the task.
   stop_requested_ = true;
   teardown_pipeline();
+  // This task returns right after this and exits: forget its id, so a task
+  // created later at the same address is not taken for the camera task.
+  task_id_ = Task::task_id_t{};
 }
 
 bool Camera::is_running() const { return initialized_ && !stop_requested_; }

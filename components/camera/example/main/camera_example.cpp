@@ -158,7 +158,13 @@ extern "C" void app_main(void) {
   }
 #endif
 
-  logger.info("Camera example complete; streaming continues");
+  // A format that failed leaves the camera stopped: start it again with the
+  // last configuration it accepted.
+  if (!camera.is_running() && !camera.start()) {
+    logger.error("Could not restart the camera");
+  }
+  logger.info("Camera example complete; {}",
+              camera.is_running() ? "streaming continues" : "the camera is stopped");
   while (true) {
     std::this_thread::sleep_for(10s);
     logger.info("{} frames so far", camera.frame_count());
