@@ -19,8 +19,7 @@ idf_component_register(
     "input_drivers"
     "interrupt"
     "esp_lcd"
-    "esp_video"
-    "esp_cam_sensor"
+    "camera"
   REQUIRED_IDF_TARGETS "esp32p4"
   )
 
