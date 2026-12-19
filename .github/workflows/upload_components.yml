@@ -105,6 +105,7 @@ jobs:
             components/display
             components/display_drivers
             components/dns_server
+            components/drive_kinematics
             components/drv2605
             components/encoder
             components/esp-box
