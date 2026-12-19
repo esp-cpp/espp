@@ -98,6 +98,7 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/bq27220/example/main/bq27220_example.cpp \
   $(PROJECT_PATH)/components/button/example/main/button_example.cpp \
   $(PROJECT_PATH)/components/byte90/example/main/byte90_example.cpp \
+  $(PROJECT_PATH)/components/camera/example/main/camera_example.cpp \
   $(PROJECT_PATH)/components/canopen/example/main/canopen_example.cpp \
   $(PROJECT_PATH)/components/chsc6x/example/main/chsc6x_example.cpp \
   $(PROJECT_PATH)/components/cdr/example/main/cdr_example.cpp \
@@ -298,6 +299,7 @@ INPUT = \
   $(PROJECT_PATH)/components/bq27220/include/bq27220.hpp \
   $(PROJECT_PATH)/components/button/include/button.hpp \
   $(PROJECT_PATH)/components/byte90/include/byte90.hpp \
+  $(PROJECT_PATH)/components/camera/include/camera.hpp \
   $(PROJECT_PATH)/components/canopen/include/canopen_client.hpp \
   $(PROJECT_PATH)/components/canopen/include/canopen_format_helpers.hpp \
   $(PROJECT_PATH)/components/canopen/include/detail/canopen_core.hpp \

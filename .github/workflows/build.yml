@@ -111,6 +111,8 @@ jobs:
           target: esp32
         - path: 'components/byte90/example'
           target: esp32s3
+        - path: 'components/camera/example'
+          target: esp32p4
         - path: 'components/canopen/can_bridge_example'
           target: esp32s3
           command: 'IDF_COMPONENT_MANAGER=0 idf.py build'

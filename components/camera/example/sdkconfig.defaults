@@ -1,0 +1,27 @@
+CONFIG_IDF_TARGET="esp32p4"
+# ESP-IDF >= 6.0 defaults to chip revision v3; the ESP32-P4 Function EV Board
+# (and other early boards) have a v1.x chip
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# The capture buffers are whole frames: they live in PSRAM
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_200M=y
+
+# espp I2C on the ESP-IDF master bus API: the camera takes its bus handle
+CONFIG_ESPP_I2C_USE_NEW_API=y
+
+# MIPI-CSI capture (esp_video) with the ISP, and the sensor that is fitted: the
+# SC2336 module sold with the ESP32-P4 Function EV Board. esp_video probes
+# every enabled sensor and uses the first that answers (the others log probe
+# errors), so enable only the sensors that may be connected.
+CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE=y
+CONFIG_CAMERA_SC2336=y
+CONFIG_CAMERA_SC2336_AUTO_DETECT_MIPI_INTERFACE_SENSOR=y
+# The ISP pipeline controller runs auto exposure / white balance; without it
+# the ISP output keeps static gains and a heavy color cast.
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y

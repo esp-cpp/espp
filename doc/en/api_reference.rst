@@ -47,6 +47,7 @@ notes, the example, and the API generated from its headers.
    battery/index
    power/index
    rtc/index
+   camera
    thermistor
 
 .. _api-motor-control:

@@ -1,0 +1,46 @@
+menu "Camera Example Configuration"
+
+    config CAMERA_EXAMPLE_SCCB_SDA_GPIO
+        int "Sensor SCCB (I2C) SDA GPIO"
+        default 7
+        help
+            SDA of the I2C bus the camera sensor is on (default: the ESP32-P4
+            Function EV Board, whose camera shares the bus with the touch
+            controller and audio codec).
+
+    config CAMERA_EXAMPLE_SCCB_SCL_GPIO
+        int "Sensor SCCB (I2C) SCL GPIO"
+        default 8
+        help
+            SCL of the I2C bus the camera sensor is on.
+
+    config CAMERA_EXAMPLE_SCCB_FREQ_HZ
+        int "Sensor SCCB clock (Hz)"
+        default 100000
+        help
+            Many sensors are unreliable above 100 kHz while being probed.
+
+    config CAMERA_EXAMPLE_RESET_GPIO
+        int "Sensor reset GPIO (-1: not connected)"
+        default -1
+
+    config CAMERA_EXAMPLE_PWDN_GPIO
+        int "Sensor power-down GPIO (-1: not connected)"
+        default -1
+
+    config CAMERA_EXAMPLE_MAX_WIDTH
+        int "Widest frame size to use"
+        default 1280
+        help
+            The example streams the largest frame size the sensor offers that
+            is at most this wide.
+
+    config CAMERA_EXAMPLE_TRY_ALL_FORMATS
+        bool "Stream each pixel format the pipeline offers in turn"
+        default y
+        help
+            After streaming RGB565, restart the camera once in every other
+            pixel format the pipeline offers (YUV, RAW, ...) and report the
+            frames each one delivers.
+
+endmenu

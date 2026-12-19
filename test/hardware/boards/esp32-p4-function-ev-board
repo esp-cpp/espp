@@ -4,10 +4,12 @@
 # it sees edges the test does not make). Avoid the pins the board uses: I2C 7/8,
 # I2S 9-13, C6 SDIO 14-19 + 54, USB 24-27, Ethernet 28-31/34/35/49-52, SD 39-44,
 # PA 53, and the strapping pins 34-38. The spi tests' default pins (13 / 14) are
-# I2S and SDIO pins here, so the spi tests are not set up for this board.
+# I2S and SDIO pins here, so the spi tests are not set up for this board. The
+# camera tests use the SC2336 module sold with the board, its SCCB on the
+# internal I2C bus (GPIO 7 / 8).
 #
 #   PORT=/dev/cu.usbserial-... BOARD=esp32-p4-function-ev-board TARGET=esp32p4 \
-#     test/hardware/run_on_hardware.sh led interrupt timer nvs file_system
+#     test/hardware/run_on_hardware.sh led interrupt timer nvs file_system camera
 CONFIG_IDF_TARGET="esp32p4"
 # ESP-IDF >= 6.0 defaults to chip revision v3; this board has a v1.x chip
 CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
@@ -22,3 +24,11 @@ CONFIG_ESPP_HW_TEST_LED_GPIO=21
 CONFIG_ESPP_HW_TEST_LED_GPIO_2=22
 CONFIG_ESPP_HW_TEST_INTERRUPT_GPIO=32
 CONFIG_ESPP_HW_TEST_INTERRUPT_GPIO_2=22
+
+# camera: MIPI-CSI capture with the ISP, and the board's SC2336 sensor module
+CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE=y
+CONFIG_CAMERA_SC2336=y
+CONFIG_CAMERA_SC2336_AUTO_DETECT_MIPI_INTERFACE_SENSOR=y
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+CONFIG_ESPP_HW_TEST_CAMERA_SDA_GPIO=7
+CONFIG_ESPP_HW_TEST_CAMERA_SCL_GPIO=8

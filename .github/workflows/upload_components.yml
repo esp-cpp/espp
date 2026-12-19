@@ -46,6 +46,10 @@ jobs:
           #       m5stack-cardputer, m5stack-tab5, ...), so it is uploaded to the
           #       registry before they try to resolve it.
           #
+          # Note: camera is intentionally listed (out of alphabetical order) ahead
+          #       of the BSPs that depend on espp/camera (esp32-p4-function-ev-board),
+          #       so it is uploaded to the registry before they try to resolve it.
+          #
           # Note: lilygo-t5-47 is intentionally listed (out of alphabetical order)
           #       right after sx126x, the last of its dependencies (bq27220,
           #       pca9535, sx126x) to be uploaded, so it resolves them on its
@@ -105,6 +109,7 @@ jobs:
             components/encoder
             components/esp-box
             components/sdcard
+            components/camera
             components/ethernet
             components/esp32-p4-eth
             components/esp32-p4-function-ev-board
