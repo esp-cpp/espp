@@ -4,3 +4,10 @@ dependencies:
   idf:
     version: '>=5.0'
   espressif/mdns: '>=1.8'
+  espp/cli: '>=1.0'
+  espp/monitor: '>=1.0'
+  espp/nvs: '>=1.0'
+  espp/rtsp: '>=1.0'
+  espp/socket: '>=1.0'
+  espp/task: '>=1.0'
+  espp/wifi: '>=1.0'
