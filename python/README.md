@@ -45,6 +45,12 @@ This section gives a brief overview of what the scripts in this folder do.
   known few the stub generator fixes), and the bindings that change exposed:
   `FtpServer`'s root as a `str` / `os.PathLike`, `Vector2d`'s comparisons, and
   `Rgb` / `Hsv` conversion. Network-free; part of the wheel test command.
+- `math_3d_test.py`: Self-checking test of the 3D math bindings
+  (`Vector3d_float` / `_double`, `Quaternion_float` / `_double`, and the
+  `EulerAngles`, `AxisAngle` and `SwingTwist` they return): vector operations,
+  rotations and the ROS (Z-Y-X) Euler convention, the round trips through
+  axis-angle, rotation vectors and rotation matrices, swing-twist, slerp, the
+  bounds-checked index and the reprs. Part of the wheel test command.
 - `rtsp_client.py` and `rtsp_server.py`: These scripts demonstrate how to use the
   `espp` library to create an RTSP client and server. The server streams MJPEG
   video from a webcam or display capture. The camera path captures live

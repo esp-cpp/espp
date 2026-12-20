@@ -83,15 +83,17 @@ jobs:
             -DSDKCONFIG="$build/sdkconfig" -DIDF_TARGET=esp32s3 \
             -DESPP_HARDWARE_TESTS="$components" build
 
-      # The tests of components that do not build for the esp32s3 (e.g. the
-      # MIPI-CSI camera), with a board that has their hardware
-      - name: Build the hardware tests (esp32p4 only)
+      # The tests of components that do not build for the esp32s3, with a
+      # board that has their hardware - and the camera's, whose ESP32-P4
+      # backend (esp_video, MIPI-CSI) differs from the esp32s3 one built above
+      - name: Build the hardware tests (esp32p4)
         shell: bash
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
-          components=$(comm -13 <(test/hardware/components_for_target.sh esp32s3) \
-                                <(test/hardware/components_for_target.sh esp32p4) | tr '\n' ' ')
-          echo "components with hardware tests for the esp32p4 only: $components"
+          components=$( (comm -13 <(test/hardware/components_for_target.sh esp32s3) \
+                                  <(test/hardware/components_for_target.sh esp32p4); echo camera) \
+                        | sort -u | tr '\n' ' ')
+          echo "components with hardware tests for the esp32p4: $components"
           if [ -n "$components" ]; then
             BUILD_ONLY=1 TARGET=esp32p4 BOARD=esp32-p4-function-ev-board \
               test/hardware/run_on_hardware.sh $components

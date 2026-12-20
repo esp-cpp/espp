@@ -6,8 +6,10 @@
 #include "fast_math.hpp"
 #include "gaussian.hpp"
 #include "logger.hpp"
+#include "quaternion.hpp"
 #include "range_mapper.hpp"
 #include "vector2d.hpp"
+#include "vector3d.hpp"
 
 using namespace std::chrono_literals;
 
@@ -293,6 +295,56 @@ extern "C" void app_main(void) {
     // and that that's (close enough to) the same as the normalized vector
     fmt::print("normalized (slow):     {}\n", rotated.normalized());
     //! [vector2d example]
+  }
+
+  logger.info("=== vector3d ===");
+  {
+    //! [vector3d example]
+    espp::Vector3f a(1, 2, 3);
+    espp::Vector3f b(-2, 0.5f, 4);
+    fmt::print("a:              {}\n", a);
+    fmt::print("b:              {}\n", b);
+    fmt::print("a + b:          {}\n", a + b);
+    fmt::print("2 * a:          {}\n", 2.0f * a);
+    fmt::print("a . b:          {}\n", a.dot(b));
+    fmt::print("a x b:          {}\n", a.cross(b));
+    fmt::print("|a|:            {}\n", a.magnitude());
+    fmt::print("a normalized:   {}\n", a.normalized());
+    fmt::print("angle(a, b):    {} rad\n", a.angle(b));
+    fmt::print("a onto z:       {}\n", a.projected_onto(espp::Vector3f::unit_z()));
+    //! [vector3d example]
+  }
+
+  logger.info("=== quaternion ===");
+  {
+    //! [quaternion example]
+    using Q = espp::Quaternionf;
+    using V = espp::Vector3f;
+    // roll, pitch and yaw (radians), applied as intrinsic Z-Y-X like ROS's tf2
+    Q q = Q::from_euler(0.1f, -0.2f, 1.5f);
+    auto e = q.to_euler();
+    fmt::print("q:              {}\n", q);
+    fmt::print("rpy:            {}, {}, {}\n", e.roll, e.pitch, e.yaw);
+    fmt::print("q * x:          {}\n", q.rotate(V::unit_x()));
+    // a quarter turn about z takes x to y
+    Q quarter = Q::from_axis_angle(V::unit_z(), static_cast<float>(M_PI_2));
+    fmt::print("quarter * x:    {}\n", quarter * V::unit_x());
+    // a body's tilt from the gravity its accelerometer measures (at rest)
+    V accel(0.5f, -0.3f, 9.7f); // m/s^2, the reaction to gravity: "up" in the body
+    Q tilt = Q::from_two_vectors(accel, V::unit_z());
+    fmt::print("tilt:           {} rad\n", tilt.to_axis_angle().angle);
+    // tilt (swing) and the turn about the vertical (twist), separated
+    auto st = q.swing_twist(V::unit_z());
+    fmt::print("twist about up: {} rad\n", st.twist.to_euler().yaw);
+    fmt::print("lean:           {} rad\n", st.swing.to_axis_angle().angle);
+    // integrate a gyroscope's body rate: 0.5 rad/s about z for 1 s
+    Q heading = Q::identity();
+    for (int i = 0; i < 100; i++) {
+      heading = heading.integrated(V(0, 0, 0.5f), 0.01f);
+    }
+    fmt::print("integrated:     {} rad\n", heading.to_euler().yaw);
+    fmt::print("slerp halfway:  {}\n", Q::slerp(Q::identity(), quarter, 0.5f));
+    //! [quaternion example]
   }
 
   logger.info("=== Linear Interpolation ===");

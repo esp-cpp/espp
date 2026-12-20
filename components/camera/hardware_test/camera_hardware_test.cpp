@@ -8,8 +8,10 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 #include <esp_heap_caps.h>
 
@@ -18,6 +20,19 @@
 
 using namespace std::chrono_literals;
 using PixelFormat = espp::Camera::PixelFormat;
+
+// The format every pipeline delivers, used where a test does not care: RGB565
+// from the ESP32-P4's ISP, big-endian RGB565 from esp32-camera (DVP sensors on
+// the ESP32 / ESP32-S3).
+// The lowest frame rate a streaming test accepts: the P4's ISP delivers about
+// 30 fps; esp32-camera on the ESP32 far fewer uncompressed frames (QVGA).
+#if CONFIG_IDF_TARGET_ESP32P4
+constexpr PixelFormat NATIVE = PixelFormat::RGB565;
+constexpr int MIN_FPS = 10;
+#else
+constexpr PixelFormat NATIVE = PixelFormat::RGB565_BE;
+constexpr int MIN_FPS = 3;
+#endif
 
 // The pipeline and the task point back at the Camera
 static_assert(!std::is_copy_constructible_v<espp::Camera>);
@@ -48,28 +63,59 @@ struct Seen {
   std::atomic<bool> sequence_increases{true};
 };
 
-espp::Camera::Config config(Seen &seen, PixelFormat format = PixelFormat::RGB565) {
+espp::Camera::Config config(Seen &seen, PixelFormat format = NATIVE) {
   return {
-      .sccb = {.bus = sccb_bus().native_bus_handle()},
-      .interface =
-          espp::Camera::CsiConfig{
-              .reset_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_RESET_GPIO),
-              .pwdn_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_PWDN_GPIO),
-          },
-      .format = format,
-      .on_frame =
-          [&seen](const espp::Camera::Frame &frame) {
-            if (seen.frames > 0 && frame.sequence <= seen.last_sequence) {
-              seen.sequence_increases = false;
-            }
-            seen.last_sequence = frame.sequence;
-            seen.size = frame.size;
-            seen.width = frame.width;
-            seen.height = frame.height;
-            seen.format = static_cast<int>(frame.format);
-            ++seen.frames;
-          },
+    .sccb = {.bus = sccb_bus().native_bus_handle()},
+#if CONFIG_IDF_TARGET_ESP32P4
+    .interface =
+        espp::Camera::CsiConfig{
+            .reset_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_RESET_GPIO),
+            .pwdn_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_PWDN_GPIO),
+        },
+#else
+    .interface =
+        espp::Camera::DvpConfig{
+            .data_pins = {static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_D0_GPIO),
+                          static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_D1_GPIO),
+                          static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_D2_GPIO),
+                          static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_D3_GPIO),
+                          static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_D4_GPIO),
+                          static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_D5_GPIO),
+                          static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_D6_GPIO),
+                          static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_D7_GPIO)},
+            .vsync_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_VSYNC_GPIO),
+            .href_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_HREF_GPIO),
+            .pclk_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_PCLK_GPIO),
+            .xclk_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_XCLK_GPIO),
+            .xclk_frequency_hz = CONFIG_ESPP_HW_TEST_CAMERA_XCLK_FREQ_HZ,
+            .reset_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_RESET_GPIO),
+            .pwdn_pin = static_cast<gpio_num_t>(CONFIG_ESPP_HW_TEST_CAMERA_PWDN_GPIO),
+        },
+#endif
+    .format = format, .on_frame = [&seen](const espp::Camera::Frame &frame) {
+      if (seen.frames > 0 && frame.sequence <= seen.last_sequence) {
+        seen.sequence_increases = false;
+      }
+      seen.last_sequence = frame.sequence;
+      seen.size = frame.size;
+      seen.width = frame.width;
+      seen.height = frame.height;
+      seen.format = static_cast<int>(frame.format);
+      ++seen.frames;
+    },
   };
+}
+
+// A format the running pipeline does not offer (JPEG on the ESP32-P4's ISP,
+// RAW on esp32-camera)
+std::optional<PixelFormat> missing_format(const std::vector<PixelFormat> &offered) {
+  for (auto format :
+       {PixelFormat::JPEG, PixelFormat::RAW12, PixelFormat::RAW10, PixelFormat::RAW8}) {
+    if (std::find(offered.begin(), offered.end(), format) == offered.end()) {
+      return format;
+    }
+  }
+  return std::nullopt;
 }
 
 template <typename F> bool wait_until(F done, std::chrono::milliseconds timeout) {
@@ -86,7 +132,7 @@ size_t free_heap() { return heap_caps_get_free_size(MALLOC_CAP_DEFAULT); }
 
 } // namespace
 
-TEST_CASE("a camera streams RGB565 frames until it is stopped") {
+TEST_CASE("a camera streams frames until it is stopped") {
   Seen seen;
   espp::Camera camera(config(seen));
   CHECK_FALSE(camera.is_running());
@@ -100,13 +146,16 @@ TEST_CASE("a camera streams RGB565 frames until it is stopped") {
   MESSAGE("device ", camera.device_name(), ", sensor mode ", camera.sensor_mode(), ", ",
           camera.width(), "x", camera.height());
 
+  // the rate once frames flow (the sensor takes a moment to start)
+  REQUIRE(wait_until([&] { return seen.frames > 0; }, 3s));
+  const uint32_t first = camera.frame_count();
   std::this_thread::sleep_for(1s);
-  const int frames = seen.frames;
+  const int frames = static_cast<int>(camera.frame_count() - first);
   MESSAGE(frames, " frames in 1 s");
-  CHECK(frames >= 10);
+  CHECK(frames >= MIN_FPS);
   CHECK(seen.width == camera.width());
   CHECK(seen.height == camera.height());
-  CHECK(seen.format == static_cast<int>(PixelFormat::RGB565));
+  CHECK(seen.format == static_cast<int>(NATIVE));
   CHECK(seen.size == static_cast<size_t>(camera.width()) * camera.height() * 2);
   CHECK(seen.sequence_increases);
 
@@ -128,7 +177,7 @@ TEST_CASE("every pixel format the pipeline offers streams frames of that format"
   REQUIRE(camera.start());
   const auto formats = camera.supported_formats();
   REQUIRE_FALSE(formats.empty());
-  CHECK(std::find(formats.begin(), formats.end(), PixelFormat::RGB565) != formats.end());
+  CHECK(std::find(formats.begin(), formats.end(), NATIVE) != formats.end());
   camera.stop();
 
   for (auto format : formats) {
@@ -154,10 +203,10 @@ TEST_CASE("a format the pipeline does not offer fails to start, and the camera r
   REQUIRE(camera.start());
   auto formats = camera.supported_formats();
   camera.stop();
-  PixelFormat missing = PixelFormat::JPEG;
-  REQUIRE(std::find(formats.begin(), formats.end(), missing) == formats.end());
+  const auto missing = missing_format(formats);
+  REQUIRE(missing.has_value());
 
-  CHECK_FALSE(camera.start(config(seen, missing)));
+  CHECK_FALSE(camera.start(config(seen, *missing)));
   CHECK_FALSE(camera.is_running());
   CHECK(camera.width() == 0);
   REQUIRE(camera.start(config(seen)));
@@ -169,7 +218,7 @@ TEST_CASE("a running camera cannot be reconfigured; stop() first") {
   espp::Camera camera(config(seen));
   REQUIRE(camera.start());
   CHECK_FALSE(camera.start(config(seen, PixelFormat::YUV422_UYVY)));
-  CHECK(camera.format() == PixelFormat::RGB565);
+  CHECK(camera.format() == NATIVE);
   CHECK(camera.is_running());
 }
 
@@ -332,20 +381,16 @@ TEST_CASE("a start(config) that fails keeps the previous configuration") {
   REQUIRE(camera.start());
   const auto formats = camera.supported_formats();
   camera.stop();
-  if (std::find(formats.begin(), formats.end(), PixelFormat::JPEG) != formats.end()) {
-    MESSAGE("this pipeline offers JPEG; nothing to test");
-    return;
-  }
+  const auto missing = missing_format(formats);
+  REQUIRE(missing.has_value());
   Seen unused;
-  auto jpeg = config(unused);
-  jpeg.format = PixelFormat::JPEG;
-  CHECK_FALSE(camera.start(jpeg));
+  CHECK_FALSE(camera.start(config(unused, *missing)));
   CHECK_FALSE(camera.is_running());
-  CHECK(camera.format() == PixelFormat::RGB565);
+  CHECK(camera.format() == NATIVE);
   // a plain start() uses the configuration that was last accepted
   REQUIRE(camera.start());
   CHECK(wait_until([&] { return seen.frames >= 3; }, 2s));
-  CHECK(seen.format == static_cast<int>(PixelFormat::RGB565));
+  CHECK(seen.format == static_cast<int>(NATIVE));
   camera.stop();
 }
 
@@ -361,7 +406,12 @@ TEST_CASE("image controls report their range and accept values while running") {
   auto contrast = camera.control_range(Control::CONTRAST);
   REQUIRE(contrast.has_value());
   CHECK(contrast->minimum < contrast->maximum);
-  const int32_t value = (contrast->minimum + contrast->maximum) / 2 + 10;
+  // off the middle of the range by a step or a 25th of it (-2..2 on
+  // esp32-camera, 0..255 on the ESP32-P4's ISP)
+  const int32_t value =
+      std::min(contrast->maximum,
+               (contrast->minimum + contrast->maximum) / 2 +
+                   std::max(contrast->step, (contrast->maximum - contrast->minimum) / 25));
   CHECK(camera.set_control(Control::CONTRAST, value));
   auto read_back = camera.get_control(Control::CONTRAST);
   REQUIRE(read_back.has_value());
@@ -376,3 +426,27 @@ TEST_CASE("image controls report their range and accept values while running") {
   const int frames = seen.frames;
   CHECK(wait_until([&] { return seen.frames >= frames + 5; }, 2s));
 }
+
+#if !CONFIG_IDF_TARGET_ESP32P4
+TEST_CASE("the DVP sensor's mounting (mirror / flip) is applied at every start") {
+  using Control = espp::Camera::Control;
+  Seen seen;
+  auto cfg = config(seen);
+  auto &dvp = std::get<espp::Camera::DvpConfig>(cfg.interface);
+  dvp.hmirror = true;
+  dvp.vflip = true;
+  espp::Camera camera(cfg);
+  for (int i = 0; i < 2; ++i) {
+    CAPTURE(i);
+    REQUIRE(camera.start());
+    CHECK(camera.get_control(Control::HFLIP) == 1);
+    CHECK(camera.get_control(Control::VFLIP) == 1);
+    CHECK(wait_until([&] { return seen.frames >= 3; }, 2s));
+    // changed while running, then restored by the next start
+    CHECK(camera.set_control(Control::VFLIP, 0));
+    CHECK(camera.get_control(Control::VFLIP) == 0);
+    camera.stop();
+    seen.frames = 0;
+  }
+}
+#endif

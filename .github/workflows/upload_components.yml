@@ -47,8 +47,9 @@ jobs:
           #       registry before they try to resolve it.
           #
           # Note: camera is intentionally listed (out of alphabetical order) ahead
-          #       of the BSPs that depend on espp/camera (esp32-p4-*, m5stack-tab5),
-          #       so it is uploaded to the registry before they try to resolve it.
+          #       of the BSPs that depend on espp/camera (esp32-p4-*,
+          #       esp32-timer-cam, m5stack-tab5), so it is uploaded to the
+          #       registry before they try to resolve it.
           #
           # Note: lilygo-t5-47 is intentionally listed (out of alphabetical order)
           #       right after sx126x, the last of its dependencies (bq27220,

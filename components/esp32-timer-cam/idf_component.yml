@@ -20,6 +20,7 @@ dependencies:
   espp/adc: '>=1.0'
   espp/base_component: '>=1.0'
   espp/bm8563: '>=1.0'
+  espp/camera: '>=1.0'
   espp/i2c: '>=1.0'
   espp/interrupt: '>=1.0'
   espp/led: '>=1.0'

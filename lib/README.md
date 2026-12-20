@@ -230,6 +230,15 @@ be fixed by hand:
 
 - bogus implicit default constructors (`Logger`, `Task`, the RTSP packetizers, ...),
 - template-class nested args (`RangeMapper<int>`, `Bezier<espp::Vector2f>`, `Vector2d<float>`),
+- the 3D math (`_fix_3d_math`): the `Vector3d`, `Quaternion`, `EulerAngles`,
+  `AxisAngle` and `SwingTwist` specializations (float and double) spelled out
+  where litgen leaves them bare or unqualified; a `__getitem__` / `__setitem__`
+  on `Vector3d` that takes python's indices and raises `IndexError` (C++'s
+  `operator[]` is not range-checked), with `__len__`; reprs, copies
+  (`__copy__`, `__deepcopy__`, a copy constructor) and `scalar * vector`; and
+  the `SwingTwist` classes registered ahead of the `Quaternion`s, so
+  `swing_twist`'s signature names the python class. Each pass fails the
+  generator if it matches nothing (`_BindingFixError`),
 - static/instance method duplicates (`Task::get_id`),
 - base classes litgen leaves out (`UdpSocket` / `TcpSocket` from `Socket`,
   `BatteryLipo` / `BatteryLion` from `Battery`; `_BASE_CLASS_FIX`),

@@ -13,4 +13,6 @@ signal-processing filters.
     gaussian
     range_mapper
     vector2d
+    vector3d
+    quaternion
     color
