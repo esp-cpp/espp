@@ -218,8 +218,8 @@ protected:
     e.twist = Twist2d{static_cast<float>(t[0]), static_cast<float>(t[1]), static_cast<float>(t[2])};
     double sum = 0.0;
     for (size_t i = 0; i < N; i++) {
-      const double fit = rows_[i][0] * t[0] + rows_[i][1] * t[1] + rows_[i][2] * t[2];
-      sum += (ground[i] - fit) * (ground[i] - fit);
+      const double predicted = rows_[i][0] * t[0] + rows_[i][1] * t[1] + rows_[i][2] * t[2];
+      sum += (ground[i] - predicted) * (ground[i] - predicted);
     }
     e.residual = static_cast<float>(std::sqrt(sum / static_cast<double>(N)));
     return e;
