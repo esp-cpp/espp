@@ -21,7 +21,7 @@ public:
    * @brief Constructor for the vector (0, 0). Unlike the one from values, not
    *        explicit, so {} and a Config that leaves a Vector2d out compile.
    */
-  Vector2d()
+  constexpr Vector2d()
       : x_(0)
       , y_(0) {}
 

@@ -10,6 +10,22 @@
 #include "vector3d.hpp"
 
 namespace espp {
+/// @brief Roll, pitch and yaw, in radians (see Quaternion's conventions).
+template <typename T> struct EulerAngles {
+  T roll{0};  ///< About x, applied first.
+  T pitch{0}; ///< About y.
+  T yaw{0};   ///< About z, applied last.
+};
+
+/// @brief A rotation as an axis and an angle.
+template <typename T> struct AxisAngle {
+  Vector3d<T> axis{Vector3d<T>::unit_x()}; ///< Unit axis; unit_x() for the identity.
+  T angle{0};                              ///< Radians, in [0, pi].
+};
+
+template <typename T> class Quaternion;
+template <typename T> struct SwingTwist;
+
 /**
  * @brief A rotation in 3D, as a unit quaternion.
  *
@@ -35,26 +51,9 @@ template <typename T> class Quaternion {
 
 public:
   using Vector = Vector3d<T>;
-
-  /// @brief Roll, pitch and yaw, in radians (see the class's conventions).
-  struct Euler {
-    T roll{0};  ///< About x, applied first.
-    T pitch{0}; ///< About y.
-    T yaw{0};   ///< About z, applied last.
-  };
-
-  /// @brief A rotation as an axis and an angle.
-  struct AxisAngle {
-    Vector axis{Vector::unit_x()}; ///< Unit axis; unit_x() for the identity.
-    T angle{0};                    ///< Radians, in [0, pi].
-  };
-
-  /// @brief A rotation split into a swing (about an axis perpendicular to a
-  /// given direction) and a twist (about that direction), as swing * twist.
-  struct SwingTwist {
-    Quaternion swing; ///< The part that tilts the direction.
-    Quaternion twist; ///< The part about the direction.
-  };
+  using Euler = EulerAngles<T>;           ///< Roll, pitch and yaw (espp::EulerAngles).
+  using AxisAngle = espp::AxisAngle<T>;   ///< An axis and an angle (espp::AxisAngle).
+  using SwingTwist = espp::SwingTwist<T>; ///< Swing and twist (espp::SwingTwist).
 
   /// @brief The identity rotation. Not explicit, so a Quaternion member of a
   ///        designated-initializer Config can be left out, or given as {}.
@@ -297,31 +296,35 @@ public:
   /**
    * @brief Roll, pitch and yaw (intrinsic Z-Y-X, as ROS's tf2 getRPY).
    * @return The angles: roll and yaw in [-pi, pi], pitch in [-pi/2, pi/2].
-   * @note At pitch = +-pi/2 (gimbal lock) roll and yaw are not unique; roll is
-   *       then given as 0. Only a pitch within a few ULPs of +-pi/2 is taken as
-   *       locked: pitch comes from atan2 of its sine and cosine, which stays
-   *       accurate right up to the lock.
+   *         from_euler() of them gives back this rotation to within a few ULPs,
+   *         at every pitch.
+   * @note At pitch = +-pi/2 (gimbal lock) roll and yaw are not unique: roll is
+   *       then 0 and yaw carries the whole turn about z. Beside the lock, roll
+   *       and yaw each depend sharply on the rotation, though together they
+   *       still reproduce it.
    */
   Euler to_euler() const {
     Quaternion q = normalized();
     Euler e;
-    const T sinp = T(2) * (q.w_ * q.y_ - q.z_ * q.x_);
-    if (std::abs(sinp) >= T(1) - T(16) * std::numeric_limits<T>::epsilon()) {
-      e.pitch = std::copysign(std::numbers::pi_v<T> / T(2), sinp);
-      e.roll = T(0);
-      e.yaw = T(-2) * std::atan2(q.x_, q.w_) * (sinp > 0 ? T(1) : T(-1));
-      // keep yaw in [-pi, pi]
-      e.yaw = std::remainder(e.yaw, T(2) * std::numbers::pi_v<T>);
-      return e;
-    }
     // the rotation matrix's first column is (cos p cos y, cos p sin y, -sin p):
-    // its first two entries give cos p, which asin(sinp) would lose near the lock
+    // pitch from atan2 of its sine and cosine stays accurate up to the lock
+    const T sinp = T(2) * (q.w_ * q.y_ - q.z_ * q.x_);
     const T r00 = T(1) - T(2) * (q.y_ * q.y_ + q.z_ * q.z_);
     const T r10 = T(2) * (q.w_ * q.z_ + q.x_ * q.y_);
-    e.pitch = std::atan2(sinp, std::hypot(r00, r10));
-    e.roll = std::atan2(T(2) * (q.w_ * q.x_ + q.y_ * q.z_),
-                        T(1) - T(2) * (q.x_ * q.x_ + q.y_ * q.y_));
-    e.yaw = std::atan2(r10, r00);
+    const T cosp = std::hypot(r00, r10);
+    e.pitch = std::atan2(sinp, cosp);
+    // at the lock (cos p at rounding level) the roll is taken as 0
+    e.roll = cosp <= T(4) * std::numeric_limits<T>::epsilon()
+                 ? T(0)
+                 : std::atan2(T(2) * (q.w_ * q.x_ + q.y_ * q.z_),
+                              T(1) - T(2) * (q.x_ * q.x_ + q.y_ * q.y_));
+    // yaw: what is left, about z, after the pitch and the roll. Near the lock
+    // the roll and yaw axes nearly coincide, and the roll's error (rounding over
+    // cos p) is taken up here, so the three still give back the rotation.
+    const Quaternion rest =
+        q * (from_axis_angle(Vector::unit_y(), e.pitch) * from_axis_angle(Vector::unit_x(), e.roll))
+                .conjugate();
+    e.yaw = std::remainder(T(2) * std::atan2(rest.z_, rest.w_), T(2) * std::numbers::pi_v<T>);
     return e;
   }
 
@@ -336,9 +339,10 @@ public:
     }
     Vector v = q.vec();
     T s = v.magnitude();
-    if (!(s > T(0))) {
+    if (s == T(0)) {
       return AxisAngle{};
     }
+    // (a NaN rotation stays NaN)
     return AxisAngle{v / s, T(2) * std::atan2(s, q.w_)};
   }
 
@@ -351,7 +355,7 @@ public:
     }
     Vector v = q.vec();
     T s = v.magnitude();
-    if (!(s > T(0))) {
+    if (s == T(0)) {
       return Vector::zero();
     }
     return v * (T(2) * std::atan2(s, q.w_) / s);
@@ -455,6 +459,13 @@ protected:
   T x_{0};
   T y_{0};
   T z_{0};
+};
+
+/// @brief A rotation split into a swing (about an axis perpendicular to a
+///        given direction) and a twist (about that direction), as swing * twist.
+template <typename T> struct SwingTwist {
+  Quaternion<T> swing; ///< The part that tilts the direction.
+  Quaternion<T> twist; ///< The part about the direction.
 };
 
 typedef Quaternion<float> Quaternionf;    ///< Typedef for 32 bit floating point quaternions.

@@ -178,7 +178,7 @@ TEST_CASE("Quaternion Euler angles at gimbal lock") {
     CHECK(e.pitch == approx(sign * kPi / 2));
     CHECK(e.roll == 0.0);
     // roll and yaw are not unique here, but the rotation is the same
-    CHECK(Q::from_euler(e).angle_to(q) < 1e-6);
+    CHECK(Q::from_euler(e).angle_to(q) < 1e-14);
   }
 }
 
@@ -325,8 +325,8 @@ TEST_CASE("Quaternion Euler angles near gimbal lock") {
       CAPTURE(delta);
       CHECK(e.pitch == doctest::Approx(sign * (kPi / 2 - delta)).epsilon(1e-12));
       // roll and yaw each lose about eps / cos(pitch) there, as any Z-Y-X
-      // extraction must; the rotation they give back is as good as that
-      CHECK(Q::from_euler(e).angle_to(q) < std::max(1e-12, 1e-15 / delta));
+      // extraction must, but together they still give back the rotation
+      CHECK(Q::from_euler(e).angle_to(q) < 1e-14);
       if (delta >= 1e-5) {
         CHECK(e.roll == doctest::Approx(0.4).epsilon(1e-9));
         CHECK(e.yaw == doctest::Approx(-0.7).epsilon(1e-9));
@@ -341,8 +341,45 @@ TEST_CASE("Quaternion Euler angles at gimbal lock in float") {
     Qf q = Qf::from_euler(0.4f, sign * std::numbers::pi_v<float> / 2, -0.7f);
     auto e = q.to_euler();
     CHECK(e.pitch == doctest::Approx(sign * std::numbers::pi_v<float> / 2).epsilon(1e-6));
-    CHECK(Qf::from_euler(e).angle_to(q) < 1e-3f);
+    CHECK(e.roll == 0.0f);
+    CHECK(Qf::from_euler(e).angle_to(q) < 1e-6f);
   }
+}
+
+TEST_CASE("Quaternion Euler angles near gimbal lock in float") {
+  // the band beside the lock: the round trip stays at float's rounding
+  using Qf = espp::Quaternionf;
+  constexpr float half_pi = std::numbers::pi_v<float> / 2;
+  for (float sign : {1.0f, -1.0f}) {
+    for (float delta : {3e-3f, 2e-3f, 1e-3f, 3e-4f, 1e-4f, 1e-5f, 1e-6f, 3e-7f}) {
+      Qf q = Qf::from_euler(0.4f, sign * (half_pi - delta), -0.7f);
+      auto e = q.to_euler();
+      CAPTURE(sign);
+      CAPTURE(delta);
+      CHECK(Qf::from_euler(e).angle_to(q) < 2e-6f);
+      CHECK(std::abs(e.pitch - sign * (half_pi - delta)) < 2e-6f);
+    }
+  }
+  // and over random rotations, near the lock and away from it
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<float> u(-3.1f, 3.1f), d(0.0f, 3e-3f), any(-1.0f, 1.0f);
+  float worst = 0;
+  for (int i = 0; i < 20000; i++) {
+    Qf near = Qf::from_euler(u(rng), (i & 1 ? 1 : -1) * (half_pi - d(rng)), u(rng));
+    Qf anywhere = Qf(any(rng), any(rng), any(rng), any(rng)).normalized();
+    for (const Qf &q : {near, anywhere}) {
+      worst = std::max(worst, Qf::from_euler(q.to_euler()).angle_to(q));
+    }
+  }
+  CHECK(worst < 2e-6f);
+}
+
+TEST_CASE("Quaternion NaN stays NaN") {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  auto aa = Q(nan, 0, 0, 0).to_axis_angle();
+  CHECK(std::isnan(aa.angle));
+  CHECK(std::isnan(Q::from_euler(nan, 0, 0).to_rotation_vector().x()));
+  CHECK(std::isnan(Q::from_euler(nan, 0, 0).to_euler().roll));
 }
 
 TEST_CASE("Quaternion from nearly opposite vectors") {
