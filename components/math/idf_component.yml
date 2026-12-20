@@ -19,6 +19,8 @@ tags:
   - Mapper
   - Vector
   - Vector2d
+  - Vector3d
+  - Quaternion
 dependencies:
   idf:
     version: '>=5.0'
