@@ -26,7 +26,7 @@ public:
   /**
    * @brief Odometry starting at a pose.
    * @param start The starting pose; the origin by default. Its yaw is wrapped
-   *        to [-pi, pi].
+   *        to [-pi, pi]; a pose that is not finite starts at the origin.
    */
   explicit PlanarOdometry(const Pose2d &start = {})
       : pose_(wrapped(start)) {}
@@ -34,7 +34,8 @@ public:
   /// @brief The pose now.
   const Pose2d &pose() const { return pose_; }
 
-  /// @brief Start again from a pose (its yaw wrapped to [-pi, pi]).
+  /// @brief Start again from a pose (its yaw wrapped to [-pi, pi]; a pose that
+  ///        is not finite starts at the origin).
   void reset(const Pose2d &pose = {}) { pose_ = wrapped(pose); }
 
   /**
@@ -79,6 +80,9 @@ public:
 
 protected:
   static Pose2d wrapped(Pose2d pose) {
+    if (!(std::isfinite(pose.x) && std::isfinite(pose.y) && std::isfinite(pose.yaw))) {
+      return {};
+    }
     pose.yaw = wrap_angle(pose.yaw);
     return pose;
   }
@@ -98,17 +102,30 @@ protected:
  */
 class DiffDriveOdometry {
 public:
+  /// @brief The base and how the odometry treats its motors' angles.
+  struct Config {
+    DiffDriveKinematics::Config kinematics; ///< The base's geometry and motor mounting.
+    /// The most either motor may turn between two updates, rad at its shaft;
+    /// a bigger jump (a multiturn count that wrapped, a controller that
+    /// restarted) is taken as a resync, not as motion. 0 (or less, or not
+    /// finite) for no limit.
+    double max_step_angle{0.0};
+  };
+
+  /**
+   * @brief Odometry for a base, at the origin, with no limit on a step.
+   * @param kinematics The base's geometry and motor mounting.
+   */
+  explicit DiffDriveOdometry(const DiffDriveKinematics::Config &kinematics)
+      : DiffDriveOdometry(Config{.kinematics = kinematics}) {}
+
   /**
    * @brief Odometry for a base, at the origin.
-   * @param config The base's geometry and motor mounting.
-   * @param max_step_angle The most either motor may turn between two updates,
-   *        rad at its shaft; a bigger jump (a multiturn count that wrapped, a
-   *        controller that restarted) is taken as a resync, not as motion. 0
-   *        (or less, or not finite) for no limit.
+   * @param config The base, and the most a motor may turn in one step.
    */
-  explicit DiffDriveOdometry(const DiffDriveKinematics::Config &config, double max_step_angle = 0.0)
-      : kinematics_(config)
-      , max_step_angle_(max_step_angle) {}
+  explicit DiffDriveOdometry(const Config &config)
+      : kinematics_(config.kinematics)
+      , max_step_angle_(config.max_step_angle) {}
 
   /**
    * @brief Advance to new motor angles.

@@ -91,10 +91,11 @@ public:
   /**
    * @brief The body velocity for two motor speeds (forward kinematics).
    * @param motors The motor speeds, rad/s at the shafts, as their controllers report them.
-   * @return The body velocity (vy is 0); zero if the geometry is invalid.
+   * @return The body velocity (vy is 0); zero if the geometry is invalid or a
+   *         speed is not finite, as OmniDriveKinematics::twist() does.
    */
   Twist2d twist(const MotorSpeeds &motors) const {
-    if (!is_valid()) {
+    if (!is_valid() || !std::isfinite(motors.left) || !std::isfinite(motors.right)) {
       return {};
     }
     const float l = wheel_ground_speed(motors.left, config_.invert_left);
@@ -108,10 +109,11 @@ public:
    * @param right_delta The right motor's turn over the step, rad at its shaft.
    * @return The displacement in the body's frame at the start of the step: vx
    *         the distance along its path (m), wz the turn (rad). Integrate it
-   *         with PlanarOdometry::integrate().
+   *         with PlanarOdometry::integrate(). Zero if the geometry is invalid
+   *         or a turn is not finite.
    */
   Twist2d displacement(double left_delta, double right_delta) const {
-    if (!is_valid()) {
+    if (!is_valid() || !std::isfinite(left_delta) || !std::isfinite(right_delta)) {
       return {};
     }
     // the same map as twist(), on angles instead of speeds, in double: a

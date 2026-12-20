@@ -31,8 +31,10 @@ extern "C" void app_main(void) {
                 spin.right);
     // too fast for the motors: both are scaled down, so the chair keeps its path
     auto arc = chair.motor_speeds({.vx = 2.0f, .vy = 0.0f, .wz = 0.5f});
-    logger.info("arc (limited)     -> left {:.2f} rad/s, right {:.2f} rad/s: {}", arc.left,
-                arc.right, chair.twist(arc));
+    auto kept = chair.twist(arc);
+    logger.info("arc (limited)     -> left {:.2f} rad/s, right {:.2f} rad/s: vx {:.3f} m/s, wz "
+                "{:.3f} rad/s",
+                arc.left, arc.right, kept.vx, kept.wz);
     //! [diff drive example]
   }
 
@@ -54,8 +56,13 @@ extern "C" void app_main(void) {
                        espp::Twist2d{0.0f, 0.0f, 1.0f}}) {
       auto motors = kiwi.motor_speeds(twist);
       auto estimate = kiwi.estimate(motors);
-      logger.info("{} -> {:.2f}, {:.2f}, {:.2f} rad/s -> {} (residual {})", twist, motors[0],
-                  motors[1], motors[2], estimate.twist, estimate.residual);
+      // (to 3 places, rounding noise shown as 0: the estimate's last digits are float rounding)
+      auto r = [](float v) { return std::abs(v) < 5e-4f ? 0.0f : v; };
+      logger.info("({:.1f}, {:.1f}, {:.1f}) -> {:.2f}, {:.2f}, {:.2f} rad/s -> ({:.3f}, {:.3f}, "
+                  "{:.3f}), residual {:.3f}",
+                  twist.vx, twist.vy, twist.wz, motors[0], motors[1], motors[2],
+                  r(estimate.twist.vx), r(estimate.twist.vy), r(estimate.twist.wz),
+                  r(estimate.residual));
     }
     //! [omni drive example]
   }
@@ -78,7 +85,9 @@ extern "C" void app_main(void) {
       right += motors.right * step;
       odometry.update(left, right);
     }
-    logger.info("after a quarter circle: {}", odometry.pose());
+    const auto &pose = odometry.pose();
+    logger.info("after a quarter circle: x {:.4f} m, y {:.4f} m, yaw {:.4f} rad", pose.x, pose.y,
+                pose.yaw);
     //! [odometry example]
   }
 

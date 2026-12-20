@@ -301,7 +301,7 @@ TEST_CASE("DiffDriveOdometry: angles that are not finite are ignored") {
 
 TEST_CASE("DiffDriveOdometry: a jump past max_step_angle is a resync") {
   const double turn = 18.0 / 0.17; // 1 m
-  DiffDriveOdometry odo(chair(), 2 * turn);
+  DiffDriveOdometry odo({.kinematics = chair(), .max_step_angle = 2 * turn});
   odo.update(0.0, 0.0);
   odo.update(turn, -turn);
   CHECK(odo.pose().x == doctest::Approx(1.0));
@@ -415,6 +415,26 @@ TEST_CASE("OmniDriveKinematics: displacement stays in double") {
   CHECK(t.vy == doctest::Approx(vy).epsilon(1e-6));
   CHECK(t.wz == doctest::Approx(wz).epsilon(1e-6));
   CHECK(k.displacement({NAN, 0.0, 0.0}) == Twist2d{});
+}
+
+TEST_CASE("Non-finite input: diff and omni agree, and a start pose that is not a number") {
+  DiffDriveKinematics k(chair());
+  CHECK(k.twist({NAN, 1.0f}) == Twist2d{});
+  CHECK(k.twist({1.0f, INFINITY}) == Twist2d{});
+  CHECK(k.displacement(NAN, 0.0) == Twist2d{});
+  OmniDriveKinematics<3> k3(kiwi());
+  CHECK(k3.twist({NAN, 1.0f, 1.0f}) == Twist2d{});
+  PlanarOdometry o(Pose2d{NAN, 1.0, 0.0});
+  CHECK(o.pose() == Pose2d{});
+  o.reset(Pose2d{1.0, 2.0, INFINITY});
+  CHECK(o.pose() == Pose2d{});
+  o.reset(Pose2d{1.0, 2.0, 0.5});
+  CHECK(o.pose() == Pose2d{1.0, 2.0, 0.5});
+  // the Config constructor and the kinematics-only one agree
+  DiffDriveOdometry a(chair()), b(DiffDriveOdometry::Config{.kinematics = chair()});
+  a.update(0, 0);
+  b.update(0, 0);
+  CHECK(a.update(100, -100) == b.update(100, -100));
 }
 
 TEST_CASE("formatters") {
