@@ -10,4 +10,3 @@ dependencies:
   espp/socket: '>=1.0'
   espp/nvs: '>=1.0'
   espp/task: '>=1.0'
-  espp/esp32-timer-cam: '>=1.0'
