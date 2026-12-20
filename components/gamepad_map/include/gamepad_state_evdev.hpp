@@ -37,13 +37,20 @@ namespace espp {
  *          detect_layout() picks one from what the device reports; a device
  *          it misreads can be given its layout.
  *
+ *          On the Gamepad and Generic layouts ABS_HAT2Y / ABS_HAT2X are the
+ *          left and right triggers too, as the kernel's gamepad spec puts
+ *          analog triggers (hid-steam, for one).
+ *
  *          Buttons with no GamepadState position of their own go to the
  *          paddles: BTN_C and 0x13f (a generic pad's 3rd and 16th buttons), a
- *          joystick's 13th to 16th, and BTN_TRIGGER_HAPPY1..4. On the Gamepad
- *          layout BTN_TRIGGER_HAPPY1..4 are the d-pad instead (left, right, up,
- *          down: xpad's dpad_to_buttons) and BTN_TRIGGER_HAPPY5..8 the
- *          paddles (xpad's Elite paddles). KEY_RECORD (the Xbox Series Share
- *          button) and BTN_Z are Capture.
+ *          joystick's 13th to 16th, BTN_TRIGGER_HAPPY1..4 (extra buttons, the
+ *          Steam Deck's back grips) and BTN_TRIGGER_HAPPY5..8 (xpad's Elite
+ *          paddles). A device with no other d-pad (no ABS_HAT0X / ABS_HAT0Y and
+ *          no BTN_DPAD_*) reports its d-pad as BTN_TRIGGER_HAPPY1..4 (left,
+ *          right, up, down: xpad's dpad_to_buttons); set_trigger_happy_dpad()
+ *          says so. KEY_RECORD (the Xbox Series Share button) and BTN_Z are
+ *          Capture. When several codes map to one button, it is pressed while
+ *          any of them is down (and the hat, for the d-pad).
  *
  *          Each axis is scaled from its reported range to GamepadState's
  *          (-32767..32767 for sticks, Y down as evdev reports it; 0..32767 for
@@ -82,6 +89,8 @@ public:
     static constexpr uint16_t BRAKE = 0x0a;
     static constexpr uint16_t HAT0X = 0x10;
     static constexpr uint16_t HAT0Y = 0x11;
+    static constexpr uint16_t HAT2X = 0x14; ///< the gamepad spec's analog right trigger (ZR)
+    static constexpr uint16_t HAT2Y = 0x15; ///< the gamepad spec's analog left trigger (ZL)
     static constexpr uint16_t COUNT = 0x40; ///< ABS_CNT: number of axis codes
   };
   /// @brief Button codes (BTN_*).
@@ -191,6 +200,15 @@ public:
   constexpr bool has_axis(uint16_t code) const { return code < Abs::COUNT && present_[code]; }
 
   /**
+   * @brief Whether BTN_TRIGGER_HAPPY1..4 are the d-pad (left, right, up, down),
+   *        as xpad reports it for a pad with no other d-pad; otherwise (the
+   *        default) they are Paddle1..4.
+   * @param dpad True for a device with neither ABS_HAT0X / ABS_HAT0Y nor
+   *        BTN_DPAD_*, that has BTN_TRIGGER_HAPPY1..4.
+   */
+  constexpr void set_trigger_happy_dpad(bool dpad) { happy_dpad_ = dpad; }
+
+  /**
    * @brief Take one event.
    * @param type The event's type (Ev::KEY, Ev::ABS, Ev::SYN...).
    * @param code The event's code.
@@ -215,8 +233,12 @@ public:
   /// @brief The state so far.
   constexpr const GamepadState &state() const { return state_; }
 
-  /// @brief Replace the state.
-  constexpr void set_state(const GamepadState &s) { state_ = s; }
+  /// @brief Replace the state (and forget which keys and hat directions were held).
+  constexpr void set_state(const GamepadState &s) {
+    state_ = s;
+    keys_down_ = 0;
+    hat_x_ = hat_y_ = 0;
+  }
 
   /**
    * @brief Replace the state with the device's whole state at once: after
@@ -232,7 +254,7 @@ public:
    */
   template <typename KeyDown, typename AxisValue>
   constexpr void resync(KeyDown &&key_down, AxisValue &&axis_value) {
-    state_ = GamepadState{};
+    set_state(GamepadState{});
     for (uint16_t code = 0; code < Abs::COUNT; code++) {
       if (present_[code]) {
         const std::optional<int32_t> v = axis_value(code);
@@ -282,6 +304,18 @@ protected:
       {Btn::TRIGGER_HAPPY1, Btn::TRIGGER_HAPPY1 + 7},
   }};
 
+  /// A known key's bit in keys_down_ (KEY_RANGES in order), or -1.
+  static constexpr int key_index(uint16_t code) {
+    int base = 0;
+    for (const auto &[first, last] : KEY_RANGES) {
+      if (code >= first && code <= last) {
+        return base + (code - first);
+      }
+      base += last - first + 1;
+    }
+    return -1;
+  }
+
   /// Whether an axis rests in the bottom quarter of its range, as a trigger does.
   static constexpr bool rests_low(const AxisInfo &a) {
     return a.maximum > a.minimum && static_cast<int64_t>(a.value) - a.minimum <=
@@ -308,12 +342,22 @@ protected:
       set_axis(A::LeftY, code, value);
       return;
     case Abs::HAT0X:
-      state_.set(B::Left, value < 0);
-      state_.set(B::Right, value > 0);
+      hat_x_ = value < 0 ? -1 : (value > 0 ? 1 : 0);
+      refresh(B::Left);
+      refresh(B::Right);
       return;
     case Abs::HAT0Y:
-      state_.set(B::Up, value < 0);
-      state_.set(B::Down, value > 0);
+      hat_y_ = value < 0 ? -1 : (value > 0 ? 1 : 0);
+      refresh(B::Up);
+      refresh(B::Down);
+      return;
+    case Abs::HAT2X:
+      if (layout_ != Layout::Joystick)
+        set_axis(A::RightTrigger, code, value);
+      return;
+    case Abs::HAT2Y:
+      if (layout_ != Layout::Joystick)
+        set_axis(A::LeftTrigger, code, value);
       return;
     default:
       break;
@@ -355,7 +399,8 @@ protected:
                                              i);
   }
 
-  constexpr void on_key(uint16_t code, bool down) {
+  /// The button a key code presses, if any (for this layout).
+  constexpr std::optional<GamepadState::Button> button_for(uint16_t code) const {
     using B = GamepadState::Button;
     // a joystick's buttons, in order: trigger, thumb, thumb2, top, top2,
     // pinkie, base..base6, then three unnamed and BTN_DEAD on the paddles
@@ -363,90 +408,99 @@ protected:
       constexpr B order[] = {B::South,   B::East,    B::West,    B::North,  B::L1, B::R1,
                              B::L2,      B::R2,      B::Select,  B::Start,  B::L3, B::R3,
                              B::Paddle1, B::Paddle2, B::Paddle3, B::Paddle4};
-      state_.set(order[code - Btn::JOYSTICK], down);
-      return;
+      return order[code - Btn::JOYSTICK];
     }
     if (code >= Btn::TRIGGER_HAPPY1 && code < Btn::TRIGGER_HAPPY1 + 8) {
       const int i = code - Btn::TRIGGER_HAPPY1;
-      if (layout_ == Layout::Gamepad) {
-        // xpad: the d-pad as buttons (left, right, up, down), then the paddles
+      if (i < 4 && happy_dpad_) {
+        // xpad's dpad_to_buttons: left, right, up, down
         constexpr B dpad[] = {B::Left, B::Right, B::Up, B::Down};
-        state_.set(i < 4 ? dpad[i] : paddle(i - 4), down);
-      } else if (i < 4) {
-        state_.set(paddle(i), down);
+        return dpad[i];
       }
-      return;
+      return paddle(i % 4);
     }
     switch (code) {
     case Btn::SOUTH:
-      state_.set(B::South, down);
-      break;
+      return B::South;
     case Btn::EAST:
-      state_.set(B::East, down);
-      break;
+      return B::East;
     case Btn::NORTH:
-      state_.set(B::North, down);
-      break;
+      return B::North;
     case Btn::WEST:
-      state_.set(B::West, down);
-      break;
+      return B::West;
     case Btn::TL:
-      state_.set(B::L1, down);
-      break;
+      return B::L1;
     case Btn::TR:
-      state_.set(B::R1, down);
-      break;
+      return B::R1;
     case Btn::TL2:
-      state_.set(B::L2, down);
-      break;
+      return B::L2;
     case Btn::TR2:
-      state_.set(B::R2, down);
-      break;
+      return B::R2;
     case Btn::SELECT:
-      state_.set(B::Select, down);
-      break;
+      return B::Select;
     case Btn::START:
-      state_.set(B::Start, down);
-      break;
+      return B::Start;
     case Btn::MODE:
-      state_.set(B::Home, down);
-      break;
+      return B::Home;
     case Btn::THUMBL:
-      state_.set(B::L3, down);
-      break;
+      return B::L3;
     case Btn::THUMBR:
-      state_.set(B::R3, down);
-      break;
+      return B::R3;
     case Btn::DPAD_UP:
-      state_.set(B::Up, down);
-      break;
+      return B::Up;
     case Btn::DPAD_DOWN:
-      state_.set(B::Down, down);
-      break;
+      return B::Down;
     case Btn::DPAD_LEFT:
-      state_.set(B::Left, down);
-      break;
+      return B::Left;
     case Btn::DPAD_RIGHT:
-      state_.set(B::Right, down);
-      break;
+      return B::Right;
     case Btn::Z:
     case Btn::RECORD:
-      state_.set(B::Capture, down);
-      break;
+      return B::Capture;
     case Btn::C:
-      state_.set(B::Paddle1, down);
-      break;
+      return B::Paddle1;
     case Btn::GAMEPAD + 0x0f: // 0x13f: a generic pad's 16th button
-      state_.set(B::Paddle2, down);
-      break;
+      return B::Paddle2;
     default:
-      break;
+      return std::nullopt;
+    }
+  }
+
+  /// Set a button from every code that maps to it, and the hat for the d-pad.
+  constexpr void refresh(GamepadState::Button b) {
+    using B = GamepadState::Button;
+    bool down = (b == B::Left && hat_x_ < 0) || (b == B::Right && hat_x_ > 0) ||
+                (b == B::Up && hat_y_ < 0) || (b == B::Down && hat_y_ > 0);
+    for (const auto &[first, last] : KEY_RANGES) {
+      for (uint16_t code = first; code <= last && !down; code++) {
+        down = ((keys_down_ >> key_index(code)) & 1u) != 0 && button_for(code) == b;
+      }
+    }
+    state_.set(b, down);
+  }
+
+  constexpr void on_key(uint16_t code, bool down) {
+    const auto b = button_for(code);
+    if (!b) {
+      return;
+    }
+    const int i = key_index(code);
+    if (i >= 0) {
+      const uint64_t bit = uint64_t{1} << i;
+      keys_down_ = down ? (keys_down_ | bit) : (keys_down_ & ~bit);
+      refresh(*b);
+    } else {
+      state_.set(*b, down);
     }
   }
 
   Layout layout_;
   std::array<Range, Abs::COUNT> ranges_{};
   std::array<bool, Abs::COUNT> present_{};
+  bool happy_dpad_{false};
+  uint64_t keys_down_{0}; ///< which known keys are down, by key_index()
+  int8_t hat_x_{0};       ///< -1 left, 1 right
+  int8_t hat_y_{0};       ///< -1 up, 1 down
   GamepadState state_{};
 };
 

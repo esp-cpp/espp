@@ -132,7 +132,8 @@ struct WinmmJoystick {
  *          of up, right, down and left covers 67.5 degrees either side of it,
  *          so a hat reporting continuous angles (JOY_RETURNPOVCTS) gives a
  *          diagonal in the 45 degrees around one. Axes and a hat the device
- *          lacks are left centred and released. Use an espp::GamepadMap to
+ *          lacks, and an axis whose range is empty, are left centred and
+ *          released. Use an espp::GamepadMap to
  *          rearrange a device that differs.
  * @param j The position.
  * @return The state.
@@ -144,12 +145,15 @@ inline GamepadState to_gamepad_state(const WinmmJoystick &j) {
   // (GamepadState::set clamps; the arithmetic is 64-bit, so nothing wraps first)
   auto from_min = [&](WinmmJoystick::Axis a, uint32_t v, int64_t &span) {
     const int64_t lo = j.ranges[a].minimum;
-    const int64_t hi = j.ranges[a].maximum > j.ranges[a].minimum ? j.ranges[a].maximum : lo + 1;
-    span = hi - lo;
+    span = static_cast<int64_t>(j.ranges[a].maximum) - lo;
     return static_cast<int64_t>(v) - lo;
   };
+  // an axis the device lacks, or one with an empty range, stays centred (released)
+  auto usable = [&](WinmmJoystick::Axis a) {
+    return j.has[a] && j.ranges[a].maximum > j.ranges[a].minimum;
+  };
   auto stick = [&](A axis, WinmmJoystick::Axis a, uint32_t v) {
-    if (j.has[a]) {
+    if (usable(a)) {
       int64_t span = 1;
       const int64_t d = from_min(a, v, span);
       s.set(axis, static_cast<int32_t>(
@@ -158,7 +162,7 @@ inline GamepadState to_gamepad_state(const WinmmJoystick &j) {
     }
   };
   auto trigger = [&](A axis, WinmmJoystick::Axis a, uint32_t v) {
-    if (j.has[a]) {
+    if (usable(a)) {
       int64_t span = 1;
       const int64_t d = from_min(a, v, span);
       s.set(axis, static_cast<int32_t>(std::clamp<int64_t>(d * GamepadState::AXIS_MAX / span, 0,

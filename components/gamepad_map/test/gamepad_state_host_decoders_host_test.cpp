@@ -144,8 +144,9 @@ TEST_CASE("evdev: resync gives the starting state (a throttle at full, a button 
 }
 
 TEST_CASE("evdev: buttons with no position of their own") {
-  // the Gamepad layout: xpad's d-pad as buttons, then its paddles; the Share button
+  // xpad with no other d-pad: its d-pad as buttons, then its paddles; the Share button
   EvdevGamepadDecoder g(Layout::Gamepad);
+  g.set_trigger_happy_dpad(true);
   g.handle(Ev::KEY, Btn::TRIGGER_HAPPY1, 1);
   g.handle(Ev::KEY, Btn::TRIGGER_HAPPY1 + 3, 1);
   g.handle(Ev::KEY, Btn::TRIGGER_HAPPY1 + 4, 1);
@@ -170,6 +171,54 @@ TEST_CASE("evdev: buttons with no position of their own") {
   j.handle(Ev::KEY, Btn::JOYSTICK + 15, 1);
   CHECK(j.state().pressed(B::Paddle1));
   CHECK(j.state().pressed(B::Paddle4));
+}
+
+TEST_CASE("evdev: a Steam Deck's back grips are paddles, its triggers the spec's HAT2") {
+  // hid-steam: a hat-less pad with BTN_DPAD_* (so TRIGGER_HAPPY1..4 are not the d-pad)
+  EvdevGamepadDecoder d(Layout::Gamepad);
+  d.set_axis_range(Abs::HAT2X, 0, 32767);
+  d.set_axis_range(Abs::HAT2Y, 0, 32767);
+  d.handle(Ev::KEY, Btn::TRIGGER_HAPPY1, 1); // L4
+  CHECK(d.state().pressed(B::Paddle1));
+  CHECK_FALSE(d.state().pressed(B::Left));
+  d.handle(Ev::ABS, Abs::HAT2Y, 32767);
+  d.handle(Ev::ABS, Abs::HAT2X, 0);
+  CHECK(d.state().axis(A::LeftTrigger) == 32767);
+  CHECK(d.state().axis(A::RightTrigger) == 0);
+  // a joystick's HAT2 is not a trigger
+  EvdevGamepadDecoder j(Layout::Joystick);
+  j.handle(Ev::ABS, Abs::HAT2Y, 100);
+  CHECK(j.state().axis(A::LeftTrigger) == 0);
+}
+
+TEST_CASE("evdev: codes that share a button hold it until all are released") {
+  // a joystick's 13th button and its 17th (TRIGGER_HAPPY1) both land on Paddle1
+  EvdevGamepadDecoder j(Layout::Joystick);
+  j.handle(Ev::KEY, Btn::JOYSTICK + 12, 1);
+  j.handle(Ev::KEY, Btn::TRIGGER_HAPPY1, 1);
+  j.handle(Ev::KEY, Btn::TRIGGER_HAPPY1, 0);
+  CHECK(j.state().pressed(B::Paddle1));
+  j.handle(Ev::KEY, Btn::JOYSTICK + 12, 0);
+  CHECK_FALSE(j.state().pressed(B::Paddle1));
+  // BTN_Z and KEY_RECORD on Capture
+  EvdevGamepadDecoder g(Layout::Gamepad);
+  g.handle(Ev::KEY, Btn::Z, 1);
+  g.handle(Ev::KEY, Btn::RECORD, 1);
+  g.handle(Ev::KEY, Btn::RECORD, 0);
+  CHECK(g.state().pressed(B::Capture));
+  // a d-pad button and the hat: releasing the hat leaves the held button pressed
+  g.handle(Ev::KEY, Btn::DPAD_UP, 1);
+  g.handle(Ev::ABS, Abs::HAT0Y, -1);
+  g.handle(Ev::ABS, Abs::HAT0Y, 0);
+  CHECK(g.state().pressed(B::Up));
+  g.handle(Ev::KEY, Btn::DPAD_UP, 0);
+  CHECK_FALSE(g.state().pressed(B::Up));
+  g.handle(Ev::ABS, Abs::HAT0Y, 1);
+  CHECK(g.state().pressed(B::Down));
+  // a fresh state forgets what was held
+  g.set_state(GamepadState{});
+  g.handle(Ev::KEY, Btn::Z, 0);
+  CHECK_FALSE(g.state().pressed(B::Capture));
 }
 
 TEST_CASE("evdev: values outside an axis' range clamp, never wrap") {
@@ -376,6 +425,15 @@ TEST_CASE("WinMM: each axis its own range; what the device lacks stays centred")
   CHECK(s.axis(A::RightY) == 0);
   CHECK(s.axis(A::LeftTrigger) == 0);
   CHECK_FALSE(s.pressed(B::Up));
+  // an axis with an empty range (min == max) stays centred
+  WinmmJoystick flat;
+  flat.ranges[WinmmJoystick::Z] = {0, 0};
+  flat.ranges[WinmmJoystick::U] = {5, 5};
+  flat.z = 0;
+  flat.u = 5;
+  s = espp::to_gamepad_state(flat);
+  CHECK(s.axis(A::RightX) == 0);
+  CHECK(s.axis(A::LeftTrigger) == 0);
   // out of range clamps
   WinmmJoystick wild;
   wild.ranges[WinmmJoystick::X] = {100, 200};

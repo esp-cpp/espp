@@ -155,6 +155,15 @@ public:
                                 axes[code].maximum);
       }
     }
+    // with no hat and no d-pad buttons, BTN_TRIGGER_HAPPY1..4 are the d-pad
+    // (xpad's dpad_to_buttons); otherwise they are extra buttons (back grips)
+    const bool has_hat = axes[ABS_HAT0X].present || axes[ABS_HAT0Y].present;
+    bool has_dpad_keys = false;
+    for (int code = BTN_DPAD_UP; code <= BTN_DPAD_RIGHT; code++) {
+      has_dpad_keys = has_dpad_keys || test_bit<KEY_CNT>(caps.keys, code);
+    }
+    decoder_.set_trigger_happy_dpad(!has_hat && !has_dpad_keys &&
+                                    test_bit<KEY_CNT>(caps.keys, BTN_TRIGGER_HAPPY1));
     resync();
   }
 

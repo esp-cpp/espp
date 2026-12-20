@@ -21,9 +21,10 @@ namespace espp {
  *          plugged back in:
  *          - **Linux:** evdev (`/dev/input/event*`), through
  *            EvdevGamepadDecoder. Reading needs permission on the device:
- *            membership of the `input` group, or a udev rule (the first
- *            attempt to open a controller warns when one was there but could
- *            not be read).
+ *            membership of the `input` group, or a udev rule. When no
+ *            controller is found and some input devices could not be opened
+ *            for lack of permission (any of them: keyboards count too), the
+ *            first attempt warns once.
  *          - **Windows:** XInput (Xbox-compatible controllers, slots 0..3),
  *            then the multimedia joystick API (WinMM) for other HID gamepads
  *            and joysticks (an XInput controller is not listed again there).
