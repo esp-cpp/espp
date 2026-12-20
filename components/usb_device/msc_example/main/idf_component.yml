@@ -1,0 +1,7 @@
+## IDF Component Manager Manifest File
+dependencies:
+  ## Required IDF version
+  idf:
+    version: '>=5.3'
+  espp/sdcard: '>=1.0'
+  espp/t-dongle-s3: '>=1.0'

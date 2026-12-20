@@ -1,0 +1,9 @@
+## IDF Component Manager Manifest File
+dependencies:
+  ## Required IDF version
+  idf:
+    version: '>=5.4'
+  lvgl/lvgl: '>=9.2.2'
+  espp/display: '>=1.0'
+  espp/hid-rp: '>=1.0'
+  espp/m5stack-tab5: '>=1.0'

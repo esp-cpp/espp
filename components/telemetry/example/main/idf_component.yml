@@ -1,0 +1,11 @@
+## IDF Component Manager Manifest File
+dependencies:
+  ## Required IDF version
+  idf:
+    version: '>=5.0'
+  espp/coredump: '>=1.0'
+  espp/monitor: '>=1.0'
+  espp/ota: '>=1.0'
+  espp/system: '>=1.0'
+  espp/timer: '>=1.0'
+  espp/usb_device: '>=1.0'
