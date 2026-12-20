@@ -3,11 +3,13 @@
 Checks, for the float and double specializations, that the C++ results come
 through python unchanged: the vector operations, rotations from axis-angle and
 Euler angles (ROS conventions: active, Z-Y-X), the round trips back, the
-swing-twist split, the bounds-checked index, and the reprs.
+swing-twist split, the index (bounds-checked, negative from the end), copies,
+scalar * vector, and the reprs.
 
 Exit code 0 on full pass, 1 on any failure.
 """
 
+import copy
 import math
 import sys
 
@@ -51,6 +53,21 @@ for suffix, tol in (("double", 1e-12), ("float", 1e-5)):
     except IndexError:
         pass
     check(list(a) == [a.x(), a.y(), a.z()], f"{name} iterates over x, y, z")
+    check(len(a) == 3 and a[-1] == a.z(), f"{name} len and negative index")
+    try:
+        a[-4]
+        check(False, f"{name} index -4 raises IndexError")
+    except IndexError:
+        pass
+    w = V(1, 2, 3)
+    w[1] = 5
+    check(w.y() == 5, f"{name} __setitem__")
+    check((2.0 * a).is_near(a * 2.0, tol), f"{name} scalar * vector")
+    c1 = copy.copy(a)
+    c2 = copy.deepcopy(a)
+    c3 = V(a)
+    c1 += V(1, 1, 1)
+    check(a == V(1, 2, 3) and c2 == a and c3 == a, f"{name} copies are separate")
     check(repr(V(1, 2, 3)) == f"Vector3d_{suffix}(1, 2, 3)", f"{name} vector repr: {V(1, 2, 3)!r}")
 
     # rotations: a quarter turn about z takes x to y (active, right-handed)
@@ -75,6 +92,11 @@ for suffix, tol in (("double", 1e-12), ("float", 1e-5)):
 
     # axis-angle and rotation vectors
     aa = qe.to_axis_angle()
+    check(Q.from_axis_angle(aa).angle_to(qe) < 10 * tol, f"{name} from_axis_angle(AxisAngle)")
+    check(repr(aa).startswith(f"AxisAngle_{suffix}(axis=Vector3d_{suffix}("), f"{name} {aa!r}")
+    qc = copy.copy(qe)
+    qc *= q
+    check(qe.angle_to(Q.from_euler(roll, pitch, yaw)) < 10 * tol, f"{name} quaternion copy is separate")
     check(near(aa.axis.magnitude(), 1.0, tol), f"{name} unit axis")
     check(Q.from_axis_angle(aa.axis, aa.angle).angle_to(qe) < 10 * tol, f"{name} axis-angle round trip")
     rv = qe.to_rotation_vector()
@@ -83,6 +105,7 @@ for suffix, tol in (("double", 1e-12), ("float", 1e-5)):
     # swing and twist about z: the twist is the heading
     st = qe.swing_twist(V.unit_z())
     check((st.swing * st.twist).angle_to(qe) < 10 * tol, f"{name} swing * twist")
+    check(repr(st).startswith(f"SwingTwist_{suffix}(swing=Quaternion_{suffix}("), f"{name} {st!r}")
     check(abs(st.twist.vec().cross(V.unit_z()).magnitude()) < 10 * tol, f"{name} twist about z")
 
     # the rotation matrix and back

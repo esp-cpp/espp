@@ -1614,6 +1614,10 @@ class Vector3d_float:
            * @param rhs The vector to add.
            * @return The sum.
         """
+    def __copy__(self) -> Vector3d_float:
+        ...
+    def __deepcopy__(self, memo: dict) -> Vector3d_float:
+        ...
     def __eq__(self, other: Vector3d_float) -> bool:  # type: ignore[override]
         """
         *
@@ -1624,7 +1628,7 @@ class Vector3d_float:
         """
     def __getitem__(self, index: typing.SupportsInt | typing.SupportsIndex) -> float:
         """
-        The element at index (0 = x, 1 = y, 2 = z).
+        The element at index (0 = x, 1 = y, 2 = z; -1 = z).
         """
     def __iadd__(self, rhs: Vector3d_float) -> Vector3d_float:
         """
@@ -1639,6 +1643,11 @@ class Vector3d_float:
            * @brief Scale by a scalar, in place.
            * @param v The scalar.
            * @return This vector.
+        """
+    @typing.overload
+    def __init__(self, other: Vector3d_float) -> None:
+        """
+        A copy of another.
         """
     @typing.overload
     def __init__(self) -> None:
@@ -1676,6 +1685,10 @@ class Vector3d_float:
            * @param v The scalar. Dividing by 0 leaves the vector unchanged.
            * @return This vector.
         """
+    def __len__(self) -> int:
+        """
+        3: x, y and z.
+        """
     def __mul__(self, v: typing.SupportsFloat | typing.SupportsIndex) -> Vector3d_float:
         """
         *
@@ -1691,6 +1704,14 @@ class Vector3d_float:
         """
     def __repr__(self) -> str:
         ...
+    def __rmul__(self, k: typing.SupportsFloat | typing.SupportsIndex) -> Vector3d_float:
+        """
+        k * v: the vector scaled.
+        """
+    def __setitem__(self, index: typing.SupportsInt | typing.SupportsIndex, value: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Set the element at index.
+        """
     def __sub__(self, rhs: Vector3d_float) -> Vector3d_float:
         """
         *
@@ -1874,6 +1895,10 @@ class Vector3d_double:
            * @param rhs The vector to add.
            * @return The sum.
         """
+    def __copy__(self) -> Vector3d_double:
+        ...
+    def __deepcopy__(self, memo: dict) -> Vector3d_double:
+        ...
     def __eq__(self, other: Vector3d_double) -> bool:  # type: ignore[override]
         """
         *
@@ -1884,7 +1909,7 @@ class Vector3d_double:
         """
     def __getitem__(self, index: typing.SupportsInt | typing.SupportsIndex) -> float:
         """
-        The element at index (0 = x, 1 = y, 2 = z).
+        The element at index (0 = x, 1 = y, 2 = z; -1 = z).
         """
     def __iadd__(self, rhs: Vector3d_double) -> Vector3d_double:
         """
@@ -1899,6 +1924,11 @@ class Vector3d_double:
            * @brief Scale by a scalar, in place.
            * @param v The scalar.
            * @return This vector.
+        """
+    @typing.overload
+    def __init__(self, other: Vector3d_double) -> None:
+        """
+        A copy of another.
         """
     @typing.overload
     def __init__(self) -> None:
@@ -1936,6 +1966,10 @@ class Vector3d_double:
            * @param v The scalar. Dividing by 0 leaves the vector unchanged.
            * @return This vector.
         """
+    def __len__(self) -> int:
+        """
+        3: x, y and z.
+        """
     def __mul__(self, v: typing.SupportsFloat | typing.SupportsIndex) -> Vector3d_double:
         """
         *
@@ -1951,6 +1985,14 @@ class Vector3d_double:
         """
     def __repr__(self) -> str:
         ...
+    def __rmul__(self, k: typing.SupportsFloat | typing.SupportsIndex) -> Vector3d_double:
+        """
+        k * v: the vector scaled.
+        """
+    def __setitem__(self, index: typing.SupportsInt | typing.SupportsIndex, value: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Set the element at index.
+        """
     def __sub__(self, rhs: Vector3d_double) -> Vector3d_double:
         """
         *
@@ -2093,7 +2135,10 @@ class Vector3d_double:
         """
 class EulerAngles_float:
     """
-    / @brief Roll, pitch and yaw, in radians (see Quaternion's conventions).
+    / @brief Roll, pitch and yaw, in radians (see Quaternion's conventions): about
+    /        the fixed x, y and z axes, applied to a vector in that order (roll
+    /        first, yaw last); the same as intrinsic Z-Y-X, yaw first about the
+    /        body's z.
     """
     def __init__(self, roll: typing.SupportsFloat | typing.SupportsIndex = 0.0, pitch: typing.SupportsFloat | typing.SupportsIndex = 0.0, yaw: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         ...
@@ -2125,7 +2170,10 @@ class EulerAngles_float:
         ...
 class EulerAngles_double:
     """
-    / @brief Roll, pitch and yaw, in radians (see Quaternion's conventions).
+    / @brief Roll, pitch and yaw, in radians (see Quaternion's conventions): about
+    /        the fixed x, y and z axes, applied to a vector in that order (roll
+    /        first, yaw last); the same as intrinsic Z-Y-X, yaw first about the
+    /        body's z.
     """
     def __init__(self, roll: typing.SupportsFloat | typing.SupportsIndex = 0.0, pitch: typing.SupportsFloat | typing.SupportsIndex = 0.0, yaw: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         ...
@@ -2161,6 +2209,8 @@ class AxisAngle_float:
     """
     def __init__(self, axis: Vector3d_float = ..., angle: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         ...
+    def __repr__(self) -> str:
+        ...
     @property
     def angle(self) -> float:
         """
@@ -2182,6 +2232,8 @@ class AxisAngle_double:
     / @brief A rotation as an axis and an angle.
     """
     def __init__(self, axis: Vector3d_double = ..., angle: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        ...
+    def __repr__(self) -> str:
         ...
     @property
     def angle(self) -> float:
@@ -2206,6 +2258,8 @@ class SwingTwist_float:
     """
     def __init__(self, swing: Quaternion_float = ..., twist: Quaternion_float = ...) -> None:
         ...
+    def __repr__(self) -> str:
+        ...
     @property
     def swing(self) -> Quaternion_float:
         """
@@ -2228,6 +2282,8 @@ class SwingTwist_double:
     /        given direction) and a twist (about that direction), as swing * twist.
     """
     def __init__(self, swing: Quaternion_double = ..., twist: Quaternion_double = ...) -> None:
+        ...
+    def __repr__(self) -> str:
         ...
     @property
     def swing(self) -> Quaternion_double:
@@ -2269,6 +2325,7 @@ class Quaternion_float:
     """
     __hash__: typing.ClassVar[None]  # type: ignore[assignment]
     @staticmethod
+    @typing.overload
     def from_axis_angle(axis: Vector3d_float, angle: typing.SupportsFloat | typing.SupportsIndex) -> Quaternion_float:
         """
         *
@@ -2276,6 +2333,12 @@ class Quaternion_float:
            * @param axis The axis; need not be unit length. The zero vector gives the identity.
            * @param angle The angle in radians, counter-clockwise looking down the axis.
            * @return The rotation.
+        """
+    @staticmethod
+    @typing.overload
+    def from_axis_angle(aa: AxisAngle_float) -> Quaternion_float:
+        """
+        / @brief A rotation from an axis and an angle (see from_axis_angle(axis, angle)).
         """
     @staticmethod
     @typing.overload
@@ -2325,7 +2388,8 @@ class Quaternion_float:
            *         axis perpendicular to \\p from. The identity if either vector is zero.
            * @note With \\p from the measured gravity direction in a body frame (the
            *       accelerometer at rest) and \\p to the world's down, this is the body's
-           *       tilt, with no yaw.
+           *       tilt: a turn about a horizontal axis, with no twist about the vertical
+           *       (its Euler yaw is generally not 0 once it tilts, though).
         """
     @staticmethod
     def identity() -> Quaternion_float:
@@ -2342,6 +2406,10 @@ class Quaternion_float:
            * @param t The fraction, usually in [0, 1].
            * @return The interpolated unit rotation.
         """
+    def __copy__(self) -> Quaternion_float:
+        ...
+    def __deepcopy__(self, memo: dict) -> Quaternion_float:
+        ...
     def __eq__(self, other: Quaternion_float) -> bool:  # type: ignore[override]
         """
         / @brief Every part equal. Note q and -q are the same rotation: see angle_to().
@@ -2349,6 +2417,11 @@ class Quaternion_float:
     def __imul__(self, rhs: Quaternion_float) -> Quaternion_float:  # type: ignore[misc]
         """
         / @brief The Hamilton product, in place: *this = *this * rhs.
+        """
+    @typing.overload
+    def __init__(self, other: Quaternion_float) -> None:
+        """
+        A copy of another.
         """
     @typing.overload
     def __init__(self) -> None:
@@ -2421,7 +2494,8 @@ class Quaternion_float:
         """
     def norm(self) -> float:
         """
-        / @brief The norm (1 for a rotation).
+        / @brief The norm (1 for a rotation), without overflow or underflow in
+        /        between for very large or very small parts.
         """
     def norm_squared(self) -> float:
         """
@@ -2450,8 +2524,10 @@ class Quaternion_float:
            * @brief Split this rotation into a swing and a twist about a direction: *this == swing * twist.
            * @param direction The twist axis, in the frame the rotation acts on; need not be unit length.
            * @return The twist (about \\p direction) and the swing (about an axis
-           *         perpendicular to it). For direction = up, the twist is the heading and
-           *         the swing the tilt.
+           *         perpendicular to it). For direction = up, the swing is the tilt and
+           *         the twist the turn about the vertical: the heading for a level body,
+           *         but not the Euler yaw once it tilts. A zero \\p direction gives this
+           *         rotation as the swing and the identity as the twist.
         """
     def to_axis_angle(self) -> AxisAngle_float:
         """
@@ -2548,6 +2624,7 @@ class Quaternion_double:
     """
     __hash__: typing.ClassVar[None]  # type: ignore[assignment]
     @staticmethod
+    @typing.overload
     def from_axis_angle(axis: Vector3d_double, angle: typing.SupportsFloat | typing.SupportsIndex) -> Quaternion_double:
         """
         *
@@ -2555,6 +2632,12 @@ class Quaternion_double:
            * @param axis The axis; need not be unit length. The zero vector gives the identity.
            * @param angle The angle in radians, counter-clockwise looking down the axis.
            * @return The rotation.
+        """
+    @staticmethod
+    @typing.overload
+    def from_axis_angle(aa: AxisAngle_double) -> Quaternion_double:
+        """
+        / @brief A rotation from an axis and an angle (see from_axis_angle(axis, angle)).
         """
     @staticmethod
     @typing.overload
@@ -2604,7 +2687,8 @@ class Quaternion_double:
            *         axis perpendicular to \\p from. The identity if either vector is zero.
            * @note With \\p from the measured gravity direction in a body frame (the
            *       accelerometer at rest) and \\p to the world's down, this is the body's
-           *       tilt, with no yaw.
+           *       tilt: a turn about a horizontal axis, with no twist about the vertical
+           *       (its Euler yaw is generally not 0 once it tilts, though).
         """
     @staticmethod
     def identity() -> Quaternion_double:
@@ -2621,6 +2705,10 @@ class Quaternion_double:
            * @param t The fraction, usually in [0, 1].
            * @return The interpolated unit rotation.
         """
+    def __copy__(self) -> Quaternion_double:
+        ...
+    def __deepcopy__(self, memo: dict) -> Quaternion_double:
+        ...
     def __eq__(self, other: Quaternion_double) -> bool:  # type: ignore[override]
         """
         / @brief Every part equal. Note q and -q are the same rotation: see angle_to().
@@ -2628,6 +2716,11 @@ class Quaternion_double:
     def __imul__(self, rhs: Quaternion_double) -> Quaternion_double:  # type: ignore[misc]
         """
         / @brief The Hamilton product, in place: *this = *this * rhs.
+        """
+    @typing.overload
+    def __init__(self, other: Quaternion_double) -> None:
+        """
+        A copy of another.
         """
     @typing.overload
     def __init__(self) -> None:
@@ -2700,7 +2793,8 @@ class Quaternion_double:
         """
     def norm(self) -> float:
         """
-        / @brief The norm (1 for a rotation).
+        / @brief The norm (1 for a rotation), without overflow or underflow in
+        /        between for very large or very small parts.
         """
     def norm_squared(self) -> float:
         """
@@ -2729,8 +2823,10 @@ class Quaternion_double:
            * @brief Split this rotation into a swing and a twist about a direction: *this == swing * twist.
            * @param direction The twist axis, in the frame the rotation acts on; need not be unit length.
            * @return The twist (about \\p direction) and the swing (about an axis
-           *         perpendicular to it). For direction = up, the twist is the heading and
-           *         the swing the tilt.
+           *         perpendicular to it). For direction = up, the swing is the tilt and
+           *         the twist the turn about the vertical: the heading for a level body,
+           *         but not the Euler yaw once it tilts. A zero \\p direction gives this
+           *         rotation as the swing and the identity as the twist.
         """
     def to_axis_angle(self) -> AxisAngle_double:
         """

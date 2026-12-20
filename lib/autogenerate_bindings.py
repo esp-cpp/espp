@@ -212,23 +212,33 @@ _MATH_3D_ALIASES = {
 }
 
 
+class _BindingFixError(RuntimeError):
+    """A post-processing step for the 3D math found nothing to fix: the generated code changed."""
+
+
 def _fix_3d_math(code: str) -> str:
+    def fail(what: str) -> None:
+        # not a warning: a missed fix could leave, say, the unchecked operator[] bound
+        raise _BindingFixError(f"3D math fix: {what}")
+
     for targ, next_targ in (("float", "double"), ("double", None)):
         for name in ("Vector3d", "EulerAngles", "AxisAngle", "Quaternion", "SwingTwist"):
             start_var = f"pyClass{name}_{targ}"
             next_var = f"pyClass{name}_{next_targ}" if next_targ else None
             start = code.find(f"auto {start_var} =")
             if start < 0:
-                print(f"WARNING: 3D math fix: {start_var} not found")
-                continue
+                fail(f"{start_var} not found")
             if next_var is not None:
                 end = code.find(f"auto {next_var} =", start)
+                if end < 0:
+                    fail(f"{next_var} not found after {start_var}")
             else:
                 m = re.search(r"\n  auto pyClass", code[start + 1:])
                 end = (start + 1 + m.start()) if m else len(code)
             block = code[start:end]
-            # the templates' own names, bare (not already followed by a template argument list)
-            block = re.sub(r"\bespp::(Vector3d|Quaternion|EulerAngles|AxisAngle|SwingTwist)(?!<)",
+            # the templates' own names, bare (not already followed by a template argument list,
+            # nor the start of a longer name)
+            block = re.sub(r"\bespp::(Vector3d|Quaternion|EulerAngles|AxisAngle|SwingTwist)(?![<\w])",
                            rf"espp::\1<{targ}>", block)
             # unqualified uses: Vector3d<T> / Vector3d<float> in member defaults
             block = re.sub(r"(?<![:\w])Vector3d<(?:T|float|double)>", f"espp::Vector3d<{targ}>", block)
@@ -238,8 +248,8 @@ def _fix_3d_math(code: str) -> str:
                                f"const {full}<{targ}> &", block)
             code = code[:start] + block + code[end:]
     # Vector3d's operator[] is not range-checked (and has a const and a non-const overload, which
-    # read the same from python): bind one __getitem__ that raises IndexError past z, as python's
-    # sequence protocol expects.
+    # read the same from python): bind a __getitem__ / __setitem__ that take python's indices
+    # (-1 is z) and raise IndexError outside them, as the sequence protocol expects, and __len__.
     for targ in ("float", "double"):
         v = re.escape(f"espp::Vector3d<{targ}>")
         doc = r'(?:\s*"(?:[^"\\]|\\.)*")+'
@@ -248,30 +258,55 @@ def _fix_3d_math(code: str) -> str:
         const = re.compile(r'\.def\(\s*"__getitem__",\s*py::overload_cast<size_t>\(&' + v +
                            r'::operator\[\], py::const_\),\s*py::arg\("index"\),' + doc + r'\s*\)')
         code, n1 = mutable.subn("", code)
+        vt = f"espp::Vector3d<{targ}>"
+        index = ('          if (index < 0) index += 3;\n'
+                 '          if (index < 0 || index >= 3) throw py::index_error("Vector3d index out of range");\n')
         code, n2 = const.subn(
-            f'.def("__getitem__", [](const espp::Vector3d<{targ}> &self, size_t index) {{\n'
-            f'          if (index >= 3) throw py::index_error("Vector3d index out of range");\n'
-            f'          return self[index];\n'
-            f'        }}, py::arg("index"), "The element at index (0 = x, 1 = y, 2 = z).")', code)
+            f'.def("__getitem__", [](const {vt} &self, py::ssize_t index) {{\n{index}'
+            f'          return self[static_cast<size_t>(index)];\n'
+            f'        }}, py::arg("index"), "The element at index (0 = x, 1 = y, 2 = z; -1 = z).")\n'
+            f'    .def("__setitem__", []({vt} &self, py::ssize_t index, {targ} value) {{\n{index}'
+            f'          self[static_cast<size_t>(index)] = value;\n'
+            f'        }}, py::arg("index"), py::arg("value"), "Set the element at index.")\n'
+            f'    .def("__len__", [](const {vt} &) {{ return 3; }}, "3: x, y and z.")', code)
         if n1 != 1 or n2 != 1:
-            print(f"WARNING: 3D math fix: Vector3d<{targ}> __getitem__ matched {n1} / {n2} times")
-    # A readable repr, as the constructor would be called.
-    reprs = {
-        "Vector3d": ("v", "({}, {}, {})", "v.x(), v.y(), v.z()"),
-        "Quaternion": ("q", "({}, {}, {}, {})", "q.w(), q.x(), q.y(), q.z()"),
-        "EulerAngles": ("e", "(roll={}, pitch={}, yaw={})", "e.roll, e.pitch, e.yaw"),
+            fail(f"Vector3d<{targ}> __getitem__ matched {n1} / {n2} times")
+    # Extra members, before the first of each class's own: a readable repr (as the constructor
+    # would be called), copies (python's `=` shares the object, and `+=` changes it in place), and
+    # scalar * vector.
+    copies = ('.def(py::init<const {t} &>(), py::arg("other"), "A copy of another.")\n'
+              '    .def("__copy__", [](const {t} &self) {{ return {t}(self); }})\n'
+              '    .def("__deepcopy__", [](const {t} &self, py::dict) {{ return {t}(self); }}, '
+              'py::arg("memo"))\n    ')
+    extras = {
+        "Vector3d": ('"Vector3d_{a}({{}}, {{}}, {{}})", s.x(), s.y(), s.z()', True,
+                     '.def("__rmul__", [](const {t} &self, {a} k) {{ return self * k; }}, py::arg("k"), '
+                     '"k * v: the vector scaled.")\n    '),
+        "Quaternion": ('"Quaternion_{a}({{}}, {{}}, {{}}, {{}})", s.w(), s.x(), s.y(), s.z()', True, ""),
+        "EulerAngles": ('"EulerAngles_{a}(roll={{}}, pitch={{}}, yaw={{}})", s.roll, s.pitch, s.yaw',
+                        False, ""),
+        "AxisAngle": ('"AxisAngle_{a}(axis=Vector3d_{a}({{}}, {{}}, {{}}), angle={{}})", s.axis.x(), '
+                      's.axis.y(), s.axis.z(), s.angle', False, ""),
+        "SwingTwist": ('"SwingTwist_{a}(swing=Quaternion_{a}({{}}, {{}}, {{}}, {{}}), twist=Quaternion_{a}('
+                       '{{}}, {{}}, {{}}, {{}}))", s.swing.w(), s.swing.x(), s.swing.y(), s.swing.z(), '
+                       's.twist.w(), s.twist.x(), s.twist.y(), s.twist.z()', False, ""),
     }
     for targ in ("float", "double"):
-        for name, (var, fmt_str, args) in reprs.items():
+        for name, (fmt_args, copyable, more) in extras.items():
+            t = f"espp::{name}<{targ}>"
             head = re.search(rf'py::class_<espp::{name}<{targ}>>\s*\(\s*m,\s*"{name}_{targ}"', code)
             if not head:
-                print(f"WARNING: 3D math fix: no class {name}<{targ}> for __repr__")
-                continue
+                fail(f"no class {name}<{targ}> for its extra members")
             first_def = code.find(".def(", head.end())
-            repr_def = (f'.def("__repr__", [](const espp::{name}<{targ}> &{var}) {{\n'
-                        f'          return fmt::format("{name}_{targ}{fmt_str}", {args});\n'
-                        f'        }})\n    ')
-            code = code[:first_def] + repr_def + code[first_def:]
+            if first_def < 0:
+                fail(f"no members in {name}<{targ}>")
+            added = (f'.def("__repr__", [](const {t} &s) {{\n'
+                     f'          return fmt::format({fmt_args.format(a=targ)});\n'
+                     f'        }})\n    ')
+            if copyable:
+                added += copies.format(t=t)
+            added += more.format(t=t, a=targ)
+            code = code[:first_def] + added + code[first_def:]
     # pybind11 writes a function's signature when it is defined, naming a class not yet
     # registered by its C++ name: Quaternion.swing_twist would return "espp::SwingTwist<float>".
     # SwingTwist's constructor takes Quaternions, so neither order works whole; register the
@@ -282,8 +317,7 @@ def _fix_3d_math(code: str) -> str:
         start = code.find(f"auto {var} =")
         anchor = code.find("auto pyClassQuaternion_float =")
         if start < 0 or anchor < 0 or anchor > start:
-            print(f"WARNING: 3D math fix: could not move {var} ahead of the Quaternions")
-            continue
+            fail(f"could not move {var} ahead of the Quaternions")
         first_def = code.find(".def(", start)
         head = code[start:first_def].rstrip()
         code = code[:start] + f"{var}\n    " + code[first_def:]
