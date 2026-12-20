@@ -124,17 +124,21 @@ struct WinmmJoystick {
  * @brief A GamepadState from a WinMM joystick.
  *
  * @details Generic devices number their buttons and axes in no standard
- *          order; this follows the most common one (DirectInput's): X / Y the
- *          left stick, Z / R the right stick (R twists a flight-style
- *          joystick), U / V the triggers, and buttons 1..12 on the face
- *          buttons, the bumpers, the trigger buttons, Select / Start and the
- *          stick clicks. The POV hat is the d-pad in eight directions: each
+ *          order. The axes follow the usual one: X / Y the left stick, Z / R
+ *          the right stick (Z a flight stick's throttle, R its twist), U / V
+ *          the triggers. The buttons go in the same order as on Linux (an
+ *          evdev joystick's, EvdevGamepadDecoder's Joystick layout), so a
+ *          device decodes alike on both: 1..12 on South, East, West, North, the
+ *          bumpers, the trigger buttons, Select / Start and the stick clicks,
+ *          13..16 on the paddles. Many pads number their face buttons
+ *          otherwise (a DualShock 4 or a Logitech F310 in DirectInput mode:
+ *          West, South, East, North); rearrange those with an
+ *          espp::GamepadMap. The POV hat is the d-pad in eight directions: each
  *          of up, right, down and left covers 67.5 degrees either side of it,
  *          so a hat reporting continuous angles (JOY_RETURNPOVCTS) gives a
  *          diagonal in the 45 degrees around one. Axes and a hat the device
  *          lacks, and an axis whose range is empty, are left centred and
- *          released. Use an espp::GamepadMap to
- *          rearrange a device that differs.
+ *          released.
  * @param j The position.
  * @return The state.
  */
@@ -175,8 +179,9 @@ inline GamepadState to_gamepad_state(const WinmmJoystick &j) {
   stick(A::RightY, WinmmJoystick::R, j.r);
   trigger(A::LeftTrigger, WinmmJoystick::U, j.u);
   trigger(A::RightTrigger, WinmmJoystick::V, j.v);
-  constexpr B order[] = {B::South, B::East, B::West,   B::North, B::L1, B::R1,
-                         B::L2,    B::R2,   B::Select, B::Start, B::L3, B::R3};
+  constexpr B order[] = {B::South,   B::East,    B::West,    B::North,  B::L1, B::R1,
+                         B::L2,      B::R2,      B::Select,  B::Start,  B::L3, B::R3,
+                         B::Paddle1, B::Paddle2, B::Paddle3, B::Paddle4};
   for (uint32_t i = 0; i < sizeof(order) / sizeof(order[0]); i++) {
     s.set(order[i], (j.buttons >> i) & 1u);
   }

@@ -48,6 +48,11 @@ TEST_CASE("evdev: the layout from what a device reports") {
   // nothing to go by (every one mid-range): the kernel's mapping
   axes[Abs::RX] = axes[Abs::RY] = stick_u8;
   CHECK(EvdevGamepadDecoder::detect_layout(axes, true) == Layout::Gamepad);
+  // both pairs resting low (the kernel's values before a first report are
+  // zeros): nothing to go by, so the kernel's mapping
+  axes[Abs::Z] = axes[Abs::RZ] = trigger;
+  axes[Abs::RX] = axes[Abs::RY] = trigger;
+  CHECK(EvdevGamepadDecoder::detect_layout(axes, true) == Layout::Gamepad);
   // RX / RY without Z / RZ: a right stick
   axes[Abs::Z] = axes[Abs::RZ] = AxisInfo{};
   CHECK(EvdevGamepadDecoder::detect_layout(axes, true) == Layout::Gamepad);
@@ -174,7 +179,8 @@ TEST_CASE("evdev: buttons with no position of their own") {
 }
 
 TEST_CASE("evdev: a Steam Deck's back grips are paddles, its triggers the spec's HAT2") {
-  // hid-steam: a hat-less pad with BTN_DPAD_* (so TRIGGER_HAPPY1..4 are not the d-pad)
+  // hid-steam before kernel 6.17: the back buttons on TRIGGER_HAPPY1..4 (not the
+  // d-pad: that is BTN_DPAD_*), the left trackpad on ABS_HAT0X / Y
   EvdevGamepadDecoder d(Layout::Gamepad);
   d.set_axis_range(Abs::HAT2X, 0, 32767);
   d.set_axis_range(Abs::HAT2Y, 0, 32767);
@@ -189,6 +195,103 @@ TEST_CASE("evdev: a Steam Deck's back grips are paddles, its triggers the spec's
   EvdevGamepadDecoder j(Layout::Joystick);
   j.handle(Ev::ABS, Abs::HAT2Y, 100);
   CHECK(j.state().axis(A::LeftTrigger) == 0);
+}
+
+TEST_CASE("evdev: what real drivers send") {
+  // xpad and hid-steam send BTN_X (BTN_NORTH's code) for X, on the west, and
+  // BTN_Y (BTN_WEST's) for Y, on the north
+  EvdevGamepadDecoder x(Layout::Gamepad);
+  x.set_xbox_labels(true);
+  x.handle(Ev::KEY, Btn::NORTH, 1); // BTN_X: the X button
+  CHECK(x.state().pressed(B::West));
+  CHECK_FALSE(x.state().pressed(B::North));
+  x.handle(Ev::KEY, Btn::NORTH, 0);
+  x.handle(Ev::KEY, Btn::WEST, 1); // BTN_Y: the Y button
+  CHECK(x.state().pressed(B::North));
+  // hid-playstation and hid-nintendo follow the spec: by position
+  EvdevGamepadDecoder ps(Layout::Gamepad);
+  ps.handle(Ev::KEY, Btn::NORTH, 1); // triangle
+  CHECK(ps.state().pressed(B::North));
+
+  // the Steam Deck: its trackpad on ABS_HAT0X / Y (+-32767) is not a d-pad,
+  // and its trackpad clicks and quick-access button (BTN_THUMB, BTN_THUMB2,
+  // BTN_BASE) press nothing on a gamepad
+  EvdevGamepadDecoder deck(Layout::Gamepad);
+  deck.set_axis_range(Abs::HAT0X, -32767, 32767);
+  deck.set_axis_range(Abs::HAT0Y, -32767, 32767);
+  deck.handle(Ev::ABS, Abs::HAT0X, 3000);
+  deck.handle(Ev::ABS, Abs::HAT0Y, -2000);
+  deck.handle(Ev::KEY, Btn::JOYSTICK + 1, 1); // BTN_THUMB
+  deck.handle(Ev::KEY, Btn::JOYSTICK + 2, 1); // BTN_THUMB2
+  deck.handle(Ev::KEY, Btn::JOYSTICK + 6, 1); // BTN_BASE
+  CHECK(deck.state() == GamepadState{});
+  deck.handle(Ev::KEY, Btn::DPAD_UP, 1);
+  CHECK(deck.state().pressed(B::Up));
+  // a hat with a hat's range is the d-pad
+  EvdevGamepadDecoder hat(Layout::Gamepad);
+  hat.set_axis_range(Abs::HAT0X, -1, 1);
+  hat.handle(Ev::ABS, Abs::HAT0X, 1);
+  CHECK(hat.state().pressed(B::Right));
+
+  // kernel 6.17 on: grip buttons (the Elite's P1..P4, the Deck's back buttons)
+  EvdevGamepadDecoder elite(Layout::Gamepad);
+  elite.handle(Ev::KEY, Btn::GRIPR, 1);
+  elite.handle(Ev::KEY, Btn::GRIPR2, 1);
+  elite.handle(Ev::KEY, Btn::GRIPL, 1);
+  elite.handle(Ev::KEY, Btn::GRIPL2, 1);
+  CHECK(elite.state().pressed(B::Paddle1));
+  CHECK(elite.state().pressed(B::Paddle2));
+  CHECK(elite.state().pressed(B::Paddle3));
+  CHECK(elite.state().pressed(B::Paddle4));
+  // and before: xpad's Elite paddles on TRIGGER_HAPPY5..8, in the same order
+  EvdevGamepadDecoder old_elite(Layout::Gamepad);
+  old_elite.handle(Ev::KEY, Btn::TRIGGER_HAPPY1 + 4, 1);
+  old_elite.handle(Ev::KEY, Btn::TRIGGER_HAPPY1 + 7, 1);
+  CHECK(old_elite.state().pressed(B::Paddle1));
+  CHECK(old_elite.state().pressed(B::Paddle4));
+  // resync reads the grips too
+  EvdevGamepadDecoder r(Layout::Gamepad);
+  r.resync([](uint16_t code) { return code == Btn::GRIPL2; },
+           [](uint16_t) -> std::optional<int32_t> { return 0; });
+  CHECK(r.state().pressed(B::Paddle4));
+
+  // xpad's Xbox 360 wireless receiver (before 6.17): the d-pad on both the hat
+  // and TRIGGER_HAPPY1..4, which are then the d-pad, not paddles
+  EvdevGamepadDecoder w(Layout::Gamepad);
+  w.set_trigger_happy_dpad(true);
+  w.set_axis_range(Abs::HAT0X, -1, 1);
+  w.handle(Ev::ABS, Abs::HAT0X, -1);
+  w.handle(Ev::KEY, Btn::TRIGGER_HAPPY1, 1); // left
+  w.handle(Ev::SYN, Syn::REPORT, 0);
+  CHECK(w.state().pressed(B::Left));
+  CHECK_FALSE(w.state().pressed(B::Paddle1));
+  w.handle(Ev::ABS, Abs::HAT0X, 0);
+  CHECK(w.state().pressed(B::Left)); // the button still holds it
+  w.handle(Ev::KEY, Btn::TRIGGER_HAPPY1, 0);
+  CHECK_FALSE(w.state().pressed(B::Left));
+}
+
+TEST_CASE("evdev: the joystick layout's right stick, and HAT2 off a joystick") {
+  // with both Z and a throttle, Z is the right stick's X
+  EvdevGamepadDecoder j(Layout::Joystick);
+  j.set_axis_range(Abs::Z, 0, 255);
+  j.set_axis_range(Abs::THROTTLE, 0, 255);
+  j.handle(Ev::ABS, Abs::Z, 255);
+  j.handle(Ev::ABS, Abs::THROTTLE, 0);
+  CHECK(j.state().axis(A::RightX) == 32767);
+  // HAT2X is not a trigger on a joystick
+  j.handle(Ev::ABS, Abs::HAT2X, 100);
+  CHECK(j.state().axis(A::RightTrigger) == 0);
+}
+
+TEST_CASE("evdev: set_state forgets a hat direction") {
+  EvdevGamepadDecoder d(Layout::Gamepad);
+  d.handle(Ev::ABS, Abs::HAT0Y, -1);
+  CHECK(d.state().pressed(B::Up));
+  d.set_state(GamepadState{});
+  d.handle(Ev::KEY, Btn::DPAD_UP, 1);
+  d.handle(Ev::KEY, Btn::DPAD_UP, 0);
+  CHECK_FALSE(d.state().pressed(B::Up));
 }
 
 TEST_CASE("evdev: codes that share a button hold it until all are released") {
@@ -425,6 +528,19 @@ TEST_CASE("WinMM: each axis its own range; what the device lacks stays centred")
   CHECK(s.axis(A::RightY) == 0);
   CHECK(s.axis(A::LeftTrigger) == 0);
   CHECK_FALSE(s.pressed(B::Up));
+  // the triggers: U left, V right
+  WinmmJoystick tr;
+  tr.u = 0;
+  tr.v = 65535;
+  s = espp::to_gamepad_state(tr);
+  CHECK(s.axis(A::LeftTrigger) == 0);
+  CHECK(s.axis(A::RightTrigger) == 32767);
+  // buttons 13..16 on the paddles, as an evdev joystick's
+  WinmmJoystick many;
+  many.buttons = (1u << 12) | (1u << 15);
+  s = espp::to_gamepad_state(many);
+  CHECK(s.pressed(B::Paddle1));
+  CHECK(s.pressed(B::Paddle4));
   // an axis with an empty range (min == max) stays centred
   WinmmJoystick flat;
   flat.ranges[WinmmJoystick::Z] = {0, 0};

@@ -18,13 +18,19 @@ namespace espp {
  *
  * @details Part of espp's host (PC) library only. It finds a controller,
  *          reads it without blocking, and follows it being unplugged and
- *          plugged back in:
+ *          plugged back in. (Looking for a controller can block: opening a
+ *          USB HID device nobody has open waits some tens of milliseconds, so
+ *          while none is open, a poll() every reconnect_period takes that long
+ *          for each such device.)
  *          - **Linux:** evdev (`/dev/input/event*`), through
  *            EvdevGamepadDecoder. Reading needs permission on the device:
  *            membership of the `input` group, or a udev rule. When no
  *            controller is found and some input devices could not be opened
  *            for lack of permission (any of them: keyboards count too), the
- *            first attempt warns once.
+ *            first attempt warns once. Until a controller sends its first
+ *            report after opening, its state reads released and centred: the
+ *            kernel's values for it are stale (or zero) until then, as usbhid
+ *            only reads a device while it is open.
  *          - **Windows:** XInput (Xbox-compatible controllers, slots 0..3),
  *            then the multimedia joystick API (WinMM) for other HID gamepads
  *            and joysticks (an XInput controller is not listed again there).
@@ -35,8 +41,17 @@ namespace espp {
  *          espp::Joystick (dividing by GamepadState::AXIS_MAX) for its dead
  *          zones and calibration.
  *
- * \section host_gamepad_ex1 Example
- * \snippet host_gamepad.cpp host gamepad example
+ *          Example (pc/tests/host_gamepad.cpp has a complete one):
+ *          @code{.cpp}
+ *          espp::HostGamepad pad({.device = "xbox"}); // or "" for the first one
+ *          while (running) {
+ *            if (pad.poll()) {
+ *              auto s = pad.state();
+ *              float x = s.axis(espp::GamepadState::Axis::LeftX) /
+ *                        float(espp::GamepadState::AXIS_MAX);
+ *            }
+ *          }
+ *          @endcode
  */
 class HostGamepad : public BaseComponent {
 public:
@@ -88,7 +103,8 @@ public:
    * @brief Read whatever input is waiting, without blocking.
    * @return True if the state changed.
    * @note While the controller is gone, the state is all zeros (released, centred)
-   *       and poll() looks for it again every reconnect_period.
+   *       and poll() looks for it again every reconnect_period (which can block,
+   *       see the class notes).
    */
   bool poll();
 

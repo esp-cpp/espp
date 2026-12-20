@@ -14,8 +14,8 @@ set(CMAKE_CXX_STANDARD 23)
 # where <espp install prefix> is where `cmake --install` put espp (see
 # ../lib/build.sh, which installs into <repo>/install). The exported espp::espp
 # target already carries its include dirs, C++23 requirement, and PUBLIC system
-# libraries (pthread, or ws2_32/winmm/iphlpapi on Windows), so nothing else is
-# needed here.
+# libraries (pthread, or ws2_32/winmm/iphlpapi/user32/advapi32 on Windows), so
+# nothing else is needed here.
 find_package(espp REQUIRED)
 
 # Every test here links the WHOLE espp::espp archive (below), so the full espp

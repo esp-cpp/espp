@@ -20,8 +20,11 @@ namespace espp {
  *
  *          The kernel's gamepad API (Documentation/input/gamepad.rst) names
  *          face buttons by position (BTN_SOUTH, BTN_EAST, ...), as GamepadState
- *          does, so most controllers decode as they are. Their analog axes
- *          differ by family; Layout picks how:
+ *          does, so most controllers decode as they are. xpad and hid-steam
+ *          are the exception: they send the Xbox labels' codes, BTN_X (the
+ *          code of BTN_NORTH) for the X button on the west and BTN_Y (BTN_WEST)
+ *          for Y on the north; set_xbox_labels() swaps the two back.
+ *          Their analog axes differ by family; Layout picks how:
  *          - Gamepad: the right stick on ABS_RX / ABS_RY and the triggers on
  *            ABS_Z / ABS_RZ (Xbox, PlayStation, Switch Pro and most pads the
  *            kernel has a driver for).
@@ -33,7 +36,13 @@ namespace espp {
  *            (else a throttle, ABS_THROTTLE) as the right stick's X and ABS_RZ
  *            (else a rudder, ABS_RUDDER) as its Y, as Windows' joystick API
  *            numbers them (Z, R), and its buttons (BTN_TRIGGER, BTN_THUMB, ...)
- *            on the face buttons, the bumpers and the triggers in order.
+ *            on the face buttons, the bumpers and the triggers in order. Only
+ *            this layout reads those joystick button codes: a gamepad that
+ *            also sends them (the Steam Deck's trackpad clicks) does not
+ *            press a face button with them.
+ *          The buttons of a DualShock-style pad on hid-generic come in its HID
+ *          order (BTN_SOUTH, BTN_EAST, BTN_C, BTN_NORTH, ...), not by position:
+ *          rearrange them with an espp::GamepadMap.
  *          detect_layout() picks one from what the device reports; a device
  *          it misreads can be given its layout.
  *
@@ -41,13 +50,20 @@ namespace espp {
  *          left and right triggers too, as the kernel's gamepad spec puts
  *          analog triggers (hid-steam, for one).
  *
+ *          ABS_HAT0X / ABS_HAT0Y are the d-pad when their range is a hat's
+ *          (-1..1, or unknown); a wider one is something else (the Steam Deck's
+ *          left trackpad) and is ignored.
+ *
  *          Buttons with no GamepadState position of their own go to the
- *          paddles: BTN_C and 0x13f (a generic pad's 3rd and 16th buttons), a
- *          joystick's 13th to 16th, BTN_TRIGGER_HAPPY1..4 (extra buttons, the
- *          Steam Deck's back grips) and BTN_TRIGGER_HAPPY5..8 (xpad's Elite
- *          paddles). A device with no other d-pad (no ABS_HAT0X / ABS_HAT0Y and
- *          no BTN_DPAD_*) reports its d-pad as BTN_TRIGGER_HAPPY1..4 (left,
- *          right, up, down: xpad's dpad_to_buttons); set_trigger_happy_dpad()
+ *          paddles: the grip buttons BTN_GRIPR, BTN_GRIPR2, BTN_GRIPL and
+ *          BTN_GRIPL2 (kernel 6.17 on: the Xbox Elite's P1 to P4, the Steam
+ *          Deck's back buttons), and before them BTN_TRIGGER_HAPPY5..8 (xpad's
+ *          Elite paddles, in the same order) and BTN_TRIGGER_HAPPY1..4 (the
+ *          Steam Deck's back buttons, extra buttons); BTN_C and 0x13f (a
+ *          generic pad's 3rd and 16th buttons) and a joystick's 13th to 16th.
+ *          xpad sends a pad's d-pad as BTN_TRIGGER_HAPPY1..4 (left, right, up,
+ *          down) on kernels before 6.17 when it maps the d-pad to buttons (the
+ *          Xbox 360 wireless receiver, dance pads); set_trigger_happy_dpad()
  *          says so. KEY_RECORD (the Xbox Series Share button) and BTN_Z are
  *          Capture. When several codes map to one button, it is pressed while
  *          any of them is down (and the hat, for the d-pad).
@@ -58,8 +74,9 @@ namespace espp {
  *          leave that to espp::Joystick, where it is tuned per user.
  *
  *          A state is complete at each EV_SYN / SYN_REPORT; handle() says so.
- *          SYN_DROPPED means events were lost: re-read the device's state
- *          (HostGamepad does) and call set_state().
+ *          SYN_DROPPED means events were lost: skip events up to and including
+ *          the next SYN_REPORT, then re-read the device's whole state with
+ *          resync() (HostGamepad does).
  */
 class EvdevGamepadDecoder {
 public:
@@ -116,6 +133,10 @@ public:
     static constexpr uint16_t DPAD_DOWN = 0x221;
     static constexpr uint16_t DPAD_LEFT = 0x222;
     static constexpr uint16_t DPAD_RIGHT = 0x223;
+    static constexpr uint16_t GRIPL = 0x224;  ///< BTN_GRIPL (6.17): upper left grip (Elite P3)
+    static constexpr uint16_t GRIPR = 0x225;  ///< BTN_GRIPR: upper right grip (Elite P1)
+    static constexpr uint16_t GRIPL2 = 0x226; ///< BTN_GRIPL2: lower left grip (Elite P4)
+    static constexpr uint16_t GRIPR2 = 0x227; ///< BTN_GRIPR2: lower right grip (Elite P2)
     static constexpr uint16_t TRIGGER_HAPPY1 = 0x2c0; ///< extra buttons (paddles)
     static constexpr uint16_t RECORD = 0xa7;          ///< KEY_RECORD: the Xbox Series Share button
   };
@@ -209,6 +230,16 @@ public:
   constexpr void set_trigger_happy_dpad(bool dpad) { happy_dpad_ = dpad; }
 
   /**
+   * @brief Whether the device sends the Xbox labels' codes for X and Y, as
+   *        xpad and hid-steam do: BTN_X (the code of BTN_NORTH) for the X
+   *        button, on the west, and BTN_Y (BTN_WEST) for Y, on the north.
+   *        Then those two codes are swapped back to positions; otherwise (the
+   *        default, the gamepad spec) they are taken as positions.
+   * @param xbox True for xpad and hid-steam devices.
+   */
+  constexpr void set_xbox_labels(bool xbox) { xbox_labels_ = xbox; }
+
+  /**
    * @brief Take one event.
    * @param type The event's type (Ev::KEY, Ev::ABS, Ev::SYN...).
    * @param code The event's code.
@@ -300,7 +331,7 @@ protected:
   static constexpr std::array<std::array<uint16_t, 2>, 4> KEY_RANGES{{
       {Btn::RECORD, Btn::RECORD},
       {Btn::JOYSTICK, Btn::GAMEPAD + 0x0f}, // BTN_TRIGGER .. 0x13f
-      {Btn::DPAD_UP, Btn::DPAD_RIGHT},
+      {Btn::DPAD_UP, Btn::GRIPR2},          // the d-pad buttons and the grips
       {Btn::TRIGGER_HAPPY1, Btn::TRIGGER_HAPPY1 + 7},
   }};
 
@@ -314,6 +345,13 @@ protected:
       base += last - first + 1;
     }
     return -1;
+  }
+
+  /// Whether ABS_HAT0X / ABS_HAT0Y is a hat (-1..1, or a range not given),
+  /// not a trackpad or another wide axis on the same code.
+  constexpr bool is_hat(uint16_t code) const {
+    return !present_[code] ||
+           static_cast<int64_t>(ranges_[code].maximum) - ranges_[code].minimum <= 2;
   }
 
   /// Whether an axis rests in the bottom quarter of its range, as a trigger does.
@@ -342,14 +380,18 @@ protected:
       set_axis(A::LeftY, code, value);
       return;
     case Abs::HAT0X:
-      hat_x_ = value < 0 ? -1 : (value > 0 ? 1 : 0);
-      refresh(B::Left);
-      refresh(B::Right);
+      if (is_hat(code)) {
+        hat_x_ = value < 0 ? -1 : (value > 0 ? 1 : 0);
+        refresh(B::Left);
+        refresh(B::Right);
+      }
       return;
     case Abs::HAT0Y:
-      hat_y_ = value < 0 ? -1 : (value > 0 ? 1 : 0);
-      refresh(B::Up);
-      refresh(B::Down);
+      if (is_hat(code)) {
+        hat_y_ = value < 0 ? -1 : (value > 0 ? 1 : 0);
+        refresh(B::Up);
+        refresh(B::Down);
+      }
       return;
     case Abs::HAT2X:
       if (layout_ != Layout::Joystick)
@@ -405,6 +447,9 @@ protected:
     // a joystick's buttons, in order: trigger, thumb, thumb2, top, top2,
     // pinkie, base..base6, then three unnamed and BTN_DEAD on the paddles
     if (code >= Btn::JOYSTICK && code < Btn::JOYSTICK + 16) {
+      if (layout_ != Layout::Joystick) {
+        return std::nullopt; // a gamepad's extra controls (the Steam Deck's trackpad clicks)
+      }
       constexpr B order[] = {B::South,   B::East,    B::West,    B::North,  B::L1, B::R1,
                              B::L2,      B::R2,      B::Select,  B::Start,  B::L3, B::R3,
                              B::Paddle1, B::Paddle2, B::Paddle3, B::Paddle4};
@@ -425,9 +470,9 @@ protected:
     case Btn::EAST:
       return B::East;
     case Btn::NORTH:
-      return B::North;
+      return xbox_labels_ ? B::West : B::North;
     case Btn::WEST:
-      return B::West;
+      return xbox_labels_ ? B::North : B::West;
     case Btn::TL:
       return B::L1;
     case Btn::TR:
@@ -454,6 +499,14 @@ protected:
       return B::Left;
     case Btn::DPAD_RIGHT:
       return B::Right;
+    case Btn::GRIPR:
+      return B::Paddle1;
+    case Btn::GRIPR2:
+      return B::Paddle2;
+    case Btn::GRIPL:
+      return B::Paddle3;
+    case Btn::GRIPL2:
+      return B::Paddle4;
     case Btn::Z:
     case Btn::RECORD:
       return B::Capture;
@@ -498,6 +551,7 @@ protected:
   std::array<Range, Abs::COUNT> ranges_{};
   std::array<bool, Abs::COUNT> present_{};
   bool happy_dpad_{false};
+  bool xbox_labels_{false};
   uint64_t keys_down_{0}; ///< which known keys are down, by key_index()
   int8_t hat_x_{0};       ///< -1 left, 1 right
   int8_t hat_y_{0};       ///< -1 up, 1 down
