@@ -283,14 +283,18 @@ set(ESPP_EXTERNAL_INCLUDES_SEPARATE
 )
 
 set(ESPP_INCLUDES
+  ${ESPP_COMPONENTS}/adrc/include
   ${ESPP_COMPONENTS}/base_component/include
   ${ESPP_COMPONENTS}/base_peripheral/include
+  ${ESPP_COMPONENTS}/basicmicro/include
   ${ESPP_COMPONENTS}/battery/include
+  ${ESPP_COMPONENTS}/canopen/include
   ${ESPP_COMPONENTS}/cdr/include
   ${ESPP_COMPONENTS}/cdr/detail/cdr/include
   ${ESPP_COMPONENTS}/reflect_cpp/detail/reflect-cpp/include
   ${ESPP_COMPONENTS}/cobs/include
   ${ESPP_COMPONENTS}/color/include
+  ${ESPP_COMPONENTS}/control_loop/include
   ${ESPP_COMPONENTS}/csv/include
   ${ESPP_COMPONENTS}/dispatcher/include
   ${ESPP_COMPONENTS}/event_manager/include
@@ -303,15 +307,18 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/joystick/include
   ${ESPP_COMPONENTS}/logger/include
   ${ESPP_COMPONENTS}/math/include
+  ${ESPP_COMPONENTS}/motor_controller/include
   ${ESPP_COMPONENTS}/ndef/include
   ${ESPP_COMPONENTS}/odrive_native/include
   ${ESPP_COMPONENTS}/persistent_data/include
   ${ESPP_COMPONENTS}/pid/include
+  ${ESPP_COMPONENTS}/plant/include
   ${ESPP_COMPONENTS}/rtps/include
   ${ESPP_COMPONENTS}/rtsp/include
   ${ESPP_COMPONENTS}/serialization/include
   ${ESPP_COMPONENTS}/tabulate/include
   ${ESPP_COMPONENTS}/task/include
+  ${ESPP_COMPONENTS}/telemetry/include
   ${ESPP_COMPONENTS}/thread_pool/include
   ${ESPP_COMPONENTS}/timer/include
   ${ESPP_COMPONENTS}/trajectory_planner/include
@@ -323,11 +330,13 @@ set(ESPP_INCLUDES
 )
 
 set(ESPP_SOURCES
+  ${ESPP_COMPONENTS}/adrc/src/adrc.cpp
   ${ESPP_COMPONENTS}/cobs/src/cobs.cpp
   ${ESPP_COMPONENTS}/cobs/src/cobs_stream.cpp
   ${ESPP_COMPONENTS}/color/src/color.cpp
   ${ESPP_COMPONENTS}/event_manager/src/event_manager.cpp
   ${ESPP_COMPONENTS}/logger/src/logger.cpp
+  ${ESPP_COMPONENTS}/plant/src/plant.cpp
   ${ESPP_COMPONENTS}/file_system/src/file_system.cpp
   ${ESPP_COMPONENTS}/filters/src/lowpass_filter.cpp
   ${ESPP_COMPONENTS}/filters/src/simple_lowpass_filter.cpp
@@ -445,8 +454,34 @@ function(espp_install_cmake_package TARGET_NAME)
   # had the source dirs on its -I path; a pure find_package consumer needs flat.
   # Verified by building a find_package consumer that includes both a regular and
   # a SEPARATE header.
+  #
+  # Only headers are installed (not a README, a CMakeLists.txt or a Finder
+  # .DS_Store that happens to sit in one of the directories).
+  #
+  # Two directories that hold the same relative path would overwrite each other
+  # in that flat directory without a word, so check for that here, at configure
+  # time, and stop with both sources named. Paths are compared ignoring case, as
+  # the default filesystems on macOS and Windows do. (The headers are listed when
+  # CMake configures: one added later is checked at the next configure.)
+  set(_espp_header_globs *.h *.hpp *.tpp *.ipp *.inl *.inc)
+  set(_espp_header_patterns)
+  foreach(_glob IN LISTS _espp_header_globs)
+    list(APPEND _espp_header_patterns PATTERN "${_glob}")
+  endforeach()
   foreach(_inc IN LISTS ESPP_INCLUDES ESPP_EXTERNAL_INCLUDES ESPP_EXTERNAL_INCLUDES_SEPARATE)
-    install(DIRECTORY ${_inc}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    cmake_path(SET _inc_normal NORMALIZE "${_inc}")
+    list(TRANSFORM _espp_header_globs PREPEND "${_inc}/" OUTPUT_VARIABLE _globs)
+    file(GLOB_RECURSE _espp_inc_files LIST_DIRECTORIES false RELATIVE "${_inc}" ${_globs})
+    foreach(_rel IN LISTS _espp_inc_files)
+      string(TOLOWER "${_rel}" _key)
+      if(DEFINED _espp_installed_from_${_key})
+        message(FATAL_ERROR "espp: '${_rel}' would be installed to the include directory from both "
+                            "${_espp_installed_from_${_key}} and ${_inc_normal}")
+      endif()
+      set(_espp_installed_from_${_key} "${_inc_normal}")
+    endforeach()
+    install(DIRECTORY ${_inc}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            FILES_MATCHING ${_espp_header_patterns})
   endforeach()
 
   install(EXPORT esppTargets
