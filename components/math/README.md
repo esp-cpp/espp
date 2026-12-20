@@ -92,6 +92,13 @@ matrices, and provides:
 * `slerp`: spherical linear interpolation
 * `angle_to`: the angle between two rotations, whatever their signs
 
+`Quaternion::Euler`, `AxisAngle` and `SwingTwist` are `espp::EulerAngles<T>`,
+`espp::AxisAngle<T>` and `espp::SwingTwist<T>`.
+
+Both are in the Python bindings for float and double: `espp.Vector3d_float` /
+`espp.Vector3d_double` and `espp.Quaternion_float` / `espp.Quaternion_double`,
+with `EulerAngles_*`, `AxisAngle_*` and `SwingTwist_*`.
+
 ## Example
 
 The [example](./example) showcases some of the math functionality provided by

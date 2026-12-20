@@ -986,6 +986,718 @@ void py_init_module_espp(py::module &m) {
                "@return The normalized vector.\n");
   ////////////////////    </generated_from:vector2d.hpp>    ////////////////////
 
+  ////////////////////    <generated_from:vector3d.hpp>    ////////////////////
+  auto pyClassVector3d_float =
+      py::class_<espp::Vector3d<float>>(
+          m, "Vector3d_float", py::dynamic_attr(),
+          "*\n * @brief Container representing a 3 dimensional vector.\n *\n * Provides "
+          "getters/setters, an index operator, and vector / scalar math\n * utilities (dot and "
+          "cross products, normalization, angles between vectors).\n *\n * Nothing here assumes a "
+          "frame or a handedness: Quaternion (quaternion.hpp)\n * rotates these vectors in a "
+          "right-handed frame, but a Vector3d is just three\n * numbers.\n *\n * \\section "
+          "vector3d_ex1 Example\n * \\snippet math_example.cpp vector3d example\n")
+          .def("__repr__",
+               [](const espp::Vector3d<float> &v) {
+                 return fmt::format("Vector3d_float({}, {}, {})", v.x(), v.y(), v.z());
+               })
+          .def(py::init<>(),
+               "/ @brief The vector (0, 0, 0). Not explicit, so a Vector3d member of a\n/        "
+               "designated-initializer Config can be left out, or given as {}.")
+          .def(py::init<float, float, float>(), py::arg("x"), py::arg("y") = 0, py::arg("z") = 0,
+               "*\n   * @brief Constructor from the three values.\n   * @param x The starting X "
+               "value.\n   * @param y The starting Y value.\n   * @param z The starting Z value.\n")
+          .def(py::init<const std::array<float, 3> &>(), py::arg("values"),
+               "*\n   * @brief Constructor from an array of three values.\n   * @param values The "
+               "X, Y and Z values, in that order.\n")
+          .def_static("zero", &espp::Vector3d<float>::zero, "/ @brief The vector (0, 0, 0).")
+          .def_static("unit_x", &espp::Vector3d<float>::unit_x, "/ @brief The unit vector along X.")
+          .def_static("unit_y", &espp::Vector3d<float>::unit_y, "/ @brief The unit vector along Y.")
+          .def_static("unit_z", &espp::Vector3d<float>::unit_z, "/ @brief The unit vector along Z.")
+          .def(
+              "x", [](espp::Vector3d<float> &self) { return self.x(); },
+              "*\n   * @brief Getter for the x value.\n   * @return The current x value.\n")
+          .def("x", py::overload_cast<float>(&espp::Vector3d<float>::x), py::arg("v"),
+               "*\n   * @brief Setter for the x value.\n   * @param v New value for \\c x.\n")
+          .def(
+              "y", [](espp::Vector3d<float> &self) { return self.y(); },
+              "*\n   * @brief Getter for the y value.\n   * @return The current y value.\n")
+          .def("y", py::overload_cast<float>(&espp::Vector3d<float>::y), py::arg("v"),
+               "*\n   * @brief Setter for the y value.\n   * @param v New value for \\c y.\n")
+          .def(
+              "z", [](espp::Vector3d<float> &self) { return self.z(); },
+              "*\n   * @brief Getter for the z value.\n   * @return The current z value.\n")
+          .def("z", py::overload_cast<float>(&espp::Vector3d<float>::z), py::arg("v"),
+               "*\n   * @brief Setter for the z value.\n   * @param v New value for \\c z.\n")
+
+          .def(
+              "__getitem__",
+              [](const espp::Vector3d<float> &self, size_t index) {
+                if (index >= 3)
+                  throw py::index_error("Vector3d index out of range");
+                return self[index];
+              },
+              py::arg("index"), "The element at index (0 = x, 1 = y, 2 = z).")
+          .def("to_array", &espp::Vector3d<float>::to_array,
+               "*\n   * @brief The three values as an array.\n   * @return {x, y, z}.\n")
+          .def("__eq__", &espp::Vector3d<float>::operator==, py::arg("other"),
+               "*\n   * @brief Equality operator: every element equal.\n   * @param other The "
+               "vector to compare against.\n   * @return True if each element of this vector "
+               "equals the other's.\n   * @note For floating point vectors, is_near() is usually "
+               "what you want.\n")
+          .def("magnitude_squared", &espp::Vector3d<float>::magnitude_squared,
+               "*\n   * @brief Returns vector magnitude squared: ||v||^2.\n   * @return The "
+               "magnitude squared.\n")
+          .def("magnitude", &espp::Vector3d<float>::magnitude,
+               "*\n   * @brief Returns vector magnitude: ||v||.\n   * @return The magnitude. For a "
+               "floating point vector, without overflow or\n   *         underflow in between "
+               "(std::hypot). For an integer vector, the square\n   *         root truncated: "
+               "Vector3i(1, 1, 1).magnitude() is 1.\n")
+          .def("distance", &espp::Vector3d<float>::distance, py::arg("other"),
+               "*\n   * @brief Distance from this point to another.\n   * @param other The other "
+               "point.\n   * @return ||this - other||, truncated for an integer vector (see "
+               "magnitude()).\n")
+          .def("normalized", &espp::Vector3d<float>::normalized,
+               "*\n   * @brief Returns a unit vector in the direction of this one.\n   * @return "
+               "The normalized vector, or the zero vector if this vector is zero.\n")
+          .def("normalize", &espp::Vector3d<float>::normalize,
+               "*\n   * @brief Normalize this vector in place (the zero vector stays zero).\n   * "
+               "@return This vector.\n")
+          .def("dot", &espp::Vector3d<float>::dot, py::arg("other"),
+               "*\n   * @brief Dot product with another vector.\n   * @param other The other "
+               "vector.\n   * @return this . other\n")
+          .def("cross", &espp::Vector3d<float>::cross, py::arg("other"),
+               "*\n   * @brief Cross product with another vector (right-handed: x cross y = z).\n  "
+               " * @param other The other vector.\n   * @return this x other\n")
+          .def("angle", &espp::Vector3d<float>::angle, py::arg("other"),
+               "*\n   * @brief The unsigned angle between this vector and another.\n   * @param "
+               "other The other vector.\n   * @return The angle in radians, in [0, pi]; 0 if "
+               "either vector is zero.\n   * @note Uses atan2 of the cross and dot products, which "
+               "stays accurate for\n   *       nearly parallel vectors (where acos of the dot "
+               "product does not).\n")
+          .def("projected_onto", &espp::Vector3d<float>::projected_onto, py::arg("onto"),
+               "*\n   * @brief The component of this vector along another.\n   * @param onto The "
+               "vector to project onto.\n   * @return (this . u) u, with u = onto normalized; the "
+               "zero vector if \\p onto is zero.\n")
+          .def("scaled", &espp::Vector3d<float>::scaled, py::arg("other"),
+               "*\n   * @brief Element-wise (Hadamard) product.\n   * @param other The other "
+               "vector.\n   * @return (x * other.x, y * other.y, z * other.z).\n")
+          .def("is_near", &espp::Vector3d<float>::is_near, py::arg("other"), py::arg("tolerance"),
+               "*\n   * @brief Whether this vector is within a tolerance of another, per "
+               "element.\n   * @param other The other vector.\n   * @param tolerance The largest "
+               "difference allowed in each element.\n   * @return True if |this[i] - other[i]| <= "
+               "tolerance for each i.\n")
+          .def(
+              "__neg__", [](espp::Vector3d<float> &self) { return self.operator-(); },
+              "*\n   * @brief Negate the vector.\n   * @return The negated vector.\n")
+          .def("__sub__",
+               py::overload_cast<const espp::Vector3d<float> &>(&espp::Vector3d<float>::operator-,
+                                                                py::const_),
+               py::arg("rhs"),
+               "*\n   * @brief Vector subtraction.\n   * @param rhs The vector to subtract.\n   * "
+               "@return The difference.\n")
+          .def("__add__", &espp::Vector3d<float>::operator+, py::arg("rhs"),
+               "*\n   * @brief Vector addition.\n   * @param rhs The vector to add.\n   * @return "
+               "The sum.\n")
+          .def("__iadd__", &espp::Vector3d<float>::operator+=, py::arg("rhs"),
+               "*\n   * @brief Vector addition, in place.\n   * @param rhs The vector to add.\n   "
+               "* @return This vector.\n")
+          .def("__isub__", &espp::Vector3d<float>::operator-=, py::arg("rhs"),
+               "*\n   * @brief Vector subtraction, in place.\n   * @param rhs The vector to "
+               "subtract.\n   * @return This vector.\n")
+          .def("__mul__", &espp::Vector3d<float>::operator*, py::arg("v"),
+               "*\n   * @brief Scale by a scalar.\n   * @param v The scalar.\n   * @return The "
+               "scaled vector.\n")
+          .def("__imul__", &espp::Vector3d<float>::operator*=, py::arg("v"),
+               "*\n   * @brief Scale by a scalar, in place.\n   * @param v The scalar.\n   * "
+               "@return This vector.\n")
+          .def("__truediv__", &espp::Vector3d<float>::operator/, py::arg("v"),
+               "*\n   * @brief Divide by a scalar.\n   * @param v The scalar. Dividing by 0 "
+               "returns the vector unchanged.\n   * @return The divided vector.\n")
+          .def("__itruediv__", &espp::Vector3d<float>::operator/=, py::arg("v"),
+               "*\n   * @brief Divide by a scalar, in place.\n   * @param v The scalar. Dividing "
+               "by 0 leaves the vector unchanged.\n   * @return This vector.\n");
+  auto pyClassVector3d_double =
+      py::class_<espp::Vector3d<double>>(
+          m, "Vector3d_double", py::dynamic_attr(),
+          "*\n * @brief Container representing a 3 dimensional vector.\n *\n * Provides "
+          "getters/setters, an index operator, and vector / scalar math\n * utilities (dot and "
+          "cross products, normalization, angles between vectors).\n *\n * Nothing here assumes a "
+          "frame or a handedness: Quaternion (quaternion.hpp)\n * rotates these vectors in a "
+          "right-handed frame, but a Vector3d is just three\n * numbers.\n *\n * \\section "
+          "vector3d_ex1 Example\n * \\snippet math_example.cpp vector3d example\n")
+          .def("__repr__",
+               [](const espp::Vector3d<double> &v) {
+                 return fmt::format("Vector3d_double({}, {}, {})", v.x(), v.y(), v.z());
+               })
+          .def(py::init<>(),
+               "/ @brief The vector (0, 0, 0). Not explicit, so a Vector3d member of a\n/        "
+               "designated-initializer Config can be left out, or given as {}.")
+          .def(py::init<double, double, double>(), py::arg("x"), py::arg("y") = 0, py::arg("z") = 0,
+               "*\n   * @brief Constructor from the three values.\n   * @param x The starting X "
+               "value.\n   * @param y The starting Y value.\n   * @param z The starting Z value.\n")
+          .def(py::init<const std::array<double, 3> &>(), py::arg("values"),
+               "*\n   * @brief Constructor from an array of three values.\n   * @param values The "
+               "X, Y and Z values, in that order.\n")
+          .def_static("zero", &espp::Vector3d<double>::zero, "/ @brief The vector (0, 0, 0).")
+          .def_static("unit_x", &espp::Vector3d<double>::unit_x,
+                      "/ @brief The unit vector along X.")
+          .def_static("unit_y", &espp::Vector3d<double>::unit_y,
+                      "/ @brief The unit vector along Y.")
+          .def_static("unit_z", &espp::Vector3d<double>::unit_z,
+                      "/ @brief The unit vector along Z.")
+          .def(
+              "x", [](espp::Vector3d<double> &self) { return self.x(); },
+              "*\n   * @brief Getter for the x value.\n   * @return The current x value.\n")
+          .def("x", py::overload_cast<double>(&espp::Vector3d<double>::x), py::arg("v"),
+               "*\n   * @brief Setter for the x value.\n   * @param v New value for \\c x.\n")
+          .def(
+              "y", [](espp::Vector3d<double> &self) { return self.y(); },
+              "*\n   * @brief Getter for the y value.\n   * @return The current y value.\n")
+          .def("y", py::overload_cast<double>(&espp::Vector3d<double>::y), py::arg("v"),
+               "*\n   * @brief Setter for the y value.\n   * @param v New value for \\c y.\n")
+          .def(
+              "z", [](espp::Vector3d<double> &self) { return self.z(); },
+              "*\n   * @brief Getter for the z value.\n   * @return The current z value.\n")
+          .def("z", py::overload_cast<double>(&espp::Vector3d<double>::z), py::arg("v"),
+               "*\n   * @brief Setter for the z value.\n   * @param v New value for \\c z.\n")
+
+          .def(
+              "__getitem__",
+              [](const espp::Vector3d<double> &self, size_t index) {
+                if (index >= 3)
+                  throw py::index_error("Vector3d index out of range");
+                return self[index];
+              },
+              py::arg("index"), "The element at index (0 = x, 1 = y, 2 = z).")
+          .def("to_array", &espp::Vector3d<double>::to_array,
+               "*\n   * @brief The three values as an array.\n   * @return {x, y, z}.\n")
+          .def("__eq__", &espp::Vector3d<double>::operator==, py::arg("other"),
+               "*\n   * @brief Equality operator: every element equal.\n   * @param other The "
+               "vector to compare against.\n   * @return True if each element of this vector "
+               "equals the other's.\n   * @note For floating point vectors, is_near() is usually "
+               "what you want.\n")
+          .def("magnitude_squared", &espp::Vector3d<double>::magnitude_squared,
+               "*\n   * @brief Returns vector magnitude squared: ||v||^2.\n   * @return The "
+               "magnitude squared.\n")
+          .def("magnitude", &espp::Vector3d<double>::magnitude,
+               "*\n   * @brief Returns vector magnitude: ||v||.\n   * @return The magnitude. For a "
+               "floating point vector, without overflow or\n   *         underflow in between "
+               "(std::hypot). For an integer vector, the square\n   *         root truncated: "
+               "Vector3i(1, 1, 1).magnitude() is 1.\n")
+          .def("distance", &espp::Vector3d<double>::distance, py::arg("other"),
+               "*\n   * @brief Distance from this point to another.\n   * @param other The other "
+               "point.\n   * @return ||this - other||, truncated for an integer vector (see "
+               "magnitude()).\n")
+          .def("normalized", &espp::Vector3d<double>::normalized,
+               "*\n   * @brief Returns a unit vector in the direction of this one.\n   * @return "
+               "The normalized vector, or the zero vector if this vector is zero.\n")
+          .def("normalize", &espp::Vector3d<double>::normalize,
+               "*\n   * @brief Normalize this vector in place (the zero vector stays zero).\n   * "
+               "@return This vector.\n")
+          .def("dot", &espp::Vector3d<double>::dot, py::arg("other"),
+               "*\n   * @brief Dot product with another vector.\n   * @param other The other "
+               "vector.\n   * @return this . other\n")
+          .def("cross", &espp::Vector3d<double>::cross, py::arg("other"),
+               "*\n   * @brief Cross product with another vector (right-handed: x cross y = z).\n  "
+               " * @param other The other vector.\n   * @return this x other\n")
+          .def("angle", &espp::Vector3d<double>::angle, py::arg("other"),
+               "*\n   * @brief The unsigned angle between this vector and another.\n   * @param "
+               "other The other vector.\n   * @return The angle in radians, in [0, pi]; 0 if "
+               "either vector is zero.\n   * @note Uses atan2 of the cross and dot products, which "
+               "stays accurate for\n   *       nearly parallel vectors (where acos of the dot "
+               "product does not).\n")
+          .def("projected_onto", &espp::Vector3d<double>::projected_onto, py::arg("onto"),
+               "*\n   * @brief The component of this vector along another.\n   * @param onto The "
+               "vector to project onto.\n   * @return (this . u) u, with u = onto normalized; the "
+               "zero vector if \\p onto is zero.\n")
+          .def("scaled", &espp::Vector3d<double>::scaled, py::arg("other"),
+               "*\n   * @brief Element-wise (Hadamard) product.\n   * @param other The other "
+               "vector.\n   * @return (x * other.x, y * other.y, z * other.z).\n")
+          .def("is_near", &espp::Vector3d<double>::is_near, py::arg("other"), py::arg("tolerance"),
+               "*\n   * @brief Whether this vector is within a tolerance of another, per "
+               "element.\n   * @param other The other vector.\n   * @param tolerance The largest "
+               "difference allowed in each element.\n   * @return True if |this[i] - other[i]| <= "
+               "tolerance for each i.\n")
+          .def(
+              "__neg__", [](espp::Vector3d<double> &self) { return self.operator-(); },
+              "*\n   * @brief Negate the vector.\n   * @return The negated vector.\n")
+          .def("__sub__",
+               py::overload_cast<const espp::Vector3d<double> &>(&espp::Vector3d<double>::operator-,
+                                                                 py::const_),
+               py::arg("rhs"),
+               "*\n   * @brief Vector subtraction.\n   * @param rhs The vector to subtract.\n   * "
+               "@return The difference.\n")
+          .def("__add__", &espp::Vector3d<double>::operator+, py::arg("rhs"),
+               "*\n   * @brief Vector addition.\n   * @param rhs The vector to add.\n   * @return "
+               "The sum.\n")
+          .def("__iadd__", &espp::Vector3d<double>::operator+=, py::arg("rhs"),
+               "*\n   * @brief Vector addition, in place.\n   * @param rhs The vector to add.\n   "
+               "* @return This vector.\n")
+          .def("__isub__", &espp::Vector3d<double>::operator-=, py::arg("rhs"),
+               "*\n   * @brief Vector subtraction, in place.\n   * @param rhs The vector to "
+               "subtract.\n   * @return This vector.\n")
+          .def("__mul__", &espp::Vector3d<double>::operator*, py::arg("v"),
+               "*\n   * @brief Scale by a scalar.\n   * @param v The scalar.\n   * @return The "
+               "scaled vector.\n")
+          .def("__imul__", &espp::Vector3d<double>::operator*=, py::arg("v"),
+               "*\n   * @brief Scale by a scalar, in place.\n   * @param v The scalar.\n   * "
+               "@return This vector.\n")
+          .def("__truediv__", &espp::Vector3d<double>::operator/, py::arg("v"),
+               "*\n   * @brief Divide by a scalar.\n   * @param v The scalar. Dividing by 0 "
+               "returns the vector unchanged.\n   * @return The divided vector.\n")
+          .def("__itruediv__", &espp::Vector3d<double>::operator/=, py::arg("v"),
+               "*\n   * @brief Divide by a scalar, in place.\n   * @param v The scalar. Dividing "
+               "by 0 leaves the vector unchanged.\n   * @return This vector.\n");
+  ////////////////////    </generated_from:vector3d.hpp>    ////////////////////
+
+  ////////////////////    <generated_from:quaternion.hpp>    ////////////////////
+  auto pyClassEulerAngles_float =
+      py::class_<espp::EulerAngles<float>>(
+          m, "EulerAngles_float", py::dynamic_attr(),
+          "/ @brief Roll, pitch and yaw, in radians (see Quaternion's conventions).")
+          .def("__repr__",
+               [](const espp::EulerAngles<float> &e) {
+                 return fmt::format("EulerAngles_float(roll={}, pitch={}, yaw={})", e.roll, e.pitch,
+                                    e.yaw);
+               })
+          .def(py::init<>([](float roll = {0}, float pitch = {0}, float yaw = {0}) {
+                 auto r_ctor_ = std::make_unique<espp::EulerAngles<float>>();
+                 r_ctor_->roll = roll;
+                 r_ctor_->pitch = pitch;
+                 r_ctor_->yaw = yaw;
+                 return r_ctor_;
+               }),
+               py::arg("roll") = float{0}, py::arg("pitch") = float{0}, py::arg("yaw") = float{0})
+          .def_readwrite("roll", &espp::EulerAngles<float>::roll, "/< About x, applied first.")
+          .def_readwrite("pitch", &espp::EulerAngles<float>::pitch, "/< About y.")
+          .def_readwrite("yaw", &espp::EulerAngles<float>::yaw, "/< About z, applied last.");
+  auto pyClassEulerAngles_double =
+      py::class_<espp::EulerAngles<double>>(
+          m, "EulerAngles_double", py::dynamic_attr(),
+          "/ @brief Roll, pitch and yaw, in radians (see Quaternion's conventions).")
+          .def("__repr__",
+               [](const espp::EulerAngles<double> &e) {
+                 return fmt::format("EulerAngles_double(roll={}, pitch={}, yaw={})", e.roll,
+                                    e.pitch, e.yaw);
+               })
+          .def(py::init<>([](double roll = {0}, double pitch = {0}, double yaw = {0}) {
+                 auto r_ctor_ = std::make_unique<espp::EulerAngles<double>>();
+                 r_ctor_->roll = roll;
+                 r_ctor_->pitch = pitch;
+                 r_ctor_->yaw = yaw;
+                 return r_ctor_;
+               }),
+               py::arg("roll") = double{0}, py::arg("pitch") = double{0},
+               py::arg("yaw") = double{0})
+          .def_readwrite("roll", &espp::EulerAngles<double>::roll, "/< About x, applied first.")
+          .def_readwrite("pitch", &espp::EulerAngles<double>::pitch, "/< About y.")
+          .def_readwrite("yaw", &espp::EulerAngles<double>::yaw, "/< About z, applied last.");
+
+  auto pyClassAxisAngle_float =
+      py::class_<espp::AxisAngle<float>>(m, "AxisAngle_float", py::dynamic_attr(),
+                                         "/ @brief A rotation as an axis and an angle.")
+          .def(py::init<>([](espp::Vector3d<float> axis = {espp::Vector3d<float>::unit_x()},
+                             float angle = {0}) {
+                 auto r_ctor_ = std::make_unique<espp::AxisAngle<float>>();
+                 r_ctor_->axis = axis;
+                 r_ctor_->angle = angle;
+                 return r_ctor_;
+               }),
+               py::arg("axis") = espp::Vector3d<float>{espp::Vector3d<float>::unit_x()},
+               py::arg("angle") = float{0})
+          .def_readwrite("axis", &espp::AxisAngle<float>::axis,
+                         "/< Unit axis; unit_x() for the identity.")
+          .def_readwrite("angle", &espp::AxisAngle<float>::angle, "/< Radians, in [0, pi].");
+  auto pyClassAxisAngle_double =
+      py::class_<espp::AxisAngle<double>>(m, "AxisAngle_double", py::dynamic_attr(),
+                                          "/ @brief A rotation as an axis and an angle.")
+          .def(py::init<>([](espp::Vector3d<double> axis = {espp::Vector3d<double>::unit_x()},
+                             double angle = {0}) {
+                 auto r_ctor_ = std::make_unique<espp::AxisAngle<double>>();
+                 r_ctor_->axis = axis;
+                 r_ctor_->angle = angle;
+                 return r_ctor_;
+               }),
+               py::arg("axis") = espp::Vector3d<double>{espp::Vector3d<double>::unit_x()},
+               py::arg("angle") = double{0})
+          .def_readwrite("axis", &espp::AxisAngle<double>::axis,
+                         "/< Unit axis; unit_x() for the identity.")
+          .def_readwrite("angle", &espp::AxisAngle<double>::angle, "/< Radians, in [0, pi].");
+
+  auto pyClassSwingTwist_float = py::class_<espp::SwingTwist<float>>(
+      m, "SwingTwist_float", py::dynamic_attr(),
+      "/ @brief A rotation split into a swing (about an axis perpendicular to a\n/        given "
+      "direction) and a twist (about that direction), as swing * twist.");
+  auto pyClassSwingTwist_double = py::class_<espp::SwingTwist<double>>(
+      m, "SwingTwist_double", py::dynamic_attr(),
+      "/ @brief A rotation split into a swing (about an axis perpendicular to a\n/        given "
+      "direction) and a twist (about that direction), as swing * twist.");
+  auto pyClassQuaternion_float =
+      py::class_<espp::Quaternion<float>>(
+          m, "Quaternion_float", py::dynamic_attr(),
+          "*\n * @brief A rotation in 3D, as a unit quaternion.\n *\n * Conventions (the ones ROS "
+          "uses, REP-103):\n * - Hamilton quaternions, stored and constructed as (w, x, y, z), w "
+          "the scalar part.\n * - The frame is right-handed and a positive angle turns "
+          "counter-clockwise looking\n *   down the axis (right-hand rule).\n * - Rotations are "
+          "active: rotate(v) turns the vector v, computing q v q*.\n * - Composition: (a * "
+          "b).rotate(v) == a.rotate(b.rotate(v)), b applied first. With\n *   frames, if q_ab "
+          "takes vectors in frame b to frame a, then q_ac = q_ab * q_bc.\n * - Euler angles are "
+          "roll (about x), pitch (about y) and yaw (about z), applied as\n *   intrinsic Z-Y-X: "
+          "from_euler(roll, pitch, yaw) == yaw about z * pitch about y * roll about x.\n *\n * The "
+          "operations that build a rotation return a unit quaternion. Multiplying\n * unit "
+          "quaternions keeps them (nearly) unit; call normalize() now and then when\n * "
+          "integrating, as integrated() does.\n *\n * \\section quaternion_ex1 Example\n * "
+          "\\snippet math_example.cpp quaternion example\n")
+          .def("__repr__",
+               [](const espp::Quaternion<float> &q) {
+                 return fmt::format("Quaternion_float({}, {}, {}, {})", q.w(), q.x(), q.y(), q.z());
+               })
+          .def(py::init<>(),
+               "/ @brief The identity rotation. Not explicit, so a Quaternion member of a\n/       "
+               " designated-initializer Config can be left out, or given as {}.")
+          .def(py::init<float, float, float, float>(), py::arg("w"), py::arg("x") = 0,
+               py::arg("y") = 0, py::arg("z") = 0,
+               "*\n   * @brief Constructor from the four parts.\n   * @param w The scalar part.\n  "
+               " * @param x The x part of the vector part.\n   * @param y The y part of the vector "
+               "part.\n   * @param z The z part of the vector part.\n   * @note The values are "
+               "taken as given, not normalized.\n")
+          .def_static("identity", &espp::Quaternion<float>::identity,
+                      "/ @brief The identity rotation.")
+          .def_static("from_axis_angle", &espp::Quaternion<float>::from_axis_angle, py::arg("axis"),
+                      py::arg("angle"),
+                      "*\n   * @brief A rotation of an angle about an axis.\n   * @param axis The "
+                      "axis; need not be unit length. The zero vector gives the identity.\n   * "
+                      "@param angle The angle in radians, counter-clockwise looking down the "
+                      "axis.\n   * @return The rotation.\n")
+          .def_static("from_rotation_vector", &espp::Quaternion<float>::from_rotation_vector,
+                      py::arg("rotation_vector"),
+                      "*\n   * @brief A rotation from a rotation vector: its direction the axis, "
+                      "its length the angle.\n   * @param rotation_vector Axis times angle "
+                      "(radians).\n   * @return The rotation.\n")
+          .def_static(
+              "from_euler",
+              py::overload_cast<float, float, float>(&espp::Quaternion<float>::from_euler),
+              py::arg("roll"), py::arg("pitch"), py::arg("yaw"),
+              "*\n   * @brief A rotation from roll, pitch and yaw (intrinsic Z-Y-X, as ROS's tf2 "
+              "setRPY).\n   * @param roll Radians about x.\n   * @param pitch Radians about y.\n   "
+              "* @param yaw Radians about z.\n   * @return yaw * pitch * roll.\n")
+          .def_static("from_euler",
+                      py::overload_cast<const espp::EulerAngles<float> &>(
+                          &espp::Quaternion<float>::from_euler),
+                      py::arg("e"),
+                      "*\n   * @brief A rotation from roll, pitch and yaw.\n   * @param e The "
+                      "angles.\n   * @return yaw * pitch * roll.\n")
+          .def_static(
+              "from_two_vectors", &espp::Quaternion<float>::from_two_vectors, py::arg("from_"),
+              py::arg("to"),
+              "*\n   * @brief The smallest rotation that turns one direction into another.\n   * "
+              "@param from The direction to turn; need not be unit length.\n   * @param to The "
+              "direction to turn it to; need not be unit length.\n   * @return The rotation q with "
+              "q.rotate(from) parallel to \\p to. For opposite\n   *         directions (to within "
+              "the type's precision), a half turn about an\n   *         axis perpendicular to \\p "
+              "from. The identity if either vector is zero.\n   * @note With \\p from the measured "
+              "gravity direction in a body frame (the\n   *       accelerometer at rest) and \\p "
+              "to the world's down, this is the body's\n   *       tilt, with no yaw.\n")
+          .def_static("from_rotation_matrix", &espp::Quaternion<float>::from_rotation_matrix,
+                      py::arg("m"),
+                      "*\n   * @brief A rotation from a rotation matrix (row-major; columns are "
+                      "the rotated axes).\n   * @param m A proper rotation matrix.\n   * @return "
+                      "The rotation.\n")
+          .def(
+              "w", [](espp::Quaternion<float> &self) { return self.w(); },
+              "/ @brief The scalar part.")
+          .def("w", py::overload_cast<float>(&espp::Quaternion<float>::w), py::arg("v"),
+               "/ @brief Set the scalar part.")
+          .def(
+              "x", [](espp::Quaternion<float> &self) { return self.x(); },
+              "/ @brief The x part of the vector part.")
+          .def("x", py::overload_cast<float>(&espp::Quaternion<float>::x), py::arg("v"),
+               "/ @brief Set the x part of the vector part.")
+          .def(
+              "y", [](espp::Quaternion<float> &self) { return self.y(); },
+              "/ @brief The y part of the vector part.")
+          .def("y", py::overload_cast<float>(&espp::Quaternion<float>::y), py::arg("v"),
+               "/ @brief Set the y part of the vector part.")
+          .def(
+              "z", [](espp::Quaternion<float> &self) { return self.z(); },
+              "/ @brief The z part of the vector part.")
+          .def("z", py::overload_cast<float>(&espp::Quaternion<float>::z), py::arg("v"),
+               "/ @brief Set the z part of the vector part.")
+          .def("vec", &espp::Quaternion<float>::vec, "/ @brief The vector part (x, y, z).")
+          .def("__eq__", &espp::Quaternion<float>::operator==, py::arg("other"),
+               "/ @brief Every part equal. Note q and -q are the same rotation: see angle_to().")
+          .def("dot", &espp::Quaternion<float>::dot, py::arg("o"), "/ @brief The 4D dot product.")
+          .def("norm_squared", &espp::Quaternion<float>::norm_squared, "/ @brief The squared norm.")
+          .def("norm", &espp::Quaternion<float>::norm, "/ @brief The norm (1 for a rotation).")
+          .def("normalized", &espp::Quaternion<float>::normalized,
+               "*\n   * @brief This quaternion scaled to unit length.\n   * @return The unit "
+               "quaternion, or the identity if this one is zero.\n")
+          .def("normalize", &espp::Quaternion<float>::normalize,
+               "/ @brief Normalize in place (see normalized()). @return This quaternion.")
+          .def(
+              "conjugate", &espp::Quaternion<float>::conjugate,
+              "/ @brief The conjugate (w, -x, -y, -z): the inverse rotation for a unit quaternion.")
+          .def("inverse", &espp::Quaternion<float>::inverse,
+               "/ @brief The inverse; for a unit quaternion the conjugate. The identity if this "
+               "one is zero.")
+          .def("__mul__",
+               py::overload_cast<const espp::Quaternion<float> &>(
+                   &espp::Quaternion<float>::operator*, py::const_),
+               py::arg("rhs"),
+               "/ @brief The Hamilton product: (*this * rhs) applies rhs first, then *this.")
+          .def("__mul__",
+               py::overload_cast<const espp::Vector3d<float> &>(&espp::Quaternion<float>::operator*,
+                                                                py::const_),
+               py::arg("v"), "/ @brief Rotate a vector (see rotate()).")
+          .def("__imul__", &espp::Quaternion<float>::operator*=, py::arg("rhs"),
+               "/ @brief The Hamilton product, in place: *this = *this * rhs.")
+          .def("__neg__", &espp::Quaternion<float>::operator-,
+               "/ @brief The same rotation, sign flipped: -q turns as q does.")
+          .def("rotate", &espp::Quaternion<float>::rotate, py::arg("v"),
+               "*\n   * @brief Rotate a vector: q v q*, for a unit quaternion.\n   * @param v The "
+               "vector.\n   * @return The rotated vector.\n")
+          .def("to_euler", &espp::Quaternion<float>::to_euler,
+               "*\n   * @brief Roll, pitch and yaw (intrinsic Z-Y-X, as ROS's tf2 getRPY).\n   * "
+               "@return The angles: roll and yaw in [-pi, pi], pitch in [-pi/2, pi/2].\n   *       "
+               "  from_euler() of them gives back this rotation to within a few ULPs,\n   *        "
+               " at every pitch.\n   * @note At pitch = +-pi/2 (gimbal lock) roll and yaw are not "
+               "unique: roll is\n   *       then 0 and yaw carries the whole turn about z. Beside "
+               "the lock, roll\n   *       and yaw each depend sharply on the rotation, though "
+               "together they\n   *       still reproduce it.\n")
+          .def("to_axis_angle", &espp::Quaternion<float>::to_axis_angle,
+               "*\n   * @brief The rotation as an axis and an angle.\n   * @return The axis (unit) "
+               "and angle in [0, pi]; for the identity, unit_x() and 0.\n")
+          .def("to_rotation_vector", &espp::Quaternion<float>::to_rotation_vector,
+               "/ @brief The rotation vector: axis times angle (radians), the angle in [0, pi].\n/ "
+               "       Exact for small rotations too (no cut-off below some angle).")
+          .def("to_rotation_matrix", &espp::Quaternion<float>::to_rotation_matrix,
+               "/ @brief The rotation matrix (row-major; columns are the rotated x, y and z axes).")
+          .def("angle_to", &espp::Quaternion<float>::angle_to, py::arg("other"),
+               "*\n   * @brief The angle of the rotation that takes this one to another.\n   * "
+               "@param other The other rotation.\n   * @return Radians in [0, pi]; 0 for the same "
+               "rotation, whatever the signs.\n")
+          .def("swing_twist", &espp::Quaternion<float>::swing_twist, py::arg("direction"),
+               "*\n   * @brief Split this rotation into a swing and a twist about a direction: "
+               "*this == swing * twist.\n   * @param direction The twist axis, in the frame the "
+               "rotation acts on; need not be unit length.\n   * @return The twist (about \\p "
+               "direction) and the swing (about an axis\n   *         perpendicular to it). For "
+               "direction = up, the twist is the heading and\n   *         the swing the tilt.\n")
+          .def("integrated", &espp::Quaternion<float>::integrated, py::arg("body_rate"),
+               py::arg("dt"),
+               "*\n   * @brief This rotation advanced by a body-frame angular velocity over a "
+               "step.\n   * @param body_rate Angular velocity in the rotated (body) frame, rad/s, "
+               "as a gyroscope reads it.\n   * @param dt The step, seconds.\n   * @return (*this * "
+               "exp(body_rate * dt / 2)), normalized.\n")
+          .def_static(
+              "slerp", &espp::Quaternion<float>::slerp, py::arg("a"), py::arg("b"), py::arg("t"),
+              "*\n   * @brief Spherical linear interpolation, the shorter way round.\n   * @param "
+              "a The rotation at t = 0.\n   * @param b The rotation at t = 1.\n   * @param t The "
+              "fraction, usually in [0, 1].\n   * @return The interpolated unit rotation.\n")
+          .def("is_near", &espp::Quaternion<float>::is_near, py::arg("other"), py::arg("tolerance"),
+               "*\n   * @brief Whether this quaternion is within a tolerance of another, per "
+               "part.\n   * @param other The other quaternion.\n   * @param tolerance The largest "
+               "difference allowed in each part.\n   * @return True if each part is within \\p "
+               "tolerance. q and -q are not near\n   *         each other here; compare rotations "
+               "with angle_to().\n");
+  auto pyClassQuaternion_double =
+      py::class_<espp::Quaternion<double>>(
+          m, "Quaternion_double", py::dynamic_attr(),
+          "*\n * @brief A rotation in 3D, as a unit quaternion.\n *\n * Conventions (the ones ROS "
+          "uses, REP-103):\n * - Hamilton quaternions, stored and constructed as (w, x, y, z), w "
+          "the scalar part.\n * - The frame is right-handed and a positive angle turns "
+          "counter-clockwise looking\n *   down the axis (right-hand rule).\n * - Rotations are "
+          "active: rotate(v) turns the vector v, computing q v q*.\n * - Composition: (a * "
+          "b).rotate(v) == a.rotate(b.rotate(v)), b applied first. With\n *   frames, if q_ab "
+          "takes vectors in frame b to frame a, then q_ac = q_ab * q_bc.\n * - Euler angles are "
+          "roll (about x), pitch (about y) and yaw (about z), applied as\n *   intrinsic Z-Y-X: "
+          "from_euler(roll, pitch, yaw) == yaw about z * pitch about y * roll about x.\n *\n * The "
+          "operations that build a rotation return a unit quaternion. Multiplying\n * unit "
+          "quaternions keeps them (nearly) unit; call normalize() now and then when\n * "
+          "integrating, as integrated() does.\n *\n * \\section quaternion_ex1 Example\n * "
+          "\\snippet math_example.cpp quaternion example\n")
+          .def("__repr__",
+               [](const espp::Quaternion<double> &q) {
+                 return fmt::format("Quaternion_double({}, {}, {}, {})", q.w(), q.x(), q.y(),
+                                    q.z());
+               })
+          .def(py::init<>(),
+               "/ @brief The identity rotation. Not explicit, so a Quaternion member of a\n/       "
+               " designated-initializer Config can be left out, or given as {}.")
+          .def(py::init<double, double, double, double>(), py::arg("w"), py::arg("x") = 0,
+               py::arg("y") = 0, py::arg("z") = 0,
+               "*\n   * @brief Constructor from the four parts.\n   * @param w The scalar part.\n  "
+               " * @param x The x part of the vector part.\n   * @param y The y part of the vector "
+               "part.\n   * @param z The z part of the vector part.\n   * @note The values are "
+               "taken as given, not normalized.\n")
+          .def_static("identity", &espp::Quaternion<double>::identity,
+                      "/ @brief The identity rotation.")
+          .def_static("from_axis_angle", &espp::Quaternion<double>::from_axis_angle,
+                      py::arg("axis"), py::arg("angle"),
+                      "*\n   * @brief A rotation of an angle about an axis.\n   * @param axis The "
+                      "axis; need not be unit length. The zero vector gives the identity.\n   * "
+                      "@param angle The angle in radians, counter-clockwise looking down the "
+                      "axis.\n   * @return The rotation.\n")
+          .def_static("from_rotation_vector", &espp::Quaternion<double>::from_rotation_vector,
+                      py::arg("rotation_vector"),
+                      "*\n   * @brief A rotation from a rotation vector: its direction the axis, "
+                      "its length the angle.\n   * @param rotation_vector Axis times angle "
+                      "(radians).\n   * @return The rotation.\n")
+          .def_static(
+              "from_euler",
+              py::overload_cast<double, double, double>(&espp::Quaternion<double>::from_euler),
+              py::arg("roll"), py::arg("pitch"), py::arg("yaw"),
+              "*\n   * @brief A rotation from roll, pitch and yaw (intrinsic Z-Y-X, as ROS's tf2 "
+              "setRPY).\n   * @param roll Radians about x.\n   * @param pitch Radians about y.\n   "
+              "* @param yaw Radians about z.\n   * @return yaw * pitch * roll.\n")
+          .def_static("from_euler",
+                      py::overload_cast<const espp::EulerAngles<double> &>(
+                          &espp::Quaternion<double>::from_euler),
+                      py::arg("e"),
+                      "*\n   * @brief A rotation from roll, pitch and yaw.\n   * @param e The "
+                      "angles.\n   * @return yaw * pitch * roll.\n")
+          .def_static(
+              "from_two_vectors", &espp::Quaternion<double>::from_two_vectors, py::arg("from_"),
+              py::arg("to"),
+              "*\n   * @brief The smallest rotation that turns one direction into another.\n   * "
+              "@param from The direction to turn; need not be unit length.\n   * @param to The "
+              "direction to turn it to; need not be unit length.\n   * @return The rotation q with "
+              "q.rotate(from) parallel to \\p to. For opposite\n   *         directions (to within "
+              "the type's precision), a half turn about an\n   *         axis perpendicular to \\p "
+              "from. The identity if either vector is zero.\n   * @note With \\p from the measured "
+              "gravity direction in a body frame (the\n   *       accelerometer at rest) and \\p "
+              "to the world's down, this is the body's\n   *       tilt, with no yaw.\n")
+          .def_static("from_rotation_matrix", &espp::Quaternion<double>::from_rotation_matrix,
+                      py::arg("m"),
+                      "*\n   * @brief A rotation from a rotation matrix (row-major; columns are "
+                      "the rotated axes).\n   * @param m A proper rotation matrix.\n   * @return "
+                      "The rotation.\n")
+          .def(
+              "w", [](espp::Quaternion<double> &self) { return self.w(); },
+              "/ @brief The scalar part.")
+          .def("w", py::overload_cast<double>(&espp::Quaternion<double>::w), py::arg("v"),
+               "/ @brief Set the scalar part.")
+          .def(
+              "x", [](espp::Quaternion<double> &self) { return self.x(); },
+              "/ @brief The x part of the vector part.")
+          .def("x", py::overload_cast<double>(&espp::Quaternion<double>::x), py::arg("v"),
+               "/ @brief Set the x part of the vector part.")
+          .def(
+              "y", [](espp::Quaternion<double> &self) { return self.y(); },
+              "/ @brief The y part of the vector part.")
+          .def("y", py::overload_cast<double>(&espp::Quaternion<double>::y), py::arg("v"),
+               "/ @brief Set the y part of the vector part.")
+          .def(
+              "z", [](espp::Quaternion<double> &self) { return self.z(); },
+              "/ @brief The z part of the vector part.")
+          .def("z", py::overload_cast<double>(&espp::Quaternion<double>::z), py::arg("v"),
+               "/ @brief Set the z part of the vector part.")
+          .def("vec", &espp::Quaternion<double>::vec, "/ @brief The vector part (x, y, z).")
+          .def("__eq__", &espp::Quaternion<double>::operator==, py::arg("other"),
+               "/ @brief Every part equal. Note q and -q are the same rotation: see angle_to().")
+          .def("dot", &espp::Quaternion<double>::dot, py::arg("o"), "/ @brief The 4D dot product.")
+          .def("norm_squared", &espp::Quaternion<double>::norm_squared,
+               "/ @brief The squared norm.")
+          .def("norm", &espp::Quaternion<double>::norm, "/ @brief The norm (1 for a rotation).")
+          .def("normalized", &espp::Quaternion<double>::normalized,
+               "*\n   * @brief This quaternion scaled to unit length.\n   * @return The unit "
+               "quaternion, or the identity if this one is zero.\n")
+          .def("normalize", &espp::Quaternion<double>::normalize,
+               "/ @brief Normalize in place (see normalized()). @return This quaternion.")
+          .def(
+              "conjugate", &espp::Quaternion<double>::conjugate,
+              "/ @brief The conjugate (w, -x, -y, -z): the inverse rotation for a unit quaternion.")
+          .def("inverse", &espp::Quaternion<double>::inverse,
+               "/ @brief The inverse; for a unit quaternion the conjugate. The identity if this "
+               "one is zero.")
+          .def("__mul__",
+               py::overload_cast<const espp::Quaternion<double> &>(
+                   &espp::Quaternion<double>::operator*, py::const_),
+               py::arg("rhs"),
+               "/ @brief The Hamilton product: (*this * rhs) applies rhs first, then *this.")
+          .def("__mul__",
+               py::overload_cast<const espp::Vector3d<double> &>(
+                   &espp::Quaternion<double>::operator*, py::const_),
+               py::arg("v"), "/ @brief Rotate a vector (see rotate()).")
+          .def("__imul__", &espp::Quaternion<double>::operator*=, py::arg("rhs"),
+               "/ @brief The Hamilton product, in place: *this = *this * rhs.")
+          .def("__neg__", &espp::Quaternion<double>::operator-,
+               "/ @brief The same rotation, sign flipped: -q turns as q does.")
+          .def("rotate", &espp::Quaternion<double>::rotate, py::arg("v"),
+               "*\n   * @brief Rotate a vector: q v q*, for a unit quaternion.\n   * @param v The "
+               "vector.\n   * @return The rotated vector.\n")
+          .def("to_euler", &espp::Quaternion<double>::to_euler,
+               "*\n   * @brief Roll, pitch and yaw (intrinsic Z-Y-X, as ROS's tf2 getRPY).\n   * "
+               "@return The angles: roll and yaw in [-pi, pi], pitch in [-pi/2, pi/2].\n   *       "
+               "  from_euler() of them gives back this rotation to within a few ULPs,\n   *        "
+               " at every pitch.\n   * @note At pitch = +-pi/2 (gimbal lock) roll and yaw are not "
+               "unique: roll is\n   *       then 0 and yaw carries the whole turn about z. Beside "
+               "the lock, roll\n   *       and yaw each depend sharply on the rotation, though "
+               "together they\n   *       still reproduce it.\n")
+          .def("to_axis_angle", &espp::Quaternion<double>::to_axis_angle,
+               "*\n   * @brief The rotation as an axis and an angle.\n   * @return The axis (unit) "
+               "and angle in [0, pi]; for the identity, unit_x() and 0.\n")
+          .def("to_rotation_vector", &espp::Quaternion<double>::to_rotation_vector,
+               "/ @brief The rotation vector: axis times angle (radians), the angle in [0, pi].\n/ "
+               "       Exact for small rotations too (no cut-off below some angle).")
+          .def("to_rotation_matrix", &espp::Quaternion<double>::to_rotation_matrix,
+               "/ @brief The rotation matrix (row-major; columns are the rotated x, y and z axes).")
+          .def("angle_to", &espp::Quaternion<double>::angle_to, py::arg("other"),
+               "*\n   * @brief The angle of the rotation that takes this one to another.\n   * "
+               "@param other The other rotation.\n   * @return Radians in [0, pi]; 0 for the same "
+               "rotation, whatever the signs.\n")
+          .def("swing_twist", &espp::Quaternion<double>::swing_twist, py::arg("direction"),
+               "*\n   * @brief Split this rotation into a swing and a twist about a direction: "
+               "*this == swing * twist.\n   * @param direction The twist axis, in the frame the "
+               "rotation acts on; need not be unit length.\n   * @return The twist (about \\p "
+               "direction) and the swing (about an axis\n   *         perpendicular to it). For "
+               "direction = up, the twist is the heading and\n   *         the swing the tilt.\n")
+          .def("integrated", &espp::Quaternion<double>::integrated, py::arg("body_rate"),
+               py::arg("dt"),
+               "*\n   * @brief This rotation advanced by a body-frame angular velocity over a "
+               "step.\n   * @param body_rate Angular velocity in the rotated (body) frame, rad/s, "
+               "as a gyroscope reads it.\n   * @param dt The step, seconds.\n   * @return (*this * "
+               "exp(body_rate * dt / 2)), normalized.\n")
+          .def_static(
+              "slerp", &espp::Quaternion<double>::slerp, py::arg("a"), py::arg("b"), py::arg("t"),
+              "*\n   * @brief Spherical linear interpolation, the shorter way round.\n   * @param "
+              "a The rotation at t = 0.\n   * @param b The rotation at t = 1.\n   * @param t The "
+              "fraction, usually in [0, 1].\n   * @return The interpolated unit rotation.\n")
+          .def("is_near", &espp::Quaternion<double>::is_near, py::arg("other"),
+               py::arg("tolerance"),
+               "*\n   * @brief Whether this quaternion is within a tolerance of another, per "
+               "part.\n   * @param other The other quaternion.\n   * @param tolerance The largest "
+               "difference allowed in each part.\n   * @return True if each part is within \\p "
+               "tolerance. q and -q are not near\n   *         each other here; compare rotations "
+               "with angle_to().\n");
+
+  pyClassSwingTwist_float
+      .def(py::init<>([](espp::Quaternion<float> swing = espp::Quaternion<float>(),
+                         espp::Quaternion<float> twist = espp::Quaternion<float>()) {
+             auto r_ctor_ = std::make_unique<espp::SwingTwist<float>>();
+             r_ctor_->swing = swing;
+             r_ctor_->twist = twist;
+             return r_ctor_;
+           }),
+           py::arg("swing") = espp::Quaternion<float>(),
+           py::arg("twist") = espp::Quaternion<float>())
+      .def_readwrite("swing", &espp::SwingTwist<float>::swing,
+                     "/< The part that tilts the direction.")
+      .def_readwrite("twist", &espp::SwingTwist<float>::twist, "/< The part about the direction.");
+  pyClassSwingTwist_double
+      .def(py::init<>([](espp::Quaternion<double> swing = espp::Quaternion<double>(),
+                         espp::Quaternion<double> twist = espp::Quaternion<double>()) {
+             auto r_ctor_ = std::make_unique<espp::SwingTwist<double>>();
+             r_ctor_->swing = swing;
+             r_ctor_->twist = twist;
+             return r_ctor_;
+           }),
+           py::arg("swing") = espp::Quaternion<double>(),
+           py::arg("twist") = espp::Quaternion<double>())
+      .def_readwrite("swing", &espp::SwingTwist<double>::swing,
+                     "/< The part that tilts the direction.")
+      .def_readwrite("twist", &espp::SwingTwist<double>::twist, "/< The part about the direction.");
+  ////////////////////    </generated_from:quaternion.hpp>    ////////////////////
+
   ////////////////////    <generated_from:bezier.hpp>    ////////////////////
   auto pyClassBezier_espp_Vector2f = py::class_<espp::Bezier<espp::Vector2f>>(
       m, "Bezier_espp_Vector2f", py::dynamic_attr(),

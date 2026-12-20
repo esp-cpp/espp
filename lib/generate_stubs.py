@@ -96,6 +96,11 @@ _FIXES = [
     ("transmit(str) overload",
      re.compile(r"^(\s+def transmit\(self, data: str, .*\) -> bool:)$", re.MULTILINE),
      r"\1  # type: ignore[overload-cannot-match]"),
+    # Quaternion * Vector3d rotates the vector (a second __mul__ overload); *= takes only a
+    # Quaternion, which a type checker reads as __imul__ narrowing __mul__.
+    ("Quaternion __imul__",
+     re.compile(r"^(\s+def __imul__\(self, rhs: Quaternion_\w+\) -> Quaternion_\w+:)$", re.MULTILINE),
+     r"\1  # type: ignore[misc]"),
     # A std::function member reads back None while empty and accepts None (pybind11's caster).
     ("callback properties are nullable",
      re.compile(r"^(\s+@property\n\s+def \w+\(self\) -> )(collections\.abc\.Callable\[.*\]):$", re.MULTILINE),

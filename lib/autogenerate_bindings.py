@@ -196,6 +196,98 @@ def _fix_template_class_nested(code: str) -> str:
         code, "pyClassVector2d_float", None,
         "espp::Vector2d", "float", "pyClassVector2d",
     )
+    code = _fix_3d_math(code)
+    return code
+
+
+# The 3D math (vector3d.hpp, quaternion.hpp), bound for float and double. litgen leaves the class
+# templates' own names unspecialized inside their blocks (`&espp::Quaternion::rotate`), and the
+# class-scope aliases (`Vector`, `Euler`) and the member defaults (`Vector3d<T>::unit_x()`)
+# unqualified; each specialization's block gets its template argument spelled out.
+_MATH_3D_ALIASES = {
+    "Vector": "espp::Vector3d",
+    "Euler": "espp::EulerAngles",
+    "AxisAngle": "espp::AxisAngle",
+    "SwingTwist": "espp::SwingTwist",
+}
+
+
+def _fix_3d_math(code: str) -> str:
+    for targ, next_targ in (("float", "double"), ("double", None)):
+        for name in ("Vector3d", "EulerAngles", "AxisAngle", "Quaternion", "SwingTwist"):
+            start_var = f"pyClass{name}_{targ}"
+            next_var = f"pyClass{name}_{next_targ}" if next_targ else None
+            start = code.find(f"auto {start_var} =")
+            if start < 0:
+                print(f"WARNING: 3D math fix: {start_var} not found")
+                continue
+            if next_var is not None:
+                end = code.find(f"auto {next_var} =", start)
+            else:
+                m = re.search(r"\n  auto pyClass", code[start + 1:])
+                end = (start + 1 + m.start()) if m else len(code)
+            block = code[start:end]
+            # the templates' own names, bare (not already followed by a template argument list)
+            block = re.sub(r"\bespp::(Vector3d|Quaternion|EulerAngles|AxisAngle|SwingTwist)(?!<)",
+                           rf"espp::\1<{targ}>", block)
+            # unqualified uses: Vector3d<T> / Vector3d<float> in member defaults
+            block = re.sub(r"(?<![:\w])Vector3d<(?:T|float|double)>", f"espp::Vector3d<{targ}>", block)
+            # class-scope aliases in overload_cast<...> argument lists
+            for alias, full in _MATH_3D_ALIASES.items():
+                block = re.sub(rf"(?<=[<(,] )const {alias} &|(?<=[<(])const {alias} &",
+                               f"const {full}<{targ}> &", block)
+            code = code[:start] + block + code[end:]
+    # Vector3d's operator[] is not range-checked (and has a const and a non-const overload, which
+    # read the same from python): bind one __getitem__ that raises IndexError past z, as python's
+    # sequence protocol expects.
+    for targ in ("float", "double"):
+        v = re.escape(f"espp::Vector3d<{targ}>")
+        doc = r'(?:\s*"(?:[^"\\]|\\.)*")+'
+        mutable = re.compile(r'\.def\(\s*"__getitem__",\s*py::overload_cast<size_t>\(&' + v +
+                             r'::operator\[\]\),\s*py::arg\("index"\),' + doc + r'\s*\)')
+        const = re.compile(r'\.def\(\s*"__getitem__",\s*py::overload_cast<size_t>\(&' + v +
+                           r'::operator\[\], py::const_\),\s*py::arg\("index"\),' + doc + r'\s*\)')
+        code, n1 = mutable.subn("", code)
+        code, n2 = const.subn(
+            f'.def("__getitem__", [](const espp::Vector3d<{targ}> &self, size_t index) {{\n'
+            f'          if (index >= 3) throw py::index_error("Vector3d index out of range");\n'
+            f'          return self[index];\n'
+            f'        }}, py::arg("index"), "The element at index (0 = x, 1 = y, 2 = z).")', code)
+        if n1 != 1 or n2 != 1:
+            print(f"WARNING: 3D math fix: Vector3d<{targ}> __getitem__ matched {n1} / {n2} times")
+    # A readable repr, as the constructor would be called.
+    reprs = {
+        "Vector3d": ("v", "({}, {}, {})", "v.x(), v.y(), v.z()"),
+        "Quaternion": ("q", "({}, {}, {}, {})", "q.w(), q.x(), q.y(), q.z()"),
+        "EulerAngles": ("e", "(roll={}, pitch={}, yaw={})", "e.roll, e.pitch, e.yaw"),
+    }
+    for targ in ("float", "double"):
+        for name, (var, fmt_str, args) in reprs.items():
+            head = re.search(rf'py::class_<espp::{name}<{targ}>>\s*\(\s*m,\s*"{name}_{targ}"', code)
+            if not head:
+                print(f"WARNING: 3D math fix: no class {name}<{targ}> for __repr__")
+                continue
+            first_def = code.find(".def(", head.end())
+            repr_def = (f'.def("__repr__", [](const espp::{name}<{targ}> &{var}) {{\n'
+                        f'          return fmt::format("{name}_{targ}{fmt_str}", {args});\n'
+                        f'        }})\n    ')
+            code = code[:first_def] + repr_def + code[first_def:]
+    # pybind11 writes a function's signature when it is defined, naming a class not yet
+    # registered by its C++ name: Quaternion.swing_twist would return "espp::SwingTwist<float>".
+    # SwingTwist's constructor takes Quaternions, so neither order works whole; register the
+    # SwingTwist classes (without their members) ahead of the Quaternions, and add their members
+    # where litgen put them.
+    for targ in ("float", "double"):
+        var = f"pyClassSwingTwist_{targ}"
+        start = code.find(f"auto {var} =")
+        anchor = code.find("auto pyClassQuaternion_float =")
+        if start < 0 or anchor < 0 or anchor > start:
+            print(f"WARNING: 3D math fix: could not move {var} ahead of the Quaternions")
+            continue
+        first_def = code.find(".def(", start)
+        head = code[start:first_def].rstrip()
+        code = code[:start] + f"{var}\n    " + code[first_def:]
+        code = code[:anchor] + head + ";\n" + code[anchor:]
     return code
 
 
@@ -579,14 +671,17 @@ def my_litgen_options() -> "litgen.LitgenOptions":
     # color_code returns an fmt::text_style: none has a python type, so calling them could only
     # raise TypeError.
     options.fn_exclude_by_name__regex = (
-        r"^(inv_magnitude|angle|signed_angle|rotated|from_sockaddr|ipv4_ptr|ipv6_ptr|color_code)$")
+        r"^(inv_magnitude|signed_angle|rotated|from_sockaddr|ipv4_ptr|ipv6_ptr|color_code)$")
     # Socket::set_option(level, name, const void *value, size): a raw-pointer option setter that
     # python cannot call usefully (the typed setters next to it cover the common options).
     # Vector2d::operator==: litgen already binds __eq__ (with the other comparisons) from
     # operator<=>, so binding operator== too would add an unreachable second __eq__ overload.
+    # Vector2d::angle is floating-point only, like the names above (Vector3d's angle is bound: it
+    # is bound for float and double only).
     options.fn_exclude_by_name_and_signature = {
         "set_option": "int, int, const void *, size_t",
         "operator==": "const Vector2d &",
+        "angle": "const Vector2d &",
     }
 
     # we'd like the following classes to be able to pick up new attributes
@@ -609,6 +704,11 @@ def my_litgen_options() -> "litgen.LitgenOptions":
     options.class_template_options.add_specialization(r"RangeMapper", ["int", "float"])
     options.class_template_options.add_specialization(r"RangeMapper::Config", ["int", "float"]) # NOTE: this doesn't seem to work
     options.class_template_options.add_specialization(r"Vector2d", ["int", "float"]) # NOTE: this still generates some bindings which are not specialized for some reason
+    options.class_template_options.add_specialization(r"Vector3d", ["float", "double"])
+    options.class_template_options.add_specialization(r"Quaternion", ["float", "double"])
+    options.class_template_options.add_specialization(r"EulerAngles", ["float", "double"])
+    options.class_template_options.add_specialization(r"AxisAngle", ["float", "double"])
+    options.class_template_options.add_specialization(r"SwingTwist", ["float", "double"])
 
     # ////////////////////////////////////////////////////////////////////
     # Publish bindings for template functions
@@ -702,6 +802,8 @@ def autogenerate() -> None:
                     include_dir + "battery/include/battery_lipo.hpp",
                     include_dir + "battery/include/battery_lion.hpp",
                     include_dir + "math/include/vector2d.hpp", # have to set class template options; before bezier
+                    include_dir + "math/include/vector3d.hpp", # have to set class template options
+                    include_dir + "math/include/quaternion.hpp", # have to set class template options; after vector3d
                     include_dir + "math/include/bezier.hpp", # have to set class template options
                     include_dir + "math/include/fast_math.hpp",
                     include_dir + "math/include/gaussian.hpp",
