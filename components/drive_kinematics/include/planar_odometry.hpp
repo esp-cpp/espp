@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <concepts>
 
 #include "diff_drive_kinematics.hpp"
 #include "drive_kinematics_types.hpp"
@@ -23,12 +24,15 @@ namespace espp {
  */
 class PlanarOdometry {
 public:
+  /// @brief Odometry starting at the origin.
+  PlanarOdometry() = default;
+
   /**
    * @brief Odometry starting at a pose.
-   * @param start The starting pose; the origin by default. Its yaw is wrapped
-   *        to [-pi, pi]; a pose that is not finite starts at the origin.
+   * @param start The starting pose. Its yaw is wrapped to [-pi, pi]; a pose
+   *        that is not finite starts at the origin.
    */
-  explicit PlanarOdometry(const Pose2d &start = {})
+  explicit PlanarOdometry(const Pose2d &start)
       : pose_(wrapped(start)) {}
 
   /// @brief The pose now.
@@ -36,15 +40,18 @@ public:
 
   /// @brief Start again from a pose (its yaw wrapped to [-pi, pi]; a pose that
   ///        is not finite starts at the origin).
-  void reset(const Pose2d &pose = {}) { pose_ = wrapped(pose); }
+  void reset(const Pose2d &start = {}) { pose_ = wrapped(start); }
 
   /**
-   * @brief Move by a displacement in the body's frame.
+   * @brief Move by a displacement in the body's frame (what
+   *        DiffDriveKinematics::displacement() and
+   *        OmniDriveKinematics::displacement() give for a step's motor turns).
    * @param d The displacement over the step: vx and vy in m, wz in rad, in the
    *          body's frame at the start of the step.
    * @return The new pose; unchanged if the displacement is not finite.
+   * @see integrate() for a velocity over a time step.
    */
-  const Pose2d &integrate(const Twist2d &d) {
+  const Pose2d &move_by(const Twist2d &d) {
     if (!(std::isfinite(d.vx) && std::isfinite(d.vy) && std::isfinite(d.wz))) {
       return pose_;
     }
@@ -54,9 +61,11 @@ public:
       dx = d.vx;
       dy = d.vy;
     } else {
-      // the SE(2) exponential: the chord of the arc
+      // the SE(2) exponential: the chord of the arc. (1 - cos th) / th as
+      // 2 sin^2(th / 2) / th, which keeps its precision for small turns
       const double s = std::sin(th) / th;
-      const double c = (1.0 - std::cos(th)) / th;
+      const double h = std::sin(0.5 * th);
+      const double c = 2.0 * h * h / th;
       dx = s * d.vx - c * d.vy;
       dy = c * d.vx + s * d.vy;
     }
@@ -69,13 +78,14 @@ public:
 
   /**
    * @brief Move at a body velocity for a time step.
-   * @param twist The body velocity (m/s, m/s, rad/s), constant over the step.
+   * @param velocity The body velocity (m/s, m/s, rad/s), constant over the step.
    * @param dt The step, s.
-   * @return The new pose; unchanged if the twist or step is not finite.
+   * @return The new pose; unchanged if the velocity or step is not finite.
    */
-  const Pose2d &integrate(const Twist2d &twist, double dt) {
-    return integrate(Twist2d{static_cast<float>(twist.vx * dt), static_cast<float>(twist.vy * dt),
-                             static_cast<float>(twist.wz * dt)});
+  const Pose2d &integrate(const Twist2d &velocity, double dt) {
+    return move_by(Twist2d{static_cast<float>(velocity.vx * dt),
+                           static_cast<float>(velocity.vy * dt),
+                           static_cast<float>(velocity.wz * dt)});
   }
 
 protected:
@@ -108,15 +118,23 @@ public:
     /// The most either motor may turn between two updates, rad at its shaft;
     /// a bigger jump (a multiturn count that wrapped, a controller that
     /// restarted) is taken as a resync, not as motion. 0 (or less, or not
-    /// finite) for no limit.
+    /// finite) for no limit, when one wrapped count moves the pose by as far
+    /// as the count's range. Set it a few times above the most a motor turns
+    /// between two updates (its top speed times the longest gap between
+    /// updates; a skipped sample, one that is not finite, makes a gap twice
+    /// as long), so no real step is dropped.
     double max_step_angle{0.0};
   };
 
   /**
    * @brief Odometry for a base, at the origin, with no limit on a step.
    * @param kinematics The base's geometry and motor mounting.
+   * @note A template only so that a braced list, DiffDriveOdometry({...}),
+   *       is not ambiguous: it is the Config constructor's.
    */
-  explicit DiffDriveOdometry(const DiffDriveKinematics::Config &kinematics)
+  template <typename KinematicsConfig>
+    requires std::same_as<KinematicsConfig, DiffDriveKinematics::Config>
+  explicit DiffDriveOdometry(const KinematicsConfig &kinematics)
       : DiffDriveOdometry(Config{.kinematics = kinematics}) {}
 
   /**
@@ -146,7 +164,7 @@ public:
       const double dl = left - last_left_, dr = right - last_right_;
       const bool limited = std::isfinite(max_step_angle_) && max_step_angle_ > 0.0;
       if (!limited || (std::abs(dl) <= max_step_angle_ && std::abs(dr) <= max_step_angle_)) {
-        odometry_.integrate(kinematics_.displacement(dl, dr));
+        odometry_.move_by(kinematics_.displacement(dl, dr));
       }
     }
     synced_ = true;
@@ -168,7 +186,7 @@ public:
   const Pose2d &pose() const { return odometry_.pose(); }
 
   /// @brief Start again from a pose (the recorded angles are kept).
-  void reset(const Pose2d &pose = {}) { odometry_.reset(pose); }
+  void reset(const Pose2d &start = {}) { odometry_.reset(start); }
 
   /// @brief The kinematics.
   const DiffDriveKinematics &kinematics() const { return kinematics_; }

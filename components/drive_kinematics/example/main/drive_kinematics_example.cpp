@@ -73,10 +73,13 @@ extern "C" void app_main(void) {
     espp::DiffDriveKinematics::Config geometry{
         .wheel_radius = 0.17f, .track_width = 0.56f, .gear_ratio = 18.0f, .invert_right = true};
     espp::DiffDriveKinematics chair(geometry);
-    espp::DiffDriveOdometry odometry(geometry);
+    // a jump of more than 10 rad between updates (a wrapped count, say) is a
+    // resync, not motion: well above the 2.1 rad a motor turns in a step here
+    espp::DiffDriveOdometry odometry({.kinematics = geometry, .max_step_angle = 10.0});
     // drive a 2 m radius arc (1 m/s, 0.5 rad/s) for pi seconds: a quarter circle
     auto motors = chair.motor_speeds({.vx = 1.0f, .vy = 0.0f, .wz = 0.5f});
-    double left = 0.0, right = 0.0; // the motors' multiturn angles, as their controllers report them
+    double left = 0.0,
+           right = 0.0; // the motors' multiturn angles, as their controllers report them
     const double dt = 0.02;
     odometry.update(left, right);
     for (double t = 0.0; t < std::numbers::pi - 1e-9; t += dt) {

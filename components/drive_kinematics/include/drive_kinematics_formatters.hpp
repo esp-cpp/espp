@@ -8,8 +8,8 @@ template <> struct fmt::formatter<espp::Twist2d> {
   }
 
   template <typename FormatContext> auto format(const espp::Twist2d &t, FormatContext &ctx) const {
-    return fmt::format_to(ctx.out(), "Twist2d {{vx: {} m/s, vy: {} m/s, wz: {} rad/s}}", t.vx,
-                          t.vy, t.wz);
+    return fmt::format_to(ctx.out(), "Twist2d {{vx: {} m/s, vy: {} m/s, wz: {} rad/s}}", t.vx, t.vy,
+                          t.wz);
   }
 };
 

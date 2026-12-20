@@ -29,8 +29,8 @@ namespace espp {
  * residual says how much they do.
  *
  * The layout must make (vx, vy, wz) all reachable (is_full_rank()): at least
- * three wheels whose directions do not all meet at one point or all point the
- * same way.
+ * three wheels whose lines of action are not all parallel (the same way or
+ * opposite ways) and do not all meet at one point.
  *
  * For a mecanum wheel, theta_i is the direction its rollers let it push: the
  * wheel's heading plus or minus the roller angle (45 degrees, usually), and its
@@ -72,7 +72,8 @@ public:
     float max_motor_speed{0.0f};
   };
 
-  /// @brief Each motor's speed, rad/s at its output shaft, in Config::wheels' order.
+  /// @brief Each motor's speed, rad/s at the motor's own shaft (before the gear
+  ///        reduction: gear_ratio times the wheel's speed), in Config::wheels' order.
   using MotorSpeeds = std::array<float, N>;
 
   /// @brief What forward kinematics found.
@@ -115,19 +116,20 @@ public:
 
   /**
    * @brief The motor speeds for a body velocity (inverse kinematics).
-   * @param twist The body velocity.
+   * @param velocity The body velocity.
    * @return Each motor's speed, scaled down together if one would pass
    *         max_motor_speed; zero if the configuration is invalid or the
-   *         twist is not finite.
+   *         velocity is not finite.
    */
-  MotorSpeeds motor_speeds(const Twist2d &twist) const {
+  MotorSpeeds motor_speeds(const Twist2d &velocity) const {
     MotorSpeeds m{};
     if (!valid_) {
       return m;
     }
     for (size_t i = 0; i < N; i++) {
       const Wheel &w = config_.wheels[i];
-      const double ground = rows_[i][0] * twist.vx + rows_[i][1] * twist.vy + rows_[i][2] * twist.wz;
+      const double ground =
+          rows_[i][0] * velocity.vx + rows_[i][1] * velocity.vy + rows_[i][2] * velocity.wz;
       m[i] = static_cast<float>(ground / w.radius * w.gear_ratio * sign(w.invert));
     }
     return desaturate(m, config_.max_motor_speed);
@@ -153,8 +155,8 @@ public:
    * @brief The body's displacement over a step, from how far each motor turned.
    * @param deltas Each motor's turn over the step, rad at its shaft.
    * @return The displacement in the body's frame at the start of the step (m,
-   *         m, rad); integrate it with PlanarOdometry::integrate(). Zero if a
-   *         delta is not finite.
+   *         m, rad); apply it with PlanarOdometry::move_by(). Zero if the
+   *         configuration is invalid or not full rank, or a delta is not finite.
    */
   Twist2d displacement(const std::array<double, N> &deltas) const {
     // in double until the end, as DiffDriveKinematics::displacement(): a step's
@@ -185,7 +187,9 @@ public:
     }
     MotorSpeeds out{};
     const float s = max_speed / peak;
-    std::transform(motors.begin(), motors.end(), out.begin(), [s](float m) { return m * s; });
+    // (clamped too: the scaled peak can round to a hair over the limit)
+    std::transform(motors.begin(), motors.end(), out.begin(),
+                   [s, max_speed](float m) { return std::clamp(m * s, -max_speed, max_speed); });
     return out;
   }
 
@@ -225,51 +229,68 @@ protected:
     return e;
   }
 
-  /// Solve (A^T A) t = atb by Gaussian elimination with partial pivoting.
+  /// Solve (A^T A) t = atb by elimination with symmetric (diagonal) pivoting:
+  /// each pivot is the largest remaining diagonal entry, so a direction the
+  /// wheels cannot see shows as a pivot near zero (partial pivoting on an
+  /// off-diagonal entry could hide it, as with float angles of pi, whose sines
+  /// are not quite 0).
   /// @return false if A^T A is (numerically) singular: the base is not full rank.
   bool solve_normal(const std::array<double, 3> &atb, std::array<double, 3> *out) const {
-    double m[3][4] = {};
-    double scale = 0.0;
+    double m[3][3] = {};
+    double b[3] = {atb[0], atb[1], atb[2]};
     for (size_t r = 0; r < 3; r++) {
       for (size_t c = 0; c < 3; c++) {
         for (size_t i = 0; i < N; i++) {
           m[r][c] += rows_[i][r] * rows_[i][c];
         }
-        scale = std::max(scale, std::abs(m[r][c]));
       }
-      m[r][3] = atb[r];
     }
-    if (scale == 0.0) {
+    const double scale = std::max({m[0][0], m[1][1], m[2][2]});
+    if (!(scale > 0.0)) {
       return false;
     }
-    for (size_t col = 0; col < 3; col++) {
-      size_t pivot = col;
-      for (size_t r = col + 1; r < 3; r++) {
-        if (std::abs(m[r][col]) > std::abs(m[pivot][col])) {
-          pivot = r;
+    size_t perm[3] = {0, 1, 2};
+    for (size_t k = 0; k < 3; k++) {
+      size_t p = k;
+      for (size_t r = k + 1; r < 3; r++) {
+        if (m[r][r] > m[p][p]) {
+          p = r;
         }
       }
-      if (std::abs(m[pivot][col]) < 1e-9 * scale) {
+      // (relative to the largest diagonal: a singular value ratio of 1e-6)
+      if (!(m[p][p] > 1e-12 * scale)) {
         return false;
       }
-      if (pivot != col) {
-        for (size_t c = 0; c < 4; c++) {
-          std::swap(m[col][c], m[pivot][c]);
+      if (p != k) {
+        // swap row and column p and k, which keeps the matrix symmetric
+        for (size_t c = 0; c < 3; c++) {
+          std::swap(m[k][c], m[p][c]);
         }
+        for (size_t r = 0; r < 3; r++) {
+          std::swap(m[r][k], m[r][p]);
+        }
+        std::swap(b[k], b[p]);
+        std::swap(perm[k], perm[p]);
       }
-      for (size_t r = 0; r < 3; r++) {
-        if (r == col) {
-          continue;
+      for (size_t r = k + 1; r < 3; r++) {
+        const double f = m[r][k] / m[k][k];
+        for (size_t c = k; c < 3; c++) {
+          m[r][c] -= f * m[k][c];
         }
-        const double f = m[r][col] / m[col][col];
-        for (size_t c = col; c < 4; c++) {
-          m[r][c] -= f * m[col][c];
-        }
+        b[r] -= f * b[k];
       }
     }
     if (out) {
-      for (size_t r = 0; r < 3; r++) {
-        (*out)[r] = m[r][3] / m[r][r];
+      double x[3] = {};
+      for (size_t k = 3; k-- > 0;) {
+        double v = b[k];
+        for (size_t c = k + 1; c < 3; c++) {
+          v -= m[k][c] * x[c];
+        }
+        x[k] = v / m[k][k];
+      }
+      for (size_t k = 0; k < 3; k++) {
+        (*out)[perm[k]] = x[k];
       }
     }
     return true;

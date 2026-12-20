@@ -12,7 +12,8 @@ namespace espp {
  *
  * Converts between a body velocity (Twist2d: vx forward, wz counter-clockwise;
  * a differential drive cannot move sideways, so vy is ignored) and the speeds
- * of the two drive MOTORS, at their output shafts:
+ * of the two drive MOTORS, at the motors' own shafts (before the gear
+ * reduction: gear_ratio times the wheel's speed):
  *
  *   wheel speed (rad/s): left  = (vx - wz * track_width / 2) / wheel_radius
  *                        right = (vx + wz * track_width / 2) / wheel_radius
@@ -43,8 +44,10 @@ public:
     float max_motor_speed{0.0f};
   };
 
-  /// @brief The two motors' speeds, rad/s at their output shafts (after the
-  ///        gearing and any inversion): what a motor controller is told.
+  /// @brief The two motors' speeds, rad/s at the motors' own shafts (before
+  ///        the gear reduction: gear_ratio times the wheel's speed; with any
+  ///        inversion): what a motor controller is told. For a controller that
+  ///        works at its gearbox's output, set gear_ratio to 1.
   struct MotorSpeeds {
     float left{0.0f};  ///< rad/s
     float right{0.0f}; ///< rad/s
@@ -72,19 +75,20 @@ public:
 
   /**
    * @brief The motor speeds for a body velocity (inverse kinematics).
-   * @param twist The body velocity; vy is ignored.
+   * @param velocity The body velocity; vy is ignored (but must be finite).
    * @return The motor speeds, scaled down together if one would pass
-   *         max_motor_speed; zero if the geometry is invalid or the twist is
-   *         not finite.
+   *         max_motor_speed; zero if the geometry is invalid or the velocity
+   *         is not finite, as OmniDriveKinematics::motor_speeds() does.
    */
-  MotorSpeeds motor_speeds(const Twist2d &twist) const {
-    if (!is_valid()) {
+  MotorSpeeds motor_speeds(const Twist2d &velocity) const {
+    if (!is_valid() || !std::isfinite(velocity.vx) || !std::isfinite(velocity.vy) ||
+        !std::isfinite(velocity.wz)) {
       return {};
     }
-    const float half = 0.5f * config_.track_width * twist.wz;
+    const float half = 0.5f * config_.track_width * velocity.wz;
     const float scale = config_.gear_ratio / config_.wheel_radius;
-    MotorSpeeds m{(twist.vx - half) * scale * sign(config_.invert_left),
-                  (twist.vx + half) * scale * sign(config_.invert_right)};
+    MotorSpeeds m{(velocity.vx - half) * scale * sign(config_.invert_left),
+                  (velocity.vx + half) * scale * sign(config_.invert_right)};
     return desaturate(m, config_.max_motor_speed);
   }
 
@@ -108,9 +112,9 @@ public:
    * @param left_delta The left motor's turn over the step, rad at its shaft.
    * @param right_delta The right motor's turn over the step, rad at its shaft.
    * @return The displacement in the body's frame at the start of the step: vx
-   *         the distance along its path (m), wz the turn (rad). Integrate it
-   *         with PlanarOdometry::integrate(). Zero if the geometry is invalid
-   *         or a turn is not finite.
+   *         the distance along its path (m), wz the turn (rad). Apply it with
+   *         PlanarOdometry::move_by(). Zero if the geometry is invalid or a turn
+   *         is not finite.
    */
   Twist2d displacement(double left_delta, double right_delta) const {
     if (!is_valid() || !std::isfinite(left_delta) || !std::isfinite(right_delta)) {
@@ -146,7 +150,9 @@ public:
       return motors;
     }
     const float s = max_speed / peak;
-    return {motors.left * s, motors.right * s};
+    // (clamped too: the scaled peak can round to a hair over the limit)
+    return {std::clamp(motors.left * s, -max_speed, max_speed),
+            std::clamp(motors.right * s, -max_speed, max_speed)};
   }
 
 protected:
