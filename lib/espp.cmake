@@ -379,6 +379,7 @@ set(ESPP_SOURCES
   ${ESPP_COMPONENTS}/socket/src/udp_socket.cpp
   ${ESPP_COMPONENTS}/socket/src/socket_reactor.cpp
   ${CMAKE_CURRENT_LIST_DIR}/espp.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/host_gamepad.cpp
 )
 
 set(ESPP_INCLUDE_DIRS
@@ -393,13 +394,15 @@ if(MSVC)
 endif()
 
 # On Windows link against ws2_32 (sockets), winmm (timeBeginPeriod, used by the
-# TimerResolution helper in espp.hpp), and iphlpapi (GetAdaptersAddresses, used
-# by RtpsParticipant interface auto-detection). Centralizing these here keeps
-# linkage consistent across the static library, tests, and the _espp module, and
-# works on all Windows toolchains (MSVC, MinGW, clang) rather than relying on
-# MSVC-only #pragma comment(lib, ...).
+# TimerResolution helper in espp.hpp, and HostGamepad's joysticks), iphlpapi
+# (GetAdaptersAddresses, used by RtpsParticipant interface auto-detection),
+# user32 (Raw Input, which HostGamepad uses to tell XInput pads in the joystick
+# list) and advapi32 (the registry, where HostGamepad reads joysticks' names).
+# Centralizing these here keeps linkage consistent across the static library,
+# tests, and the _espp module, and works on all Windows toolchains (MSVC, MinGW,
+# clang) rather than relying on MSVC-only #pragma comment(lib, ...).
 if(WIN32)
-  set(ESPP_EXTERNAL_LIBS ws2_32 winmm iphlpapi)
+  set(ESPP_EXTERNAL_LIBS ws2_32 winmm iphlpapi user32 advapi32)
 else()
   set(ESPP_EXTERNAL_LIBS pthread)
 endif()
@@ -429,8 +432,8 @@ set(ESPP_PYTHON_SOURCES
 # <prefix>/include and their objects are compiled into libespp_pc.a, so a
 # consumer needs no extra find_package for them. The only non-bundled PUBLIC
 # dependency is the system threads library (handled via find_dependency(Threads)
-# in esppConfig.cmake.in; on Windows the ws2_32/winmm/iphlpapi system libs
-# resolve automatically).
+# in esppConfig.cmake.in; on Windows the ws2_32/winmm/iphlpapi/user32/advapi32
+# system libs resolve automatically).
 function(espp_install_cmake_package TARGET_NAME)
   include(GNUInstallDirs)
   include(CMakePackageConfigHelpers)

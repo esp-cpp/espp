@@ -377,7 +377,9 @@ INPUT = \
   $(PROJECT_PATH)/components/gamepad_map/include/gamepad_map_service.hpp \
   $(PROJECT_PATH)/components/gamepad_map/include/gamepad_profiles.hpp \
   $(PROJECT_PATH)/components/gamepad_map/include/gamepad_state.hpp \
+  $(PROJECT_PATH)/components/gamepad_map/include/gamepad_state_evdev.hpp \
   $(PROJECT_PATH)/components/gamepad_map/include/gamepad_state_hid_rp.hpp \
+  $(PROJECT_PATH)/components/gamepad_map/include/gamepad_state_xinput.hpp \
   $(PROJECT_PATH)/components/gamepad_map/include/rumble_state.hpp \
   $(PROJECT_PATH)/components/gamepad_map/include/rumble_options.hpp \
   $(PROJECT_PATH)/components/gfps_service/include/gfps.hpp \

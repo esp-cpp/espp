@@ -38,7 +38,8 @@ emulator's input).
 | `espp::GamepadMap` | Stick dead zones plus a list of rules; `apply()` maps one state to another |
 | `espp::GamepadProfiles` | A default map plus one map per controller type, each with its rumble options, saved in a file |
 | `espp::RumbleOptions` | off / strength 0..200 % / swap strong-weak for a host's rumble; stored per profile; `apply()` once before encoding |
-| `espp::to_gamepad_state()` | A state from a `hid_rp::GamepadReport` (`gamepad_state_hid_rp.hpp`) |
+| `espp::to_gamepad_state()` | A state from a `hid_rp::GamepadReport` (`gamepad_state_hid_rp.hpp`), or from Windows' `XInputGamepad` / `WinmmJoystick` (`gamepad_state_xinput.hpp`) |
+| `espp::EvdevGamepadDecoder` | A state from a Linux input device's events (`gamepad_state_evdev.hpp`) |
 | `espp::GamepadMapService` | Serves a `GamepadProfiles` store to the web console (dispatcher module 11) |
 
 Everything except `GamepadProfiles` is header-only plain data with no
@@ -162,6 +163,24 @@ espp::hid_rp::GamepadReport report;
 if (decoder.update(report_id, payload, report))   // BLE: the ID comes out of band
   send(map.apply(espp::to_gamepad_state(report)));
 ```
+
+## From a PC's controller APIs
+
+The operating systems' own controller APIs decode into the same state, so a
+program on a PC (a robot's controller run against a simulator, a tool) uses a
+gamepad or joystick the way firmware does:
+
+- `EvdevGamepadDecoder` (`gamepad_state_evdev.hpp`): Linux evdev events
+  (`struct input_event`), with the axes' ranges from `EVIOCGABS`. Its `Layout`
+  covers the kernel's gamepad mapping (Xbox, PlayStation, Switch Pro), generic
+  HID pads, and flight-style or assistive joysticks.
+- `to_gamepad_state(XInputGamepad)` and `to_gamepad_state(WinmmJoystick)`
+  (`gamepad_state_xinput.hpp`): Windows XInput reports and multimedia joystick
+  positions.
+
+All three are platform-free (they use the APIs' numbers, not their headers),
+so they build and are tested anywhere. `espp::HostGamepad`, in espp's host
+library, opens the controller and feeds them.
 
 ## Rumble
 

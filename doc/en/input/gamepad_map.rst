@@ -52,6 +52,8 @@ API Reference
 .. include-build-file:: inc/gamepad_map.inc
 .. include-build-file:: inc/gamepad_map_service.inc
 .. include-build-file:: inc/gamepad_profiles.inc
+.. include-build-file:: inc/gamepad_state_evdev.inc
 .. include-build-file:: inc/gamepad_state_hid_rp.inc
+.. include-build-file:: inc/gamepad_state_xinput.inc
 .. include-build-file:: inc/rumble_state.inc
 .. include-build-file:: inc/rumble_options.inc
