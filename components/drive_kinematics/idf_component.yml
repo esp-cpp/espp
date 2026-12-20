@@ -14,8 +14,8 @@ tags:
   - Kinematics
   - Odometry
   - Robotics
-  - Differential Drive
-  - Omni Wheel
+  - Differential-Drive
+  - Omni-Wheel
   - Mecanum
 dependencies:
   idf:
