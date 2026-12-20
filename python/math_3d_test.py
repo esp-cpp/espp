@@ -29,6 +29,15 @@ def near(a, b, tol):
     return abs(a - b) <= tol
 
 
+def raises(exc, fn):
+    """Whether calling fn raises exc."""
+    try:
+        fn()
+    except exc:
+        return True
+    return False
+
+
 for suffix, tol in (("double", 1e-12), ("float", 1e-5)):
     V = getattr(espp, f"Vector3d_{suffix}")
     Q = getattr(espp, f"Quaternion_{suffix}")
@@ -47,18 +56,10 @@ for suffix, tol in (("double", 1e-12), ("float", 1e-5)):
     check(near(s.x(), -1.0, tol) and near(s.z(), 7.0, tol), f"{name} +")
     check(near((a * 2.0).y(), 4.0, tol), f"{name} * scalar")
     check([a[0], a[1], a[2]] == list(a.to_array()), f"{name} index and to_array")
-    try:
-        a[3]
-        check(False, f"{name} index 3 raises IndexError")
-    except IndexError:
-        pass
+    check(raises(IndexError, lambda: a[3]), f"{name} index 3 raises IndexError")
     check(list(a) == [a.x(), a.y(), a.z()], f"{name} iterates over x, y, z")
     check(len(a) == 3 and a[-1] == a.z(), f"{name} len and negative index")
-    try:
-        a[-4]
-        check(False, f"{name} index -4 raises IndexError")
-    except IndexError:
-        pass
+    check(raises(IndexError, lambda: a[-4]), f"{name} index -4 raises IndexError")
     w = V(1, 2, 3)
     w[1] = 5
     check(w.y() == 5, f"{name} __setitem__")
