@@ -9,8 +9,9 @@
 // Including it here is what makes the windows matrix leg actually exercise that.
 //
 // espp.hpp includes every header the library installs, so this also checks that
-// the flattened install (one include directory) has no two headers with the same
-// name, and that each one compiles outside the espp tree.
+// each one compiles from the flattened install (one include directory), outside
+// the espp tree. (That no two installed files share a path is checked when the
+// library is configured: see espp_install_cmake_package in lib/espp.cmake.)
 #include "espp.hpp"
 #include "fast_math.hpp"
 #include "logger.hpp"

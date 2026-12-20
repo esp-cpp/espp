@@ -454,7 +454,19 @@ function(espp_install_cmake_package TARGET_NAME)
   # had the source dirs on its -I path; a pure find_package consumer needs flat.
   # Verified by building a find_package consumer that includes both a regular and
   # a SEPARATE header.
+  #
+  # Two directories that hold the same relative path would overwrite each other
+  # in that flat directory without a word, so check for that here, at configure
+  # time, and stop with both sources named.
   foreach(_inc IN LISTS ESPP_INCLUDES ESPP_EXTERNAL_INCLUDES ESPP_EXTERNAL_INCLUDES_SEPARATE)
+    file(GLOB_RECURSE _espp_inc_files LIST_DIRECTORIES false RELATIVE "${_inc}" "${_inc}/*")
+    foreach(_rel IN LISTS _espp_inc_files)
+      if(DEFINED _espp_installed_from_${_rel})
+        message(FATAL_ERROR "espp: '${_rel}' would be installed to the include directory from both "
+                            "${_espp_installed_from_${_rel}} and ${_inc}")
+      endif()
+      set(_espp_installed_from_${_rel} "${_inc}")
+    endforeach()
     install(DIRECTORY ${_inc}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   endforeach()
 
