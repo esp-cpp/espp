@@ -8,10 +8,11 @@
 // target must propagate as a PUBLIC usage requirement (see lib/CMakeLists.txt).
 // Including it here is what makes the windows matrix leg actually exercise that.
 //
-// espp.hpp includes every header the library installs, so this also checks that
-// each one compiles from the flattened install (one include directory), outside
-// the espp tree. (That no two installed files share a path is checked when the
-// library is configured: see espp_install_cmake_package in lib/espp.cmake.)
+// espp.hpp includes the library's main public headers, so this also checks that
+// they compile from the flattened install (one include directory), outside the
+// espp tree. (That no two installed headers share a path is checked when the
+// library is configured with ESPP_INSTALL: see espp_install_cmake_package in
+// lib/espp.cmake.)
 #include "espp.hpp"
 #include "fast_math.hpp"
 #include "logger.hpp"

@@ -455,19 +455,33 @@ function(espp_install_cmake_package TARGET_NAME)
   # Verified by building a find_package consumer that includes both a regular and
   # a SEPARATE header.
   #
+  # Only headers are installed (not a README, a CMakeLists.txt or a Finder
+  # .DS_Store that happens to sit in one of the directories).
+  #
   # Two directories that hold the same relative path would overwrite each other
   # in that flat directory without a word, so check for that here, at configure
-  # time, and stop with both sources named.
+  # time, and stop with both sources named. Paths are compared ignoring case, as
+  # the default filesystems on macOS and Windows do. (The headers are listed when
+  # CMake configures: one added later is checked at the next configure.)
+  set(_espp_header_globs *.h *.hpp *.tpp *.ipp *.inl *.inc)
+  set(_espp_header_patterns)
+  foreach(_glob IN LISTS _espp_header_globs)
+    list(APPEND _espp_header_patterns PATTERN "${_glob}")
+  endforeach()
   foreach(_inc IN LISTS ESPP_INCLUDES ESPP_EXTERNAL_INCLUDES ESPP_EXTERNAL_INCLUDES_SEPARATE)
-    file(GLOB_RECURSE _espp_inc_files LIST_DIRECTORIES false RELATIVE "${_inc}" "${_inc}/*")
+    cmake_path(SET _inc_normal NORMALIZE "${_inc}")
+    list(TRANSFORM _espp_header_globs PREPEND "${_inc}/" OUTPUT_VARIABLE _globs)
+    file(GLOB_RECURSE _espp_inc_files LIST_DIRECTORIES false RELATIVE "${_inc}" ${_globs})
     foreach(_rel IN LISTS _espp_inc_files)
-      if(DEFINED _espp_installed_from_${_rel})
+      string(TOLOWER "${_rel}" _key)
+      if(DEFINED _espp_installed_from_${_key})
         message(FATAL_ERROR "espp: '${_rel}' would be installed to the include directory from both "
-                            "${_espp_installed_from_${_rel}} and ${_inc}")
+                            "${_espp_installed_from_${_key}} and ${_inc_normal}")
       endif()
-      set(_espp_installed_from_${_rel} "${_inc}")
+      set(_espp_installed_from_${_key} "${_inc_normal}")
     endforeach()
-    install(DIRECTORY ${_inc}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(DIRECTORY ${_inc}/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            FILES_MATCHING ${_espp_header_patterns})
   endforeach()
 
   install(EXPORT esppTargets
