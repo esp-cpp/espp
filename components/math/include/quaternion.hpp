@@ -10,7 +10,10 @@
 #include "vector3d.hpp"
 
 namespace espp {
-/// @brief Roll, pitch and yaw, in radians (see Quaternion's conventions).
+/// @brief Roll, pitch and yaw, in radians (see Quaternion's conventions): about
+///        the fixed x, y and z axes, applied to a vector in that order (roll
+///        first, yaw last); the same as intrinsic Z-Y-X, yaw first about the
+///        body's z.
 template <typename T> struct EulerAngles {
   T roll{0};  ///< About x, applied first.
   T pitch{0}; ///< About y.
@@ -91,6 +94,11 @@ public:
     return Quaternion(std::cos(angle / T(2)), u.x() * s, u.y() * s, u.z() * s);
   }
 
+  /// @brief A rotation from an axis and an angle (see from_axis_angle(axis, angle)).
+  static Quaternion from_axis_angle(const AxisAngle &aa) {
+    return from_axis_angle(aa.axis, aa.angle);
+  }
+
   /**
    * @brief A rotation from a rotation vector: its direction the axis, its length the angle.
    * @param rotation_vector Axis times angle (radians).
@@ -138,7 +146,8 @@ public:
    *         axis perpendicular to \p from. The identity if either vector is zero.
    * @note With \p from the measured gravity direction in a body frame (the
    *       accelerometer at rest) and \p to the world's down, this is the body's
-   *       tilt, with no yaw.
+   *       tilt: a turn about a horizontal axis, with no twist about the vertical
+   *       (its Euler yaw is generally not 0 once it tilts, though).
    */
   static Quaternion from_two_vectors(const Vector &from, const Vector &to) {
     Vector a = from.normalized();
@@ -228,19 +237,39 @@ public:
   /// @brief The squared norm.
   constexpr T norm_squared() const { return dot(*this); }
 
-  /// @brief The norm (1 for a rotation).
-  T norm() const { return std::sqrt(norm_squared()); }
+  /// @brief The norm (1 for a rotation), without overflow or underflow in
+  ///        between for very large or very small parts.
+  T norm() const {
+    const T n2 = norm_squared();
+    if (std::isfinite(n2) && n2 >= std::numeric_limits<T>::min()) {
+      return std::sqrt(n2);
+    }
+    // very large or very small (or zero, or not a number): scale first
+    const T s = largest_part();
+    if (s == T(0)) {
+      return T(0);
+    }
+    return s * scaled_by(T(1) / s).norm_squared_sqrt();
+  }
 
   /**
    * @brief This quaternion scaled to unit length.
    * @return The unit quaternion, or the identity if this one is zero.
    */
   Quaternion normalized() const {
-    T n = norm();
-    if (n == T(0)) {
+    const T n2 = norm_squared();
+    if (std::isfinite(n2) && n2 >= std::numeric_limits<T>::min()) {
+      const T n = std::sqrt(n2);
+      return Quaternion(w_ / n, x_ / n, y_ / n, z_ / n);
+    }
+    // very large or very small (or zero, or not a number): scale first
+    const T s = largest_part();
+    if (s == T(0)) {
       return identity();
     }
-    return Quaternion(w_ / n, x_ / n, y_ / n, z_ / n);
+    const Quaternion q = scaled_by(T(1) / s);
+    const T n = q.norm_squared_sqrt();
+    return Quaternion(q.w_ / n, q.x_ / n, q.y_ / n, q.z_ / n);
   }
 
   /// @brief Normalize in place (see normalized()). @return This quaternion.
@@ -387,16 +416,18 @@ public:
    * @brief Split this rotation into a swing and a twist about a direction: *this == swing * twist.
    * @param direction The twist axis, in the frame the rotation acts on; need not be unit length.
    * @return The twist (about \p direction) and the swing (about an axis
-   *         perpendicular to it). For direction = up, the twist is the heading and
-   *         the swing the tilt.
+   *         perpendicular to it). For direction = up, the swing is the tilt and
+   *         the twist the turn about the vertical: the heading for a level body,
+   *         but not the Euler yaw once it tilts. A zero \p direction gives this
+   *         rotation as the swing and the identity as the twist.
    */
   SwingTwist swing_twist(const Vector &direction) const {
     Vector d = direction.normalized();
     Quaternion q = normalized();
     Vector p = q.vec().projected_onto(d);
     Quaternion twist(q.w_, p.x(), p.y(), p.z());
-    if (twist.norm_squared() < std::numeric_limits<T>::epsilon()) {
-      // a half turn about an axis perpendicular to the direction: no twist
+    if (d.magnitude_squared() == T(0) || twist.norm() == T(0)) {
+      // no direction, or a half turn about an axis perpendicular to it: no twist
       return SwingTwist{q, identity()};
     }
     twist.normalize();
@@ -428,8 +459,8 @@ public:
       qb = -qb;
       d = -d;
     }
-    if (d > T(1) - T(1e-6)) {
-      // nearly the same: linear, then normalize
+    if (d > T(1) - std::numeric_limits<T>::epsilon()) {
+      // the same to rounding (acos would lose the angle): linear, then normalize
       return Quaternion(qa.w_ + t * (qb.w_ - qa.w_), qa.x_ + t * (qb.x_ - qa.x_),
                         qa.y_ + t * (qb.y_ - qa.y_), qa.z_ + t * (qb.z_ - qa.z_))
           .normalized();
@@ -455,6 +486,12 @@ public:
   }
 
 protected:
+  T largest_part() const {
+    return std::max({std::abs(w_), std::abs(x_), std::abs(y_), std::abs(z_)});
+  }
+  Quaternion scaled_by(T k) const { return Quaternion(w_ * k, x_ * k, y_ * k, z_ * k); }
+  T norm_squared_sqrt() const { return std::sqrt(norm_squared()); }
+
   T w_{1};
   T x_{0};
   T y_{0};

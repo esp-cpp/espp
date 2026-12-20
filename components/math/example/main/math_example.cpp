@@ -333,9 +333,9 @@ extern "C" void app_main(void) {
     V accel(0.5f, -0.3f, 9.7f); // m/s^2, the reaction to gravity: "up" in the body
     Q tilt = Q::from_two_vectors(accel, V::unit_z());
     fmt::print("tilt:           {} rad\n", tilt.to_axis_angle().angle);
-    // heading and tilt, separated
+    // tilt (swing) and the turn about the vertical (twist), separated
     auto st = q.swing_twist(V::unit_z());
-    fmt::print("heading:        {} rad\n", st.twist.to_euler().yaw);
+    fmt::print("twist about up: {} rad\n", st.twist.to_euler().yaw);
     fmt::print("lean:           {} rad\n", st.swing.to_axis_angle().angle);
     // integrate a gyroscope's body rate: 0.5 rad/s about z for 1 s
     Q heading = Q::identity();

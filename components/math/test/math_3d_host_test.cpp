@@ -191,7 +191,7 @@ TEST_CASE("Quaternion from two vectors") {
   CHECK(q.to_axis_angle().axis.dot(a) == approx(0.0));
   CHECK(q.to_axis_angle().angle == approx(a.angle(b)));
   // the same direction: the identity
-  CHECK(Q::from_two_vectors(a, a * 3.0).angle_to(Q::identity()) < 1e-7);
+  CHECK(Q::from_two_vectors(a, a * 3.0).angle_to(Q::identity()) < 1e-15);
   // opposite directions: a half turn about a perpendicular axis
   for (V d : {V::unit_x(), V::unit_y(), V::unit_z(), V(1, 1, 1)}) {
     Q h = Q::from_two_vectors(d, -d);
@@ -437,4 +437,97 @@ TEST_CASE("Quaternion swing-twist on random rotations") {
     CHECK(st.twist.vec().cross(d.normalized()).magnitude() < 1e-12);
     CHECK(std::abs(st.swing.vec().dot(d.normalized())) < 1e-12);
   }
+}
+
+TEST_CASE("Quaternion from rotation matrices: random rotations, and half turns") {
+  // every branch of Shepperd's method, with all the off-diagonal terms in play
+  std::mt19937 rng(21);
+  std::uniform_real_distribution<double> u(-1, 1);
+  for (int i = 0; i < 2000; i++) {
+    Q q = Q(u(rng), u(rng), u(rng), u(rng)).normalized();
+    CHECK(Q::from_rotation_matrix(q.to_rotation_matrix()).angle_to(q) < 1e-14);
+    // near a half turn about a random axis (w near 0: the x, y or z branch)
+    V axis(u(rng), u(rng), u(rng));
+    if (axis.magnitude() < 1e-3) {
+      continue;
+    }
+    Q h = Q::from_axis_angle(axis, kPi - 1e-6 * u(rng));
+    CHECK(Q::from_rotation_matrix(h.to_rotation_matrix()).angle_to(h) < 1e-12);
+  }
+}
+
+TEST_CASE("Quaternion inverse, negation and ranges on general rotations") {
+  std::mt19937 rng(22);
+  std::uniform_real_distribution<double> u(-1, 1);
+  for (int i = 0; i < 1000; i++) {
+    Q q = Q(u(rng), u(rng), u(rng), u(rng));
+    // inverse of a non-unit quaternion: q * q^-1 = identity
+    CHECK((q * q.inverse()).angle_to(Q::identity()) < 1e-12);
+    CHECK((q * q.inverse()).norm() == approx(1.0));
+    // -q is the same rotation: same rotation vector (angle in [0, pi]) and Euler angles in range
+    Q n = q.normalized();
+    CHECK((-n).to_rotation_vector().is_near(n.to_rotation_vector(), 1e-12));
+    CHECK((-n).to_rotation_vector().magnitude() <= kPi + 1e-12);
+    auto e = (-n).to_euler();
+    CHECK(std::abs(e.yaw) <= kPi);
+    CHECK(std::abs(e.roll) <= kPi);
+    CHECK(std::abs(e.pitch) <= kPi / 2);
+  }
+  // zero quaternions: normalized() and inverse() give the identity
+  CHECK(Q(0, 0, 0, 0).normalized() == Q::identity());
+  CHECK(Q(0, 0, 0, 0).inverse() == Q::identity());
+}
+
+TEST_CASE("Quaternion slerp keeps its precision for small angles") {
+  for (double angle : {3e-3, 2.8e-3, 1e-3, 1e-4, 1e-6}) {
+    Q a = Q::identity();
+    Q b = Q::from_axis_angle(V::unit_z(), angle);
+    for (double t : {0.25, 0.5, 0.75}) {
+      Q s = Q::slerp(a, b, t);
+      CAPTURE(angle);
+      CAPTURE(t);
+      CHECK(std::abs(s.angle_to(a) / (t * angle) - 1) < 1e-9);
+      CHECK(std::abs(s.norm() - 1) < 1e-15);
+    }
+  }
+}
+
+TEST_CASE("Quaternion swing-twist near a half-turn swing") {
+  // float: a swing just short of a half turn, and a twist of 1 rad about z
+  using Qf = espp::Quaternionf;
+  using Vf = espp::Vector3f;
+  Qf q = Qf::from_axis_angle(Vf::unit_x(), std::numbers::pi_v<float> - 1e-4f) *
+         Qf::from_axis_angle(Vf::unit_z(), 1.0f);
+  auto st = q.swing_twist(Vf::unit_z());
+  CHECK((st.swing * st.twist).angle_to(q) < 1e-5f);
+  CHECK(st.twist.to_euler().yaw == doctest::Approx(1.0f).epsilon(1e-3));
+  CHECK(std::abs(st.swing.vec().dot(Vf::unit_z())) < 1e-6f);
+  // a zero direction: all swing
+  auto none = q.swing_twist(Vf::zero());
+  CHECK(none.twist == Qf::identity());
+  CHECK(none.swing.angle_to(q) < 1e-6f);
+}
+
+TEST_CASE("Projections and norms of very large and very small values") {
+  using Vf = espp::Vector3f;
+  using Qf = espp::Quaternionf;
+  for (float k : {1e-25f, 1e-20f, 1e20f}) {
+    CAPTURE(k);
+    Vf p = Vf(2, 3, 4).projected_onto(Vf(0, 0, k));
+    CHECK(p.is_near(Vf(0, 0, 4), 1e-5f));
+  }
+  constexpr float big = std::numeric_limits<float>::max();
+  CHECK(Vf(big, big, 0).normalized().is_near(Vf(0.70710678f, 0.70710678f, 0), 1e-6f));
+  CHECK(Vf(1e-40f, 0, 0).normalized().is_near(Vf::unit_x(), 1e-6f)); // subnormal
+  Qf q(3e19f, 0, 0, 3e19f);
+  CHECK(q.norm() == doctest::Approx(4.2426407e19f).epsilon(1e-6));
+  CHECK(q.normalized().is_near(Qf(0.70710678f, 0, 0, 0.70710678f), 1e-6f));
+  CHECK(q.to_axis_angle().angle == doctest::Approx(std::numbers::pi_v<float> / 2).epsilon(1e-6));
+  CHECK(Qf(1e-30f, 1e-30f, 0, 0).normalized().is_near(Qf(0.70710678f, 0.70710678f, 0, 0), 1e-6f));
+  CHECK(std::isnan(Qf(std::numeric_limits<float>::quiet_NaN(), 0, 0, 0).norm()));
+}
+
+TEST_CASE("Quaternion from an AxisAngle") {
+  auto aa = Q::from_euler(0.3, -0.2, 1.1).to_axis_angle();
+  CHECK(Q::from_axis_angle(aa).angle_to(Q::from_euler(0.3, -0.2, 1.1)) < 1e-14);
 }

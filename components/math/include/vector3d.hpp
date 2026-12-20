@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <type_traits>
 
 namespace espp {
@@ -149,7 +151,14 @@ public:
     if (m == T(0)) {
       return zero();
     }
-    return *this / m;
+    if (std::isfinite(m) && m >= std::numeric_limits<T>::min()) {
+      return *this / m;
+    }
+    // very large (the magnitude overflows) or very small (dividing by a
+    // subnormal loses digits): scale by the largest part first
+    const T s = std::max({std::abs(x()), std::abs(y()), std::abs(z())});
+    const Vector3d v = *this / s;
+    return v / v.magnitude();
   }
 
   /**
@@ -204,11 +213,10 @@ public:
    * @return (this . u) u, with u = onto normalized; the zero vector if \p onto is zero.
    */
   Vector3d projected_onto(const Vector3d &onto) const requires std::is_floating_point_v<T> {
-    T m2 = onto.magnitude_squared();
-    if (m2 == T(0)) {
-      return zero();
-    }
-    return onto * (dot(onto) / m2);
+    // through the unit vector: very large or very small ones neither overflow
+    // nor underflow
+    const Vector3d u = onto.normalized();
+    return u * dot(u);
   }
 
   /**
@@ -328,7 +336,9 @@ protected:
 
 typedef Vector3d<float> Vector3f;    ///< Typedef for 32 bit floating point 3D vectors.
 typedef Vector3d<double> Vector3f64; ///< Typedef for 64 bit floating point 3D vectors.
-/// Typedef for integer 3D vectors. Their magnitude() and distance() truncate.
+/// Typedef for integer 3D vectors. Their magnitude() and distance() truncate, and
+/// dot() / magnitude_squared() overflow (undefined behaviour for int) past about
+/// 26000 per part.
 typedef Vector3d<int> Vector3i;
 } // namespace espp
 

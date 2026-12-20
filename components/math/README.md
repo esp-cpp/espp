@@ -86,7 +86,8 @@ matrices, and provides:
 * `from_two_vectors`: the smallest rotation taking one direction to another,
   e.g. a body's tilt from the gravity vector its accelerometer measures
 * `swing_twist`: a rotation split into a twist about a direction and a swing
-  that tilts it, e.g. heading and tilt
+  that tilts it, e.g. the turn about the vertical and the tilt (the twist is the
+  heading for a level body, but not the Euler yaw once it tilts)
 * `integrated`: the rotation advanced by a body-frame angular velocity (a
   gyroscope's reading) over a time step
 * `slerp`: spherical linear interpolation
