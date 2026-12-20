@@ -1,0 +1,23 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "Drive kinematics (differential and omni-wheel bases) and planar odometry for ESP-IDF"
+url: "https://github.com/esp-cpp/espp/tree/main/components/drive_kinematics"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/motor_control/drive_kinematics.html"
+examples:
+  - path: example
+tags:
+  - cpp
+  - Component
+  - Kinematics
+  - Odometry
+  - Robotics
+  - Differential-Drive
+  - Omni-Wheel
+  - Mecanum
+dependencies:
+  idf:
+    version: '>=5.0'
+  espp/format: '>=1.0'

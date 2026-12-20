@@ -18,3 +18,4 @@ Motor-control algorithms and controller interfaces. See also the
    odrive_ascii
    odrive_native
    trajectory_planner
+   drive_kinematics
