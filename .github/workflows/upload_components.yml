@@ -26,8 +26,8 @@ jobs:
           # This is only a problem if you are adding two components for the first time,
           # or if the 2nd component depends on the exact (new) version of the first one.
           #
-          # Note: ethernet is intentionally listed ahead of the esp32-p4-* board
-          #       BSPs (esp32-p4-eth / esp32-p4-function-ev-board /
+          # Note: ethernet is intentionally listed ahead of esp32-ethernet-kit and
+          #       the esp32-p4-* board BSPs (esp32-p4-eth / esp32-p4-function-ev-board /
           #       esp32-p4-module-dev-kit / esp32-p4-nano /
           #       esp32-p4-wifi6-dev-kit / esp32-p4-wifi6-poe-eth), 
           #       which depend on espp/ethernet, so
@@ -113,6 +113,7 @@ jobs:
             components/sdcard
             components/camera
             components/ethernet
+            components/esp32-ethernet-kit
             components/esp32-p4-eth
             components/esp32-p4-function-ev-board
             components/esp32-p4-module-dev-kit
