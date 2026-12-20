@@ -17,7 +17,9 @@ odometry), in ROS's frames and SI units (REP-103):
 
 It is header-only and allocation-free, and is part of espp's host library. It
 pairs with the :doc:`trajectory_planner`, which shapes the body velocity a
-stick asks for before the kinematics turn it into motor speeds.
+stick asks for before the kinematics turn it into motor speeds. Its planar
+types, `Twist2d` and `Pose2d`, and the angle helpers come from the math
+component (:doc:`../math/pose2d`, :doc:`../math/angle`).
 
 .. ------------------------------- Example -------------------------------------
 
@@ -30,7 +32,6 @@ stick asks for before the kinematics turn it into motor speeds.
 API Reference
 -------------
 
-.. include-build-file:: inc/drive_kinematics_types.inc
 .. include-build-file:: inc/diff_drive_kinematics.inc
 .. include-build-file:: inc/omni_drive_kinematics.inc
 .. include-build-file:: inc/planar_odometry.inc

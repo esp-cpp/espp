@@ -2,10 +2,13 @@
 #include <thread>
 #include <vector>
 
+#include "angle.hpp"
 #include "bezier.hpp"
 #include "fast_math.hpp"
 #include "gaussian.hpp"
 #include "logger.hpp"
+#include "matrix.hpp"
+#include "pose2d.hpp"
 #include "quaternion.hpp"
 #include "range_mapper.hpp"
 #include "vector2d.hpp"
@@ -345,6 +348,62 @@ extern "C" void app_main(void) {
     fmt::print("integrated:     {} rad\n", heading.to_euler().yaw);
     fmt::print("slerp halfway:  {}\n", Q::slerp(Q::identity(), quarter, 0.5f));
     //! [quaternion example]
+  }
+
+  logger.info("=== angle ===");
+  {
+    //! [angle example]
+    // wrap to [-pi, pi] or [0, 2 pi), and the shortest way between two headings
+    fmt::print("wrap(4 rad):          {} rad\n", espp::wrap_angle(4.0f));
+    fmt::print("wrap_positive(-1):    {} rad\n", espp::wrap_angle_positive(-1.0f));
+    fmt::print("170 deg -> -170 deg:  {} deg\n",
+               espp::rad_to_deg(
+                   espp::angle_difference(espp::deg_to_rad(170.0f), espp::deg_to_rad(-170.0f))));
+    // read a joint whose travel crosses +-pi continuously, about its middle
+    float middle = espp::deg_to_rad(180.0f);
+    fmt::print("unwrap(-175 deg):     {} deg\n",
+               espp::rad_to_deg(espp::unwrap_angle(espp::deg_to_rad(-175.0f), middle)));
+    //! [angle example]
+  }
+
+  logger.info("=== pose2d ===");
+  {
+    //! [pose2d example]
+    // a robot at (1, 2) facing +y, and a sensor mounted 0.2 m ahead of its center
+    espp::Pose2d robot{.x = 1.0, .y = 2.0, .yaw = M_PI_2};
+    espp::Pose2d sensor_on_robot{.x = 0.2, .y = 0.0, .yaw = 0.0};
+    espp::Pose2d sensor = robot * sensor_on_robot;
+    fmt::print("sensor in the world:  {}\n", sensor);
+    // a point the sensor sees 1 m ahead of it, in the world
+    fmt::print("seen point:           {}\n", sensor.transform(espp::Vector2f64(1.0, 0.0)));
+    // where a goal is relative to the robot
+    espp::Pose2d goal{.x = 3.0, .y = 2.0, .yaw = 0.0};
+    fmt::print("goal from the robot:  {}\n", robot.between(goal));
+    // drive a quarter circle of radius 1 m (a body displacement, exactly)
+    espp::Twist2d arc{
+        .vx = static_cast<float>(M_PI_2), .vy = 0.0f, .wz = static_cast<float>(M_PI_2)};
+    fmt::print("after the arc:        {}\n", robot.moved_by(arc));
+    //! [pose2d example]
+  }
+
+  logger.info("=== matrix ===");
+  {
+    //! [matrix example]
+    // solve a 3x3 system, and invert it
+    espp::Matrix3f64 a(std::array<double, 9>{4, -2, 1, -2, 4, -2, 1, -2, 4});
+    espp::ColumnVector<double, 3> b(std::array<double, 3>{11, -16, 17});
+    if (auto x = a.solve(b)) {
+      fmt::print("a x = b:              x = {}\n", *x);
+    }
+    fmt::print("det(a):               {}\n", a.determinant());
+    // a 2-link arm's Jacobian, and the joint step toward a target with damped
+    // least squares (stays bounded near a singularity)
+    espp::Matrix2f64 jacobian(std::array<double, 4>{-0.5, -0.2, 0.9, 0.3});
+    espp::ColumnVector<double, 2> error(std::array<double, 2>{0.01, -0.02});
+    if (auto step = espp::damped_least_squares(jacobian, error, 0.05)) {
+      fmt::print("joint step:           {}\n", *step);
+    }
+    //! [matrix example]
   }
 
   logger.info("=== Linear Interpolation ===");

@@ -8,9 +8,12 @@ signal-processing filters.
     :maxdepth: 1
 
     math_example
+    angle
     bezier
     fast_math
     gaussian
+    matrix
+    pose2d
     range_mapper
     vector2d
     vector3d

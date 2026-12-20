@@ -51,50 +51,46 @@ public:
    * @return The new pose; unchanged if the displacement is not finite.
    * @see integrate() for a velocity over a time step.
    */
-  const Pose2d &move_by(const Twist2d &d) {
-    if (!(std::isfinite(d.vx) && std::isfinite(d.vy) && std::isfinite(d.wz))) {
-      return pose_;
-    }
-    const double th = d.wz;
-    double dx, dy;
-    if (std::abs(th) < 1e-9) {
-      dx = d.vx;
-      dy = d.vy;
-    } else {
-      // the SE(2) exponential: the chord of the arc. (1 - cos th) / th as
-      // 2 sin^2(th / 2) / th, which keeps its precision for small turns
-      const double s = std::sin(th) / th;
-      const double h = std::sin(0.5 * th);
-      const double c = 2.0 * h * h / th;
-      dx = s * d.vx - c * d.vy;
-      dy = c * d.vx + s * d.vy;
-    }
-    const double cy = std::cos(pose_.yaw), sy = std::sin(pose_.yaw);
-    pose_.x += cy * dx - sy * dy;
-    pose_.y += sy * dx + cy * dy;
-    pose_.yaw = wrap_angle(pose_.yaw + th);
-    return pose_;
-  }
+  const Pose2d &move_by(const Twist2d &d) { return step(d); }
+
+  /**
+   * @brief Move by a displacement in the body's frame, in double.
+   * @param d The displacement over the step: vx and vy in m, wz in rad, in the
+   *          body's frame at the start of the step.
+   * @return The new pose; unchanged if the displacement is not finite.
+   * @note A template only so that a braced list, move_by({...}), is not
+   *       ambiguous: it is the float overload's.
+   */
+  template <typename T>
+  requires std::same_as<T, double>
+  const Pose2d &move_by(const BasicTwist2d<T> &d) { return step(d); }
 
   /**
    * @brief Move at a body velocity for a time step.
    * @param velocity The body velocity (m/s, m/s, rad/s), constant over the step.
    * @param dt The step, s.
    * @return The new pose; unchanged if the velocity or step is not finite.
+   * @note The displacement (velocity times step) is formed in double.
    */
   const Pose2d &integrate(const Twist2d &velocity, double dt) {
-    return move_by(Twist2d{static_cast<float>(velocity.vx * dt),
-                           static_cast<float>(velocity.vy * dt),
-                           static_cast<float>(velocity.wz * dt)});
+    return step(velocity.cast<double>() * dt);
   }
 
 protected:
-  static Pose2d wrapped(Pose2d pose) {
-    if (!(std::isfinite(pose.x) && std::isfinite(pose.y) && std::isfinite(pose.yaw))) {
+  template <typename T> const Pose2d &step(const BasicTwist2d<T> &d) {
+    if (!d.is_finite()) {
+      return pose_;
+    }
+    // the SE(2) exponential: the chord of the arc, then turned into the frame
+    pose_ = pose_.moved_by(d);
+    return pose_;
+  }
+
+  static Pose2d wrapped(const Pose2d &pose) {
+    if (!pose.is_finite()) {
       return {};
     }
-    pose.yaw = wrap_angle(pose.yaw);
-    return pose;
+    return pose.wrapped();
   }
 
   Pose2d pose_;
@@ -133,7 +129,7 @@ public:
    *       is not ambiguous: it is the Config constructor's.
    */
   template <typename KinematicsConfig>
-    requires std::same_as<KinematicsConfig, DiffDriveKinematics::Config>
+  requires std::same_as<KinematicsConfig, DiffDriveKinematics::Config>
   explicit DiffDriveOdometry(const KinematicsConfig &kinematics)
       : DiffDriveOdometry(Config{.kinematics = kinematics}) {}
 

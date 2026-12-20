@@ -339,7 +339,6 @@ INPUT = \
   $(PROJECT_PATH)/components/display_drivers/include/st7789.hpp \
   $(PROJECT_PATH)/components/display_drivers/include/st7796.hpp \
   $(PROJECT_PATH)/components/dns_server/include/dns_server.hpp \
-  $(PROJECT_PATH)/components/drive_kinematics/include/drive_kinematics_types.hpp \
   $(PROJECT_PATH)/components/drive_kinematics/include/diff_drive_kinematics.hpp \
   $(PROJECT_PATH)/components/drive_kinematics/include/omni_drive_kinematics.hpp \
   $(PROJECT_PATH)/components/drive_kinematics/include/planar_odometry.hpp \
@@ -430,11 +429,15 @@ INPUT = \
   $(PROJECT_PATH)/components/m5stack-cardputer/include/m5stack-cardputer.hpp \
   $(PROJECT_PATH)/components/m5stack-tab5/include/m5stack-tab5.hpp \
   $(PROJECT_PATH)/components/magnetic_encoder/include/magnetic_encoder_base.hpp \
+  $(PROJECT_PATH)/components/math/include/angle.hpp \
   $(PROJECT_PATH)/components/math/include/bezier.hpp \
   $(PROJECT_PATH)/components/math/include/fast_math.hpp \
   $(PROJECT_PATH)/components/math/include/gaussian.hpp \
+  $(PROJECT_PATH)/components/math/include/matrix.hpp \
+  $(PROJECT_PATH)/components/math/include/pose2d.hpp \
   $(PROJECT_PATH)/components/math/include/range_mapper.hpp \
   $(PROJECT_PATH)/components/math/include/quaternion.hpp \
+  $(PROJECT_PATH)/components/math/include/twist2d.hpp \
   $(PROJECT_PATH)/components/math/include/vector2d.hpp \
   $(PROJECT_PATH)/components/math/include/vector3d.hpp \
   $(PROJECT_PATH)/components/matouch-rotary-display/include/matouch-rotary-display.hpp \

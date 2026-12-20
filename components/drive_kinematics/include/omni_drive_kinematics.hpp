@@ -7,6 +7,7 @@
 #include <numeric>
 
 #include "drive_kinematics_types.hpp"
+#include "matrix.hpp"
 
 namespace espp {
 /**
@@ -102,7 +103,15 @@ public:
       const double c = std::cos(th), s = std::sin(th);
       rows_[i] = {c, s, x * s - y * c};
     }
-    full_rank_ = valid_ && solve_normal({0.0, 0.0, 0.0}, nullptr);
+    // the normal matrix A^T A of the least-squares fit
+    for (size_t r = 0; r < 3; r++) {
+      for (size_t c = 0; c < 3; c++) {
+        for (size_t i = 0; i < N; i++) {
+          normal_(r, c) += rows_[i][r] * rows_[i][c];
+        }
+      }
+    }
+    full_rank_ = valid_ && normal_.solve_symmetric(ColumnVector<double, 3>{}).has_value();
   }
 
   /// @brief Whether every wheel's radius, gear ratio and placement is usable.
@@ -211,14 +220,18 @@ protected:
         return e;
       }
     }
-    std::array<double, 3> atb{0.0, 0.0, 0.0};
+    ColumnVector<double, 3> atb;
     for (size_t i = 0; i < N; i++) {
       for (size_t j = 0; j < 3; j++) {
-        atb[j] += rows_[i][j] * ground[i];
+        atb(j, 0) += rows_[i][j] * ground[i];
       }
     }
-    std::array<double, 3> t{};
-    solve_normal(atb, &t);
+    // (A^T A) t = A^T ground, with symmetric pivoting: see Matrix::solve_symmetric
+    const auto solved = normal_.solve_symmetric(atb);
+    if (!solved) {
+      return e;
+    }
+    const std::array<double, 3> t{(*solved)(0, 0), (*solved)(1, 0), (*solved)(2, 0)};
     e.twist = Twist2d{static_cast<float>(t[0]), static_cast<float>(t[1]), static_cast<float>(t[2])};
     double sum = 0.0;
     for (size_t i = 0; i < N; i++) {
@@ -229,75 +242,9 @@ protected:
     return e;
   }
 
-  /// Solve (A^T A) t = atb by elimination with symmetric (diagonal) pivoting:
-  /// each pivot is the largest remaining diagonal entry, so a direction the
-  /// wheels cannot see shows as a pivot near zero (partial pivoting on an
-  /// off-diagonal entry could hide it, as with float angles of pi, whose sines
-  /// are not quite 0).
-  /// @return false if A^T A is (numerically) singular: the base is not full rank.
-  bool solve_normal(const std::array<double, 3> &atb, std::array<double, 3> *out) const {
-    double m[3][3] = {};
-    double b[3] = {atb[0], atb[1], atb[2]};
-    for (size_t r = 0; r < 3; r++) {
-      for (size_t c = 0; c < 3; c++) {
-        for (size_t i = 0; i < N; i++) {
-          m[r][c] += rows_[i][r] * rows_[i][c];
-        }
-      }
-    }
-    const double scale = std::max({m[0][0], m[1][1], m[2][2]});
-    if (!(scale > 0.0)) {
-      return false;
-    }
-    size_t perm[3] = {0, 1, 2};
-    for (size_t k = 0; k < 3; k++) {
-      size_t p = k;
-      for (size_t r = k + 1; r < 3; r++) {
-        if (m[r][r] > m[p][p]) {
-          p = r;
-        }
-      }
-      // (relative to the largest diagonal: a singular value ratio of 1e-6)
-      if (!(m[p][p] > 1e-12 * scale)) {
-        return false;
-      }
-      if (p != k) {
-        // swap row and column p and k, which keeps the matrix symmetric
-        for (size_t c = 0; c < 3; c++) {
-          std::swap(m[k][c], m[p][c]);
-        }
-        for (size_t r = 0; r < 3; r++) {
-          std::swap(m[r][k], m[r][p]);
-        }
-        std::swap(b[k], b[p]);
-        std::swap(perm[k], perm[p]);
-      }
-      for (size_t r = k + 1; r < 3; r++) {
-        const double f = m[r][k] / m[k][k];
-        for (size_t c = k; c < 3; c++) {
-          m[r][c] -= f * m[k][c];
-        }
-        b[r] -= f * b[k];
-      }
-    }
-    if (out) {
-      double x[3] = {};
-      for (size_t k = 3; k-- > 0;) {
-        double v = b[k];
-        for (size_t c = k + 1; c < 3; c++) {
-          v -= m[k][c] * x[c];
-        }
-        x[k] = v / m[k][k];
-      }
-      for (size_t k = 0; k < 3; k++) {
-        (*out)[perm[k]] = x[k];
-      }
-    }
-    return true;
-  }
-
   Config config_;
   std::array<std::array<double, 3>, N> rows_{};
+  Matrix3f64 normal_;
   bool valid_{false};
   bool full_rank_{false};
 };
