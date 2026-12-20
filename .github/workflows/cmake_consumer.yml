@@ -7,9 +7,12 @@ permissions:
 # Verify the cross-platform C++ library can be consumed by an external project
 # via each supported path: find_package (installed), FetchContent, and CPM. Guards
 # against regressions in the install/export, the espp::espp target, or the build
-# scripts. The consumer includes fast_math.hpp (which uses M_PI in non-template
-# code), so the windows leg also exercises the MSVC _USE_MATH_DEFINES usage
-# requirement the exported target propagates. See lib/tests/consumer/.
+# scripts. The consumer includes espp.hpp (the library's main public headers,
+# compiled from the flat install) and fast_math.hpp (which uses M_PI in
+# non-template code), so the windows leg also exercises the MSVC
+# _USE_MATH_DEFINES usage requirement the exported target propagates. See
+# lib/tests/consumer/. (A change to a component's headers alone is built by
+# build_libraries.yml, whose pc/ tests include espp.hpp too.)
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

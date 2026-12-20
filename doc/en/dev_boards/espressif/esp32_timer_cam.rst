@@ -9,7 +9,10 @@ blue LED, a real-time clock (RTC), and supports battery operation with battery
 voltage monitoring as well.
 
 The `espp::EspTimerCam` component provides a singleton hardware abstraction for
-initializing the I2C, LED, RTC, and ADC subsystems.
+initializing the I2C, LED, RTC, ADC and camera subsystems. The camera (an OV3660
+on the parallel DVP interface) runs on :doc:`espp::Camera <../../camera>`:
+``camera_config()`` describes it, ``initialize_camera()`` starts it, and
+``camera()`` gives access to its image controls.
 
 .. ------------------------------- Example -------------------------------------
 
