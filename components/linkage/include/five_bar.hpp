@@ -417,15 +417,16 @@ protected:
   static Side side_of(const Vector &from, const Vector &to, const Vector &point) {
     return (to - from).cross(point - from) >= 0 ? Side::Left : Side::Right;
   }
-  /// Whether `after` turns `want` from `before`, or the two are in line.
-  static bool turns(const Vector &before, const Vector &after, Bend want) {
+  /// Whether `after` turns counter-clockwise (or clockwise) from `before`, or
+  /// the two are in line.
+  static bool turns(const Vector &before, const Vector &after, bool counter_clockwise) {
     const T m = before.magnitude() * after.magnitude();
     if (!(m > 0))
       return true;
     const T s = before.cross(after) / m;
     if (std::abs(s) <= straight_tolerance())
       return true;
-    return (s > 0) == (want == Bend::Ccw);
+    return (s > 0) == counter_clockwise;
   }
 
   /// The configured branch: both knees bent the configured way, the joint on
@@ -433,9 +434,9 @@ protected:
   /// inverse(), so each returns only what the other does.
   bool branch_matches(const Pose &p) const {
     const auto &c = config_;
-    if (!turns(p.knee_a - c.pivot_a, p.tool - p.knee_a, c.bend_a))
+    if (!turns(p.knee_a - c.pivot_a, p.tool - p.knee_a, c.bend_a == Bend::Ccw))
       return false;
-    if (!turns(p.knee_b - c.pivot_b, p.joint - p.knee_b, c.bend_b))
+    if (!turns(p.knee_b - c.pivot_b, p.joint - p.knee_b, c.bend_b == Bend::Ccw))
       return false;
     // a joint on the knee line (|sin| small, from either knee) is on both sides
     const Vector knee_line = p.knee_b - p.knee_a;
