@@ -53,6 +53,7 @@ _ENUM_LOCATIONS = [
     "MediaType:espp._espp",
     "Reliability:espp._espp.RtpsParticipant",
     "Type:espp._espp.Joystick",
+    "(ControllerType|Waveform):espp._espp.ControlLoop",
     "(" + "|".join(["BleRole", "BtAppearance", "BtEir", "BtType", "CarrierPowerState", "TNF", "Uic",
                     "WifiAuthenticationType", "WifiEncryptionType"]) + "):espp._espp.Ndef",
 ]

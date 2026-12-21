@@ -37,6 +37,13 @@ module 13, `espp.drive`): drive it with an on-screen joystick, the keyboard or
 a gamepad, watch it move top-down, and tune the planner, the wheel loops, the
 wheel motors and the geometry -- also against its virtual device.
 
+From Python (the `espp` package), both are available as `espp.ControlLoop`
+(with its `ControllerType`, `Waveform`, `PidParams`, `AdrcParams`,
+`ControllerConfig`, `Reference`, `Signal`, `Sample` and `Config`) and
+`espp.DifferentialDrive`; `measure` / `actuate` are python callables, so a loop
+can close around hardware python talks to, or around a plant simulated in
+python.
+
 .. ------------------------------- Example -------------------------------------
 
 .. toctree::

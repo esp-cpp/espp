@@ -6,7 +6,7 @@ import typing
 import typing_extensions
 from . import stream_frame
 from . import wdi
-__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'DiffDriveKinematics', 'DiffDriveOdometry', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'Hsv', 'Joystick', 'JpegFrame', 'JpegHeader', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
+__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'ControlLoop', 'DiffDriveKinematics', 'DiffDriveOdometry', 'DifferentialDrive', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'HanAdrcFirstOrder', 'HanAdrcSecondOrder', 'HanTrackingDifferentiator', 'Hsv', 'Joystick', 'JpegFrame', 'JpegHeader', 'LinearAdrcFirstOrder', 'LinearAdrcSecondOrder', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Plant', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
 class Error:
     def __bool__(self) -> bool:
         ...
@@ -10475,6 +10475,1978 @@ class DiffDriveOdometry:
     def velocity(self, motors: DiffDriveKinematics.MotorSpeeds) -> Twist2d:
         """
         The body velocity for two motor speeds.
+        """
+class Plant(BaseComponent):
+    """
+    A simulated plant: a single-input single-output, continuous-time, linear time-invariant model with actuator (saturation, rate limit, deadband, delay), disturbance and sensor (noise, quantization) effects around it, stepped with exact zero-order-hold sampling.
+    """
+    class Model:
+        """
+        A continuous-time SISO state-space model: dx/dt = A x + B u, y = C x + D u. The builders use scipy.signal.tf2ss's realization, so a model built here and one built with scipy agree.
+        """
+        @staticmethod
+        def dc_motor(inertia: typing.SupportsFloat | typing.SupportsIndex, damping: typing.SupportsFloat | typing.SupportsIndex, motor_constant: typing.SupportsFloat | typing.SupportsIndex, resistance: typing.SupportsFloat | typing.SupportsIndex, inductance: typing.SupportsFloat | typing.SupportsIndex, position: bool = False) -> Plant.Model:
+            """
+            A brushed DC motor: input voltage (V), output speed (rad/s), or the shaft angle (rad) with position=True. K / ((J s + b)(L s + R) + K^2).
+            """
+        @staticmethod
+        def first_order(gain: typing.SupportsFloat | typing.SupportsIndex, time_constant: typing.SupportsFloat | typing.SupportsIndex) -> Plant.Model:
+            """
+            gain / (time_constant s + 1).
+            """
+        @staticmethod
+        def mass_spring_damper(mass: typing.SupportsFloat | typing.SupportsIndex, damping: typing.SupportsFloat | typing.SupportsIndex, stiffness: typing.SupportsFloat | typing.SupportsIndex) -> Plant.Model:
+            """
+            Input force (N), output position (m): 1 / (m s^2 + c s + k).
+            """
+        @staticmethod
+        def second_order(gain: typing.SupportsFloat | typing.SupportsIndex, natural_frequency: typing.SupportsFloat | typing.SupportsIndex, damping_ratio: typing.SupportsFloat | typing.SupportsIndex) -> Plant.Model:
+            """
+            gain wn^2 / (s^2 + 2 zeta wn s + wn^2).
+            """
+        @staticmethod
+        def transfer_function(num: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], den: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex]) -> Plant.Model:
+            """
+            The model of num(s) / den(s), coefficients highest power of s first. Raises ValueError when the transfer function is improper, has a zero denominator or is above Plant.MAX_ORDER.
+            """
+        @staticmethod
+        def zeros_poles_gain(zeros: collections.abc.Sequence[complex | typing.SupportsComplex | typing.SupportsFloat | typing.SupportsIndex], poles: collections.abc.Sequence[complex | typing.SupportsComplex | typing.SupportsFloat | typing.SupportsIndex], gain: typing.SupportsFloat | typing.SupportsIndex) -> Plant.Model:
+            """
+            The model of gain * prod(s - zeros) / prod(s - poles); complex zeros and poles must come in conjugate pairs. Raises ValueError otherwise.
+            """
+        def __copy__(self) -> Plant.Model:
+            ...
+        def __deepcopy__(self, memo: dict) -> Plant.Model:
+            ...
+        def __init__(self, *, a: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex] = [], b: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex] = [], c: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex] = [], d: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        def is_valid(self) -> bool:
+            """
+            Whether the matrix sizes agree, n <= Plant.MAX_ORDER and every entry is finite.
+            """
+        def order(self) -> int:
+            """
+            The number of states n (0: a pure gain, y = D u).
+            """
+        @property
+        def a(self) -> list[float]:
+            """
+            A, n x n, row-major
+            """
+        @a.setter
+        def a(self, arg0: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def b(self) -> list[float]:
+            """
+            B, n x 1
+            """
+        @b.setter
+        def b(self, arg0: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def c(self) -> list[float]:
+            """
+            C, 1 x n
+            """
+        @c.setter
+        def c(self, arg0: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def d(self) -> float:
+            """
+            D, 1 x 1 (direct feedthrough)
+            """
+        @d.setter
+        def d(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class Effects:
+        """
+        The non-ideal effects around the linear model (all off by default).
+        """
+        def __copy__(self) -> Plant.Effects:
+            ...
+        def __deepcopy__(self, memo: dict) -> Plant.Effects:
+            ...
+        def __init__(self, *, input_min: typing.SupportsFloat | typing.SupportsIndex = ..., input_max: typing.SupportsFloat | typing.SupportsIndex = ..., input_rate_limit: typing.SupportsFloat | typing.SupportsIndex = 0.0, deadband: typing.SupportsFloat | typing.SupportsIndex = 0.0, delay: typing.SupportsFloat | typing.SupportsIndex = 0.0, noise: typing.SupportsFloat | typing.SupportsIndex = 0.0, quantization: typing.SupportsFloat | typing.SupportsIndex = 0.0, seed: typing.SupportsInt | typing.SupportsIndex = 1) -> None:
+            ...
+        def is_valid(self) -> bool:
+            """
+            Whether input_min <= input_max (neither NaN) and the other values are finite and >= 0.
+            """
+        @property
+        def deadband(self) -> float:
+            """
+            actuator dead zone half-width
+            """
+        @deadband.setter
+        def deadband(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def delay(self) -> float:
+            """
+            input transport delay (s)
+            """
+        @delay.setter
+        def delay(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def input_max(self) -> float:
+            """
+            actuator saturation, high
+            """
+        @input_max.setter
+        def input_max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def input_min(self) -> float:
+            """
+            actuator saturation, low
+            """
+        @input_min.setter
+        def input_min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def input_rate_limit(self) -> float:
+            """
+            max actuator slew (input units / s); 0 = none
+            """
+        @input_rate_limit.setter
+        def input_rate_limit(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def noise(self) -> float:
+            """
+            measurement noise standard deviation
+            """
+        @noise.setter
+        def noise(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def quantization(self) -> float:
+            """
+            measurement resolution; 0 = continuous
+            """
+        @quantization.setter
+        def quantization(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def seed(self) -> int:
+            """
+            noise seed (same seed, same noise)
+            """
+        @seed.setter
+        def seed(self, arg0: typing.SupportsInt | typing.SupportsIndex) -> None:
+            ...
+    class Config:
+        """
+        Configuration of a Plant.
+        """
+        def __copy__(self) -> Plant.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> Plant.Config:
+            ...
+        def __init__(self, *, model: Plant.Model = ..., effects: Plant.Effects = ..., log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+            ...
+        @property
+        def effects(self) -> Plant.Effects:
+            """
+            the effects around it
+            """
+        @effects.setter
+        def effects(self, arg0: Plant.Effects) -> None:
+            ...
+        @property
+        def log_level(self) -> Logger.Verbosity:
+            """
+            log verbosity
+            """
+        @log_level.setter
+        def log_level(self, arg0: Logger.Verbosity) -> None:
+            ...
+        @property
+        def model(self) -> Plant.Model:
+            """
+            the linear model
+            """
+        @model.setter
+        def model(self, arg0: Plant.Model) -> None:
+            ...
+    MAX_ORDER: typing.ClassVar[int] = 16
+    def __init__(self, config: Plant.Config) -> None:
+        """
+        A plant at rest (zero state, zero input). An invalid model is replaced by a zero-order model with D = 0 (and logged).
+        """
+    def applied_input(self) -> float:
+        """
+        The input that reached the linear model on the last step (after the actuator effects and the delay, without the disturbance).
+        """
+    def get_config(self) -> Plant.Config:
+        """
+        The active configuration.
+        """
+    def measurement(self) -> float:
+        """
+        The measurement step() last returned.
+        """
+    def output(self) -> float:
+        """
+        The true output y = C x + D u (no sensor effects).
+        """
+    def reset(self) -> None:
+        """
+        Back to rest: zero state, time 0, no delayed or rate-limited input, the noise reseeded.
+        """
+    def set_config(self, config: Plant.Config, reset_state: bool = True) -> bool:
+        """
+        Change the model and effects; False (and no change) when either is invalid.
+        """
+    def set_state(self, values: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex]) -> None:
+        """
+        Set the state; extra values are ignored, missing ones are 0.
+        """
+    def state(self) -> list[float]:
+        """
+        The state at the end of the last step.
+        """
+    def step(self, input: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex, disturbance: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> float:
+        """
+        Hold the input for dt seconds and advance; returns the measurement at the end of the step (with noise and quantization).
+        """
+    def time(self) -> float:
+        """
+        Simulated time since the last reset(), s.
+        """
+class HanTrackingDifferentiator(BaseComponent):
+    """
+    Han tracking differentiator: smooths a reference and estimates its rate.
+    """
+    class Config:
+        """
+        Configuration of the tracking differentiator.
+        """
+        def __copy__(self) -> HanTrackingDifferentiator.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> HanTrackingDifferentiator.Config:
+            ...
+        def __init__(self, *, tracking_bandwidth: typing.SupportsFloat | typing.SupportsIndex, filter_factor: typing.SupportsFloat | typing.SupportsIndex = 5.0, log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+            ...
+        @property
+        def filter_factor(self) -> float:
+            """
+            multiplier of dt for h0
+            """
+        @filter_factor.setter
+        def filter_factor(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def log_level(self) -> Logger.Verbosity:
+            """
+            log verbosity
+            """
+        @log_level.setter
+        def log_level(self, arg0: Logger.Verbosity) -> None:
+            ...
+        @property
+        def tracking_bandwidth(self) -> float:
+            """
+            tracking aggressiveness, r
+            """
+        @tracking_bandwidth.setter
+        def tracking_bandwidth(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class State:
+        """
+        State of the tracking differentiator.
+        """
+        def __copy__(self) -> HanTrackingDifferentiator.State:
+            ...
+        def __deepcopy__(self, memo: dict) -> HanTrackingDifferentiator.State:
+            ...
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def position(self) -> float:
+            """
+            smoothed reference
+            """
+        @position.setter
+        def position(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def rate(self) -> float:
+            """
+            its estimated rate
+            """
+        @rate.setter
+        def rate(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    def __init__(self, config: HanTrackingDifferentiator.Config) -> None:
+        ...
+    def clear(self, value: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        """
+        Reset to a value at rest.
+        """
+    def get_config(self) -> HanTrackingDifferentiator.Config:
+        """
+        The configuration.
+        """
+    def get_state(self) -> HanTrackingDifferentiator.State:
+        """
+        The state.
+        """
+    def set_config(self, config: HanTrackingDifferentiator.Config, reset_state: bool = True) -> None:
+        """
+        Change the configuration.
+        """
+    def update(self, target: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> HanTrackingDifferentiator.State:
+        """
+        Advance toward a target by dt seconds; returns the state.
+        """
+class LinearAdrcFirstOrder(BaseComponent):
+    """
+    First-order linear ADRC: a linear extended state observer estimates the output and the total disturbance, and a proportional law cancels the disturbance.
+    """
+    class Config:
+        """
+        Configuration of a LinearAdrcFirstOrder.
+        """
+        def __copy__(self) -> LinearAdrcFirstOrder.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> LinearAdrcFirstOrder.Config:
+            ...
+        def __init__(self, *, b0: typing.SupportsFloat | typing.SupportsIndex, controller_bandwidth: typing.SupportsFloat | typing.SupportsIndex, observer_bandwidth: typing.SupportsFloat | typing.SupportsIndex, output_min: typing.SupportsFloat | typing.SupportsIndex, output_max: typing.SupportsFloat | typing.SupportsIndex, log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+            ...
+        @property
+        def b0(self) -> float:
+            """
+            estimated plant input gain
+            """
+        @b0.setter
+        def b0(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def controller_bandwidth(self) -> float:
+            """
+            rad/s
+            """
+        @controller_bandwidth.setter
+        def controller_bandwidth(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def log_level(self) -> Logger.Verbosity:
+            """
+            log verbosity
+            """
+        @log_level.setter
+        def log_level(self, arg0: Logger.Verbosity) -> None:
+            ...
+        @property
+        def observer_bandwidth(self) -> float:
+            """
+            rad/s
+            """
+        @observer_bandwidth.setter
+        def observer_bandwidth(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_max(self) -> float:
+            """
+            output upper limit
+            """
+        @output_max.setter
+        def output_max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_min(self) -> float:
+            """
+            output lower limit
+            """
+        @output_min.setter
+        def output_min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class State:
+        """
+        Observer and controller state.
+        """
+        def __copy__(self) -> LinearAdrcFirstOrder.State:
+            ...
+        def __deepcopy__(self, memo: dict) -> LinearAdrcFirstOrder.State:
+            ...
+        def __init__(self) -> None:
+            ...
+        @property
+        def measurement(self) -> float:
+            """
+            last measurement
+            """
+        @measurement.setter
+        def measurement(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output(self) -> float:
+            """
+            last output
+            """
+        @output.setter
+        def output(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def reference(self) -> float:
+            """
+            last reference
+            """
+        @reference.setter
+        def reference(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z1(self) -> float:
+            """
+            output estimate
+            """
+        @z1.setter
+        def z1(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z2(self) -> float:
+            """
+            total disturbance estimate
+            """
+        @z2.setter
+        def z2(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    def __call__(self, reference: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        update().
+        """
+    def __init__(self, config: LinearAdrcFirstOrder.Config) -> None:
+        ...
+    def clear(self, measurement: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        """
+        Reset the observer to a measurement, with no disturbance estimate.
+        """
+    def get_config(self) -> LinearAdrcFirstOrder.Config:
+        """
+        The configuration.
+        """
+    def get_state(self) -> LinearAdrcFirstOrder.State:
+        """
+        The observer and controller state.
+        """
+    def set_config(self, config: LinearAdrcFirstOrder.Config, reset_state: bool = True) -> None:
+        """
+        Change the configuration (and clear the state unless reset_state is False).
+        """
+    def update(self, reference: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        Advance by dt seconds; returns the (clamped) output.
+        """
+class LinearAdrcSecondOrder(BaseComponent):
+    """
+    Second-order linear ADRC: a linear extended state observer estimates the output, its rate and the total disturbance, and a PD law cancels the disturbance.
+    """
+    class Config:
+        """
+        Configuration of a LinearAdrcSecondOrder.
+        """
+        def __copy__(self) -> LinearAdrcSecondOrder.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> LinearAdrcSecondOrder.Config:
+            ...
+        def __init__(self, *, b0: typing.SupportsFloat | typing.SupportsIndex, controller_bandwidth: typing.SupportsFloat | typing.SupportsIndex, observer_bandwidth: typing.SupportsFloat | typing.SupportsIndex, output_min: typing.SupportsFloat | typing.SupportsIndex, output_max: typing.SupportsFloat | typing.SupportsIndex, log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+            ...
+        @property
+        def b0(self) -> float:
+            """
+            estimated plant input gain
+            """
+        @b0.setter
+        def b0(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def controller_bandwidth(self) -> float:
+            """
+            rad/s
+            """
+        @controller_bandwidth.setter
+        def controller_bandwidth(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def log_level(self) -> Logger.Verbosity:
+            """
+            log verbosity
+            """
+        @log_level.setter
+        def log_level(self, arg0: Logger.Verbosity) -> None:
+            ...
+        @property
+        def observer_bandwidth(self) -> float:
+            """
+            rad/s
+            """
+        @observer_bandwidth.setter
+        def observer_bandwidth(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_max(self) -> float:
+            """
+            output upper limit
+            """
+        @output_max.setter
+        def output_max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_min(self) -> float:
+            """
+            output lower limit
+            """
+        @output_min.setter
+        def output_min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class State:
+        """
+        Observer and controller state.
+        """
+        def __copy__(self) -> LinearAdrcSecondOrder.State:
+            ...
+        def __deepcopy__(self, memo: dict) -> LinearAdrcSecondOrder.State:
+            ...
+        def __init__(self) -> None:
+            ...
+        @property
+        def measurement(self) -> float:
+            """
+            last measurement
+            """
+        @measurement.setter
+        def measurement(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output(self) -> float:
+            """
+            last output
+            """
+        @output.setter
+        def output(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def reference(self) -> float:
+            """
+            last reference
+            """
+        @reference.setter
+        def reference(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def reference_rate(self) -> float:
+            """
+            last reference rate
+            """
+        @reference_rate.setter
+        def reference_rate(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z1(self) -> float:
+            """
+            output estimate
+            """
+        @z1.setter
+        def z1(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z2(self) -> float:
+            """
+            rate estimate
+            """
+        @z2.setter
+        def z2(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z3(self) -> float:
+            """
+            total disturbance estimate
+            """
+        @z3.setter
+        def z3(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    def __call__(self, reference: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        update(reference, measurement, dt).
+        """
+    def __init__(self, config: LinearAdrcSecondOrder.Config) -> None:
+        ...
+    def clear(self, measurement: typing.SupportsFloat | typing.SupportsIndex = 0.0, measurement_rate: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        """
+        Reset the observer to a measurement and its rate, with no disturbance estimate.
+        """
+    def get_config(self) -> LinearAdrcSecondOrder.Config:
+        """
+        The configuration.
+        """
+    def get_state(self) -> LinearAdrcSecondOrder.State:
+        """
+        The observer and controller state.
+        """
+    def set_config(self, config: LinearAdrcSecondOrder.Config, reset_state: bool = True) -> None:
+        """
+        Change the configuration (and clear the state unless reset_state is False).
+        """
+    @typing.overload
+    def update(self, reference: typing.SupportsFloat | typing.SupportsIndex, reference_rate: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        Advance by dt seconds toward a reference moving at reference_rate.
+        """
+    @typing.overload
+    def update(self, reference: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        Advance by dt seconds toward a reference (its rate taken as 0).
+        """
+class HanAdrcFirstOrder(BaseComponent):
+    """
+    First-order Han (nonlinear) ADRC: a tracking differentiator, a nonlinear (fal) observer and a nonlinear feedback law.
+    """
+    class Config:
+        """
+        Configuration of a HanAdrcFirstOrder.
+        """
+        def __copy__(self) -> HanAdrcFirstOrder.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> HanAdrcFirstOrder.Config:
+            ...
+        def __init__(self, *, b0: typing.SupportsFloat | typing.SupportsIndex, controller_gain: typing.SupportsFloat | typing.SupportsIndex, observer_bandwidth: typing.SupportsFloat | typing.SupportsIndex, output_min: typing.SupportsFloat | typing.SupportsIndex, output_max: typing.SupportsFloat | typing.SupportsIndex, observer_alpha: typing.SupportsFloat | typing.SupportsIndex = 0.5, controller_alpha: typing.SupportsFloat | typing.SupportsIndex = 0.800000011920929, fal_delta: typing.SupportsFloat | typing.SupportsIndex = 0.009999999776482582, use_tracking_differentiator: bool = True, tracking_config: HanTrackingDifferentiator.Config = ..., log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+            ...
+        @property
+        def b0(self) -> float:
+            """
+            estimated plant input gain
+            """
+        @b0.setter
+        def b0(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def controller_alpha(self) -> float:
+            """
+            fal() exponent of the feedback
+            """
+        @controller_alpha.setter
+        def controller_alpha(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def controller_gain(self) -> float:
+            """
+            nonlinear feedback gain
+            """
+        @controller_gain.setter
+        def controller_gain(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def fal_delta(self) -> float:
+            """
+            fal()'s linear region half-width
+            """
+        @fal_delta.setter
+        def fal_delta(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def log_level(self) -> Logger.Verbosity:
+            """
+            log verbosity
+            """
+        @log_level.setter
+        def log_level(self, arg0: Logger.Verbosity) -> None:
+            ...
+        @property
+        def observer_alpha(self) -> float:
+            """
+            fal() exponent of the observer's disturbance state
+            """
+        @observer_alpha.setter
+        def observer_alpha(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def observer_bandwidth(self) -> float:
+            """
+            rad/s
+            """
+        @observer_bandwidth.setter
+        def observer_bandwidth(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_max(self) -> float:
+            """
+            output upper limit
+            """
+        @output_max.setter
+        def output_max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_min(self) -> float:
+            """
+            output lower limit
+            """
+        @output_min.setter
+        def output_min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def tracking_config(self) -> HanTrackingDifferentiator.Config:
+            """
+            the tracking differentiator's configuration
+            """
+        @tracking_config.setter
+        def tracking_config(self, arg0: HanTrackingDifferentiator.Config) -> None:
+            ...
+        @property
+        def use_tracking_differentiator(self) -> bool:
+            """
+            smooth the reference through the tracking differentiator
+            """
+        @use_tracking_differentiator.setter
+        def use_tracking_differentiator(self, arg0: bool) -> None:
+            ...
+    class State:
+        """
+        Observer and controller state.
+        """
+        def __copy__(self) -> HanAdrcFirstOrder.State:
+            ...
+        def __deepcopy__(self, memo: dict) -> HanAdrcFirstOrder.State:
+            ...
+        def __init__(self) -> None:
+            ...
+        @property
+        def measurement(self) -> float:
+            """
+            last measurement
+            """
+        @measurement.setter
+        def measurement(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output(self) -> float:
+            """
+            last output
+            """
+        @output.setter
+        def output(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def reference(self) -> float:
+            """
+            last reference
+            """
+        @reference.setter
+        def reference(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def td_reference(self) -> float:
+            """
+            smoothed reference
+            """
+        @td_reference.setter
+        def td_reference(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z1(self) -> float:
+            """
+            output estimate
+            """
+        @z1.setter
+        def z1(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z2(self) -> float:
+            """
+            total disturbance estimate
+            """
+        @z2.setter
+        def z2(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    def __call__(self, reference: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        update().
+        """
+    def __init__(self, config: HanAdrcFirstOrder.Config) -> None:
+        ...
+    def clear(self, measurement: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        """
+        Reset the observer to a measurement, with no disturbance estimate.
+        """
+    def get_config(self) -> HanAdrcFirstOrder.Config:
+        """
+        The configuration.
+        """
+    def get_state(self) -> HanAdrcFirstOrder.State:
+        """
+        The observer and controller state.
+        """
+    def get_tracking_state(self) -> HanTrackingDifferentiator.State:
+        """
+        The tracking differentiator's state.
+        """
+    def set_config(self, config: HanAdrcFirstOrder.Config, reset_state: bool = True) -> None:
+        """
+        Change the configuration (and clear the state unless reset_state is False).
+        """
+    def update(self, reference: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        Advance by dt seconds; returns the (clamped) output.
+        """
+class HanAdrcSecondOrder(BaseComponent):
+    """
+    Second-order Han (nonlinear) ADRC: a tracking differentiator, a nonlinear (fal) observer and a nonlinear PD feedback law.
+    """
+    class Config:
+        """
+        Configuration of a HanAdrcSecondOrder.
+        """
+        def __copy__(self) -> HanAdrcSecondOrder.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> HanAdrcSecondOrder.Config:
+            ...
+        def __init__(self, *, b0: typing.SupportsFloat | typing.SupportsIndex, position_gain: typing.SupportsFloat | typing.SupportsIndex, rate_gain: typing.SupportsFloat | typing.SupportsIndex, observer_bandwidth: typing.SupportsFloat | typing.SupportsIndex, output_min: typing.SupportsFloat | typing.SupportsIndex, output_max: typing.SupportsFloat | typing.SupportsIndex, observer_alpha1: typing.SupportsFloat | typing.SupportsIndex = 0.5, observer_alpha2: typing.SupportsFloat | typing.SupportsIndex = 0.25, controller_alpha1: typing.SupportsFloat | typing.SupportsIndex = 0.800000011920929, controller_alpha2: typing.SupportsFloat | typing.SupportsIndex = 1.5, fal_delta: typing.SupportsFloat | typing.SupportsIndex = 0.009999999776482582, use_tracking_differentiator: bool = True, tracking_config: HanTrackingDifferentiator.Config = ..., log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+            ...
+        @property
+        def b0(self) -> float:
+            """
+            estimated plant input gain
+            """
+        @b0.setter
+        def b0(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def controller_alpha1(self) -> float:
+            """
+            fal() exponent of the position error
+            """
+        @controller_alpha1.setter
+        def controller_alpha1(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def controller_alpha2(self) -> float:
+            """
+            fal() exponent of the rate error
+            """
+        @controller_alpha2.setter
+        def controller_alpha2(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def fal_delta(self) -> float:
+            """
+            fal()'s linear region half-width
+            """
+        @fal_delta.setter
+        def fal_delta(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def log_level(self) -> Logger.Verbosity:
+            """
+            log verbosity
+            """
+        @log_level.setter
+        def log_level(self, arg0: Logger.Verbosity) -> None:
+            ...
+        @property
+        def observer_alpha1(self) -> float:
+            """
+            fal() exponent of the observer's rate state
+            """
+        @observer_alpha1.setter
+        def observer_alpha1(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def observer_alpha2(self) -> float:
+            """
+            fal() exponent of the observer's disturbance state
+            """
+        @observer_alpha2.setter
+        def observer_alpha2(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def observer_bandwidth(self) -> float:
+            """
+            rad/s
+            """
+        @observer_bandwidth.setter
+        def observer_bandwidth(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_max(self) -> float:
+            """
+            output upper limit
+            """
+        @output_max.setter
+        def output_max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_min(self) -> float:
+            """
+            output lower limit
+            """
+        @output_min.setter
+        def output_min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def position_gain(self) -> float:
+            """
+            position error gain
+            """
+        @position_gain.setter
+        def position_gain(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def rate_gain(self) -> float:
+            """
+            rate error gain
+            """
+        @rate_gain.setter
+        def rate_gain(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def tracking_config(self) -> HanTrackingDifferentiator.Config:
+            """
+            the tracking differentiator's configuration
+            """
+        @tracking_config.setter
+        def tracking_config(self, arg0: HanTrackingDifferentiator.Config) -> None:
+            ...
+        @property
+        def use_tracking_differentiator(self) -> bool:
+            """
+            smooth the reference through the tracking differentiator
+            """
+        @use_tracking_differentiator.setter
+        def use_tracking_differentiator(self, arg0: bool) -> None:
+            ...
+    class State:
+        """
+        Observer and controller state.
+        """
+        def __copy__(self) -> HanAdrcSecondOrder.State:
+            ...
+        def __deepcopy__(self, memo: dict) -> HanAdrcSecondOrder.State:
+            ...
+        def __init__(self) -> None:
+            ...
+        @property
+        def measurement(self) -> float:
+            """
+            last measurement
+            """
+        @measurement.setter
+        def measurement(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output(self) -> float:
+            """
+            last output
+            """
+        @output.setter
+        def output(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def reference(self) -> float:
+            """
+            last reference
+            """
+        @reference.setter
+        def reference(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def td_reference(self) -> float:
+            """
+            smoothed reference
+            """
+        @td_reference.setter
+        def td_reference(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def td_reference_rate(self) -> float:
+            """
+            its rate
+            """
+        @td_reference_rate.setter
+        def td_reference_rate(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z1(self) -> float:
+            """
+            output estimate
+            """
+        @z1.setter
+        def z1(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z2(self) -> float:
+            """
+            rate estimate
+            """
+        @z2.setter
+        def z2(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def z3(self) -> float:
+            """
+            total disturbance estimate
+            """
+        @z3.setter
+        def z3(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    def __call__(self, reference: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        update(reference, measurement, dt).
+        """
+    def __init__(self, config: HanAdrcSecondOrder.Config) -> None:
+        ...
+    def clear(self, measurement: typing.SupportsFloat | typing.SupportsIndex = 0.0, measurement_rate: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        """
+        Reset the observer to a measurement and its rate, with no disturbance estimate.
+        """
+    def get_config(self) -> HanAdrcSecondOrder.Config:
+        """
+        The configuration.
+        """
+    def get_state(self) -> HanAdrcSecondOrder.State:
+        """
+        The observer and controller state.
+        """
+    def get_tracking_state(self) -> HanTrackingDifferentiator.State:
+        """
+        The tracking differentiator's state.
+        """
+    def set_config(self, config: HanAdrcSecondOrder.Config, reset_state: bool = True) -> None:
+        """
+        Change the configuration (and clear the state unless reset_state is False).
+        """
+    @typing.overload
+    def update(self, reference: typing.SupportsFloat | typing.SupportsIndex, reference_rate: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        Advance by dt seconds toward a reference moving at reference_rate.
+        """
+    @typing.overload
+    def update(self, reference: typing.SupportsFloat | typing.SupportsIndex, measurement: typing.SupportsFloat | typing.SupportsIndex, dt: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        Advance by dt seconds toward a reference (its rate taken as 0).
+        """
+class ControlLoop(BaseComponent):
+    """
+    One SISO control loop: a reference generator, a controller (PID, first- or second-order linear ADRC, or open loop) and the plant it controls, a simulated Plant or real hardware through measure / actuate callbacks. Call step() once per period; the loop has its own clock, so a simulated run is deterministic.
+    """
+    class ControllerType:
+        """
+        The controller closing the loop.
+        
+        Members:
+        
+          open_loop : no feedback: the output is the reference
+        
+          pid : espp.Pid
+        
+          adrc_first_order : espp.LinearAdrcFirstOrder
+        
+          adrc_second_order : espp.LinearAdrcSecondOrder
+        """
+        __members__: typing.ClassVar[dict[str, ControlLoop.ControllerType]]
+        adrc_first_order: typing.ClassVar[ControlLoop.ControllerType]
+        adrc_second_order: typing.ClassVar[ControlLoop.ControllerType]
+        open_loop: typing.ClassVar[ControlLoop.ControllerType]
+        pid: typing.ClassVar[ControlLoop.ControllerType]
+        @typing.overload
+        def __eq__(self, other: ControlLoop.ControllerType) -> bool:
+            ...
+        @typing.overload
+        def __eq__(self, other: typing.Any) -> bool:
+            ...
+        def __getstate__(self) -> int:
+            ...
+        def __hash__(self) -> int:
+            ...
+        def __index__(self) -> int:
+            ...
+        def __init__(self, value: typing.SupportsInt | typing.SupportsIndex) -> None:
+            ...
+        def __int__(self) -> int:
+            ...
+        @typing.overload
+        def __ne__(self, other: ControlLoop.ControllerType) -> bool:
+            ...
+        @typing.overload
+        def __ne__(self, other: typing.Any) -> bool:
+            ...
+        def __repr__(self) -> str:
+            ...
+        def __setstate__(self, state: typing.SupportsInt | typing.SupportsIndex) -> None:
+            ...
+        def __str__(self) -> str:
+            ...
+        @property
+        def name(self) -> str:
+            ...
+        @property
+        def value(self) -> int:
+            ...
+    class Waveform:
+        """
+        The reference waveform.
+        
+        Members:
+        
+          constant : offset
+        
+          step : offset, then offset + amplitude after delay
+        
+          square : after delay: offset + amplitude for half a period, then offset
+        
+          sine : after delay: offset + amplitude sin(2 pi t / period)
+        
+          triangle : after delay: offset up to offset + amplitude and back, each period
+        """
+        __members__: typing.ClassVar[dict[str, ControlLoop.Waveform]]
+        constant: typing.ClassVar[ControlLoop.Waveform]
+        sine: typing.ClassVar[ControlLoop.Waveform]
+        square: typing.ClassVar[ControlLoop.Waveform]
+        step: typing.ClassVar[ControlLoop.Waveform]
+        triangle: typing.ClassVar[ControlLoop.Waveform]
+        @typing.overload
+        def __eq__(self, other: ControlLoop.Waveform) -> bool:
+            ...
+        @typing.overload
+        def __eq__(self, other: typing.Any) -> bool:
+            ...
+        def __getstate__(self) -> int:
+            ...
+        def __hash__(self) -> int:
+            ...
+        def __index__(self) -> int:
+            ...
+        def __init__(self, value: typing.SupportsInt | typing.SupportsIndex) -> None:
+            ...
+        def __int__(self) -> int:
+            ...
+        @typing.overload
+        def __ne__(self, other: ControlLoop.Waveform) -> bool:
+            ...
+        @typing.overload
+        def __ne__(self, other: typing.Any) -> bool:
+            ...
+        def __repr__(self) -> str:
+            ...
+        def __setstate__(self, state: typing.SupportsInt | typing.SupportsIndex) -> None:
+            ...
+        def __str__(self) -> str:
+            ...
+        @property
+        def name(self) -> str:
+            ...
+        @property
+        def value(self) -> int:
+            ...
+    class PidParams:
+        """
+        PID gains and limits (espp.Pid.Config).
+        """
+        __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+        def __copy__(self) -> ControlLoop.PidParams:
+            ...
+        def __deepcopy__(self, memo: dict) -> ControlLoop.PidParams:
+            ...
+        def __eq__(self, arg0: ControlLoop.PidParams) -> bool:  # type: ignore[override]
+            ...
+        def __init__(self, *, kp: typing.SupportsFloat | typing.SupportsIndex = 1.0, ki: typing.SupportsFloat | typing.SupportsIndex = 0.0, kd: typing.SupportsFloat | typing.SupportsIndex = 0.0, integrator_min: typing.SupportsFloat | typing.SupportsIndex = -1.0, integrator_max: typing.SupportsFloat | typing.SupportsIndex = 1.0, output_min: typing.SupportsFloat | typing.SupportsIndex = -1.0, output_max: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> None:
+            ...
+        def __ne__(self, arg0: ControlLoop.PidParams) -> bool:  # type: ignore[override]
+            ...
+        def is_valid(self) -> bool:
+            """
+            All finite, integrator_min <= integrator_max and output_min < output_max.
+            """
+        @property
+        def integrator_max(self) -> float:
+            """
+            integrator upper bound
+            """
+        @integrator_max.setter
+        def integrator_max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def integrator_min(self) -> float:
+            """
+            integrator lower bound
+            """
+        @integrator_min.setter
+        def integrator_min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def kd(self) -> float:
+            """
+            derivative gain (seconds)
+            """
+        @kd.setter
+        def kd(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def ki(self) -> float:
+            """
+            integral gain (per second)
+            """
+        @ki.setter
+        def ki(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def kp(self) -> float:
+            """
+            proportional gain
+            """
+        @kp.setter
+        def kp(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_max(self) -> float:
+            """
+            output upper limit
+            """
+        @output_max.setter
+        def output_max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_min(self) -> float:
+            """
+            output lower limit
+            """
+        @output_min.setter
+        def output_min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class AdrcParams:
+        """
+        Linear ADRC parameters (espp.LinearAdrcFirstOrder / SecondOrder.Config).
+        """
+        __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+        def __copy__(self) -> ControlLoop.AdrcParams:
+            ...
+        def __deepcopy__(self, memo: dict) -> ControlLoop.AdrcParams:
+            ...
+        def __eq__(self, arg0: ControlLoop.AdrcParams) -> bool:  # type: ignore[override]
+            ...
+        def __init__(self, *, b0: typing.SupportsFloat | typing.SupportsIndex = 1.0, controller_bandwidth: typing.SupportsFloat | typing.SupportsIndex = 10.0, observer_bandwidth: typing.SupportsFloat | typing.SupportsIndex = 40.0, output_min: typing.SupportsFloat | typing.SupportsIndex = -1.0, output_max: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> None:
+            ...
+        def __ne__(self, arg0: ControlLoop.AdrcParams) -> bool:  # type: ignore[override]
+            ...
+        def is_valid(self) -> bool:
+            """
+            All finite, b0 != 0, both bandwidths > 0 and output_min < output_max.
+            """
+        @property
+        def b0(self) -> float:
+            """
+            estimated plant input gain (not 0)
+            """
+        @b0.setter
+        def b0(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def controller_bandwidth(self) -> float:
+            """
+            closed-loop bandwidth, rad/s (> 0)
+            """
+        @controller_bandwidth.setter
+        def controller_bandwidth(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def observer_bandwidth(self) -> float:
+            """
+            observer bandwidth, rad/s (> 0)
+            """
+        @observer_bandwidth.setter
+        def observer_bandwidth(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_max(self) -> float:
+            """
+            output upper limit
+            """
+        @output_max.setter
+        def output_max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def output_min(self) -> float:
+            """
+            output lower limit
+            """
+        @output_min.setter
+        def output_min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class ControllerConfig:
+        """
+        The controller in use and the parameters of every type (switching keeps each one's tuning).
+        """
+        __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+        def __copy__(self) -> ControlLoop.ControllerConfig:
+            ...
+        def __deepcopy__(self, memo: dict) -> ControlLoop.ControllerConfig:
+            ...
+        def __eq__(self, arg0: ControlLoop.ControllerConfig) -> bool:  # type: ignore[override]
+            ...
+        def __init__(self, *, type: ControlLoop.ControllerType = ControlLoop.ControllerType.pid, pid: ControlLoop.PidParams = ..., adrc_first_order: ControlLoop.AdrcParams = ..., adrc_second_order: ControlLoop.AdrcParams = ...) -> None:
+            ...
+        def __ne__(self, arg0: ControlLoop.ControllerConfig) -> bool:  # type: ignore[override]
+            ...
+        def is_valid(self) -> bool:
+            """
+            The type is known and the parameters of the type in use are valid.
+            """
+        @property
+        def adrc_first_order(self) -> ControlLoop.AdrcParams:
+            """
+            used by ControllerType.adrc_first_order
+            """
+        @adrc_first_order.setter
+        def adrc_first_order(self, arg0: ControlLoop.AdrcParams) -> None:
+            ...
+        @property
+        def adrc_second_order(self) -> ControlLoop.AdrcParams:
+            """
+            used by ControllerType.adrc_second_order
+            """
+        @adrc_second_order.setter
+        def adrc_second_order(self, arg0: ControlLoop.AdrcParams) -> None:
+            ...
+        @property
+        def pid(self) -> ControlLoop.PidParams:
+            """
+            used by ControllerType.pid
+            """
+        @pid.setter
+        def pid(self, arg0: ControlLoop.PidParams) -> None:
+            ...
+        @property
+        def type(self) -> ControlLoop.ControllerType:
+            """
+            the controller in use
+            """
+        @type.setter
+        def type(self, arg0: ControlLoop.ControllerType) -> None:
+            ...
+    class Reference:
+        """
+        The reference generator: a waveform in time since the reference was set.
+        """
+        __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+        def __copy__(self) -> ControlLoop.Reference:
+            ...
+        def __deepcopy__(self, memo: dict) -> ControlLoop.Reference:
+            ...
+        def __eq__(self, arg0: ControlLoop.Reference) -> bool:  # type: ignore[override]
+            ...
+        def __init__(self, *, waveform: ControlLoop.Waveform = ControlLoop.Waveform.step, offset: typing.SupportsFloat | typing.SupportsIndex = 0.0, amplitude: typing.SupportsFloat | typing.SupportsIndex = 1.0, period: typing.SupportsFloat | typing.SupportsIndex = 2.0, delay: typing.SupportsFloat | typing.SupportsIndex = 0.10000000149011612) -> None:
+            ...
+        def __ne__(self, arg0: ControlLoop.Reference) -> bool:  # type: ignore[override]
+            ...
+        def is_valid(self) -> bool:
+            """
+            All finite, a known waveform, period > 0 and delay >= 0.
+            """
+        def value_at(self, t: typing.SupportsFloat | typing.SupportsIndex) -> float:
+            """
+            The reference t seconds after it was set.
+            """
+        @property
+        def amplitude(self) -> float:
+            """
+            the waveform's height
+            """
+        @amplitude.setter
+        def amplitude(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def delay(self) -> float:
+            """
+            s from being set to the waveform's start
+            """
+        @delay.setter
+        def delay(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def offset(self) -> float:
+            """
+            the value before delay, and the base
+            """
+        @offset.setter
+        def offset(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def period(self) -> float:
+            """
+            s (square, sine, triangle; > 0)
+            """
+        @period.setter
+        def period(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def waveform(self) -> ControlLoop.Waveform:
+            """
+            the shape
+            """
+        @waveform.setter
+        def waveform(self, arg0: ControlLoop.Waveform) -> None:
+            ...
+    class Signal:
+        """
+        The name and unit of a plant signal, for displays.
+        """
+        __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+        def __copy__(self) -> ControlLoop.Signal:
+            ...
+        def __deepcopy__(self, memo: dict) -> ControlLoop.Signal:
+            ...
+        def __eq__(self, arg0: ControlLoop.Signal) -> bool:  # type: ignore[override]
+            ...
+        def __init__(self, name: str = '', unit: str = '') -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def name(self) -> str:
+            """
+            e.g. 'speed'
+            """
+        @name.setter
+        def name(self, arg0: str) -> None:
+            ...
+        @property
+        def unit(self) -> str:
+            """
+            e.g. 'rad/s'
+            """
+        @unit.setter
+        def unit(self, arg0: str) -> None:
+            ...
+    class Sample:
+        """
+        Every signal of the loop at the end of one step.
+        """
+        def __copy__(self) -> ControlLoop.Sample:
+            ...
+        def __deepcopy__(self, memo: dict) -> ControlLoop.Sample:
+            ...
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def disturbance(self) -> float:
+            """
+            simulated: the disturbance on the plant input; else 0
+            """
+        @property
+        def error(self) -> float:
+            """
+            reference - the measurement the controller used
+            """
+        @property
+        def measurement(self) -> float:
+            """
+            the plant's (measured) output
+            """
+        @property
+        def output(self) -> float:
+            """
+            the controller output applied during the step
+            """
+        @property
+        def plant_output(self) -> float:
+            """
+            simulated: the true output (no sensor effects); else the measurement
+            """
+        @property
+        def reference(self) -> float:
+            """
+            the reference during the step
+            """
+        @property
+        def terms(self) -> typing.Annotated[list[float], "FixedSize(3)"]:
+            """
+            the controller's internals: PID p, i, d terms; first-order ADRC z1, z2, 0; second-order ADRC z1, z2, z3; open loop 0, 0, 0
+            """
+        @property
+        def time(self) -> float:
+            """
+            loop time at the end of the step, s
+            """
+    class Config:
+        """
+        Configuration of a ControlLoop.
+        """
+        def __copy__(self) -> ControlLoop.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> ControlLoop.Config:
+            ...
+        def __init__(self, *, period: typing.SupportsFloat | typing.SupportsIndex = 0.0010000000474974513, controller: ControlLoop.ControllerConfig = ..., reference: ControlLoop.Reference = ..., plant: Plant.Config = ..., measure: collections.abc.Callable[[], typing.SupportsFloat | typing.SupportsIndex] | None = None, actuate: collections.abc.Callable[[float], None] | None = None, input: ControlLoop.Signal = ..., output: ControlLoop.Signal = ..., start_running: bool = True, log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+            ...
+        @property
+        def actuate(self) -> collections.abc.Callable[[typing.SupportsFloat | typing.SupportsIndex], None] | None:
+            """
+            real hardware: (output: float) -> None, apply the output (with measure)
+            """
+        @actuate.setter
+        def actuate(self, arg0: collections.abc.Callable[[float], None] | None) -> None:
+            ...
+        @property
+        def controller(self) -> ControlLoop.ControllerConfig:
+            """
+            the controller and every type's tuning
+            """
+        @controller.setter
+        def controller(self, arg0: ControlLoop.ControllerConfig) -> None:
+            ...
+        @property
+        def input(self) -> ControlLoop.Signal:
+            """
+            the plant input's name and unit
+            """
+        @input.setter
+        def input(self, arg0: ControlLoop.Signal) -> None:
+            ...
+        @property
+        def log_level(self) -> Logger.Verbosity:
+            """
+            log verbosity
+            """
+        @log_level.setter
+        def log_level(self, arg0: Logger.Verbosity) -> None:
+            ...
+        @property
+        def measure(self) -> collections.abc.Callable[[], float] | None:
+            """
+            real hardware: () -> float, read the measurement (with actuate)
+            """
+        @measure.setter
+        def measure(self, arg0: collections.abc.Callable[[], typing.SupportsFloat | typing.SupportsIndex] | None) -> None:
+            ...
+        @property
+        def output(self) -> ControlLoop.Signal:
+            """
+            the plant output's name and unit
+            """
+        @output.setter
+        def output(self, arg0: ControlLoop.Signal) -> None:
+            ...
+        @property
+        def period(self) -> float:
+            """
+            control period, s (> 0)
+            """
+        @period.setter
+        def period(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def plant(self) -> Plant.Config:
+            """
+            the simulated plant, used unless both measure and actuate are set
+            """
+        @plant.setter
+        def plant(self, arg0: Plant.Config) -> None:
+            ...
+        @property
+        def reference(self) -> ControlLoop.Reference:
+            """
+            the reference generator
+            """
+        @reference.setter
+        def reference(self, arg0: ControlLoop.Reference) -> None:
+            ...
+        @property
+        def start_running(self) -> bool:
+            """
+            run from construction (else wait for set_running(True))
+            """
+        @start_running.setter
+        def start_running(self, arg0: bool) -> None:
+            ...
+    def __init__(self, config: ControlLoop.Config) -> None:
+        """
+        Create the loop; invalid parts of the configuration are replaced by the defaults (and logged).
+        """
+    def controller(self) -> ControlLoop.ControllerConfig:
+        """
+        The controller configuration.
+        """
+    def disturbance(self) -> float:
+        """
+        The disturbance on the plant's input.
+        """
+    def input_signal(self) -> ControlLoop.Signal:
+        """
+        The plant input's name and unit.
+        """
+    def last_sample(self) -> ControlLoop.Sample:
+        """
+        The sample the last step() returned.
+        """
+    def output_signal(self) -> ControlLoop.Signal:
+        """
+        The plant output's name and unit.
+        """
+    def period(self) -> float:
+        """
+        The control period, s.
+        """
+    def plant(self) -> Plant.Config | None:
+        """
+        The simulated plant's configuration (None for real hardware).
+        """
+    def reference(self) -> ControlLoop.Reference:
+        """
+        The reference.
+        """
+    def reset(self) -> None:
+        """
+        Back to time 0: the controllers cleared, the simulated plant at rest and the reference restarted (the configurations are kept).
+        """
+    def running(self) -> bool:
+        """
+        Whether the loop is running.
+        """
+    def set_controller(self, config: ControlLoop.ControllerConfig) -> bool:
+        """
+        Change the controller; False (and no change) when the configuration is invalid.
+        """
+    def set_disturbance(self, disturbance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        Set the disturbance on the simulated plant's input; False for real hardware or a non-finite value.
+        """
+    def set_plant(self, config: Plant.Config) -> bool:
+        """
+        Replace the simulated plant (it starts at rest); False for real hardware or an invalid configuration.
+        """
+    def set_reference(self, reference: ControlLoop.Reference) -> bool:
+        """
+        Change the reference (it starts now); False (and no change) when it is invalid.
+        """
+    def set_running(self, running: bool) -> None:
+        """
+        Run or stop the loop (stopping real hardware applies an output of 0 once).
+        """
+    def set_signals(self, input: ControlLoop.Signal, output: ControlLoop.Signal) -> None:
+        """
+        Rename the plant's signals.
+        """
+    def simulated(self) -> bool:
+        """
+        Whether the plant is simulated (no measure / actuate callbacks).
+        """
+    def step(self) -> ControlLoop.Sample:
+        """
+        Advance one period (a no-op while stopped); returns the loop's signals at the end of the step.
+        """
+    def time(self) -> float:
+        """
+        Loop time since the last reset, s.
+        """
+class DifferentialDrive(BaseComponent):
+    """
+    A differential-drive base: a joystick-style target through a TrajectoryPlanner, a speed loop per wheel (two ControlLoops, simulated or real), then the measured wheel speeds back to the chassis' velocity and pose. Call step() once per period; it has its own clock, so a simulated run is deterministic.
+    """
+    class Geometry:
+        """
+        The base's geometry.
+        """
+        __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+        def __copy__(self) -> DifferentialDrive.Geometry:
+            ...
+        def __deepcopy__(self, memo: dict) -> DifferentialDrive.Geometry:
+            ...
+        def __eq__(self, arg0: DifferentialDrive.Geometry) -> bool:  # type: ignore[override]
+            ...
+        def __init__(self, *, wheel_radius: typing.SupportsFloat | typing.SupportsIndex = 0.05000000074505806, track_width: typing.SupportsFloat | typing.SupportsIndex = 0.30000001192092896) -> None:
+            ...
+        def __ne__(self, arg0: DifferentialDrive.Geometry) -> bool:  # type: ignore[override]
+            ...
+        def __repr__(self) -> str:
+            ...
+        def is_valid(self) -> bool:
+            """
+            Both finite and > 0.
+            """
+        def kinematics(self) -> DiffDriveKinematics.Config:
+            """
+            The DiffDriveKinematics.Config of a base with this geometry, at its wheels.
+            """
+        @property
+        def track_width(self) -> float:
+            """
+            distance between the wheels' contact points, m (> 0)
+            """
+        @track_width.setter
+        def track_width(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def wheel_radius(self) -> float:
+            """
+            m (> 0)
+            """
+        @wheel_radius.setter
+        def wheel_radius(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class Sample:
+        """
+        Every signal of the base at the end of one step.
+        """
+        def __copy__(self) -> DifferentialDrive.Sample:
+            ...
+        def __deepcopy__(self, memo: dict) -> DifferentialDrive.Sample:
+            ...
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def angular(self) -> float:
+            """
+            from the measured wheel speeds, rad/s
+            """
+        @property
+        def heading(self) -> float:
+            """
+            pose, rad, wrapped to [-pi, pi]
+            """
+        @property
+        def left(self) -> ControlLoop.Sample:
+            """
+            the left wheel loop (rad/s)
+            """
+        @property
+        def linear(self) -> float:
+            """
+            from the measured wheel speeds, m/s
+            """
+        @property
+        def planned_angular(self) -> float:
+            """
+            the planner's output, rad/s
+            """
+        @property
+        def planned_linear(self) -> float:
+            """
+            the planner's output, m/s
+            """
+        @property
+        def right(self) -> ControlLoop.Sample:
+            """
+            the right wheel loop (rad/s)
+            """
+        @property
+        def target_angular(self) -> float:
+            """
+            the planner's target turn rate, rad/s
+            """
+        @property
+        def target_linear(self) -> float:
+            """
+            the planner's target speed, m/s (the stick times the limit)
+            """
+        @property
+        def time(self) -> float:
+            """
+            s
+            """
+        @property
+        def x(self) -> float:
+            """
+            pose, m
+            """
+        @property
+        def y(self) -> float:
+            """
+            pose, m
+            """
+    class Config:
+        """
+        Configuration of a DifferentialDrive.
+        """
+        def __copy__(self) -> DifferentialDrive.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> DifferentialDrive.Config:
+            ...
+        def __init__(self, *, period: typing.SupportsFloat | typing.SupportsIndex = 0.0010000000474974513, planner: TrajectoryPlanner.Config = ..., wheel: ControlLoop.Config = ..., geometry: DifferentialDrive.Geometry = ..., left_measure: collections.abc.Callable[[], typing.SupportsFloat | typing.SupportsIndex] | None = None, left_actuate: collections.abc.Callable[[float], None] | None = None, right_measure: collections.abc.Callable[[], typing.SupportsFloat | typing.SupportsIndex] | None = None, right_actuate: collections.abc.Callable[[float], None] | None = None, log_level: Logger.Verbosity = Logger.Verbosity.warn) -> None:
+            ...
+        @property
+        def geometry(self) -> DifferentialDrive.Geometry:
+            """
+            wheel radius and track width
+            """
+        @geometry.setter
+        def geometry(self, arg0: DifferentialDrive.Geometry) -> None:
+            ...
+        @property
+        def left_actuate(self) -> collections.abc.Callable[[typing.SupportsFloat | typing.SupportsIndex], None] | None:
+            """
+            real left wheel: (output: float) -> None
+            """
+        @left_actuate.setter
+        def left_actuate(self, arg0: collections.abc.Callable[[float], None] | None) -> None:
+            ...
+        @property
+        def left_measure(self) -> collections.abc.Callable[[], float] | None:
+            """
+            real left wheel: () -> speed, rad/s (with left_actuate)
+            """
+        @left_measure.setter
+        def left_measure(self, arg0: collections.abc.Callable[[], typing.SupportsFloat | typing.SupportsIndex] | None) -> None:
+            ...
+        @property
+        def log_level(self) -> Logger.Verbosity:
+            """
+            log verbosity
+            """
+        @log_level.setter
+        def log_level(self, arg0: Logger.Verbosity) -> None:
+            ...
+        @property
+        def period(self) -> float:
+            """
+            wheel loop period, s (> 0)
+            """
+        @period.setter
+        def period(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def planner(self) -> TrajectoryPlanner.Config:
+            """
+            the planner (limits, profiles, planning period); it always runs in manual mode here (auto_start and output_callback are ignored)
+            """
+        @planner.setter
+        def planner(self, arg0: TrajectoryPlanner.Config) -> None:
+            ...
+        @property
+        def right_actuate(self) -> collections.abc.Callable[[typing.SupportsFloat | typing.SupportsIndex], None] | None:
+            """
+            real right wheel: (output: float) -> None
+            """
+        @right_actuate.setter
+        def right_actuate(self, arg0: collections.abc.Callable[[float], None] | None) -> None:
+            ...
+        @property
+        def right_measure(self) -> collections.abc.Callable[[], float] | None:
+            """
+            real right wheel: () -> speed, rad/s (with right_actuate)
+            """
+        @right_measure.setter
+        def right_measure(self, arg0: collections.abc.Callable[[], typing.SupportsFloat | typing.SupportsIndex] | None) -> None:
+            ...
+        @property
+        def wheel(self) -> ControlLoop.Config:
+            """
+            each wheel's loop: controller and simulated motor (rad/s); its period, reference and callbacks are set by the drive
+            """
+        @wheel.setter
+        def wheel(self, arg0: ControlLoop.Config) -> None:
+            ...
+    def __init__(self, config: DifferentialDrive.Config) -> None:
+        """
+        The base at rest at the origin, heading along +x.
+        """
+    def disturbance(self) -> tuple[float, float]:
+        """
+        The disturbances on the (left, right) wheel motors.
+        """
+    def geometry(self) -> DifferentialDrive.Geometry:
+        """
+        The geometry.
+        """
+    def kinematics(self) -> DiffDriveKinematics:
+        """
+        The DiffDriveKinematics the drive converts between the chassis and its wheels with.
+        """
+    def last_sample(self) -> DifferentialDrive.Sample:
+        """
+        The sample the last step() returned.
+        """
+    def period(self) -> float:
+        """
+        The wheel loop period, s.
+        """
+    def planner(self) -> TrajectoryPlanner.Config:
+        """
+        The planner's configuration.
+        """
+    def pose(self) -> Pose2d:
+        """
+        The pose (odometry from the measured wheel speeds) since the last reset, as a Pose2d.
+        """
+    def reset(self) -> None:
+        """
+        Back to the origin at rest: time 0, the target and planner zeroed, the wheels at rest (the configurations are kept).
+        """
+    def running(self) -> bool:
+        """
+        Whether the base is running.
+        """
+    def set_disturbance(self, left: typing.SupportsFloat | typing.SupportsIndex, right: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        Disturbances on the simulated wheel motors' inputs; False for real wheels or non-finite values.
+        """
+    def set_geometry(self, geometry: DifferentialDrive.Geometry) -> bool:
+        """
+        Change the geometry; False (and no change) when invalid.
+        """
+    def set_planner(self, config: TrajectoryPlanner.Config) -> bool:
+        """
+        Change the planner's limits (the planning period must be at least one wheel period); False (and no change) when refused.
+        """
+    def set_running(self, running: bool) -> None:
+        """
+        Run or stop (stopping real wheels zeroes their outputs).
+        """
+    def set_target(self, linear: typing.SupportsFloat | typing.SupportsIndex, angular: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        Set the target, linear and angular in [-1, 1] (a joystick; clamped); False for non-finite values.
+        """
+    def set_wheel_controller(self, config: ControlLoop.ControllerConfig) -> bool:
+        """
+        Both wheels' controller; False (and no change) when invalid.
+        """
+    def set_wheel_plant(self, config: Plant.Config) -> bool:
+        """
+        Both wheels' simulated motor (they restart at rest); False for real wheels or an invalid plant.
+        """
+    def set_wheel_signals(self, input: ControlLoop.Signal, output: ControlLoop.Signal) -> None:
+        """
+        Rename the wheel loops' signals.
+        """
+    def simulated(self) -> bool:
+        """
+        Whether the wheels are simulated.
+        """
+    def step(self) -> DifferentialDrive.Sample:
+        """
+        Advance one period; returns every signal at the end of the step.
+        """
+    def target(self) -> tuple[float, float]:
+        """
+        The target, (linear, angular) in [-1, 1].
+        """
+    def time(self) -> float:
+        """
+        Time since the last reset, s.
+        """
+    def wheel_controller(self) -> ControlLoop.ControllerConfig:
+        """
+        The wheels' controller configuration.
+        """
+    def wheel_input_signal(self) -> ControlLoop.Signal:
+        """
+        The wheel motors' input (the controller output).
+        """
+    def wheel_output_signal(self) -> ControlLoop.Signal:
+        """
+        The wheel motors' output (the wheel speed).
+        """
+    def wheel_plant(self) -> Plant.Config | None:
+        """
+        The wheels' simulated motor (None for real wheels).
         """
 def angle_difference(from_angle: typing.SupportsFloat | typing.SupportsIndex, to_angle: typing.SupportsFloat | typing.SupportsIndex) -> float:
     """

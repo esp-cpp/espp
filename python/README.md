@@ -57,6 +57,13 @@ This section gives a brief overview of what the scripts in this folder do.
   and omni-drive kinematics round trips and desaturation, and the odometry (exact
   arcs, the motor-angle odometry's first update, step limit and resync). Part of
   the wheel test command.
+- `control_test.py`: Self-checking test of the control bindings: a `Plant`'s
+  exact zero-order-hold step response at any `dt`, the model builders agreeing
+  (and raising `ValueError` on bad input), the actuator and sensor effects, each
+  ADRC controller closing a loop on a simulated plant, `ControlLoop` (reference
+  waveforms, PID and ADRC, a python plant behind the `measure` / `actuate`
+  callbacks) and `DifferentialDrive` (straight at the speed limit, turning in
+  place, the pose). Part of the wheel test command.
 - `rtsp_client.py` and `rtsp_server.py`: These scripts demonstrate how to use the
   `espp` library to create an RTSP client and server. The server streams MJPEG
   video from a webcam or display capture. The camera path captures live

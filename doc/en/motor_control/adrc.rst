@@ -25,6 +25,9 @@ This component includes:
 - ``HanAdrcFirstOrder`` for nonlinear first-order ADRC
 - ``HanAdrcSecondOrder`` for nonlinear second-order ADRC
 
+All five are in the `espp` Python package under the same names, each with its
+``Config`` (keyword arguments only) and ``State``.
+
 Choosing a controller
 ---------------------
 

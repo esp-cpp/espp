@@ -353,6 +353,14 @@ they use types it registers, such as `Logger.Verbosity`, `UdpSocket` and
   (`DiffDriveKinematics`, `OmniDriveKinematics3` / `4`, `PlanarOdometry`,
   `DiffDriveOdometry`): litgen cannot specialize these templates and their nested
   structs. Points are `(x, y)` tuples.
+- [control_bindings.cpp](./python_bindings/control_bindings.cpp)
+  (`py_init_control`): `plant` (`Plant` and its `Model` builders), `adrc`
+  (`LinearAdrcFirstOrder` / `SecondOrder`, `HanAdrcFirstOrder` / `SecondOrder`,
+  `HanTrackingDifferentiator`) and `control_loop` (`ControlLoop`,
+  `DifferentialDrive`): `Plant`'s span / complex builders, the `control_loop::`
+  value types `ControlLoop` re-exports, and configs whose defaults are other bound
+  types. Every config takes keyword arguments only; `measure` / `actuate` are
+  python callables.
 
 `cdr` has no python bindings: python uses a pycdr2 dataclass with the same wire
 format (see components/cdr/README.md). Edit the hand-written files directly;
