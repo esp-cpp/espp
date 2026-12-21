@@ -1,0 +1,71 @@
+# Linkage Component
+
+[![Badge](https://components.espressif.com/components/espp/linkage/badge.svg)](https://components.espressif.com/components/espp/linkage)
+
+The `linkage` component holds the kinematics of closed-loop planar linkages,
+so one implementation serves a robot's firmware, a simulation of it and the
+tools around it (it is part of espp's host library). It is plain,
+header-only math with no allocation, templated on the floating point type:
+float on a microcontroller, double on a PC.
+
+Conventions: each linkage works in its own plane (u, v), angles
+counter-clockwise from +u, in SI units (m, rad, N, N m); convert a CAD
+drawing's mm and degrees at the edges.
+
+<!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
+**Table of Contents**
+
+- [Linkage Component](#linkage-component)
+  - [FiveBar](#fivebar)
+  - [JointMap](#jointmap)
+  - [Golden poses](#golden-poses)
+  - [Example](#example)
+
+<!-- markdown-toc end -->
+
+## FiveBar
+
+`espp::FiveBar<T>` is a planar five-bar: two driven arms (a proximal link from
+a fixed pivot to a knee, then a distal link) whose distal links meet at one
+shared joint, with the tool anywhere on arm A's distal link (on the joint, or
+past it, as on a seat lift). It gives:
+
+- `forward(q)`: the pose (knees, joint, tool) at the joint angles q = (q_a, q_b);
+- `inverse(p)`: the joint angles that put the tool at p, and `inverse_all(p)`:
+  every assembly that does (up to four), labelled;
+- `jacobian(q)` (analytic), `joint_torques(q, force)` (J^T F: what the motors
+  must hold for a force at the tool) and `singularity(q)` (how close a pose is
+  to a serial or a parallel singularity, and the Jacobian's condition number).
+
+A five-bar reaches one tool position in up to four assemblies (each knee can
+bend either way), and one pair of joint angles closes in two (the joint on
+either side of the knee-to-knee line). A machine is built in one and stays
+there, so the assembly is configuration: `Config` names which way each knee
+bends and on which side the joint closes, and `forward()` and `inverse()`
+apply the same checks. Nothing is chosen by closeness to a previous pose, so
+neither solver can wander into another assembly, and `forward(inverse(p))` is
+`p`. Optional knee ranges model passive knee stops: `inverse()` refuses a pose
+outside them, `forward()` still returns it (a reading pressed past a stop is
+still where the linkage is) and `within_knee_ranges()` tells.
+
+## JointMap
+
+`espp::JointMap<T>` maps a motor's angle (multiturn, at its shaft) to a joint's
+angle in the linkage's plane and back: an offset (the calibration), a gear
+ratio, an inversion, and the joint's travel. Before a joint angle becomes a
+motor angle it is unwrapped to within half a turn of `wrap_center`, the
+travel's middle, so a joint whose travel crosses +-180 degrees cannot read a
+turn away near one end.
+
+## Golden poses
+
+`test/golden_poses.json` holds poses of real machines (the geometry, the
+joint angles and where they put every point), in SI units, for every
+implementation of these solvers to check against: the C++ host test generates
+it from its catalogue and checks the committed file is current.
+
+## Example
+
+The [example](./example) solves a seat lift's five-bar both ways, the torques
+that hold a load on it, and every assembly that reaches a point, then maps a
+geared crank's motor angle to its joint angle across 180 degrees.

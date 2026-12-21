@@ -145,6 +145,7 @@ jobs:
             components/kts1622
             components/led
             components/led_strip
+            components/linkage
             components/logger
             components/lp5817
             components/lsm6dso

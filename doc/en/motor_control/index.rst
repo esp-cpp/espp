@@ -19,3 +19,4 @@ Motor-control algorithms and controller interfaces. See also the
    odrive_native
    trajectory_planner
    drive_kinematics
+   linkage

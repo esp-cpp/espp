@@ -1,0 +1,37 @@
+Linkage APIs
+************
+
+Linkage
+-------
+
+The `linkage` component holds the kinematics of closed-loop planar linkages,
+in each linkage's own plane and in SI units, header-only and templated on the
+floating point type, so the same solver runs in a robot's firmware, in a
+simulation of it and in host tools:
+
+* `FiveBar`: a planar five-bar (two driven arms meeting at a shared joint,
+  the tool anywhere on one arm's distal link): forward and inverse
+  kinematics, every assembly reaching a point, the analytic Jacobian, the
+  joint torques for a force at the tool, and how close a pose is to a
+  singularity. The assembly the machine is built in is configuration (which
+  way each knee bends, which side the joint closes on), checked the same way
+  by both solvers, so neither can drift into another assembly.
+* `JointMap`: a motor's angle to a joint's and back (offset, gear ratio,
+  inversion), unwrapped about the middle of the joint's travel so a travel
+  across +-180 degrees cannot read a turn away.
+
+Its host test checks the solver against golden poses of real machines, which
+it also writes to `components/linkage/test/golden_poses.json` for other
+implementations to check against.
+
+.. toctree::
+
+   linkage_example
+
+.. ---------------------------- API Reference ----------------------------------
+
+API Reference
+-------------
+
+.. include-build-file:: inc/five_bar.inc
+.. include-build-file:: inc/joint_map.inc

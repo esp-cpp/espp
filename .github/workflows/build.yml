@@ -238,6 +238,8 @@ jobs:
           target: esp32
         - path: 'components/lilygo-t5-47/example'
           target: esp32s3
+        - path: 'components/linkage/example'
+          target: esp32
         - path: 'components/logger/example'
           target: esp32
         - path: 'components/lp5817/example'

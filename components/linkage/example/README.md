@@ -1,0 +1,48 @@
+# Linkage Example
+
+This example shows the `linkage` component:
+
+1. **Five-bar**: a seat lift (two cranks, the seat on one arm's distal bar):
+   the crank angles for a seat position (inverse kinematics) and the seat
+   position back from them (forward), the crank torques that hold a load
+   there, how well-conditioned the pose is, and every assembly that reaches
+   the position, with the configured one marked.
+2. **Joint map**: a geared, inverted crank whose travel crosses 180 degrees,
+   mapped between its motor's angle and the crank's without a wrap at the
+   travel's middle.
+
+## How to use example
+
+### Build and Flash
+
+Build the project and flash it to the board, then run monitor tool to view serial output:
+
+```
+idf.py -p PORT flash monitor
+```
+
+(Replace PORT with the name of the serial port to use.)
+
+(To exit the serial monitor, type ``Ctrl-]``.)
+
+See the Getting Started Guide for full steps to configure and use ESP-IDF to build projects.
+
+## Example Output
+
+```
+I: === Five-bar ===
+I: inverse: q_a 14.03 deg, q_b 168.88 deg
+I: forward: tool (0.0660, 0.2085) m
+I: holding 2000 N: tau_a 427.6 N m, tau_b -528.8 N m
+I: condition number 1.81
+I: (0, 1) m reachable: false
+I: assembly: knee A cw, knee B cw, joint left
+I: assembly: knee A cw, knee B ccw, joint right
+I: assembly: knee A ccw, knee B cw, joint right (configured)
+I: assembly: knee A ccw, knee B ccw, joint left
+I: === Joint map ===
+I: link -170 deg -> motor -360.0 deg
+I: motor 360 deg -> link 170.0 deg
+I: link 0 deg inside the travel: false
+I: Linkage example complete!
+```

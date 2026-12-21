@@ -1,0 +1,21 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "Linkage kinematics (five-bar) and motor-to-joint angle maps for ESP-IDF"
+url: "https://github.com/esp-cpp/espp/tree/main/components/linkage"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/motor_control/linkage.html"
+examples:
+  - path: example
+tags:
+  - cpp
+  - Component
+  - Kinematics
+  - Linkage
+  - Five-Bar
+  - Robotics
+dependencies:
+  idf:
+    version: '>=5.0'
+  espp/math: '>=1.0'

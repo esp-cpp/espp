@@ -306,6 +306,7 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/gamepad_map/include
   ${ESPP_COMPONENTS}/hid-rp/include
   ${ESPP_COMPONENTS}/joystick/include
+  ${ESPP_COMPONENTS}/linkage/include
   ${ESPP_COMPONENTS}/logger/include
   ${ESPP_COMPONENTS}/math/include
   ${ESPP_COMPONENTS}/motor_controller/include

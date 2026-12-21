@@ -1,0 +1,77 @@
+#include <cmath>
+#include <numbers>
+
+#include "five_bar.hpp"
+#include "joint_map.hpp"
+#include "logger.hpp"
+
+extern "C" void app_main(void) {
+  espp::Logger logger({.tag = "Linkage Example", .level = espp::Logger::Verbosity::INFO});
+  constexpr float deg = std::numbers::pi_v<float> / 180.0f;
+
+  {
+    logger.info("=== Five-bar ===");
+    //! [five bar example]
+    // A seat lift: two cranks 170 mm apart, the seat (the tool) on arm A's
+    // distal bar, 100 mm past the joint where the two arms meet. Lengths in m.
+    using FiveBar = espp::FiveBar<float>;
+    using V = espp::Vector2d<float>;
+    FiveBar seat({.pivot_a = V(0.0f, 0.0f),
+                  .pivot_b = V(0.170f, 0.0f),
+                  .proximal_a = 0.310f,
+                  .distal_a = 0.170f,
+                  .proximal_b = 0.270f,
+                  .distal_b = 0.270f,
+                  .tool = V(0.100f, 0.0f),
+                  // the assembly it is built in: knee A bends counter-clockwise, knee B
+                  // clockwise, and the joint closes right of the line knee A -> knee B
+                  .bend_a = espp::linkage::Bend::Ccw,
+                  .bend_b = espp::linkage::Bend::Cw,
+                  .closure = espp::linkage::Side::Right});
+
+    // where must the cranks be for the seat to be at (66, 208.5) mm?
+    if (auto pose = seat.inverse(V(0.066f, 0.2085f))) {
+      logger.info("inverse: q_a {:.2f} deg, q_b {:.2f} deg", pose->q.x() / deg, pose->q.y() / deg);
+      // and back: where is the seat for those crank angles?
+      auto check = seat.forward(pose->q);
+      logger.info("forward: tool ({:.4f}, {:.4f}) m", check->tool.x(), check->tool.y());
+      // what must the motors hold to lift 2000 N there?
+      auto tau = seat.joint_torques(pose->q, V(0.0f, 2000.0f));
+      logger.info("holding 2000 N: tau_a {:.1f} N m, tau_b {:.1f} N m", tau->x(), tau->y());
+      auto s = seat.singularity(pose->q);
+      logger.info("condition number {:.2f}", s->condition);
+    }
+    // out of reach, or only reachable in another assembly: nothing
+    logger.info("(0, 1) m reachable: {}", seat.inverse(V(0.0f, 1.0f)).has_value());
+    // every assembly that reaches a point, labelled
+    for (const auto &s : seat.inverse_all(V(0.066f, 0.2085f))) {
+      logger.info("assembly: knee A {}, knee B {}, joint {}{}",
+                  s.bend_a == espp::linkage::Bend::Ccw ? "ccw" : "cw",
+                  s.bend_b == espp::linkage::Bend::Ccw ? "ccw" : "cw",
+                  s.closure == espp::linkage::Side::Left ? "left" : "right",
+                  s.configured ? " (configured)" : "");
+    }
+    //! [five bar example]
+  }
+
+  {
+    logger.info("=== Joint map ===");
+    //! [joint map example]
+    // a crank on a 36:1 gearbox, mounted so the motor turns it clockwise,
+    // reading 0 with the crank at 180 deg; its travel crosses 180 deg
+    espp::JointMap<float> crank{.offset = 180.0f * deg,
+                                .gear = 36.0f,
+                                .invert = true,
+                                .wrap_center = 180.0f * deg,
+                                .min = 100.0f * deg,
+                                .max = 260.0f * deg};
+    // -170 deg is 190 deg: 10 deg past the zero (one motor turn back through
+    // the 36:1 gearbox), not 350 deg the other way
+    logger.info("link -170 deg -> motor {:.1f} deg", crank.to_motor(-170.0f * deg) / deg);
+    logger.info("motor 360 deg -> link {:.1f} deg", crank.to_link(360.0f * deg) / deg);
+    logger.info("link 0 deg inside the travel: {}", crank.contains(0.0f));
+    //! [joint map example]
+  }
+
+  logger.info("Linkage example complete!");
+}
