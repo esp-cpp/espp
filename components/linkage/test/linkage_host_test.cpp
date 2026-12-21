@@ -33,6 +33,7 @@
 
 #include "five_bar.hpp"
 #include "joint_map.hpp"
+#include "linkage_console.hpp"
 
 using espp::FiveBar;
 using espp::JointMap;
@@ -467,6 +468,30 @@ TEST_CASE("golden poses: STEM vertical reach at x = 66 mm (Geometry.md section 8
   };
   CHECK(pins_crossed(0.1255));
   CHECK_FALSE(pins_crossed(0.1245));
+}
+
+TEST_CASE("golden poses: the console's presets are these geometries") {
+  // the web console starts from them, so its users see the golden machines
+  const auto presets = espp::linkage_console::presets();
+  const auto linkages = golden();
+  for (size_t i = 0; i < linkages.size(); i++) {
+    CAPTURE(linkages[i].name);
+    REQUIRE(i < presets.size());
+    const auto &a = presets[i].config;
+    const auto &b = linkages[i].config;
+    CHECK(a.pivot_a == b.pivot_a);
+    CHECK(a.pivot_b == b.pivot_b);
+    CHECK(a.proximal_a == b.proximal_a);
+    CHECK(a.distal_a == b.distal_a);
+    CHECK(a.proximal_b == b.proximal_b);
+    CHECK(a.distal_b == b.distal_b);
+    CHECK(a.tool == b.tool);
+    CHECK(a.bend_a == b.bend_a);
+    CHECK(a.bend_b == b.bend_b);
+    CHECK(a.closure == b.closure);
+    CHECK(near(presets[i].q.x(), linkages[i].poses[0].q.x(), 1e-12));
+    CHECK(near(presets[i].q.y(), linkages[i].poses[0].q.y(), 1e-12));
+  }
 }
 
 TEST_CASE("golden poses: the committed file is up to date") {

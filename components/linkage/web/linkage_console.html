@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>espp Linkage Console</title>
+  <meta name="description" content="Design and check a five-bar linkage with the solver espp's firmware runs: drag the tool for inverse kinematics (every assembly, the configured one highlighted), move the joints for forward kinematics, see the reachable workspace shaded by how well-conditioned it is, the singularities and the motor torques for a load, and edit, load and save the geometry as an espp.linkage/1 file. The kinematics are espp's C++ (linkage's FiveBar) compiled to WebAssembly.">
+  <meta name="espp-category" content="motor control">
+  <!--
+    espp Linkage Console
+
+    The C++ side (components/linkage/console/linkage_console.hpp: espp::FiveBar,
+    the solver the firmware runs, and what this page asks of it) is compiled to
+    WebAssembly by components/linkage/console/build_wasm.sh into
+    linkage_solver.js next to this page (gitignored; the docs build publishes it
+    with the apps). This page only draws the JSON it returns.
+
+    Offline: it talks to no device yet (so it declares no espp-transports).
+    Lengths in the file and the module are m and angles rad; the page shows mm
+    and degrees.
+  -->
+  <style>
+    :root {
+      --bg:#f4f6f9; --panel-bg:#fff; --panel-border:#d9dee6; --text:#1c2330; --text-muted:#5c6675;
+      --accent:#2563eb; --accent-hover:#1d4ed8; --accent-contrast:#fff; --danger:#dc2626; --ok:#16a34a;
+      --warn:#b45309; --input-bg:#fff; --input-border:#c3cbd6; --chip-bg:#eef2f8; --row-alt:#f7f9fc;
+      --shadow:0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04);
+      --arm-a:#c2410c; --arm-b:#0e7490; --tool:#7c3aed; --ground:#5c6675; --grid:#e4e8ef; --grid-major:#cfd6e0;
+      --ghost:#8a94a6; --canvas-bg:#fbfcfe;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+        --accent:#3b82f6; --accent-hover:#60a5fa; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+        --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
+        --shadow:0 1px 3px rgba(0,0,0,.4);
+        --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
+        --ghost:#5f6b80; --canvas-bg:#0e1219;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+      --accent:#3b82f6; --accent-hover:#60a5fa; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+      --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
+      --shadow:0 1px 3px rgba(0,0,0,.4);
+      --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
+      --ghost:#5f6b80; --canvas-bg:#0e1219;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.45; min-height: 100vh; }
+    .wrap { max-width: 1440px; margin: 0 auto; padding: 16px; }
+    header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    header h1 { font-size: 18px; margin: 0; }
+    .espp-nav { display: inline-flex; gap: 8px; font-size: 12.5px; }
+    .espp-nav a { color: var(--accent); text-decoration: none; }
+    .espp-nav a:hover { text-decoration: underline; }
+    .panel { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 10px; box-shadow: var(--shadow); padding: 14px; margin-bottom: 14px; }
+    .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 0 0 10px; }
+    .panel h3 { font-size: 12px; color: var(--text-muted); margin: 12px 0 6px; font-weight: 600; }
+    [hidden] { display: none !important; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .row + .row { margin-top: 8px; }
+    .muted { color: var(--text-muted); font-size: 12.5px; }
+    .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+    @media (max-width: 1180px) { .layout { grid-template-columns: 300px minmax(0, 1fr); } .layout > .side-right { grid-column: 1 / -1; } }
+    @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+    button { font: inherit; padding: 6px 12px; border-radius: 7px; cursor: pointer; border: 1px solid var(--panel-border); background: var(--chip-bg); color: var(--text); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    select, input { font: inherit; color: var(--text); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 6px; padding: 4px 6px; }
+    input[type=number] { width: 100%; font-variant-numeric: tabular-nums; }
+    input[type=range] { width: 100%; padding: 0; accent-color: var(--accent); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+    .fields { display: grid; grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr); gap: 6px 8px; align-items: center; }
+    .fields > .lbl { font-size: 12.5px; color: var(--text-muted); }
+    .fields > .hdr { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
+    .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+    .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--chip-bg); color: var(--text-muted); border: 1px solid var(--panel-border); }
+    .badge.ok { color: var(--ok); border-color: currentColor; }
+    .badge.bad { color: var(--danger); border-color: currentColor; }
+    .badge.warn { color: var(--warn); border-color: currentColor; }
+    .error { color: var(--danger); }
+    .notice { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--chip-bg); border-radius: 6px; }
+    .canvas-wrap { position: relative; border: 1px solid var(--panel-border); border-radius: 8px; overflow: hidden; background: var(--canvas-bg); }
+    canvas#view { display: block; width: 100%; height: 560px; touch-action: none; cursor: crosshair; }
+    .coords { position: absolute; right: 8px; bottom: 6px; font-size: 11.5px; color: var(--text-muted); pointer-events: none; font-variant-numeric: tabular-nums; }
+    .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); margin-top: 8px; align-items: center; }
+    .scale { display: inline-block; width: 90px; height: 8px; border-radius: 2px; vertical-align: middle; margin: 0 4px; }
+    table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--panel-border); font-size: 12.5px; white-space: nowrap; }
+    th { color: var(--text-muted); font-weight: 600; }
+    td.num { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    tr.configured td { font-weight: 700; color: var(--text); }
+    tr.configured td:first-child { box-shadow: inset 3px 0 0 var(--tool); }
+    tr.past-stop td { color: var(--warn); }
+    tr.pick { cursor: pointer; }
+    tr.pick:hover td { background: var(--row-alt); }
+    .meter { display: inline-block; width: 70px; height: 6px; background: var(--chip-bg); border-radius: 3px; vertical-align: middle; overflow: hidden; }
+    .meter > i { display: block; height: 100%; background: var(--ok); }
+    .meter.low > i { background: var(--danger); }
+    .meter.mid > i { background: var(--warn); }
+    .status { font-size: 13px; margin-top: 8px; min-height: 1.45em; }
+    .slider-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 76px; gap: 8px; align-items: center; }
+    .slider-row + .slider-row { margin-top: 6px; }
+    label.check { display: inline-flex; gap: 5px; align-items: center; font-size: 12.5px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>espp Linkage Console</h1>
+      <nav class="espp-nav" aria-label="espp web apps"><a id="navHub" class="hub" href="https://esp-cpp.github.io/espp/apps/dispatcher_hub.html" title="The espp Device Hub">Device Hub</a><a id="navApps" href="https://esp-cpp.github.io/espp/apps/index.html" title="All espp web apps">All apps</a></nav>
+    </header>
+
+    <div id="missing" class="panel notice" hidden>
+      This page needs its WebAssembly module, <span class="mono">linkage_solver.js</span>, next to it.
+      Build it with <span class="mono">components/linkage/console/build_wasm.sh</span> (Emscripten 4.0.10),
+      or use the <a href="https://esp-cpp.github.io/espp/apps/linkage_console.html">published copy</a>.
+    </div>
+
+    <div class="layout">
+      <!-- geometry -->
+      <div class="side-left">
+        <div class="panel">
+          <h2>Geometry</h2>
+          <div class="row">
+            <select id="preset" aria-label="Start from a preset" style="flex:1 1 auto; min-width:0;"></select>
+          </div>
+          <div id="presetDesc" class="muted" style="margin-top:6px;"></div>
+          <div class="row">
+            <button id="loadBtn" title="Open an espp.linkage/1 file">Open…</button>
+            <button id="saveBtn" title="Save this geometry as an espp.linkage/1 file">Save…</button>
+            <input id="fileInput" type="file" accept=".json,application/json" hidden>
+          </div>
+          <div class="row"><input id="name" aria-label="Linkage name" placeholder="name" style="flex:1 1 auto;"></div>
+
+          <h3>Pivots (mm)</h3>
+          <div class="fields">
+            <span></span><span class="hdr">x</span><span class="hdr">y</span>
+            <span class="lbl"><i class="swatch" style="background:var(--arm-a)"></i>A</span><input id="pivot_ax" type="number" step="1" aria-label="Pivot A x (mm)"><input id="pivot_ay" type="number" step="1" aria-label="Pivot A y (mm)">
+            <span class="lbl"><i class="swatch" style="background:var(--arm-b)"></i>B</span><input id="pivot_bx" type="number" step="1" aria-label="Pivot B x (mm)"><input id="pivot_by" type="number" step="1" aria-label="Pivot B y (mm)">
+          </div>
+          <h3>Links (mm)</h3>
+          <div class="fields">
+            <span></span><span class="hdr">proximal</span><span class="hdr">distal</span>
+            <span class="lbl"><i class="swatch" style="background:var(--arm-a)"></i>Arm A</span><input id="proximal_a" type="number" step="1" min="0" aria-label="Arm A proximal length (mm)"><input id="distal_a" type="number" step="1" min="0" aria-label="Arm A distal length (mm)">
+            <span class="lbl"><i class="swatch" style="background:var(--arm-b)"></i>Arm B</span><input id="proximal_b" type="number" step="1" min="0" aria-label="Arm B proximal length (mm)"><input id="distal_b" type="number" step="1" min="0" aria-label="Arm B distal length (mm)">
+          </div>
+          <h3>Tool, from the joint along distal A (mm)</h3>
+          <div class="fields">
+            <span></span><span class="hdr">along</span><span class="hdr">across</span>
+            <span class="lbl"><i class="swatch" style="background:var(--tool)"></i>Tool</span><input id="tool_x" type="number" step="1" aria-label="Tool along distal A (mm)"><input id="tool_y" type="number" step="1" aria-label="Tool across distal A (mm)">
+          </div>
+          <h3>Assembly</h3>
+          <div class="fields">
+            <span class="lbl">Knee A</span>
+            <select id="bend_a" aria-label="Knee A bends" style="grid-column: span 2;"><option value="ccw">bends counter-clockwise</option><option value="cw">bends clockwise</option></select>
+            <span class="lbl">Knee B</span>
+            <select id="bend_b" aria-label="Knee B bends" style="grid-column: span 2;"><option value="ccw">bends counter-clockwise</option><option value="cw">bends clockwise</option></select>
+            <span class="lbl">Joint</span>
+            <select id="closure" aria-label="The joint closes" style="grid-column: span 2;"><option value="left">left of knee A → knee B</option><option value="right">right of knee A → knee B</option></select>
+          </div>
+          <div class="muted" style="margin-top:6px;">Not sure? Drag the tool to a pose the machine is in and pick its row under <em>Assemblies</em>.</div>
+          <h3>Knee stops (°, 0 = straight)</h3>
+          <div class="fields">
+            <span></span><span class="hdr">lowest</span><span class="hdr">highest</span>
+            <label class="check lbl"><input id="knee_a_on" type="checkbox">A</label><input id="knee_a_min" type="number" step="1" aria-label="Knee A lowest angle (deg)"><input id="knee_a_max" type="number" step="1" aria-label="Knee A highest angle (deg)">
+            <label class="check lbl"><input id="knee_b_on" type="checkbox">B</label><input id="knee_b_min" type="number" step="1" aria-label="Knee B lowest angle (deg)"><input id="knee_b_max" type="number" step="1" aria-label="Knee B highest angle (deg)">
+          </div>
+          <div id="geomStatus" class="status"></div>
+        </div>
+      </div>
+
+      <!-- the drawing -->
+      <div class="main">
+        <div class="panel">
+          <div class="row" style="justify-content:space-between;">
+            <h2 style="margin:0;">Linkage</h2>
+            <div class="row">
+              <label class="check"><input id="showOthers" type="checkbox" checked>Other assemblies</label>
+              <label class="check"><input id="showWorkspace" type="checkbox" checked>Workspace</label>
+              <button id="fitBtn" title="Fit the linkage and its reach in the view">Fit</button>
+            </div>
+          </div>
+          <div class="canvas-wrap" style="margin-top:10px;">
+            <canvas id="view" tabindex="0" aria-label="The linkage: drag the tool (inverse kinematics) or a knee (forward kinematics); wheel to zoom, shift-drag to pan"></canvas>
+            <div id="coords" class="coords"></div>
+          </div>
+          <div class="legend">
+            <span>Drag the <b style="color:var(--tool)">tool</b> to solve for the joints, or a <b>knee</b> to turn its crank. Wheel zooms, shift-drag pans.</span>
+          </div>
+          <div class="legend">
+            <span>Workspace (configured assembly):</span>
+            <span>well-conditioned<i class="scale" id="scaleBar"></i>near a singularity</span>
+            <span><i class="swatch" style="background:var(--ghost); opacity:.45"></i>another assembly only</span>
+            <span><i class="swatch" style="background:var(--danger); opacity:.35"></i>past a knee stop</span>
+          </div>
+          <div id="poseStatus" class="status"></div>
+        </div>
+      </div>
+
+      <!-- the pose -->
+      <div class="side-right">
+        <div class="panel">
+          <h2>Joints (forward)</h2>
+          <div class="slider-row"><span class="lbl"><i class="swatch" style="background:var(--arm-a)"></i>q<sub>A</sub></span><input id="qa" type="range" min="-180" max="180" step="0.05" aria-label="Joint A angle (deg)"><input id="qaNum" type="number" step="0.1" aria-label="Joint A angle (deg)"></div>
+          <div class="slider-row"><span class="lbl"><i class="swatch" style="background:var(--arm-b)"></i>q<sub>B</sub></span><input id="qb" type="range" min="-180" max="180" step="0.05" aria-label="Joint B angle (deg)"><input id="qbNum" type="number" step="0.1" aria-label="Joint B angle (deg)"></div>
+          <h3>Tool (inverse)</h3>
+          <div class="fields">
+            <span class="lbl">mm</span><input id="tx" type="number" step="0.5" aria-label="Tool x (mm)"><input id="ty" type="number" step="0.5" aria-label="Tool y (mm)">
+          </div>
+          <div class="row" style="margin-top:8px;"><button id="solveBtn" class="primary">Solve for the joints</button></div>
+        </div>
+
+        <div class="panel">
+          <h2>Pose</h2>
+          <table>
+            <tbody id="poseTable"></tbody>
+          </table>
+          <h3>Singularity <span class="muted">(|sin| of the angle; 0 = singular)</span></h3>
+          <table><tbody id="singTable"></tbody></table>
+          <h3>Jacobian <span class="muted">(mm of tool per ° of joint)</span></h3>
+          <table><thead><tr><th></th><th class="num">q<sub>A</sub></th><th class="num">q<sub>B</sub></th></tr></thead><tbody id="jacTable"></tbody></table>
+          <h3>Load at the tool</h3>
+          <div class="fields">
+            <span class="lbl">N</span><input id="fx" type="number" step="10" value="0" aria-label="Force at the tool, x (N)"><input id="fy" type="number" step="10" value="100" aria-label="Force at the tool, y (N)">
+          </div>
+          <div class="muted" style="margin-top:4px;">The force the tool pushes with (to hold a weight, enter it upward).</div>
+          <table style="margin-top:6px;"><tbody id="torqueTable"></tbody></table>
+        </div>
+
+        <div class="panel">
+          <h2>Assemblies</h2>
+          <div class="muted">Every way the linkage reaches the tool position. <b>Bold</b>: the configured one. Pick a row to make it the configured one.</div>
+          <table style="margin-top:6px;">
+            <thead><tr><th>knee A</th><th>knee B</th><th>joint</th><th class="num">q<sub>A</sub> °</th><th class="num">q<sub>B</sub> °</th></tr></thead>
+            <tbody id="asmTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    "use strict";
+    // --- begin app navigation (copy of components/dispatcher/web/shared/app_navigation.js: edit that, then run splice_shared.js) ---
+    // Links back to the Device Hub (primary) and the apps page. The static hrefs
+    // in the HTML are the hosted copies (always valid, also when this script
+    // never runs — a file:// page whose ES-module import is blocked). In the
+    // hosted apps directory (…/apps/ on the documentation site, or a local
+    // server in docs/apps) hub and apps page are siblings of every app, so the
+    // links are rewritten to the sibling files there; anywhere else — file://,
+    // a source tree served from http://localhost (where the haptics console is
+    // example/webapp/index.html itself) — they stay on the hosted copies.
+    const ESPP_APPS_BASE = "https://esp-cpp.github.io/espp/apps/";
+    function inHostedAppsDir(loc) {
+      if (!loc || !/^https?:$/.test(loc.protocol)) return false;
+      const dir = String(loc.pathname || "").replace(/[^/]*$/, "");
+      return /\/apps\/$/.test(dir);
+    }
+    function navHref(file) {
+      return inHostedAppsDir(typeof location !== "undefined" ? location : null) ? file : ESPP_APPS_BASE + file;
+    }
+    // Wire the #navHub / #navApps hrefs (every app). Returns the hub link.
+    function installAppNav() {
+      const hub = typeof document !== "undefined" ? document.getElementById("navHub") : null;
+      const apps = typeof document !== "undefined" ? document.getElementById("navApps") : null;
+      if (apps) apps.href = navHref("index.html");
+      if (hub) hub.href = navHref("dispatcher_hub.html");
+      return hub;
+    }
+    // --- end app navigation ---
+
+    const els = {};
+    for (const el of document.querySelectorAll("[id]")) els[el.id] = el;
+    installAppNav();
+
+    const DEG = Math.PI / 180;
+    const FORMAT = "espp.linkage/1";
+    const STORAGE_KEY = "espp.linkage_console.geometry";
+    const fmt = (v, d = 1) => (v === null || v === undefined || !isFinite(v)) ? "—" : Number(v).toFixed(d);
+    const mm = (v) => v * 1000;
+
+    // ---- the module ----
+    let M = null;
+    function call(fn, ...args) { return JSON.parse(M.UTF8ToString(M["_lk_" + fn](...args))); }
+
+    // ---- state ----
+    let presets = [];
+    let geometry = null;     // espp.linkage/1 object (m, rad)
+    let valid = false;
+    let q = [0, 0];          // the joint angles shown (rad)
+    let pose = null;         // the configured pose shown, or null
+    let analysis = null;     // its analysis
+    let solutions = [];      // inverse_all at the tool target
+    let target = null;       // the tool position asked for last (m), or null
+    let workspace = null;    // {nx, ny, min, max, cells}
+    let view = { cx: 0, cy: 0, scale: 1000 }; // world centre (m) and pixels per m
+
+    // ---- espp.linkage/1 files ----
+    // { format: "espp.linkage/1", name, type: "five_bar", pivot_a: [x, y], pivot_b,
+    //   proximal_a, distal_a, proximal_b, distal_b, tool: [along, across],
+    //   bend_a: "ccw" | "cw", bend_b, closure: "left" | "right",
+    //   knee_a: [min, max] (optional), knee_b } in m and rad. Unknown keys are kept.
+    function readLinkage(obj) {
+      if (!obj || typeof obj !== "object") throw new Error("not a JSON object");
+      if (obj.format !== FORMAT) throw new Error("not an " + FORMAT + " file (format: " + JSON.stringify(obj.format) + ")");
+      if (obj.type !== "five_bar") throw new Error("this console handles five_bar linkages (type: " + JSON.stringify(obj.type) + ")");
+      const point = (k, dflt) => {
+        const v = obj[k] === undefined ? dflt : obj[k];
+        if (!Array.isArray(v) || v.length !== 2 || !v.every((n) => typeof n === "number" && isFinite(n))) throw new Error(k + " must be [x, y] in m");
+        return [v[0], v[1]];
+      };
+      const length = (k) => {
+        if (typeof obj[k] !== "number" || !isFinite(obj[k])) throw new Error(k + " must be a number (m)");
+        return obj[k];
+      };
+      const choice = (k, options, dflt) => {
+        const v = obj[k] === undefined ? dflt : obj[k];
+        if (!options.includes(v)) throw new Error(k + " must be one of " + options.map((o) => JSON.stringify(o)).join(", "));
+        return v;
+      };
+      const range = (k) => {
+        if (obj[k] === undefined || obj[k] === null) return null;
+        const v = obj[k];
+        if (!Array.isArray(v) || v.length !== 2 || !v.every((n) => typeof n === "number" && isFinite(n))) throw new Error(k + " must be [min, max] in rad");
+        return [v[0], v[1]];
+      };
+      return Object.assign({}, obj, {
+        name: typeof obj.name === "string" ? obj.name : "",
+        pivot_a: point("pivot_a"), pivot_b: point("pivot_b"),
+        proximal_a: length("proximal_a"), distal_a: length("distal_a"),
+        proximal_b: length("proximal_b"), distal_b: length("distal_b"),
+        tool: point("tool", [0, 0]),
+        bend_a: choice("bend_a", ["ccw", "cw"], "ccw"), bend_b: choice("bend_b", ["ccw", "cw"], "cw"),
+        closure: choice("closure", ["left", "right"], "right"),
+        knee_a: range("knee_a"), knee_b: range("knee_b"),
+      });
+    }
+    function writeLinkage(g) {
+      const out = { format: FORMAT, name: g.name || "", type: "five_bar",
+                    pivot_a: g.pivot_a, pivot_b: g.pivot_b, proximal_a: g.proximal_a, distal_a: g.distal_a,
+                    proximal_b: g.proximal_b, distal_b: g.distal_b, tool: g.tool,
+                    bend_a: g.bend_a, bend_b: g.bend_b, closure: g.closure };
+      if (g.knee_a) out.knee_a = g.knee_a;
+      if (g.knee_b) out.knee_b = g.knee_b;
+      // keep what this console does not know about
+      for (const [k, v] of Object.entries(g)) if (!(k in out) && v !== null && v !== undefined) out[k] = v;
+      return out;
+    }
+
+    // ---- the form <-> the geometry ----
+    const num = (el) => parseFloat(el.value);
+    function geometryToForm(g) {
+      els.name.value = g.name || "";
+      els.pivot_ax.value = +mm(g.pivot_a[0]).toFixed(3); els.pivot_ay.value = +mm(g.pivot_a[1]).toFixed(3);
+      els.pivot_bx.value = +mm(g.pivot_b[0]).toFixed(3); els.pivot_by.value = +mm(g.pivot_b[1]).toFixed(3);
+      els.proximal_a.value = +mm(g.proximal_a).toFixed(3); els.distal_a.value = +mm(g.distal_a).toFixed(3);
+      els.proximal_b.value = +mm(g.proximal_b).toFixed(3); els.distal_b.value = +mm(g.distal_b).toFixed(3);
+      els.tool_x.value = +mm(g.tool[0]).toFixed(3); els.tool_y.value = +mm(g.tool[1]).toFixed(3);
+      els.bend_a.value = g.bend_a; els.bend_b.value = g.bend_b; els.closure.value = g.closure;
+      for (const k of ["a", "b"]) {
+        const r = g["knee_" + k];
+        els["knee_" + k + "_on"].checked = !!r;
+        els["knee_" + k + "_min"].value = r ? +(r[0] / DEG).toFixed(3) : -180;
+        els["knee_" + k + "_max"].value = r ? +(r[1] / DEG).toFixed(3) : 180;
+        els["knee_" + k + "_min"].disabled = els["knee_" + k + "_max"].disabled = !r;
+      }
+    }
+    function formToGeometry() {
+      const g = Object.assign({}, geometry || {}, {
+        format: FORMAT, type: "five_bar", name: els.name.value,
+        pivot_a: [num(els.pivot_ax) / 1000, num(els.pivot_ay) / 1000],
+        pivot_b: [num(els.pivot_bx) / 1000, num(els.pivot_by) / 1000],
+        proximal_a: num(els.proximal_a) / 1000, distal_a: num(els.distal_a) / 1000,
+        proximal_b: num(els.proximal_b) / 1000, distal_b: num(els.distal_b) / 1000,
+        tool: [num(els.tool_x) / 1000, num(els.tool_y) / 1000],
+        bend_a: els.bend_a.value, bend_b: els.bend_b.value, closure: els.closure.value,
+      });
+      for (const k of ["a", "b"]) {
+        const on = els["knee_" + k + "_on"].checked;
+        els["knee_" + k + "_min"].disabled = els["knee_" + k + "_max"].disabled = !on;
+        g["knee_" + k] = on ? [num(els["knee_" + k + "_min"]) * DEG, num(els["knee_" + k + "_max"]) * DEG] : null;
+      }
+      return g;
+    }
+
+    // ---- solving ----
+    function setGeometry(g) {
+      geometry = g;
+      const n = (v) => (typeof v === "number" ? v : NaN);
+      const ka = g.knee_a, kb = g.knee_b;
+      const r = call("set", n(g.pivot_a[0]), n(g.pivot_a[1]), n(g.pivot_b[0]), n(g.pivot_b[1]),
+                     n(g.proximal_a), n(g.distal_a), n(g.proximal_b), n(g.distal_b), n(g.tool[0]), n(g.tool[1]),
+                     g.bend_a === "cw" ? 1 : 0, g.bend_b === "cw" ? 1 : 0, g.closure === "right" ? 1 : 0,
+                     ka ? 1 : 0, ka ? ka[0] : 0, ka ? ka[1] : 0, kb ? 1 : 0, kb ? kb[0] : 0, kb ? kb[1] : 0);
+      valid = r.valid;
+      els.geomStatus.innerHTML = "";
+      const badge = document.createElement("span");
+      badge.className = "badge " + (valid ? "ok" : "bad");
+      badge.textContent = valid ? "usable" : "not usable";
+      els.geomStatus.append(badge);
+      if (!valid) els.geomStatus.append(" " + r.reason);
+      els.saveBtn.disabled = !valid;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(writeLinkage(g))); } catch (_) {}
+      workspace = null;
+      if (valid) computeWorkspace();
+    }
+    function force() { return [num(els.fx) || 0, num(els.fy) || 0]; }
+    function solveForward(qa, qb) {
+      q = [qa, qb];
+      target = null;
+      solutions = [];
+      if (!valid) { pose = analysis = null; render(); return; }
+      const r = call("forward", qa, qb, ...force());
+      if (r.ok) {
+        pose = r.pose; analysis = r.analysis;
+        setStatus(pose.within_knee_ranges ? "" : "warn", pose.within_knee_ranges ? "" : "Past a knee stop: inverse kinematics would refuse this pose.");
+        // the assemblies at this tool position
+        solutions = call("inverse", pose.tool[0], pose.tool[1], ...force()).solutions;
+      } else {
+        pose = analysis = null;
+        setStatus("bad", "No pose at these angles: " + r.reason + ".");
+      }
+      render();
+    }
+    function solveInverse(x, y) {
+      target = [x, y];
+      if (!valid) { render(); return; }
+      const r = call("inverse", x, y, ...force());
+      solutions = r.solutions;
+      if (r.reachable) {
+        pose = r.solutions[r.chosen]; analysis = r.analysis; q = pose.q.slice();
+        setStatus("", "");
+      } else {
+        const others = r.solutions.length;
+        const outside = r.solutions.some((s) => s.configured && !s.within_knee_ranges);
+        setStatus("bad", outside ? "Out of reach: the configured assembly would need a knee past its stop."
+                      : others ? "Out of reach in the configured assembly (" + others + " other assembl" + (others === 1 ? "y reaches" : "ies reach") + " it: see Assemblies)."
+                      : "Out of reach: no assembly gets the tool there.");
+      }
+      render();
+    }
+    function computeWorkspace() {
+      const b = reachBox();
+      const nx = 140, ny = Math.max(20, Math.round(140 * (b.max[1] - b.min[1]) / (b.max[0] - b.min[0])));
+      workspace = call("workspace", b.min[0], b.min[1], b.max[0], b.max[1], nx, Math.min(ny, 200));
+      workspaceImage = null;
+    }
+    // a box around everything the arms can reach
+    function reachBox() {
+      const g = geometry;
+      const ra = g.proximal_a + g.distal_a + Math.hypot(g.tool[0], g.tool[1]);
+      const rb = g.proximal_b + g.distal_b + Math.hypot(g.tool[0], g.tool[1]);
+      const min = [Math.min(g.pivot_a[0] - ra, g.pivot_b[0] - rb), Math.min(g.pivot_a[1] - ra, g.pivot_b[1] - rb)];
+      const max = [Math.max(g.pivot_a[0] + ra, g.pivot_b[0] + rb), Math.max(g.pivot_a[1] + ra, g.pivot_b[1] + rb)];
+      return { min, max };
+    }
+    function setStatus(kind, text) {
+      els.poseStatus.textContent = text;
+      els.poseStatus.className = "status" + (kind === "bad" ? " error" : "");
+      if (kind === "warn") els.poseStatus.style.color = "var(--warn)"; else els.poseStatus.style.color = "";
+    }
+
+    // ---- drawing ----
+    const ctx = els.view.getContext("2d");
+    let workspaceImage = null;
+    const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    function resize() {
+      const r = els.view.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      els.view.width = Math.round(r.width * dpr); els.view.height = Math.round(r.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    const W = () => els.view.clientWidth, H = () => els.view.clientHeight;
+    const toScreen = (p) => [W() / 2 + (p[0] - view.cx) * view.scale, H() / 2 - (p[1] - view.cy) * view.scale];
+    const toWorld = (sx, sy) => [view.cx + (sx - W() / 2) / view.scale, view.cy - (sy - H() / 2) / view.scale];
+    // the box around the pivots and every cell some assembly reaches
+    function reachedBox() {
+      const g = geometry;
+      const min = [Math.min(g.pivot_a[0], g.pivot_b[0]), Math.min(g.pivot_a[1], g.pivot_b[1])];
+      const max = [Math.max(g.pivot_a[0], g.pivot_b[0]), Math.max(g.pivot_a[1], g.pivot_b[1])];
+      if (!workspace) return reachBox();
+      const { nx, ny, cells } = workspace;
+      const cw = (workspace.max[0] - workspace.min[0]) / nx, ch = (workspace.max[1] - workspace.min[1]) / ny;
+      for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
+        if (cells[r * nx + c] === null) continue;
+        const x = workspace.min[0] + c * cw, y = workspace.min[1] + r * ch;
+        min[0] = Math.min(min[0], x); min[1] = Math.min(min[1], y);
+        max[0] = Math.max(max[0], x + cw); max[1] = Math.max(max[1], y + ch);
+      }
+      return { min, max };
+    }
+    function fit() {
+      if (!geometry || !valid) return;
+      const b = reachedBox();
+      view.cx = (b.min[0] + b.max[0]) / 2; view.cy = (b.min[1] + b.max[1]) / 2;
+      view.scale = 0.9 * Math.min(W() / Math.max(b.max[0] - b.min[0], 1e-6), H() / Math.max(b.max[1] - b.min[1], 1e-6));
+      render();
+    }
+    // condition number -> a colour: green (1) .. amber .. red (>= 30)
+    function conditionColour(c) {
+      const t = Math.min(1, Math.log(c) / Math.log(30));
+      const hue = 140 * (1 - t);
+      return "hsla(" + hue + ", 70%, 50%, 0.30)";
+    }
+    function buildWorkspaceImage() {
+      if (!workspace) return null;
+      const { nx, ny, cells } = workspace;
+      const off = document.createElement("canvas");
+      off.width = nx; off.height = ny;
+      const c2 = off.getContext("2d");
+      const other = css("--ghost"), stop = css("--danger");
+      for (let r = 0; r < ny; r++) {
+        for (let c = 0; c < nx; c++) {
+          const v = cells[r * nx + c];
+          if (v === null) continue;
+          c2.fillStyle = v === 0 ? other : v < 0 ? stop : conditionColour(v);
+          c2.globalAlpha = v === 0 ? 0.16 : v < 0 ? 0.28 : 1;
+          c2.fillRect(c, ny - 1 - r, 1, 1); // row 0 is the bottom
+        }
+      }
+      return off;
+    }
+    function drawGrid() {
+      const step = niceStep(60 / view.scale);
+      const [x0, y1] = toWorld(0, 0), [x1, y0] = toWorld(W(), H());
+      ctx.lineWidth = 1;
+      for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) {
+        const major = Math.abs(Math.round(x / step) % 5) === 0;
+        ctx.strokeStyle = css(major ? "--grid-major" : "--grid");
+        const sx = Math.round(toScreen([x, 0])[0]) + 0.5;
+        ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, H()); ctx.stroke();
+      }
+      for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) {
+        const major = Math.abs(Math.round(y / step) % 5) === 0;
+        ctx.strokeStyle = css(major ? "--grid-major" : "--grid");
+        const sy = Math.round(toScreen([0, y])[1]) + 0.5;
+        ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(W(), sy); ctx.stroke();
+      }
+      ctx.fillStyle = css("--text-muted"); ctx.font = "11px system-ui, sans-serif";
+      ctx.fillText(fmt(mm(step), step * 1000 < 1 ? 2 : 0) + " mm grid", 8, H() - 8);
+    }
+    function niceStep(raw) {
+      const p = Math.pow(10, Math.floor(Math.log10(raw)));
+      for (const m of [1, 2, 5, 10]) if (raw <= m * p) return m * p;
+      return 10 * p;
+    }
+    function line(a, b, colour, width, dash) {
+      const [ax, ay] = toScreen(a), [bx, by] = toScreen(b);
+      ctx.strokeStyle = colour; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    function dot(p, r, fill, stroke) {
+      const [x, y] = toScreen(p);
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+    }
+    function ground(p) {
+      const [x, y] = toScreen(p);
+      ctx.fillStyle = css("--ground");
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 9, y + 14); ctx.lineTo(x + 9, y + 14); ctx.closePath(); ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1;
+      ctx.strokeStyle = css("--ground"); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x - 12, y + 14); ctx.lineTo(x + 12, y + 14); ctx.stroke();
+      dot(p, 4.5, css("--panel-bg"), css("--ground"));
+    }
+    function drawPose(p, ghost) {
+      const g = geometry;
+      const a = ghost ? css("--ghost") : css("--arm-a"), b = ghost ? css("--ghost") : css("--arm-b");
+      const w = ghost ? 1.5 : 5, dash = ghost ? [5, 4] : null;
+      line(g.pivot_a, p.knee_a, a, w, dash);
+      line(g.pivot_b, p.knee_b, b, w, dash);
+      line(p.knee_b, p.joint, b, w, dash);
+      // distal A is a rigid body from knee A through the joint to the tool
+      line(p.knee_a, p.joint, a, w, dash);
+      if (Math.hypot(p.tool[0] - p.joint[0], p.tool[1] - p.joint[1]) > 1e-9) {
+        line(p.joint, p.tool, a, ghost ? w : w - 1.5, dash);
+        if (!ghost) line(p.knee_a, p.tool, a, 1, [2, 3]);
+      }
+      if (ghost) { dot(p.tool, 3, css("--ghost")); return; }
+      dot(p.knee_a, 5, css("--panel-bg"), a);
+      dot(p.knee_b, 5, css("--panel-bg"), b);
+      dot(p.joint, 4.5, css("--panel-bg"), css("--text"));
+      dot(p.tool, 7, css("--tool"), css("--panel-bg"));
+    }
+    function render() {
+      if (!M) return;
+      ctx.clearRect(0, 0, W(), H());
+      drawGrid();
+      if (geometry && valid) {
+        if (els.showWorkspace.checked && workspace) {
+          if (!workspaceImage) workspaceImage = buildWorkspaceImage();
+          const [sx0, sy0] = toScreen([workspace.min[0], workspace.max[1]]);
+          const [sx1, sy1] = toScreen([workspace.max[0], workspace.min[1]]);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(workspaceImage, sx0, sy0, sx1 - sx0, sy1 - sy0);
+        }
+        if (els.showOthers.checked) for (const s of solutions) if (pose !== s && !(s.configured && s.within_knee_ranges)) drawPose(s, true);
+        ground(geometry.pivot_a); ground(geometry.pivot_b);
+        if (pose) drawPose(pose, false);
+        if (target && (!pose || Math.hypot(pose.tool[0] - target[0], pose.tool[1] - target[1]) > 1e-6)) {
+          const [x, y] = toScreen(target);
+          ctx.strokeStyle = css("--danger"); ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6); ctx.stroke();
+        }
+      }
+      renderPanels();
+    }
+
+    // ---- the side panels ----
+    function rows(tbody, list) {
+      tbody.textContent = "";
+      for (const [label, ...cells] of list) {
+        const tr = document.createElement("tr");
+        const th = document.createElement("td"); th.textContent = label; th.className = "muted"; tr.append(th);
+        for (const c of cells) {
+          const td = document.createElement("td"); td.className = "num";
+          if (c instanceof Node) td.append(c); else td.textContent = c;
+          tr.append(td);
+        }
+        tbody.append(tr);
+      }
+    }
+    function meter(v) {
+      const span = document.createElement("span");
+      span.className = "meter" + (v < 0.1 ? " low" : v < 0.3 ? " mid" : "");
+      const i = document.createElement("i"); i.style.width = Math.round(100 * Math.max(0, Math.min(1, v || 0))) + "%";
+      span.append(i);
+      return span;
+    }
+    function renderPanels() {
+      // sliders follow q
+      const qa = q[0] / DEG, qb = q[1] / DEG;
+      const wrap = (d) => ((d + 180) % 360 + 360) % 360 - 180;
+      if (document.activeElement !== els.qa) els.qa.value = wrap(qa);
+      if (document.activeElement !== els.qb) els.qb.value = wrap(qb);
+      if (document.activeElement !== els.qaNum) els.qaNum.value = (+wrap(qa).toFixed(2));
+      if (document.activeElement !== els.qbNum) els.qbNum.value = (+wrap(qb).toFixed(2));
+      if (pose) {
+        if (document.activeElement !== els.tx) els.tx.value = +mm(pose.tool[0]).toFixed(2);
+        if (document.activeElement !== els.ty) els.ty.value = +mm(pose.tool[1]).toFixed(2);
+      }
+      const pt = (p) => fmt(mm(p[0]), 2) + ", " + fmt(mm(p[1]), 2);
+      rows(els.poseTable, pose ? [
+        ["tool (mm)", pt(pose.tool)], ["joint", pt(pose.joint)], ["knee A", pt(pose.knee_a)], ["knee B", pt(pose.knee_b)],
+        ["knee A angle", fmt(pose.knee_angle_a / DEG, 2) + "°"], ["knee B angle", fmt(pose.knee_angle_b / DEG, 2) + "°"],
+      ] : [["", "no pose"]]);
+      const s = analysis && analysis.singularity;
+      rows(els.singTable, s ? [
+        ["arm A (serial)", meter(s.serial_a), fmt(s.serial_a, 3)], ["arm B (serial)", meter(s.serial_b), fmt(s.serial_b, 3)],
+        ["distal links (parallel)", meter(s.parallel), fmt(s.parallel, 3)],
+        ["condition number", "", s.condition === null ? "∞" : fmt(s.condition, 2)],
+      ] : []);
+      const j = analysis && analysis.jacobian;
+      const perDeg = (v) => fmt(v * 1000 * DEG, 3);
+      rows(els.jacTable, j ? [["x", perDeg(j[0][0]), perDeg(j[0][1])], ["y", perDeg(j[1][0]), perDeg(j[1][1])]]
+                           : [["", analysis ? "singular" : "—"]]);
+      const t = analysis && analysis.torques;
+      rows(els.torqueTable, t ? [["joint A torque", fmt(t[0], 2) + " N·m"], ["joint B torque", fmt(t[1], 2) + " N·m"]]
+                              : [["", analysis ? "none at a singularity" : "—"]]);
+      // assemblies
+      els.asmTable.textContent = "";
+      for (const sol of solutions) {
+        const tr = document.createElement("tr");
+        tr.className = "pick" + (sol.configured ? " configured" : "");
+        tr.title = "Make this the configured assembly";
+        const arrow = (b) => (b === "ccw" ? "↺ ccw" : "↻ cw");
+        for (const c of [arrow(sol.bend_a), arrow(sol.bend_b), sol.closure, fmt(wrap(sol.q[0] / DEG), 1), fmt(wrap(sol.q[1] / DEG), 1)]) {
+          const td = document.createElement("td"); td.textContent = c; if (/^-?\d/.test(c)) td.className = "num"; tr.append(td);
+        }
+        if (sol.configured && !sol.within_knee_ranges) { tr.classList.add("past-stop"); tr.title = "The configured assembly, but a knee is past its stop"; }
+        tr.addEventListener("click", () => {
+          els.bend_a.value = sol.bend_a; els.bend_b.value = sol.bend_b; els.closure.value = sol.closure;
+          setGeometry(formToGeometry());
+          solveForward(sol.q[0], sol.q[1]);
+        });
+        els.asmTable.append(tr);
+      }
+      if (!solutions.length) {
+        const tr = document.createElement("tr"); const td = document.createElement("td");
+        td.colSpan = 5; td.className = "muted"; td.textContent = "none"; tr.append(td); els.asmTable.append(tr);
+      }
+    }
+
+    // ---- interaction ----
+    let drag = null; // {kind: "tool" | "a" | "b" | "pan", x, y, cx, cy}
+    function hit(sx, sy) {
+      if (!pose) return "tool";
+      const near = (p, r) => { const [x, y] = toScreen(p); return Math.hypot(x - sx, y - sy) <= r; };
+      if (near(pose.tool, 12)) return "tool";
+      if (near(pose.knee_a, 10)) return "a";
+      if (near(pose.knee_b, 10)) return "b";
+      return "tool";
+    }
+    function pointer(e) { const r = els.view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+    function applyDrag(sx, sy) {
+      const w = toWorld(sx, sy);
+      if (drag.kind === "tool") solveInverse(w[0], w[1]);
+      else if (drag.kind === "a") solveForward(Math.atan2(w[1] - geometry.pivot_a[1], w[0] - geometry.pivot_a[0]), q[1]);
+      else if (drag.kind === "b") solveForward(q[0], Math.atan2(w[1] - geometry.pivot_b[1], w[0] - geometry.pivot_b[0]));
+    }
+    els.view.addEventListener("pointerdown", (e) => {
+      if (!geometry || !valid) return;
+      const [sx, sy] = pointer(e);
+      try { els.view.setPointerCapture(e.pointerId); } catch (_) {}
+      drag = e.shiftKey || e.button === 1 ? { kind: "pan", x: sx, y: sy, cx: view.cx, cy: view.cy } : { kind: hit(sx, sy) };
+      if (drag.kind !== "pan") applyDrag(sx, sy);
+    });
+    els.view.addEventListener("pointermove", (e) => {
+      const [sx, sy] = pointer(e);
+      const w = toWorld(sx, sy);
+      els.coords.textContent = fmt(mm(w[0]), 1) + ", " + fmt(mm(w[1]), 1) + " mm";
+      if (!drag) return;
+      if (drag.kind === "pan") { view.cx = drag.cx - (sx - drag.x) / view.scale; view.cy = drag.cy + (sy - drag.y) / view.scale; render(); }
+      else applyDrag(sx, sy);
+    });
+    els.view.addEventListener("pointerup", () => { drag = null; });
+    els.view.addEventListener("pointercancel", () => { drag = null; });
+    els.view.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const [sx, sy] = pointer(e);
+      const before = toWorld(sx, sy);
+      view.scale *= Math.exp(-e.deltaY * 0.0015);
+      const after = toWorld(sx, sy);
+      view.cx += before[0] - after[0]; view.cy += before[1] - after[1];
+      render();
+    }, { passive: false });
+    // keyboard: arrows nudge the tool by 1 mm (shift: 10 mm)
+    els.view.addEventListener("keydown", (e) => {
+      if (!pose) return;
+      const step = (e.shiftKey ? 10 : 1) / 1000;
+      const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      solveInverse(pose.tool[0] + d[0], pose.tool[1] + d[1]);
+    });
+
+    const sliderMoved = () => solveForward(num(els.qa) * DEG, num(els.qb) * DEG);
+    els.qa.addEventListener("input", sliderMoved);
+    els.qb.addEventListener("input", sliderMoved);
+    els.qaNum.addEventListener("change", () => solveForward(num(els.qaNum) * DEG, q[1]));
+    els.qbNum.addEventListener("change", () => solveForward(q[0], num(els.qbNum) * DEG));
+    els.solveBtn.addEventListener("click", () => solveInverse(num(els.tx) / 1000, num(els.ty) / 1000));
+    for (const id of ["tx", "ty"]) els[id].addEventListener("keydown", (e) => { if (e.key === "Enter") els.solveBtn.click(); });
+    for (const id of ["fx", "fy"]) els[id].addEventListener("input", () => { if (target) solveInverse(...target); else solveForward(...q); });
+    els.showOthers.addEventListener("change", render);
+    els.showWorkspace.addEventListener("change", render);
+    els.fitBtn.addEventListener("click", fit);
+
+    // geometry edits re-solve at the same joint angles
+    for (const id of ["name", "pivot_ax", "pivot_ay", "pivot_bx", "pivot_by", "proximal_a", "distal_a", "proximal_b", "distal_b",
+                      "tool_x", "tool_y", "bend_a", "bend_b", "closure", "knee_a_on", "knee_a_min", "knee_a_max", "knee_b_on", "knee_b_min", "knee_b_max"]) {
+      els[id].addEventListener(els[id].tagName === "SELECT" || els[id].type === "checkbox" ? "change" : "input", () => {
+        setGeometry(formToGeometry());
+        if (target) solveInverse(...target); else solveForward(...q);
+      });
+    }
+
+    function usePreset(i) {
+      const p = presets[i];
+      els.presetDesc.textContent = p ? p.description : "";
+      if (!p) return;
+      const g = readLinkage(p.linkage);
+      geometryToForm(g);
+      setGeometry(g);
+      fit();
+      solveForward(p.q[0], p.q[1]);
+    }
+    els.preset.addEventListener("change", () => {
+      const v = els.preset.value;
+      if (v !== "") usePreset(Number(v));
+    });
+
+    // ---- files ----
+    els.loadBtn.addEventListener("click", () => els.fileInput.click());
+    els.fileInput.addEventListener("change", async () => {
+      const f = els.fileInput.files[0];
+      els.fileInput.value = "";
+      if (!f) return;
+      try { loadText(await f.text(), f.name); }
+      catch (e) { els.geomStatus.textContent = ""; const s = document.createElement("span"); s.className = "error"; s.textContent = "Could not open " + f.name + ": " + e.message; els.geomStatus.append(s); }
+    });
+    function loadText(text, source) {
+      let obj;
+      try { obj = JSON.parse(text); } catch (e) { throw new Error("not JSON (" + e.message + ")"); }
+      const g = readLinkage(obj);
+      els.preset.value = "";
+      els.presetDesc.textContent = "From " + source + ".";
+      geometryToForm(g);
+      setGeometry(g);
+      fit();
+      // start at a pose in the middle of the workspace
+      const mid = middleOfWorkspace();
+      if (mid) solveInverse(mid[0], mid[1]); else solveForward(...q);
+    }
+    function middleOfWorkspace() {
+      if (!workspace) return null;
+      const { nx, ny, cells, min, max } = workspace;
+      let sx = 0, sy = 0, n = 0;
+      for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) if (cells[r * nx + c] > 0) { sx += c; sy += r; n++; }
+      if (!n) return null;
+      // the reachable cell nearest the centroid
+      const cx = sx / n, cy = sy / n;
+      let best = null, bestD = Infinity;
+      for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
+        if (!(cells[r * nx + c] > 0)) continue;
+        const d = (c - cx) ** 2 + (r - cy) ** 2;
+        if (d < bestD) { bestD = d; best = [c, r]; }
+      }
+      return [min[0] + (max[0] - min[0]) * (best[0] + 0.5) / nx, min[1] + (max[1] - min[1]) * (best[1] + 0.5) / ny];
+    }
+    els.saveBtn.addEventListener("click", () => {
+      const g = formToGeometry();
+      const text = JSON.stringify(writeLinkage(g), null, 2) + "\n";
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+      a.download = (g.name || "linkage").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") + ".linkage.json";
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+
+    // ---- start ----
+    function scaleBar() {
+      const stops = [];
+      for (let i = 0; i <= 10; i++) stops.push(conditionColour(Math.exp(i / 10 * Math.log(30))).replace("0.30", "0.9"));
+      els.scaleBar.style.background = "linear-gradient(90deg," + stops.join(",") + ")";
+    }
+    function moduleFailed(why) {
+      els.missing.hidden = false;
+      if (why) els.missing.append(" (The module did not start: " + why + ".)");
+    }
+    async function start() {
+      M = await window.LinkageSolverModule();
+      presets = call("presets");
+      for (const [i, p] of presets.entries()) {
+        const o = document.createElement("option"); o.value = String(i); o.textContent = p.name; els.preset.append(o);
+      }
+      const custom = document.createElement("option"); custom.value = ""; custom.textContent = "(your own)"; els.preset.append(custom);
+      resize();
+      scaleBar();
+      new ResizeObserver(() => { resize(); render(); }).observe(els.view);
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"); } catch (_) {}
+      let restored = false;
+      if (saved) {
+        try {
+          const g = readLinkage(saved);
+          const match = presets.findIndex((p) => p.name === g.name);
+          els.preset.value = match >= 0 && JSON.stringify(writeLinkage(readLinkage(presets[match].linkage))) === JSON.stringify(writeLinkage(g)) ? String(match) : "";
+          if (els.preset.value !== "") usePreset(match);
+          else { els.presetDesc.textContent = "Your last geometry."; geometryToForm(g); setGeometry(g); fit(); const mid = middleOfWorkspace(); if (mid) solveInverse(...mid); }
+          restored = true;
+        } catch (_) {}
+      }
+      if (!restored) { els.preset.value = "0"; usePreset(0); }
+      document.body.dataset.ready = "linkage-console";
+    }
+    if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { workspaceImage = null; render(); });
+    const script = document.createElement("script");
+    script.src = "linkage_solver.js";
+    script.onload = () => (typeof window.LinkageSolverModule === "function"
+      ? start().catch((e) => moduleFailed(e && e.message ? e.message : String(e)))
+      : moduleFailed("it does not define LinkageSolverModule"));
+    script.onerror = () => moduleFailed();
+    document.head.append(script);
+  </script>
+</body>
+</html>

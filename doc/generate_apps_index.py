@@ -26,7 +26,8 @@ Each app describes itself with tags in its <head>:
                                                    the app speaks no espp
                                                    dispatcher protocol
   <meta name="espp-transports" content="…">        space-separated subset of
-                                                   TRANSPORTS
+                                                   TRANSPORTS; omit for an offline
+                                                   tool that talks to no device
 
 so a new app is listed (and matched by the hub) by having those tags -- there
 is no hand-maintained list. A page without a category, with an unknown

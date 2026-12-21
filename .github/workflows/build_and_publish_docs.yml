@@ -45,6 +45,7 @@ jobs:
           components/gamepad_map/virtual/build_wasm.sh
           components/control_loop/virtual/build_wasm.sh
           components/hid-rp/inspector/build_wasm.sh
+          components/linkage/console/build_wasm.sh
       - name: Build Documentation (HTML)
         run: |
           cd doc
