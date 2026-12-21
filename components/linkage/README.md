@@ -104,8 +104,9 @@ tau = stem.joint_torques(pose.q, (0.0, 9.81 * 20))  # hold 20 kg
 ## espp.linkage/1 files
 
 A geometry is saved as JSON in SI units (m, rad), the same fields as
-`FiveBar::Config`, so a linkage tuned in the console goes unchanged into
-firmware, a simulation or Python:
+`FiveBar::Config`. The Linkage Console reads and writes it; the format is
+meant to carry a linkage tuned there unchanged into firmware, a simulation or
+Python, as their readers land:
 
 ```json
 {
@@ -141,8 +142,11 @@ tool for inverse kinematics (every assembly, the configured one highlighted;
 pick one to configure it), move the joints for forward kinematics, see the
 workspace shaded by the Jacobian's condition number, the singularity measures,
 the Jacobian and the joint torques for a load, and open and save
-`espp.linkage/1` files. It starts from the golden machines' geometries. It works
-offline; connecting to a device comes with the linkage controller.
+`espp.linkage/1` files. It starts from the golden machines' geometries. The
+solver runs in double (as on a PC) or float (as on a microcontroller): the two
+differ near the reach and near singularities, so pick float to see a
+microcontroller's answers. It works offline; connecting to a device comes with
+the linkage controller.
 
 ## Example
 

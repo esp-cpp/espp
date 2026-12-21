@@ -82,7 +82,11 @@ TEST_CASE("forward_json: a pose with its analysis, or why there is none") {
   other.bend_a = espp::linkage::Bend::Cw;
   const std::string branch = forward_json(Five(other), V(14.03 * deg, 168.88 * deg), V(0, 0));
   CHECK(contains(branch, "\"ok\":false"));
-  CHECK(contains(branch, "only in another assembly"));
+  CHECK(contains(branch, "only in another assembly (knee A bent the other way)"));
+  // ... or only with the joint on the other side, the knees bent as configured
+  const std::string side = forward_json(five, V(-31.1 * deg, -27.1 * deg), V(0, 0));
+  CHECK(contains(side, "\"ok\":false"));
+  CHECK(contains(side, "only in another assembly (the joint on the other side)"));
   // an invalid geometry says why
   auto bad = stem();
   bad.distal_a = -1;
@@ -123,4 +127,28 @@ TEST_CASE("workspace_json: condition numbers, other assemblies, knee stops, unre
   // the grid is bounded
   const std::string big = workspace_json(five, V(-1, -1), V(1, 1), 100000, -5);
   CHECK(contains(big, "\"nx\":400,\"ny\":1"));
+}
+
+TEST_CASE("float: the solver a microcontroller runs, from the same geometry") {
+  using Float = espp::FiveBar<float>;
+  const Float five(convert<float>(stem()));
+  // home, as forward_json in double has it
+  const std::string ok = forward_json(five, V(14.03 * deg, 168.88 * deg), V(0, 2001.7));
+  check_numbers(ok);
+  CHECK(contains(ok, "\"ok\":true"));
+  CHECK(contains(ok, "\"tool\":[0.0659"));
+  CHECK(contains(ok, "\"torques\":[42"));
+  // just inside the top of the reach, where float rounds knee A straight: the
+  // configured assembly is found and labelled as configured
+  const std::string top = inverse_json(five, V(0.066, 0.576266), V(0, 0));
+  check_numbers(top);
+  CHECK(contains(top, "\"reachable\":true"));
+  CHECK(contains(top,
+                 "\"bend_a\":\"ccw\",\"bend_b\":\"cw\",\"closure\":\"right\",\"configured\":true"));
+  // the workspace, and the knee ranges carried over
+  auto stops = stem();
+  stops.knee_a = AngleRange<double>{-10 * deg, 100 * deg};
+  const std::string cell =
+      workspace_json(Float(convert<float>(stops)), V(0.065, 0.2075), V(0.067, 0.2095), 1, 1);
+  CHECK(contains(cell, "\"cells\":[-1]"));
 }

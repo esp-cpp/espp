@@ -108,7 +108,8 @@ device may serve a protocol on any dispatcher module id.
   well-conditioned it is, the singularity measures, the Jacobian and the joint
   torques for a load at the tool, and edit, open and save the geometry as an
   ``espp.linkage/1`` file. The kinematics are espp's C++ compiled to
-  WebAssembly; it works offline, with no device.
+  WebAssembly, in double or in float (as a microcontroller runs them); it
+  works offline, with no device.
 
 - **Drive Lab** (``drive_lab.html``) — drive a :doc:`differential-drive base
   <motor_control/control_loop>` from the browser with an on-screen joystick,

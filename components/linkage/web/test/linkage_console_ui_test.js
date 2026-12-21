@@ -6,7 +6,8 @@
 // lists all four assemblies, picking another assembly reconfigures the
 // geometry, a target out of reach is reported (and why), a bad geometry is
 // refused with its reason, an espp.linkage/1 file round-trips through save and
-// open, the workspace is drawn, and the page has no script errors.
+// open, the workspace is drawn, the solver switches to float (as a
+// microcontroller runs it), and the page has no script errors.
 //
 // Needs the built module (components/linkage/web/linkage_solver.js, from
 // components/linkage/console/build_wasm.sh) and Google Chrome (or $CHROME);
@@ -217,6 +218,26 @@ const stem = golden.linkages.find((l) => l.name === "stem_seat");
       });
       const after = await page.eval(() => [Number(document.getElementById("qaNum").value), Number(document.getElementById("qbNum").value)]);
       assert.notDeepStrictEqual(after, before);
+    });
+    await test("float: the microcontroller's solver gives the same poses, to its rounding", async () => {
+      await page.set("#preset", "0");
+      await page.set("#precision", "float");
+      const home = stem.poses.find((p) => p.name === "home");
+      await page.set("#qaNum", String(home.q[0] * 180 / Math.PI));
+      await page.set("#qbNum", String(home.q[1] * 180 / Math.PI));
+      const tool = await row(page, "poseTable", "tool");
+      near(tool[0], home.tool[0] * 1000, 0.1, "float tool x");
+      near(tool[1], home.tool[1] * 1000, 0.1, "float tool y");
+      // the top of the reach at x = 66 mm, where float rounds knee A straight:
+      // it solves, in the configured assembly, labelled as configured
+      await page.set("#tx", "66");
+      await page.set("#ty", "576.266");
+      await page.click("#solveBtn");
+      assert.strictEqual(await status(page), "");
+      const configured = await page.eval(() => [...document.querySelectorAll("#asmTable tr.configured")].map((tr) => tr.children[0].textContent));
+      assert.deepStrictEqual(configured, ["↺ ccw"]);
+      await page.set("#precision", "double");
+      assert.strictEqual(await page.eval(() => document.getElementById("precision").value), "double");
     });
     await test("no script errors", async () => assert.deepStrictEqual(page.errors, []));
   } finally { await page.close(); }

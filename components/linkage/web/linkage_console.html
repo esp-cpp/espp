@@ -10,7 +10,8 @@
     espp Linkage Console
 
     The C++ side (components/linkage/console/linkage_console.hpp: espp::FiveBar,
-    the solver the firmware runs, and what this page asks of it) is compiled to
+    the solver the firmware runs, in double or in float, and what this page
+    asks of it) is compiled to
     WebAssembly by components/linkage/console/build_wasm.sh into
     linkage_solver.js next to this page (gitignored; the docs build publishes it
     with the apps). This page only draws the JSON it returns.
@@ -179,6 +180,10 @@
           <div class="row" style="justify-content:space-between;">
             <h2 style="margin:0;">Linkage</h2>
             <div class="row">
+              <select id="precision" aria-label="Solver precision" title="The solver's floating point type: the two differ near the reach and near singularities">
+                <option value="double">double (PC)</option>
+                <option value="float">float (microcontroller)</option>
+              </select>
               <label class="check"><input id="showOthers" type="checkbox" checked>Other assemblies</label>
               <label class="check"><input id="showWorkspace" type="checkbox" checked>Workspace</label>
               <button id="fitBtn" title="Fit the linkage and its reach in the view">Fit</button>
@@ -280,6 +285,7 @@
     const DEG = Math.PI / 180;
     const FORMAT = "espp.linkage/1";
     const STORAGE_KEY = "espp.linkage_console.geometry";
+    const PRECISION_KEY = "espp.linkage_console.precision";
     const fmt = (v, d = 1) => (v === null || v === undefined || !isFinite(v)) ? "—" : Number(v).toFixed(d);
     const mm = (v) => v * 1000;
 
@@ -746,6 +752,18 @@
     els.solveBtn.addEventListener("click", () => solveInverse(num(els.tx) / 1000, num(els.ty) / 1000));
     for (const id of ["tx", "ty"]) els[id].addEventListener("keydown", (e) => { if (e.key === "Enter") els.solveBtn.click(); });
     for (const id of ["fx", "fy"]) els[id].addEventListener("input", () => { if (target) solveInverse(...target); else solveForward(...q); });
+    // the solver's precision: re-solve the workspace and the pose shown
+    function setPrecision(p) {
+      els.precision.value = p === "float" ? "float" : "double";
+      call("precision", els.precision.value === "float" ? 1 : 0);
+      try { localStorage.setItem(PRECISION_KEY, els.precision.value); } catch (_) {}
+    }
+    els.precision.addEventListener("change", () => {
+      setPrecision(els.precision.value);
+      workspace = null;
+      if (valid) computeWorkspace();
+      if (target) solveInverse(...target); else solveForward(...q);
+    });
     els.showOthers.addEventListener("change", render);
     els.showWorkspace.addEventListener("change", render);
     els.fitBtn.addEventListener("click", fit);
@@ -842,6 +860,9 @@
       resize();
       scaleBar();
       new ResizeObserver(() => { resize(); render(); }).observe(els.view);
+      let precision = "double";
+      try { precision = localStorage.getItem(PRECISION_KEY) || "double"; } catch (_) {}
+      setPrecision(precision);
       let saved = null;
       try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"); } catch (_) {}
       let restored = false;

@@ -18,12 +18,15 @@
 //   presets_json()               -> geometries to start from (real machines)
 //
 // Lengths in m, angles in rad, forces in N, torques in N m (the page shows mm
-// and degrees). A geometry is written in the espp.linkage/1 fields (see the
-// component's README): pivot_a, pivot_b, proximal_a, distal_a, proximal_b,
-// distal_b, tool, bend_a, bend_b, closure, knee_a, knee_b.
+// and degrees). The solvers take FiveBar<double> (as on a PC or in a
+// simulation) or FiveBar<float> (as on a microcontroller): the page lets you
+// pick, since the two differ near the reach and near singularities. A geometry is written in the
+// espp.linkage/1 fields (see the component's README): pivot_a, pivot_b, proximal_a, distal_a,
+// proximal_b, distal_b, tool, bend_a, bend_b, closure, knee_a, knee_b.
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstdio>
 #include <limits>
 #include <string>
@@ -36,6 +39,31 @@ namespace espp::linkage_console {
 
 using Five = FiveBar<double>;
 using V = Vector2d<double>;
+
+/// A geometry (in double, as the page and the files hold it) for a solver of
+/// another precision.
+template <std::floating_point T> typename FiveBar<T>::Config convert(const Five::Config &c) {
+  const auto v = [](const V &p) {
+    return Vector2d<T>(static_cast<T>(p.x()), static_cast<T>(p.y()));
+  };
+  const auto range = [](const auto &r) -> std::optional<linkage::AngleRange<T>> {
+    if (!r)
+      return std::nullopt;
+    return linkage::AngleRange<T>{static_cast<T>(r->min), static_cast<T>(r->max)};
+  };
+  return {.pivot_a = v(c.pivot_a),
+          .pivot_b = v(c.pivot_b),
+          .proximal_a = static_cast<T>(c.proximal_a),
+          .distal_a = static_cast<T>(c.distal_a),
+          .proximal_b = static_cast<T>(c.proximal_b),
+          .distal_b = static_cast<T>(c.distal_b),
+          .tool = v(c.tool),
+          .bend_a = c.bend_a,
+          .bend_b = c.bend_b,
+          .closure = c.closure,
+          .knee_a = range(c.knee_a),
+          .knee_b = range(c.knee_b)};
+}
 
 namespace detail {
 /// A minimal JSON writer (objects, arrays, strings, numbers, booleans).
@@ -80,8 +108,9 @@ public:
     out_ += buf;
     return *this;
   }
+  Json &value(float f) { return value(static_cast<double>(f)); }
   /// A point as [x, y].
-  Json &value(const V &v) {
+  template <std::floating_point T> Json &value(const Vector2d<T> &v) {
     begin_array();
     value(v.x());
     value(v.y());
@@ -143,8 +172,11 @@ private:
   bool after_key_{false};
 };
 
-inline const char *bend_name(linkage::Bend b) { return b == linkage::Bend::Ccw ? "ccw" : "cw"; }
-inline const char *side_name(linkage::Side s) {
+// (by reference: CI's cppcheck asks for an enum parameter to be one)
+inline const char *bend_name(const linkage::Bend &b) {
+  return b == linkage::Bend::Ccw ? "ccw" : "cw";
+}
+inline const char *side_name(const linkage::Side &s) {
   return s == linkage::Side::Left ? "left" : "right";
 }
 
@@ -162,8 +194,13 @@ inline void geometry_fields(Json &j, const Five::Config &c) {
     j.field("knee_b", V(c.knee_b->min, c.knee_b->max));
 }
 
+template <std::floating_point T> Vector2d<T> to(const V &v) {
+  return Vector2d<T>(static_cast<T>(v.x()), static_cast<T>(v.y()));
+}
+
 /// Every point of a pose, into an open object.
-inline void pose_fields(Json &j, const Five &five, const Five::Pose &p) {
+template <std::floating_point T>
+void pose_fields(Json &j, const FiveBar<T> &five, const typename FiveBar<T>::Pose &p) {
   j.field("q", p.q).field("knee_a", p.knee_a).field("knee_b", p.knee_b);
   j.field("joint", p.joint).field("tool", p.tool);
   j.field("knee_angle_a", p.knee_angle_a).field("knee_angle_b", p.knee_angle_b);
@@ -172,7 +209,8 @@ inline void pose_fields(Json &j, const Five &five, const Five::Pose &p) {
 
 /// How a configured pose moves and loads: its Jacobian, singularity measures
 /// and the joint torques for a force at the tool (null where there are none).
-inline void analysis(Json &j, const Five &five, const V &q, const V &force) {
+template <std::floating_point T>
+void analysis(Json &j, const FiveBar<T> &five, const Vector2d<T> &q, const Vector2d<T> &force) {
   j.key("analysis").begin_object();
   if (const auto jac = five.jacobian(q)) {
     j.key("jacobian").begin_array();
@@ -215,7 +253,8 @@ inline std::vector<Preset> presets() {
   return {
       {"STEM seat lift",
        "prototype-fw STEM_V3 (Geometry.md): two crossed cranks, the seat 100 mm past the joint "
-       "on the purple bar",
+       "on the purple bar. Below the seat's lowest pose the shading carries on where a crank's pin "
+       "would pass through the other crank: the machine's own travel limits stop it there.",
        {.pivot_a = V(0.0, 0.0),
         .pivot_b = V(0.170, 0.0),
         .proximal_a = 0.310,
@@ -272,10 +311,14 @@ inline std::string presets_json() {
   return j.str();
 }
 
-/// Why a geometry cannot be used, or an empty string when it can.
-inline std::string invalid_reason(const Five::Config &c) {
-  const auto positive = [](double v) { return std::isfinite(v) && v > 0; };
-  const auto finite = [](const V &v) { return std::isfinite(v.x()) && std::isfinite(v.y()); };
+/// Why a geometry (a FiveBar<T>::Config) cannot be used, or an empty string
+/// when it can.
+template <typename Config> std::string invalid_reason(const Config &c) {
+  using T = decltype(c.proximal_a);
+  const auto positive = [](const T &v) { return std::isfinite(v) && v > 0; };
+  const auto finite = [](const Vector2d<T> &v) {
+    return std::isfinite(v.x()) && std::isfinite(v.y());
+  };
   if (!positive(c.proximal_a) || !positive(c.distal_a) || !positive(c.proximal_b) ||
       !positive(c.distal_b))
     return "every link must be longer than 0";
@@ -285,12 +328,12 @@ inline std::string invalid_reason(const Five::Config &c) {
     return "knee A's range must run from its lowest angle to its highest";
   if (c.knee_b && !c.knee_b->is_valid())
     return "knee B's range must run from its lowest angle to its highest";
-  const double base = c.pivot_a.distance(c.pivot_b);
+  const T base = c.pivot_a.distance(c.pivot_b);
   if (!(base > 0))
     return "the two pivots must be apart";
   if (base > c.proximal_a + c.distal_a + c.proximal_b + c.distal_b)
     return "the pivots are farther apart than the two arms reach";
-  if (!Five(c).is_valid())
+  if (!FiveBar<T>(c).is_valid())
     return "the geometry is not usable";
   return "";
 }
@@ -304,11 +347,59 @@ inline std::string check_json(const Five::Config &config) {
 }
 
 /**
+ * Why the configured assembly has no pose at two joint angles: the distal
+ * links cannot meet, or they close only in another assembly, named by how it
+ * differs (the one that differs least).
+ */
+template <std::floating_point T>
+std::string no_pose_reason(const FiveBar<T> &five, const Vector2d<T> &q) {
+  if (!five.is_valid())
+    return invalid_reason(five.config());
+  const auto &config = five.config();
+  int fewest = 4;
+  bool knee_a = false, knee_b = false, joint = false;
+  for (const bool flip_a : {false, true}) {
+    for (const bool flip_b : {false, true}) {
+      for (const bool flip_joint : {false, true}) {
+        const int differences = int(flip_a) + int(flip_b) + int(flip_joint);
+        if (differences == 0 || differences >= fewest)
+          continue;
+        auto c = config;
+        if (flip_a)
+          c.bend_a = c.bend_a == linkage::Bend::Ccw ? linkage::Bend::Cw : linkage::Bend::Ccw;
+        if (flip_b)
+          c.bend_b = c.bend_b == linkage::Bend::Ccw ? linkage::Bend::Cw : linkage::Bend::Ccw;
+        if (flip_joint)
+          c.closure = c.closure == linkage::Side::Left ? linkage::Side::Right : linkage::Side::Left;
+        if (FiveBar<T>(c).forward(q)) {
+          fewest = differences;
+          knee_a = flip_a;
+          knee_b = flip_b;
+          joint = flip_joint;
+        }
+      }
+    }
+  }
+  if (fewest == 4)
+    return "the distal links cannot reach each other at these angles";
+  std::string how = knee_a && knee_b ? "both knees bent the other way"
+                    : knee_a         ? "knee A bent the other way"
+                    : knee_b         ? "knee B bent the other way"
+                                     : "";
+  if (joint)
+    how += how.empty() ? "the joint on the other side" : ", and the joint on the other side";
+  return "the links close there only in another assembly (" + how + ")";
+}
+
+/**
  * The pose at two joint angles: {ok, pose, analysis} when the configured
  * assembly closes there; {ok: false, reason} when it does not (the distal
- * links cannot meet, or they meet only with a knee bent the other way).
+ * links cannot meet, or they close only in another assembly).
  */
-inline std::string forward_json(const Five &five, const V &q, const V &force) {
+template <std::floating_point T>
+std::string forward_json(const FiveBar<T> &five, const V &q_in, const V &force_in) {
+  const auto q = detail::to<T>(q_in);
+  const auto force = detail::to<T>(force_in);
   detail::Json j;
   j.begin_object();
   const auto pose = five.forward(q);
@@ -318,23 +409,8 @@ inline std::string forward_json(const Five &five, const V &q, const V &force) {
     detail::pose_fields(j, five, *pose);
     j.end_object();
     detail::analysis(j, five, q, force);
-  } else if (!five.is_valid()) {
-    j.field("reason", invalid_reason(five.config()));
   } else {
-    // does another assembly close at these angles?
-    bool other = false;
-    for (const auto a : {linkage::Bend::Ccw, linkage::Bend::Cw})
-      for (const auto b : {linkage::Bend::Ccw, linkage::Bend::Cw})
-        for (const auto s : {linkage::Side::Left, linkage::Side::Right}) {
-          auto c = five.config();
-          c.bend_a = a;
-          c.bend_b = b;
-          c.closure = s;
-          other = other || Five(c).forward(q).has_value();
-        }
-    j.field("reason", other ? "the links close there only in another assembly (a knee bent the "
-                              "other way)"
-                            : "the distal links cannot reach each other at these angles");
+    j.field("reason", no_pose_reason(five, q));
   }
   j.end_object();
   return j.str();
@@ -347,10 +423,11 @@ inline std::string forward_json(const Five &five, const V &q, const V &force) {
  * inverse() returns (configured, inside the knee ranges), or null; analysis
  * is forward_json's for it.
  */
-inline std::string inverse_json(const Five &five, const V &tool, const V &force) {
+template <std::floating_point T>
+std::string inverse_json(const FiveBar<T> &five, const V &tool, const V &force) {
   detail::Json j;
   j.begin_object();
-  const auto all = five.inverse_all(tool);
+  const auto all = five.inverse_all(detail::to<T>(tool));
   int chosen = -1;
   j.key("solutions").begin_array();
   int i = 0;
@@ -368,7 +445,8 @@ inline std::string inverse_json(const Five &five, const V &tool, const V &force)
   j.field("reachable", chosen >= 0);
   if (chosen >= 0) {
     j.field("chosen", chosen);
-    detail::analysis(j, five, all.solutions[static_cast<size_t>(chosen)].pose.q, force);
+    detail::analysis(j, five, all.solutions[static_cast<size_t>(chosen)].pose.q,
+                     detail::to<T>(force));
   } else {
     j.key("chosen").null();
   }
@@ -383,7 +461,8 @@ inline std::string inverse_json(const Five &five, const V &tool, const V &force)
  * where it reaches it outside them, 0 where only another assembly does, and
  * null where none does.
  */
-inline std::string workspace_json(const Five &five, const V &min, const V &max, int nx, int ny) {
+template <std::floating_point T>
+std::string workspace_json(const FiveBar<T> &five, const V &min, const V &max, int nx, int ny) {
   detail::Json j;
   nx = std::max(1, std::min(nx, 400));
   ny = std::max(1, std::min(ny, 400));
@@ -393,7 +472,7 @@ inline std::string workspace_json(const Five &five, const V &min, const V &max, 
     const double y = min.y() + (max.y() - min.y()) * (r + 0.5) / ny;
     for (int c = 0; c < nx; c++) {
       const double x = min.x() + (max.x() - min.x()) * (c + 0.5) / nx;
-      const auto all = five.inverse_all(V(x, y));
+      const auto all = five.inverse_all(detail::to<T>(V(x, y)));
       double cell = std::nan("");
       bool any = false;
       for (const auto &s : all) {
@@ -405,7 +484,8 @@ inline std::string workspace_json(const Five &five, const V &min, const V &max, 
           continue;
         }
         const auto sing = five.singularity(s.pose.q);
-        cell = sing ? sing->condition : std::numeric_limits<double>::infinity();
+        cell =
+            sing ? static_cast<double>(sing->condition) : std::numeric_limits<double>::infinity();
         // an infinite condition number (a singular pose) still marks reach
         if (!std::isfinite(cell))
           cell = 1e9;

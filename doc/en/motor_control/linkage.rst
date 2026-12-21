@@ -31,7 +31,8 @@ The **Linkage Console** web app (`linkage_console.html`, see
 drag the tool for inverse kinematics (every assembly, the configured one
 highlighted), move the joints for forward kinematics, see the workspace shaded
 by how well-conditioned it is, the singularities and the joint torques for a
-load, and edit, open and save `espp.linkage/1` geometries.
+load, and edit, open and save `espp.linkage/1` geometries. The solver runs in
+double or in float, as a microcontroller runs it.
 
 From Python (the `espp` package) they are `espp.FiveBar` and `espp.JointMap`
 in double, with `espp.FiveBarf` and `espp.JointMapf` running the float
