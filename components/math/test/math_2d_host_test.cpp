@@ -106,8 +106,8 @@ TEST_CASE_TEMPLATE("Vector2d basics", T, float, double) {
   CHECK(a.y() == 7);
   const Vector2d<T> &ca = a;
   // the const operator[] reads what the non-const one wrote
-  // cppcheck-suppress knownConditionTrueFalse
-  CHECK(ca[1] == 7);
+  CHECK(ca[1] == a.y());
+  CHECK(ca[0] == a.x());
   CHECK(a.scaled(Vector2d<T>(2, 3)) == Vector2d<T>(6, 21));
   CHECK(a.is_near(Vector2d<T>(T(3.0001), 7), T(0.001)));
   CHECK_FALSE(a.is_near(Vector2d<T>(3, 8), T(0.5)));
