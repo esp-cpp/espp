@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -146,11 +147,8 @@ public:
 
   /// @brief The largest absolute value of an element (0 for the zero matrix).
   T max_abs() const {
-    T m{0};
-    for (const T &v : values_) {
-      m = std::max(m, static_cast<T>(std::abs(v)));
-    }
-    return m;
+    return std::accumulate(values_.begin(), values_.end(), T{0},
+                           [](T m, T v) { return std::max(m, static_cast<T>(std::abs(v))); });
   }
 
   /// Whether every element is finite.

@@ -105,6 +105,8 @@ TEST_CASE_TEMPLATE("Vector2d basics", T, float, double) {
   a[1] = 7;
   CHECK(a.y() == 7);
   const Vector2d<T> &ca = a;
+  // the const operator[] reads what the non-const one wrote
+  // cppcheck-suppress knownConditionTrueFalse
   CHECK(ca[1] == 7);
   CHECK(a.scaled(Vector2d<T>(2, 3)) == Vector2d<T>(6, 21));
   CHECK(a.is_near(Vector2d<T>(T(3.0001), 7), T(0.001)));
@@ -113,9 +115,10 @@ TEST_CASE_TEMPLATE("Vector2d basics", T, float, double) {
   CHECK(a / T(0) == a);
   CHECK(a / Vector2d<T>(0, 7) == Vector2d<T>(3, 1));
   // operator<=> orders by x, then y (python's comparisons come from it)
-  CHECK((Vector2d<T>(1, 5) <=> Vector2d<T>(2, 0)) == -1);
-  CHECK((Vector2d<T>(2, 1) <=> Vector2d<T>(2, 0)) == 1);
-  CHECK((Vector2d<T>(2, 0) <=> Vector2d<T>(2, 0)) == 0);
+  // (called by name: it returns int, which cppcheck takes <=> to be a bool)
+  CHECK(Vector2d<T>(1, 5).operator<=>(Vector2d<T>(2, 0)) == -1);
+  CHECK(Vector2d<T>(2, 1).operator<=>(Vector2d<T>(2, 0)) == 1);
+  CHECK(Vector2d<T>(2, 0).operator<=>(Vector2d<T>(2, 0)) == 0);
   CHECK(Vector2d<T>(1, 5) < Vector2d<T>(2, 0));
   // scalar on the left, of any arithmetic type
   CHECK(2 * Vector2d<T>(1, 2) == Vector2d<T>(2, 4));
