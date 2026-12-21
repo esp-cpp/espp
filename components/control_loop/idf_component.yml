@@ -22,6 +22,7 @@ dependencies:
   espp/adrc: ">=1.0"
   espp/base_component: ">=1.0"
   espp/dispatcher: ">=1.0"
+  espp/drive_kinematics: ">=1.0"
   espp/pid: ">=1.0"
   espp/plant: ">=1.0"
   espp/stream_frame: ">=1.0"

@@ -115,6 +115,56 @@ TEST_CASE("turning in place and driving an arc") {
   }
 }
 
+TEST_CASE("the pose is PlanarOdometry over DiffDriveKinematics of the measured wheel speeds") {
+  DifferentialDrive d(quiet());
+  REQUIRE(d.set_geometry({.wheel_radius = 0.08f, .track_width = 0.35f}));
+  const auto k = d.kinematics();
+  CHECK(k.config().wheel_radius == 0.08f);
+  CHECK(k.config().track_width == 0.35f);
+  CHECK(k.config().gear_ratio == 1.0f);
+  espp::PlanarOdometry reference;
+  d.set_target(0.6f, -0.4f);
+  for (int i = 0; i < 4000; i++) {
+    const auto s = d.step();
+    const auto body = k.twist({.left = s.left.measurement, .right = s.right.measurement});
+    reference.integrate(body, d.period());
+    CHECK(s.linear == body.vx);
+    CHECK(s.angular == body.wz);
+  }
+  const auto pose = d.pose();
+  CHECK(pose.is_near(reference.pose(), 1e-12, 1e-12));
+  const auto s = d.last_sample();
+  CHECK(s.x == static_cast<float>(pose.x));
+  CHECK(s.y == static_cast<float>(pose.y));
+  CHECK(s.heading == static_cast<float>(pose.yaw));
+  CHECK(s.angular < 0.0f); // turning clockwise
+  CHECK(std::abs(pose.yaw) <= kPi);
+  d.reset();
+  CHECK(d.pose() == espp::Pose2d{});
+}
+
+TEST_CASE("a real wheel that reports a speed that is not a number leaves the pose where it was") {
+  float left_speed = 5.0f, right_speed = 5.0f;
+  auto config = quiet();
+  config.left_measure = [&] { return left_speed; };
+  config.left_actuate = [](float) {};
+  config.right_measure = [&] { return right_speed; };
+  config.right_actuate = [](float) {};
+  DifferentialDrive d(config);
+  REQUIRE_FALSE(d.simulated());
+  const auto moving = run(d, 0.5f);
+  CHECK(moving.linear == doctest::Approx(0.25f)); // 5 rad/s * 0.05 m
+  CHECK(moving.x == doctest::Approx(0.125f).epsilon(0.01));
+  left_speed = std::nanf("");
+  const auto before = d.pose();
+  const auto s = run(d, 0.1f);
+  CHECK(d.pose() == before);
+  CHECK(s.linear == 0.0f);
+  CHECK(s.angular == 0.0f);
+  left_speed = 5.0f;
+  CHECK(run(d, 0.1f).x > static_cast<float>(before.x));
+}
+
 TEST_CASE("a drag on one wheel: its loop rejects it and the base drives straight again") {
   DifferentialDrive d(quiet());
   d.set_target(0.5f, 0.0f);

@@ -6,6 +6,8 @@
 
 #include "base_component.hpp"
 #include "control_loop.hpp"
+#include "diff_drive_kinematics.hpp"
+#include "planar_odometry.hpp"
 #include "trajectory_planner.hpp"
 
 namespace espp {
@@ -18,9 +20,15 @@ namespace espp {
  *
  *   target (linear, angular in [-1, 1])
  *     -> TrajectoryPlanner (velocity, acceleration and jerk limits): v, w
- *     -> wheel speeds: left = (v - w track / 2) / r, right = (v + w track / 2) / r
+ *     -> wheel speeds (DiffDriveKinematics::motor_speeds()):
+ *        left = (v - w track / 2) / r, right = (v + w track / 2) / r
  *     -> two wheel loops (PID / ADRC on a DC motor model, or real wheels)
- *     -> measured wheel speeds -> v, w -> pose (x, y, heading)
+ *     -> measured wheel speeds -> v, w (DiffDriveKinematics::twist())
+ *     -> pose (PlanarOdometry: each step integrated exactly as an arc)
+ *
+ * The wheel loops work at the wheels (rad/s of the wheel, not of a motor
+ * before its gearbox), so the kinematics have a gear ratio of 1 and no
+ * inverted motor: a real wheel's measure / actuate callbacks convert.
  *
  * Call step() once per period: the wheel loops run every period, the planner
  * every planning period (a whole number of periods). Like ControlLoop it has
@@ -42,6 +50,11 @@ public:
              track_width > 0.0f;
     }
     bool operator==(const Geometry &) const = default;
+    /// The kinematics of a base with this geometry, at its wheels (gear
+    /// ratio 1, no inverted motor, no speed limit).
+    DiffDriveKinematics::Config kinematics() const {
+      return {.wheel_radius = wheel_radius, .track_width = track_width};
+    }
   };
 
   /// Every signal of the base at the end of one step.
@@ -101,6 +114,7 @@ public:
       : BaseComponent("DifferentialDrive", config.log_level)
       , period_(std::isfinite(config.period) && config.period > 0.0f ? config.period : 0.001f)
       , geometry_(config.geometry.is_valid() ? config.geometry : Geometry{})
+      , kinematics_(geometry_.kinematics())
       , planner_(manual(config.planner))
       , left_(wheel(config, config.left_measure, config.left_actuate))
       , right_(wheel(config, config.right_measure, config.right_actuate)) {
@@ -125,22 +139,17 @@ public:
     if (steps_ % planning_steps_ == 0) {
       planner_.update(static_cast<float>(planning_steps_) * period_);
       const auto cmd = planner_.output();
-      const float half = 0.5f * geometry_.track_width * cmd.angular_velocity;
-      set_wheel_speed(left_, (cmd.linear_velocity - half) / geometry_.wheel_radius);
-      set_wheel_speed(right_, (cmd.linear_velocity + half) / geometry_.wheel_radius);
+      const auto wheels =
+          kinematics_.motor_speeds(Twist2d{cmd.linear_velocity, 0.0f, cmd.angular_velocity});
+      set_wheel_speed(left_, wheels.left);
+      set_wheel_speed(right_, wheels.right);
     }
     steps_++;
     const auto l = left_.step();
     const auto r = right_.step();
-    const float v = 0.5f * geometry_.wheel_radius * (l.measurement + r.measurement);
-    const float w =
-        geometry_.wheel_radius * (r.measurement - l.measurement) / geometry_.track_width;
-    // midpoint heading over the step: exact for a constant-curvature arc to first order
-    const double mid = heading_ + 0.5 * w * period_;
-    x_ += v * std::cos(mid) * period_;
-    y_ += v * std::sin(mid) * period_;
-    heading_ =
-        std::remainder(heading_ + static_cast<double>(w) * period_, 2.0 * 3.14159265358979323846);
+    // zero (and the pose unchanged) if a real wheel reports a speed that is not finite
+    const Twist2d body = kinematics_.twist({.left = l.measurement, .right = r.measurement});
+    const Pose2d &pose = odometry_.integrate(body, period_);
     time_ += time_step_;
     const auto cmd = planner_.output();
     const auto [tl, ta] = planner_.get_target();
@@ -153,13 +162,13 @@ public:
                .target_angular = ta * pc.max_angular_velocity,
                .planned_linear = cmd.linear_velocity,
                .planned_angular = cmd.angular_velocity,
-               .linear = v,
-               .angular = w,
+               .linear = body.vx,
+               .angular = body.wz,
                .left = l,
                .right = r,
-               .x = static_cast<float>(x_),
-               .y = static_cast<float>(y_),
-               .heading = static_cast<float>(heading_)};
+               .x = static_cast<float>(pose.x),
+               .y = static_cast<float>(pose.y),
+               .heading = static_cast<float>(pose.yaw)};
     return sample_;
   }
 
@@ -255,6 +264,7 @@ public:
       return false;
     std::lock_guard<std::recursive_mutex> lk(mutex_);
     geometry_ = geometry;
+    kinematics_ = DiffDriveKinematics(geometry_.kinematics());
     return true;
   }
 
@@ -262,6 +272,19 @@ public:
   Geometry geometry() const {
     std::lock_guard<std::recursive_mutex> lk(mutex_);
     return geometry_;
+  }
+
+  /// The kinematics the drive converts between the chassis and its wheels with.
+  DiffDriveKinematics kinematics() const {
+    std::lock_guard<std::recursive_mutex> lk(mutex_);
+    return kinematics_;
+  }
+
+  /// The pose (odometry from the measured wheel speeds) since the last reset,
+  /// in double; the sample's x, y and heading are it in float.
+  Pose2d pose() const {
+    std::lock_guard<std::recursive_mutex> lk(mutex_);
+    return odometry_.pose();
   }
 
   /// Disturbances on the simulated wheel motors' inputs (a slope, a drag on
@@ -302,7 +325,7 @@ public:
     right_.reset();
     set_wheel_speed(left_, 0.0f);
     set_wheel_speed(right_, 0.0f);
-    x_ = y_ = heading_ = 0.0;
+    odometry_.reset();
     time_ = 0.0;
     steps_ = 0;
     sample_ = {};
@@ -339,13 +362,14 @@ protected:
   const float period_;
   const double time_step_{std::round(static_cast<double>(period_) * 1e6) * 1e-6};
   Geometry geometry_;
+  DiffDriveKinematics kinematics_;
+  PlanarOdometry odometry_;
   TrajectoryPlanner planner_;
   ControlLoop left_;
   ControlLoop right_;
   uint64_t planning_steps_{20};
   uint64_t steps_{0};
   bool running_{true};
-  double x_{0.0}, y_{0.0}, heading_{0.0};
   double time_{0.0};
   Sample sample_{};
 };
