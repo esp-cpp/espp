@@ -1,0 +1,10 @@
+## IDF Component Manager Manifest File
+dependencies:
+  ## Required IDF version
+  idf:
+    version: '>=5.0'
+  lvgl/lvgl: '>=9.2.2'
+  espp/esp-box: '>=1.0'
+  espp/matouch-rotary-display: '>=1.0'
+  espp/task: '>=1.0'
+  espp/ws-s3-touch: '>=1.0'

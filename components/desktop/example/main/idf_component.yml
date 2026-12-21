@@ -1,0 +1,17 @@
+## IDF Component Manager Manifest File
+dependencies:
+  ## Required IDF version
+  idf:
+    version: '>=5.1'
+  espp/canopen: '>=1.0'
+  espp/coredump: '>=1.0'
+  espp/ethernet: '>=1.0'
+  espp/file_system: '>=1.0'
+  espp/i2c: '>=1.0'
+  espp/monitor: '>=1.0'
+  espp/nvs: '>=1.0'
+  espp/ota: '>=1.0'
+  espp/system: '>=1.0'
+  espp/twai: '>=1.0'
+  espp/usb_device: '>=1.0'
+  espp/wifi: '>=1.0'
