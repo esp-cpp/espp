@@ -298,6 +298,103 @@ TEST_CASE("golden poses: float agrees with double") {
   }
 }
 
+TEST_CASE("float: forward() reproduces inverse() over the STEM's travel and its whole reach") {
+  // In float the reach tolerance (256 epsilon of the size, about 37 um for
+  // the STEM) lets inverse() take a target just past the reach; its pose must
+  // still be one forward() reproduces, with the tool on the reach. And the
+  // joint's side of the knee line is decided to a few epsilon, so near a
+  // parallel singularity inverse() does not return the other closure.
+  const FiveBar<float> five(to_float(stem_seat().config));
+  // the design travel: x -34 to 266 mm, y_plate 290 to 720 mm (y = y_plate - 151.5)
+  int solved = 0, refused = 0;
+  float worst_pose = 0, worst_target = 0;
+  for (float x = -0.034f; x <= 0.2661f; x += 0.001f) {
+    for (float y = 0.1385f; y <= 0.5686f; y += 0.001f) {
+      const F target{x, y};
+      const auto ik = five.inverse(target);
+      if (!ik)
+        continue;
+      solved++;
+      const auto fk = five.forward(ik->q);
+      if (!fk) {
+        refused++;
+        continue;
+      }
+      worst_pose = std::max(worst_pose, fk->tool.distance(ik->tool));
+      worst_target = std::max(worst_target, ik->tool.distance(target));
+    }
+  }
+  CHECK(solved > 100000);
+  CHECK(refused == 0);
+  CHECK(worst_pose < 2e-6f);   // forward(inverse(p)) is inverse(p)
+  CHECK(worst_target < 5e-5f); // and p, to the reach tolerance at the top corners
+  // the whole reach, near both singularities
+  solved = refused = 0;
+  float worst = 0;
+  for (float x = -0.65f; x <= 0.85f; x += 0.002f) {
+    for (float y = -0.65f; y <= 0.85f; y += 0.002f) {
+      const F target{x, y};
+      const auto ik = five.inverse(target);
+      if (!ik)
+        continue;
+      solved++;
+      const auto fk = five.forward(ik->q);
+      if (!fk) {
+        refused++;
+        continue;
+      }
+      worst = std::max(worst, fk->tool.distance(target));
+    }
+  }
+  CHECK(solved > 100000);
+  CHECK(refused == 0);
+  CHECK(worst < 4e-4f); // 0.19 mm, at a parallel singularity
+  // the regressions: just past the top of the reach, forward() refused the
+  // angles inverse() returned (or put the tool 0.21 mm off) ...
+  for (const F target : {F(0.0630f, 0.5766f), F(0.1375f, 0.5635f), F(0.066f, 0.576266f)}) {
+    CAPTURE(target.x());
+    CAPTURE(target.y());
+    const auto ik = five.inverse(target);
+    REQUIRE(ik);
+    const auto fk = five.forward(ik->q);
+    REQUIRE(fk);
+    CHECK(fk->tool.distance(ik->tool) < 2e-6f);
+    CHECK(fk->tool.distance(target) < 5e-5f);
+  }
+  // ... and near a parallel singularity it returned the other closure, 0.74 mm off
+  if (const auto ik = five.inverse(F(-0.0995f, -0.0123f))) {
+    const auto fk = five.forward(ik->q);
+    REQUIRE(fk);
+    CHECK(fk->tool.distance(ik->tool) < 2e-6f);
+  }
+}
+
+TEST_CASE("a straight knee is labelled with the configured bend") {
+  // float, at the top of the STEM's reach at x = 66 mm: knee A is straight to
+  // within float's rounding, and was labelled cw while configured ccw
+  const auto l = stem_seat();
+  const FiveBar<float> five(to_float(l.config));
+  const auto all = five.inverse_all(F(0.066f, 0.576266f));
+  const auto configured =
+      std::find_if(all.begin(), all.end(), [](const auto &s) { return s.configured; });
+  REQUIRE(configured != all.end());
+  CHECK(configured->bend_a == l.config.bend_a);
+  CHECK(configured->bend_b == l.config.bend_b);
+  CHECK(configured->closure == l.config.closure);
+  // and in double every configured solution carries exactly the configured labels
+  const Five d(l.config);
+  for (double y = 0.12; y <= 0.58; y += 0.0005) {
+    for (const auto &s : d.inverse_all(V(0.066, y))) {
+      if (!s.configured)
+        continue;
+      CAPTURE(y);
+      CHECK(s.bend_a == l.config.bend_a);
+      CHECK(s.bend_b == l.config.bend_b);
+      CHECK(s.closure == l.config.closure);
+    }
+  }
+}
+
 TEST_CASE("golden poses: STEM static holding torques (Geometry.md section 10)") {
   // 450 lbf (2001.7 N) straight down at M3, no spring; the geometry is in m,
   // so the torques come out in N m (per axis, counter-clockwise positive).

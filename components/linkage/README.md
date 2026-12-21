@@ -48,6 +48,17 @@ neither solver can wander into another assembly, and `forward(inverse(p))` is
 outside them, `forward()` still returns it (a reading pressed past a stop is
 still where the linkage is) and `within_knee_ranges()` tells.
 
+`FiveBar` treats the links as lines, not parts: it does not check that the
+links, their pins or anything mounted on them miss each other. An assembly can
+carry on through poses where one part would pass through another (a crank's
+pin through the other crank, say), so a machine still needs its travel limits
+on top of its assembly.
+
+A target past the reach by no more than the solver's rounding tolerance (a
+few hundred epsilon of the linkage's size: tens of micrometres for a
+half-metre arm in float) solves to the nearest pose in reach, and the returned
+pose's `tool` says where that is.
+
 ## JointMap
 
 `espp::JointMap<T>` maps a motor's angle (multiturn, at its shaft) to a joint's

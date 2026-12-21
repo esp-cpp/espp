@@ -92,6 +92,12 @@ template <std::floating_point T> struct AngleRange {
  * matches either bend, and a joint on the knee-to-knee line matches either
  * side (a parallel singularity: singularity() reports both).
  *
+ * FiveBar knows the links as lines, not as parts: it does not check that the
+ * links, their pins or anything mounted on them miss each other. A branch can
+ * carry on through poses the machine cannot reach because one part would
+ * pass through another (a crank's pin through the other crank, say), so a
+ * machine still needs its own travel limits on top of the branch.
+ *
  * The knee ranges (Config::knee_a / knee_b) are the passive knees' stops:
  * inverse() refuses a pose outside them, while forward() still returns it
  * (a live reading pressed a little past a stop is still where the linkage
@@ -146,7 +152,10 @@ public:
 
   /// @brief One assembly for a tool position, with its branch labels.
   struct Solution {
-    Pose pose{};                    ///< the pose (pose.tool is the position solved for)
+    /// The pose. pose.tool is where it puts the tool: the position solved
+    /// for, or just inside the reach when that was past it by no more than
+    /// the solver's rounding tolerance.
+    Pose pose{};
     Bend bend_a{Bend::Ccw};         ///< which way knee A bends in it
     Bend bend_b{Bend::Ccw};         ///< which way knee B bends in it
     Side closure{Side::Left};       ///< the side of knee A -> knee B its joint is on
@@ -259,7 +268,10 @@ public:
    * @return The pose that puts the tool there in the configured branch with
    *         the knees inside their ranges (joint angles in [-pi, pi]; see
    *         JointMap::unwrap() for a motor's), or nothing when there is none.
-   *         forward(pose.q) gives the same pose back.
+   *         forward(pose.q) gives the same pose back. A position past the
+   *         reach by no more than the rounding tolerance (a few hundred
+   *         epsilon of the linkage's size) solves to the nearest pose in
+   *         reach, and pose.tool says where that is.
    */
   std::optional<Pose> inverse(const Vector &tool) const {
     const auto all = inverse_all(tool);
@@ -277,8 +289,10 @@ public:
    * @return Up to four solutions (one per pair of knee bends), each with its
    *         branch labels and whether it is the configured branch and inside
    *         the knee ranges; none when the position is out of reach.
-   * @note At the reach boundary (a knee straight) two solutions coincide and
-   *       both are listed.
+   * @note At the reach boundary (a knee straight) that knee's two bends
+   *       coincide and the pose is listed once, labelled with the configured
+   *       bend. Near the boundary the knee's angle comes from acos, so in
+   *       float the two merge within about sqrt(epsilon) of it.
    */
   Solutions inverse_all(const Vector &tool) const {
     Solutions out;
@@ -297,7 +311,10 @@ public:
     const size_t n_a = two_link(c.pivot_a, c.proximal_a, reach_a, tool, q_a);
     for (size_t i = 0; i < n_a; i++) {
       const Vector knee_a = c.pivot_a + direction(q_a[i]) * c.proximal_a;
-      const Vector to_tool = (tool - knee_a) / reach_a;
+      // a unit vector even just past the reach, where |tool - knee_a| is a
+      // little more than reach_a: the pose then stays consistent (forward()
+      // reproduces it) and its tool lands on the reach instead
+      const Vector to_tool = (tool - knee_a).normalized();
       const Vector distal_a = rotate(to_tool, -gamma);
       const Vector joint = knee_a + distal_a * c.distal_a;
       std::array<T, 2> q_b{};
@@ -306,11 +323,20 @@ public:
         const Vector knee_b = c.pivot_b + direction(q_b[j]) * c.proximal_b;
         Solution s;
         s.pose = complete(Vector{q_a[i], q_b[j]}, knee_a, knee_b, joint);
-        s.pose.tool = tool; // exactly the position solved for
-        s.bend_a = bend(s.pose.knee_a - c.pivot_a, tool - s.pose.knee_a);
-        s.bend_b = bend(s.pose.knee_b - c.pivot_b, joint - s.pose.knee_b);
-        s.closure = side_of(knee_a, knee_b, joint);
-        s.configured = branch_matches(s.pose);
+        const Pose &p = s.pose;
+        // labels by the same tests as branch_matches(): within its tolerance
+        // a knee or the joint takes the configured label
+        const bool ccw_a = c.bend_a == Bend::Ccw, ccw_b = c.bend_b == Bend::Ccw;
+        const bool left = c.closure == Side::Left;
+        const bool is_ccw_a =
+            turns(p.knee_a - c.pivot_a, p.tool - p.knee_a, ccw_a) ? ccw_a : !ccw_a;
+        const bool is_ccw_b =
+            turns(p.knee_b - c.pivot_b, p.joint - p.knee_b, ccw_b) ? ccw_b : !ccw_b;
+        const bool is_left = closes(p, left) ? left : !left;
+        s.bend_a = is_ccw_a ? Bend::Ccw : Bend::Cw;
+        s.bend_b = is_ccw_b ? Bend::Ccw : Bend::Cw;
+        s.closure = is_left ? Side::Left : Side::Right;
+        s.configured = branch_matches(p);
         s.within_knee_ranges = within_knee_ranges(s.pose);
         out.solutions[out.count++] = s;
       }
@@ -404,21 +430,17 @@ protected:
   }
   /// How far past a reach limit a length may be and still count as on it.
   T length_tolerance() const { return T(256) * std::numeric_limits<T>::epsilon() * scale(); }
-  /// |sin| below which a knee counts as straight (either bend) or a joint as
-  /// on the knee line (either side). The angle of a nearly straight knee is
-  /// ill-conditioned (acos near 1), so this is about sqrt(epsilon).
+  /// |sin| below which a knee counts as straight (either bend). The angle of
+  /// a nearly straight knee is ill-conditioned (acos near 1), so this is
+  /// about sqrt(epsilon).
   static T straight_tolerance() { return T(4) * std::sqrt(std::numeric_limits<T>::epsilon()); }
-
-  /// Which way `after` turns from `before`.
-  static Bend bend(const Vector &before, const Vector &after) {
-    return before.cross(after) >= 0 ? Bend::Ccw : Bend::Cw;
-  }
-  /// The side of the line from -> to that a point is on.
-  static Side side_of(const Vector &from, const Vector &to, const Vector &point) {
-    return (to - from).cross(point - from) >= 0 ? Side::Left : Side::Right;
-  }
+  /// |sin| below which the joint counts as on the knee-to-knee line (either
+  /// side). The side is a cross product of well-conditioned vectors, so this
+  /// is a few epsilon: a wider one would let inverse() return a pose of the
+  /// other closure, which forward() of its angles does not reproduce.
+  static T line_tolerance() { return T(64) * std::numeric_limits<T>::epsilon(); }
   /// Whether `after` turns counter-clockwise (or clockwise) from `before`, or
-  /// the two are in line.
+  /// the two are in line (to straight_tolerance()).
   static bool turns(const Vector &before, const Vector &after, bool counter_clockwise) {
     const T m = before.magnitude() * after.magnitude();
     if (!(m > 0))
@@ -438,16 +460,21 @@ protected:
       return false;
     if (!turns(p.knee_b - c.pivot_b, p.joint - p.knee_b, c.bend_b == Bend::Ccw))
       return false;
-    // a joint on the knee line (|sin| small, from either knee) is on both sides
+    return closes(p, c.closure == Side::Left);
+  }
+
+  /// Whether a pose's joint is left (or right) of the line knee A -> knee B,
+  /// or on it (to line_tolerance()).
+  static bool closes(const Pose &p, bool left) {
     const Vector knee_line = p.knee_b - p.knee_a;
     const Vector to_joint = p.joint - p.knee_a;
     const T m = knee_line.magnitude() * to_joint.magnitude();
     if (!(m > 0))
       return true;
     const T s = knee_line.cross(to_joint) / m;
-    if (std::abs(s) <= straight_tolerance())
+    if (std::abs(s) <= line_tolerance())
       return true;
-    return (s > 0) == (c.closure == Side::Left);
+    return (s > 0) == left;
   }
 
   /// Fill a pose from its joint angles, knees and joint.
