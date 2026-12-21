@@ -694,32 +694,55 @@ void py_init_module_espp(py::module &m) {
       py::class_<espp::Vector2d<int>>(
           m, "Vector2d_int", py::dynamic_attr(),
           "*\n * @brief Container representing a 2 dimensional vector.\n *\n * Provides "
-          "getters/setters, index operator, and vector / scalar math\n * utilities.\n *\n * "
+          "getters/setters, an index operator, and vector / scalar math\n * utilities (dot "
+          "and cross products, normalization, angles, rotation). Its\n * floating point math "
+          "runs in the vector's own type: a Vector2d<double>\n * computes in double.\n *\n * "
           "\\section vector_ex1 Example\n * \\snippet math_example.cpp vector2d example\n")
-          .def(
-              py::init<>(),
-              "*\n   * @brief Constructor for the vector (0, 0). Unlike the one from values, not\n "
-              "  *        explicit, so {} and a Config that leaves a Vector2d out compile.\n")
+          .def(py::init<>(), "*\n   * @brief Constructor for the vector (0, 0). Unlike the "
+                             "one from values, not\n   *        explicit, so {} and a "
+                             "Config that leaves a Vector2d out compile.\n")
           .def(py::init<int, int>(), py::arg("x"), py::arg("y") = 0,
-               "*\n   * @brief Constructor for the vector.\n   * @param x The starting X value.\n  "
-               " * @param y The starting Y value.\n")
+               "*\n   * @brief Constructor for the vector.\n   * @param x "
+               "The starting X value.\n   * @param y The starting Y value.\n")
+          .def(py::init<const std::array<int, 2> &>(), py::arg("values"),
+               "*\n   * @brief Constructor from an array of two values.\n   "
+               "* @param values The X and Y values, in that order.\n")
           .def(py::init<const espp::Vector2d<int> &>(), py::arg("other"),
-               "*\n   * @brief Vector copy constructor.\n   * @param other Vector to copy.\n")
+               "*\n   * @brief Vector copy constructor.\n   * @param other "
+               "Vector to copy.\n")
+          .def_static("zero", &espp::Vector2d<int>::zero, "/ @brief The vector (0, 0).")
+          .def_static("unit_x", &espp::Vector2d<int>::unit_x, "/ @brief The unit vector along X.")
+          .def_static("unit_y", &espp::Vector2d<int>::unit_y, "/ @brief The unit vector along Y.")
           .def("magnitude", &espp::Vector2d<int>::magnitude,
-               "*\n   * @brief Returns vector magnitude: ||v||.\n   * @return The magnitude.\n")
+               "*\n   * @brief Returns vector magnitude: ||v||.\n   * "
+               "@return The magnitude. For a floating point vector, without "
+               "overflow or\n   *         underflow in between (std::hypot). "
+               "For an integer vector, the\n   *         square root "
+               "truncated: Vector2i(1, 1).magnitude() is 1.\n")
           .def("magnitude_squared", &espp::Vector2d<int>::magnitude_squared,
-               "*\n   * @brief Returns vector magnitude squared: ||v||^2.\n   * @return The "
-               "magnitude squared.\n")
+               "*\n   * @brief Returns vector magnitude squared: ||v||^2.\n  "
+               " * @return The magnitude squared.\n")
+          .def("distance", &espp::Vector2d<int>::distance, py::arg("other"),
+               "*\n   * @brief Distance from this point to another.\n   * "
+               "@param other The other point.\n   * @return ||this - other||, "
+               "truncated for an integer vector (see magnitude()).\n")
           .def(
               "x", [](espp::Vector2d<int> &self) { return self.x(); },
-              "*\n   * @brief Getter for the x value.\n   * @return The current x value.\n")
+              "*\n   * @brief Getter for the x value.\n   * @return The "
+              "current x value.\n")
           .def("x", py::overload_cast<int>(&espp::Vector2d<int>::x), py::arg("v"),
-               "*\n   * @brief Setter for the x value.\n   * @param v New value for \\c x.\n")
+               "*\n   * @brief Setter for the x value.\n   * @param v New "
+               "value for \\c x.\n")
           .def(
               "y", [](espp::Vector2d<int> &self) { return self.y(); },
-              "*\n   * @brief Getter for the y value.\n   * @return The current y value.\n")
+              "*\n   * @brief Getter for the y value.\n   * @return The "
+              "current y value.\n")
           .def("y", py::overload_cast<int>(&espp::Vector2d<int>::y), py::arg("v"),
-               "*\n   * @brief Setter for the y value.\n   * @param v New value for \\c y.\n")
+               "*\n   * @brief Setter for the y value.\n   * @param v New "
+               "value for \\c y.\n")
+          .def("to_array", &espp::Vector2d<int>::to_array,
+               "*\n   * @brief The two values as an array.\n   * @return {x, "
+               "y}.\n")
           .def(
               "__lt__",
               [](const espp::Vector2d<int> &self, const espp::Vector2d<int> &other) -> bool {
@@ -728,9 +751,11 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare against.\n  "
+              " * @return -1 if this vector is less than \\p other, 0 if "
+              "they are equal, 1 if\n   *         this vector is greater "
+              "than \\p other (by x, then by y).\n")
           .def(
               "__le__",
               [](const espp::Vector2d<int> &self, const espp::Vector2d<int> &other) -> bool {
@@ -739,9 +764,11 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare against.\n  "
+              " * @return -1 if this vector is less than \\p other, 0 if "
+              "they are equal, 1 if\n   *         this vector is greater "
+              "than \\p other (by x, then by y).\n")
           .def(
               "__eq__",
               [](const espp::Vector2d<int> &self, const espp::Vector2d<int> &other) -> bool {
@@ -750,9 +777,11 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare against.\n  "
+              " * @return -1 if this vector is less than \\p other, 0 if "
+              "they are equal, 1 if\n   *         this vector is greater "
+              "than \\p other (by x, then by y).\n")
           .def(
               "__ge__",
               [](const espp::Vector2d<int> &self, const espp::Vector2d<int> &other) -> bool {
@@ -761,9 +790,11 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare against.\n  "
+              " * @return -1 if this vector is less than \\p other, 0 if "
+              "they are equal, 1 if\n   *         this vector is greater "
+              "than \\p other (by x, then by y).\n")
           .def(
               "__gt__",
               [](const espp::Vector2d<int> &self, const espp::Vector2d<int> &other) -> bool {
@@ -772,101 +803,185 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
-          .def("__getitem__", &espp::Vector2d<int>::operator[], py::arg("index"),
-               "*\n   * @brief Index operator for vector elements.\n   * @note Returns a mutable "
-               "reference to the element.\n   * @param index The index to return.\n   * @return "
-               "Mutable reference to the element at \\p index.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare against.\n  "
+              " * @return -1 if this vector is less than \\p other, 0 if "
+              "they are equal, 1 if\n   *         this vector is greater "
+              "than \\p other (by x, then by y).\n")
+          .def("is_near", &espp::Vector2d<int>::is_near, py::arg("other"), py::arg("tolerance"),
+               "*\n   * @brief Whether this vector is within a tolerance of "
+               "another, per element.\n   * @param other The other vector.\n  "
+               " * @param tolerance The largest difference allowed in each "
+               "element.\n   * @return True if |this[i] - other[i]| <= "
+               "tolerance for each i.\n")
+
+          .def(
+              "__getitem__",
+              [](const espp::Vector2d<int> &self, py::ssize_t index) {
+                if (index < 0)
+                  index += 2;
+                if (index < 0 || index >= 2)
+                  throw py::index_error("Vector2d index out of range");
+                return self[static_cast<size_t>(index)];
+              },
+              py::arg("index"), "The element at index (0 = x, 1 = y; -1 = y).")
+          .def(
+              "__setitem__",
+              [](espp::Vector2d<int> &self, py::ssize_t index, int value) {
+                if (index < 0)
+                  index += 2;
+                if (index < 0 || index >= 2)
+                  throw py::index_error("Vector2d index out of range");
+                self[static_cast<size_t>(index)] = value;
+              },
+              py::arg("index"), py::arg("value"), "Set the element at index.")
+          .def(
+              "__len__", [](const espp::Vector2d<int> &) { return 2; }, "2: x and y.")
           .def(
               "__neg__", [](espp::Vector2d<int> &self) { return self.operator-(); },
-              "*\n   * @brief Negate the vector.\n   * @return The new vector which is the "
-              "negative.\n")
+              "*\n   * @brief Negate the vector.\n   * @return The new "
+              "vector which is the negative.\n")
           .def("__sub__",
                py::overload_cast<const espp::Vector2d<int> &>(&espp::Vector2d<int>::operator-,
                                                               py::const_),
                py::arg("rhs"),
-               "*\n   * @brief Return a new vector which is the provided vector subtracted from\n  "
-               " *        this vector.\n   * @param rhs The vector to subtract from this vector.\n "
-               "  * @return Resultant vector subtraction.\n")
+               "*\n   * @brief Return a new vector which is the provided "
+               "vector subtracted from\n   *        this vector.\n   * "
+               "@param rhs The vector to subtract from this vector.\n   * "
+               "@return Resultant vector subtraction.\n")
           .def("__isub__", &espp::Vector2d<int>::operator-=, py::arg("rhs"),
-               "*\n   * @brief Return the provided vector subtracted from this vector.\n   * "
-               "@param rhs The vector to subtract from this vector.\n   * @return Resultant vector "
-               "subtraction.\n")
+               "*\n   * @brief Return the provided vector subtracted from "
+               "this vector.\n   * @param rhs The vector to subtract from "
+               "this vector.\n   * @return Resultant vector subtraction.\n")
           .def("__add__", &espp::Vector2d<int>::operator+, py::arg("rhs"),
-               "*\n   * @brief Return a new vector, which is the addition of this vector and the\n "
-               "  *        provided vector.\n   * @param rhs The vector to add to this vector.\n   "
-               "* @return Resultant vector addition.\n")
+               "*\n   * @brief Return a new vector, which is the addition of "
+               "this vector and the\n   *        provided vector.\n   * "
+               "@param rhs The vector to add to this vector.\n   * @return "
+               "Resultant vector addition.\n")
           .def("__iadd__", &espp::Vector2d<int>::operator+=, py::arg("rhs"),
-               "*\n   * @brief Return the vector added with the provided vector.\n   * @param rhs "
-               "The vector to add to this vector.\n   * @return Resultant vector addition.\n")
+               "*\n   * @brief Return the vector added with the provided "
+               "vector.\n   * @param rhs The vector to add to this vector.\n "
+               "  * @return Resultant vector addition.\n")
           .def("__mul__", &espp::Vector2d<int>::operator*, py::arg("v"),
-               "*\n   * @brief Return a scaled version of the vector, multiplied by the provided\n "
-               "  *        value.\n   * @param v Value the vector should be multiplied by.\n   * "
-               "@return Resultant scaled vector.\n")
+               "*\n   * @brief Return a scaled version of the vector, "
+               "multiplied by the provided\n   *        value.\n   * @param "
+               "v Value the vector should be multiplied by.\n   * @return "
+               "Resultant scaled vector.\n")
           .def("__imul__", &espp::Vector2d<int>::operator*=, py::arg("v"),
-               "*\n   * @brief Return the vector multiplied by the provided value.\n   * @param v "
-               "Value the vector should be scaled by.\n   * @return Resultant scaled vector.\n")
+               "*\n   * @brief Return the vector multiplied by the provided "
+               "value.\n   * @param v Value the vector should be scaled "
+               "by.\n   * @return Resultant scaled vector.\n")
           .def("__truediv__",
                py::overload_cast<const int &>(&espp::Vector2d<int>::operator/, py::const_),
                py::arg("v"),
-               "*\n   * @brief Return a scaled version of the vector, divided by the provided\n   "
-               "*        value.\n   * @param v Value the vector should be divided by.\n   * "
-               "@return Resultant scaled vector.\n")
+               "*\n   * @brief Return a scaled version of the vector, "
+               "divided by the provided\n   *        value.\n   * @param v "
+               "Value the vector should be divided by. Dividing by 0 returns "
+               "the\n   *          vector unchanged.\n   * @return Resultant "
+               "scaled vector.\n")
           .def("__truediv__",
                py::overload_cast<const espp::Vector2d<int> &>(&espp::Vector2d<int>::operator/,
                                                               py::const_),
                py::arg("v"),
-               "*\n   * @brief Return a scaled version of the vector, divided by the provided\n   "
-               "*        vector value. Scales x and y independently.\n   * @param v Vector values "
-               "the vector should be divided by.\n   * @return Resultant scaled vector.\n")
+               "*\n   * @brief Return a scaled version of the vector, divided "
+               "by the provided\n   *        vector value. Scales x and y "
+               "independently.\n   * @param v Vector values the vector should "
+               "be divided by. An element of 0\n   *          leaves that "
+               "element unchanged.\n   * @return Resultant scaled vector.\n")
           .def("__itruediv__", py::overload_cast<const int &>(&espp::Vector2d<int>::operator/=),
                py::arg("v"),
-               "*\n   * @brief Return the vector divided by the provided value.\n   * @param v "
-               "Value the vector should be divided by.\n   * @return Resultant scaled vector.\n")
+               "*\n   * @brief Return the vector divided by the provided "
+               "value.\n   * @param v Value the vector should be divided by. "
+               "Dividing by 0 leaves the\n   *          vector unchanged.\n  "
+               " * @return Resultant scaled vector.\n")
           .def("__itruediv__",
                py::overload_cast<const espp::Vector2d<int> &>(&espp::Vector2d<int>::operator/=),
                py::arg("v"),
-               "*\n   * @brief Return the vector divided by the provided vector values.\n   * "
-               "@param v Vector of values the vector should be divided by.\n   * @return Resultant "
-               "scaled vector.\n")
+               "*\n   * @brief Return the vector divided by the provided "
+               "vector values.\n   * @param v Vector of values the vector "
+               "should be divided by. An element of\n   *          0 leaves "
+               "that element unchanged.\n   * @return Resultant scaled "
+               "vector.\n")
+          .def("scaled", &espp::Vector2d<int>::scaled, py::arg("other"),
+               "*\n   * @brief Element-wise (Hadamard) product.\n   * @param "
+               "other The other vector.\n   * @return (x * other.x, y * "
+               "other.y).\n")
           .def("dot", &espp::Vector2d<int>::dot, py::arg("other"),
-               "*\n   * @brief Dot product of this vector with another vector.\n   * @param other "
-               "The second vector\n   * @return The dot product (x1*x2 + y1*y2)\n")
+               "*\n   * @brief Dot product of this vector with another "
+               "vector.\n   * @param other The second vector\n   * @return "
+               "The dot product (x1*x2 + y1*y2)\n")
+          .def("cross", &espp::Vector2d<int>::cross, py::arg("other"),
+               "*\n   * @brief The 2D cross product: the z part of the 3D "
+               "cross product of the\n   *        two vectors with z = 0.\n  "
+               " * @param other The second vector.\n   * @return x1*y2 - "
+               "y1*x2: > 0 when \\p other is counter-clockwise from this\n   "
+               "*         vector, 0 when they are parallel.\n")
+          .def("perpendicular", &espp::Vector2d<int>::perpendicular,
+               "*\n   * @brief This vector turned a quarter turn "
+               "counter-clockwise.\n   * @return (-y, x).\n")
           .def("normalized", &espp::Vector2d<int>::normalized,
-               "*\n   * @brief Return normalized (unit length) version of the vector.\n   * "
-               "@return The normalized vector.\n");
+               "*\n   * @brief Return normalized (unit length) version of "
+               "the vector.\n   * @return The normalized vector, or the "
+               "vector unchanged if it is zero. An\n   *         integer "
+               "vector is divided by its truncated magnitude.\n")
+          .def("normalize", &espp::Vector2d<int>::normalize,
+               "*\n   * @brief Normalize this vector in place (the zero "
+               "vector stays zero).\n   * @return This vector.\n");
   auto pyClassVector2d_float =
       py::class_<espp::Vector2d<float>>(
           m, "Vector2d_float", py::dynamic_attr(),
           "*\n * @brief Container representing a 2 dimensional vector.\n *\n * Provides "
-          "getters/setters, index operator, and vector / scalar math\n * utilities.\n *\n * "
+          "getters/setters, an index operator, and vector / scalar math\n * utilities (dot and "
+          "cross products, normalization, angles, rotation). Its\n * floating point math runs "
+          "in the vector's own type: a Vector2d<double>\n * computes in double.\n *\n * "
           "\\section vector_ex1 Example\n * \\snippet math_example.cpp vector2d example\n")
-          .def(
-              py::init<>(),
-              "*\n   * @brief Constructor for the vector (0, 0). Unlike the one from values, not\n "
-              "  *        explicit, so {} and a Config that leaves a Vector2d out compile.\n")
+          .def(py::init<>(), "*\n   * @brief Constructor for the vector (0, 0). Unlike "
+                             "the one from values, not\n   *        explicit, so {} and "
+                             "a Config that leaves a Vector2d out compile.\n")
           .def(py::init<float, float>(), py::arg("x"), py::arg("y") = 0,
-               "*\n   * @brief Constructor for the vector.\n   * @param x The starting X value.\n  "
-               " * @param y The starting Y value.\n")
+               "*\n   * @brief Constructor for the vector.\n   * @param x "
+               "The starting X value.\n   * @param y The starting Y "
+               "value.\n")
+          .def(py::init<const std::array<float, 2> &>(), py::arg("values"),
+               "*\n   * @brief Constructor from an array of two values.\n "
+               "  * @param values The X and Y values, in that order.\n")
           .def(py::init<const espp::Vector2d<float> &>(), py::arg("other"),
-               "*\n   * @brief Vector copy constructor.\n   * @param other Vector to copy.\n")
+               "*\n   * @brief Vector copy constructor.\n   * @param "
+               "other Vector to copy.\n")
+          .def_static("zero", &espp::Vector2d<float>::zero, "/ @brief The vector (0, 0).")
+          .def_static("unit_x", &espp::Vector2d<float>::unit_x, "/ @brief The unit vector along X.")
+          .def_static("unit_y", &espp::Vector2d<float>::unit_y, "/ @brief The unit vector along Y.")
           .def("magnitude", &espp::Vector2d<float>::magnitude,
-               "*\n   * @brief Returns vector magnitude: ||v||.\n   * @return The magnitude.\n")
+               "*\n   * @brief Returns vector magnitude: ||v||.\n   * "
+               "@return The magnitude. For a floating point vector, "
+               "without overflow or\n   *         underflow in between "
+               "(std::hypot). For an integer vector, the\n   *         "
+               "square root truncated: Vector2i(1, 1).magnitude() is 1.\n")
           .def("magnitude_squared", &espp::Vector2d<float>::magnitude_squared,
-               "*\n   * @brief Returns vector magnitude squared: ||v||^2.\n   * @return The "
-               "magnitude squared.\n")
+               "*\n   * @brief Returns vector magnitude squared: "
+               "||v||^2.\n   * @return The magnitude squared.\n")
+          .def("distance", &espp::Vector2d<float>::distance, py::arg("other"),
+               "*\n   * @brief Distance from this point to another.\n   * "
+               "@param other The other point.\n   * @return ||this - "
+               "other||, truncated for an integer vector (see "
+               "magnitude()).\n")
           .def(
               "x", [](espp::Vector2d<float> &self) { return self.x(); },
-              "*\n   * @brief Getter for the x value.\n   * @return The current x value.\n")
+              "*\n   * @brief Getter for the x value.\n   * @return The "
+              "current x value.\n")
           .def("x", py::overload_cast<float>(&espp::Vector2d<float>::x), py::arg("v"),
-               "*\n   * @brief Setter for the x value.\n   * @param v New value for \\c x.\n")
+               "*\n   * @brief Setter for the x value.\n   * @param v New "
+               "value for \\c x.\n")
           .def(
               "y", [](espp::Vector2d<float> &self) { return self.y(); },
-              "*\n   * @brief Getter for the y value.\n   * @return The current y value.\n")
+              "*\n   * @brief Getter for the y value.\n   * @return The "
+              "current y value.\n")
           .def("y", py::overload_cast<float>(&espp::Vector2d<float>::y), py::arg("v"),
-               "*\n   * @brief Setter for the y value.\n   * @param v New value for \\c y.\n")
+               "*\n   * @brief Setter for the y value.\n   * @param v New "
+               "value for \\c y.\n")
+          .def("to_array", &espp::Vector2d<float>::to_array,
+               "*\n   * @brief The two values as an array.\n   * @return "
+               "{x, y}.\n")
           .def(
               "__lt__",
               [](const espp::Vector2d<float> &self, const espp::Vector2d<float> &other) -> bool {
@@ -875,9 +990,11 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare "
+              "against.\n   * @return -1 if this vector is less than \\p "
+              "other, 0 if they are equal, 1 if\n   *         this vector "
+              "is greater than \\p other (by x, then by y).\n")
           .def(
               "__le__",
               [](const espp::Vector2d<float> &self, const espp::Vector2d<float> &other) -> bool {
@@ -886,9 +1003,11 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare "
+              "against.\n   * @return -1 if this vector is less than \\p "
+              "other, 0 if they are equal, 1 if\n   *         this vector "
+              "is greater than \\p other (by x, then by y).\n")
           .def(
               "__eq__",
               [](const espp::Vector2d<float> &self, const espp::Vector2d<float> &other) -> bool {
@@ -897,9 +1016,11 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare "
+              "against.\n   * @return -1 if this vector is less than \\p "
+              "other, 0 if they are equal, 1 if\n   *         this vector "
+              "is greater than \\p other (by x, then by y).\n")
           .def(
               "__ge__",
               [](const espp::Vector2d<float> &self, const espp::Vector2d<float> &other) -> bool {
@@ -908,9 +1029,11 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare "
+              "against.\n   * @return -1 if this vector is less than \\p "
+              "other, 0 if they are equal, 1 if\n   *         this vector "
+              "is greater than \\p other (by x, then by y).\n")
           .def(
               "__gt__",
               [](const espp::Vector2d<float> &self, const espp::Vector2d<float> &other) -> bool {
@@ -919,71 +1042,132 @@ void py_init_module_espp(py::module &m) {
                 return cmp(other);
               },
               py::arg("other"),
-              "*\n   * @brief Spaceship operator for comparing two vectors.\n   * @param other The "
-              "vector to compare against.\n   * @return -1 if this vector is less than \\p other, "
-              "0 if they are equal, 1 if\n   *         this vector is greater than \\p other.\n")
-          .def("__getitem__", &espp::Vector2d<float>::operator[], py::arg("index"),
-               "*\n   * @brief Index operator for vector elements.\n   * @note Returns a mutable "
-               "reference to the element.\n   * @param index The index to return.\n   * @return "
-               "Mutable reference to the element at \\p index.\n")
+              "*\n   * @brief Spaceship operator for comparing two "
+              "vectors.\n   * @param other The vector to compare "
+              "against.\n   * @return -1 if this vector is less than \\p "
+              "other, 0 if they are equal, 1 if\n   *         this vector "
+              "is greater than \\p other (by x, then by y).\n")
+          .def("is_near", &espp::Vector2d<float>::is_near, py::arg("other"), py::arg("tolerance"),
+               "*\n   * @brief Whether this vector is within a tolerance "
+               "of another, per element.\n   * @param other The other "
+               "vector.\n   * @param tolerance The largest difference "
+               "allowed in each element.\n   * @return True if |this[i] - "
+               "other[i]| <= tolerance for each i.\n")
+
+          .def(
+              "__getitem__",
+              [](const espp::Vector2d<float> &self, py::ssize_t index) {
+                if (index < 0)
+                  index += 2;
+                if (index < 0 || index >= 2)
+                  throw py::index_error("Vector2d index out of range");
+                return self[static_cast<size_t>(index)];
+              },
+              py::arg("index"), "The element at index (0 = x, 1 = y; -1 = y).")
+          .def(
+              "__setitem__",
+              [](espp::Vector2d<float> &self, py::ssize_t index, float value) {
+                if (index < 0)
+                  index += 2;
+                if (index < 0 || index >= 2)
+                  throw py::index_error("Vector2d index out of range");
+                self[static_cast<size_t>(index)] = value;
+              },
+              py::arg("index"), py::arg("value"), "Set the element at index.")
+          .def(
+              "__len__", [](const espp::Vector2d<float> &) { return 2; }, "2: x and y.")
           .def(
               "__neg__", [](espp::Vector2d<float> &self) { return self.operator-(); },
-              "*\n   * @brief Negate the vector.\n   * @return The new vector which is the "
-              "negative.\n")
+              "*\n   * @brief Negate the vector.\n   * @return The new "
+              "vector which is the negative.\n")
           .def("__sub__",
                py::overload_cast<const espp::Vector2d<float> &>(&espp::Vector2d<float>::operator-,
                                                                 py::const_),
                py::arg("rhs"),
-               "*\n   * @brief Return a new vector which is the provided vector subtracted from\n  "
-               " *        this vector.\n   * @param rhs The vector to subtract from this vector.\n "
-               "  * @return Resultant vector subtraction.\n")
+               "*\n   * @brief Return a new vector which is the provided "
+               "vector subtracted from\n   *        this vector.\n   * "
+               "@param rhs The vector to subtract from this vector.\n   * "
+               "@return Resultant vector subtraction.\n")
           .def("__isub__", &espp::Vector2d<float>::operator-=, py::arg("rhs"),
-               "*\n   * @brief Return the provided vector subtracted from this vector.\n   * "
-               "@param rhs The vector to subtract from this vector.\n   * @return Resultant vector "
-               "subtraction.\n")
+               "*\n   * @brief Return the provided vector subtracted from "
+               "this vector.\n   * @param rhs The vector to subtract from "
+               "this vector.\n   * @return Resultant vector subtraction.\n")
           .def("__add__", &espp::Vector2d<float>::operator+, py::arg("rhs"),
-               "*\n   * @brief Return a new vector, which is the addition of this vector and the\n "
-               "  *        provided vector.\n   * @param rhs The vector to add to this vector.\n   "
-               "* @return Resultant vector addition.\n")
+               "*\n   * @brief Return a new vector, which is the addition "
+               "of this vector and the\n   *        provided vector.\n   "
+               "* @param rhs The vector to add to this vector.\n   * "
+               "@return Resultant vector addition.\n")
           .def("__iadd__", &espp::Vector2d<float>::operator+=, py::arg("rhs"),
-               "*\n   * @brief Return the vector added with the provided vector.\n   * @param rhs "
-               "The vector to add to this vector.\n   * @return Resultant vector addition.\n")
+               "*\n   * @brief Return the vector added with the provided "
+               "vector.\n   * @param rhs The vector to add to this "
+               "vector.\n   * @return Resultant vector addition.\n")
           .def("__mul__", &espp::Vector2d<float>::operator*, py::arg("v"),
-               "*\n   * @brief Return a scaled version of the vector, multiplied by the provided\n "
-               "  *        value.\n   * @param v Value the vector should be multiplied by.\n   * "
+               "*\n   * @brief Return a scaled version of the vector, "
+               "multiplied by the provided\n   *        value.\n   * "
+               "@param v Value the vector should be multiplied by.\n   * "
                "@return Resultant scaled vector.\n")
           .def("__imul__", &espp::Vector2d<float>::operator*=, py::arg("v"),
-               "*\n   * @brief Return the vector multiplied by the provided value.\n   * @param v "
-               "Value the vector should be scaled by.\n   * @return Resultant scaled vector.\n")
+               "*\n   * @brief Return the vector multiplied by the "
+               "provided value.\n   * @param v Value the vector should be "
+               "scaled by.\n   * @return Resultant scaled vector.\n")
           .def("__truediv__",
                py::overload_cast<const float &>(&espp::Vector2d<float>::operator/, py::const_),
                py::arg("v"),
-               "*\n   * @brief Return a scaled version of the vector, divided by the provided\n   "
-               "*        value.\n   * @param v Value the vector should be divided by.\n   * "
+               "*\n   * @brief Return a scaled version of the vector, "
+               "divided by the provided\n   *        value.\n   * @param "
+               "v Value the vector should be divided by. Dividing by 0 "
+               "returns the\n   *          vector unchanged.\n   * "
                "@return Resultant scaled vector.\n")
           .def("__truediv__",
                py::overload_cast<const espp::Vector2d<float> &>(&espp::Vector2d<float>::operator/,
                                                                 py::const_),
                py::arg("v"),
-               "*\n   * @brief Return a scaled version of the vector, divided by the provided\n   "
-               "*        vector value. Scales x and y independently.\n   * @param v Vector values "
-               "the vector should be divided by.\n   * @return Resultant scaled vector.\n")
+               "*\n   * @brief Return a scaled version of the vector, "
+               "divided by the provided\n   *        vector value. Scales "
+               "x and y independently.\n   * @param v Vector values the "
+               "vector should be divided by. An element of 0\n   *        "
+               "  leaves that element unchanged.\n   * @return Resultant "
+               "scaled vector.\n")
           .def("__itruediv__", py::overload_cast<const float &>(&espp::Vector2d<float>::operator/=),
                py::arg("v"),
-               "*\n   * @brief Return the vector divided by the provided value.\n   * @param v "
-               "Value the vector should be divided by.\n   * @return Resultant scaled vector.\n")
+               "*\n   * @brief Return the vector divided by the provided "
+               "value.\n   * @param v Value the vector should be divided "
+               "by. Dividing by 0 leaves the\n   *          vector "
+               "unchanged.\n   * @return Resultant scaled vector.\n")
           .def("__itruediv__",
                py::overload_cast<const espp::Vector2d<float> &>(&espp::Vector2d<float>::operator/=),
                py::arg("v"),
-               "*\n   * @brief Return the vector divided by the provided vector values.\n   * "
-               "@param v Vector of values the vector should be divided by.\n   * @return Resultant "
+               "*\n   * @brief Return the vector divided by the provided "
+               "vector values.\n   * @param v Vector of values the vector "
+               "should be divided by. An element of\n   *          0 "
+               "leaves that element unchanged.\n   * @return Resultant "
                "scaled vector.\n")
+          .def("scaled", &espp::Vector2d<float>::scaled, py::arg("other"),
+               "*\n   * @brief Element-wise (Hadamard) product.\n   * "
+               "@param other The other vector.\n   * @return (x * "
+               "other.x, y * other.y).\n")
           .def("dot", &espp::Vector2d<float>::dot, py::arg("other"),
-               "*\n   * @brief Dot product of this vector with another vector.\n   * @param other "
-               "The second vector\n   * @return The dot product (x1*x2 + y1*y2)\n")
+               "*\n   * @brief Dot product of this vector with another "
+               "vector.\n   * @param other The second vector\n   * "
+               "@return The dot product (x1*x2 + y1*y2)\n")
+          .def("cross", &espp::Vector2d<float>::cross, py::arg("other"),
+               "*\n   * @brief The 2D cross product: the z part of the 3D "
+               "cross product of the\n   *        two vectors with z = "
+               "0.\n   * @param other The second vector.\n   * @return "
+               "x1*y2 - y1*x2: > 0 when \\p other is counter-clockwise "
+               "from this\n   *         vector, 0 when they are "
+               "parallel.\n")
+          .def("perpendicular", &espp::Vector2d<float>::perpendicular,
+               "*\n   * @brief This vector turned a quarter turn "
+               "counter-clockwise.\n   * @return (-y, x).\n")
           .def("normalized", &espp::Vector2d<float>::normalized,
-               "*\n   * @brief Return normalized (unit length) version of the vector.\n   * "
-               "@return The normalized vector.\n");
+               "*\n   * @brief Return normalized (unit length) version of "
+               "the vector.\n   * @return The normalized vector, or the "
+               "vector unchanged if it is zero. An\n   *         integer "
+               "vector is divided by its truncated magnitude.\n")
+          .def("normalize", &espp::Vector2d<float>::normalize,
+               "*\n   * @brief Normalize this vector in place (the zero "
+               "vector stays zero).\n   * @return This vector.\n");
   ////////////////////    </generated_from:vector2d.hpp>    ////////////////////
 
   ////////////////////    <generated_from:vector3d.hpp>    ////////////////////

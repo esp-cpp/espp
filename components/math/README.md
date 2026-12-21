@@ -9,9 +9,12 @@ used math operations.
 **Table of Contents**
 
 - [Math Component](#math-component)
+  - [Angles](#angles)
   - [Bezier](#bezier)
   - [Fast Math](#fast-math)
   - [Gaussian](#gaussian)
+  - [Matrix](#matrix)
+  - [Pose2d and Twist2d](#pose2d-and-twist2d)
   - [Range Mapper](#range-mapper)
   - [Vector2d (2 Dimensional Vector)](#vector2d-2-dimensional-vector)
   - [Vector3d (3 Dimensional Vector)](#vector3d-3-dimensional-vector)
@@ -19,6 +22,14 @@ used math operations.
   - [Example](#example)
 
 <!-- markdown-toc end -->
+
+## Angles
+
+The `angle` header provides helpers for angles in radians: `wrap_angle` (to
+[-pi, pi]), `wrap_angle_positive` (to [0, 2 pi)), `angle_difference` (the
+shortest signed rotation between two angles), `unwrap_angle` (the same direction
+nearest a reference, to follow a wrapped reading continuously or to read a
+joint whose travel crosses +-pi). `deg_to_rad` / `rad_to_deg` are in `fast_math`.
 
 ## Bezier
 
@@ -57,6 +68,27 @@ The `gaussian` class provides an implementation of the gaussian function:
 The class allows for dynamically changing the $\alpha$, $\beta$, and $\gamma$
 parameters.
 
+## Matrix
+
+The `Matrix<T, R, C>` is a small fixed-size, allocation-free matrix (stored row
+by row) with what robot kinematics needs: products, transpose, determinant,
+inverse, `solve` (LU with partial pivoting), `solve_symmetric` (for normal
+equations, with symmetric pivoting that also detects rank loss) and
+`damped_least_squares` (bounded steps near a singularity, for inverse
+kinematics). 2x2 and 3x3 matrices multiply `Vector2d` and `Vector3d` directly;
+`ColumnVector<T, N>` is an N x 1 matrix.
+
+## Pose2d and Twist2d
+
+`Pose2d` (x, y, yaw, in double) is a planar pose and a rigid 2D transform:
+compose poses like frames (`a * b`), `inverse()`, `transform()` a point,
+`between()` two poses, and move exactly along a constant-twist arc
+(`moved_by()`, the SE(2) `exp()` / `log()`). `Twist2d` (vx, vy, wz, in float) is
+a planar body velocity, or a displacement over a step. Both follow REP-103 (x
+forward, y left, counter-clockwise positive) in SI units; `Pose2f` and
+`Twist2f64` are the other precisions. The `drive_kinematics` component's
+kinematics and odometry use them.
+
 ## Range Mapper
 
 The `RangeMapper` provides a class which allows you to map from a configurable
@@ -64,8 +96,11 @@ input range to a standardized output range of [-1,1].
 
 ## Vector2d (2 Dimensional Vector)
 
-The `Vector2d` provides a container for a 2-dimensional vector with associated
-math operations implemented.
+The `Vector2d` provides a container for a 2-dimensional vector: element access,
+arithmetic, dot and (scalar) cross products, the perpendicular, normalization,
+projection, rotation, and the signed and unsigned angle between two vectors. Its
+floating point math runs in its own type, so a `Vector2d<double>` computes in
+double.
 
 ## Vector3d (3 Dimensional Vector)
 

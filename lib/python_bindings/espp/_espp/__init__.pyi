@@ -1136,13 +1136,30 @@ class Vector2d_int:
     *
      * @brief Container representing a 2 dimensional vector.
      *
-     * Provides getters/setters, index operator, and vector / scalar math
-     * utilities.
+     * Provides getters/setters, an index operator, and vector / scalar math
+     * utilities (dot and cross products, normalization, angles, rotation). Its
+     * floating point math runs in the vector's own type: a Vector2d<double>
+     * computes in double.
      *
      * \\section vector_ex1 Example
      * \\snippet math_example.cpp vector2d example
     """
     __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+    @staticmethod
+    def unit_x() -> Vector2d_int:
+        """
+        / @brief The unit vector along X.
+        """
+    @staticmethod
+    def unit_y() -> Vector2d_int:
+        """
+        / @brief The unit vector along Y.
+        """
+    @staticmethod
+    def zero() -> Vector2d_int:
+        """
+        / @brief The vector (0, 0).
+        """
     def __add__(self, rhs: Vector2d_int) -> Vector2d_int:
         """
         *
@@ -1157,7 +1174,7 @@ class Vector2d_int:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
         """
     def __ge__(self, other: Vector2d_int) -> bool:
         """
@@ -1165,15 +1182,11 @@ class Vector2d_int:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
         """
     def __getitem__(self, index: typing.SupportsInt | typing.SupportsIndex) -> int:
         """
-        *
-           * @brief Index operator for vector elements.
-           * @note Returns a mutable reference to the element.
-           * @param index The index to return.
-           * @return Mutable reference to the element at \\p index.
+        The element at index (0 = x, 1 = y; -1 = y).
         """
     def __gt__(self, other: Vector2d_int) -> bool:
         """
@@ -1181,7 +1194,7 @@ class Vector2d_int:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
         """
     def __iadd__(self, rhs: Vector2d_int) -> Vector2d_int:
         """
@@ -1213,6 +1226,13 @@ class Vector2d_int:
            * @param y The starting Y value.
         """
     @typing.overload
+    def __init__(self, values: typing.Annotated[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], "FixedSize(2)"]) -> None:
+        """
+        *
+           * @brief Constructor from an array of two values.
+           * @param values The X and Y values, in that order.
+        """
+    @typing.overload
     def __init__(self, other: Vector2d_int) -> None:
         """
         *
@@ -1231,7 +1251,8 @@ class Vector2d_int:
         """
         *
            * @brief Return the vector divided by the provided value.
-           * @param v Value the vector should be divided by.
+           * @param v Value the vector should be divided by. Dividing by 0 leaves the
+           *          vector unchanged.
            * @return Resultant scaled vector.
         """
     @typing.overload
@@ -1239,7 +1260,8 @@ class Vector2d_int:
         """
         *
            * @brief Return the vector divided by the provided vector values.
-           * @param v Vector of values the vector should be divided by.
+           * @param v Vector of values the vector should be divided by. An element of
+           *          0 leaves that element unchanged.
            * @return Resultant scaled vector.
         """
     def __le__(self, other: Vector2d_int) -> bool:
@@ -1248,7 +1270,11 @@ class Vector2d_int:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
+        """
+    def __len__(self) -> int:
+        """
+        2: x and y.
         """
     def __lt__(self, other: Vector2d_int) -> bool:
         """
@@ -1256,7 +1282,7 @@ class Vector2d_int:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
         """
     def __mul__(self, v: typing.SupportsInt | typing.SupportsIndex) -> Vector2d_int:
         """
@@ -1272,6 +1298,10 @@ class Vector2d_int:
            * @brief Negate the vector.
            * @return The new vector which is the negative.
         """
+    def __setitem__(self, index: typing.SupportsInt | typing.SupportsIndex, value: typing.SupportsInt | typing.SupportsIndex) -> None:
+        """
+        Set the element at index.
+        """
     def __sub__(self, rhs: Vector2d_int) -> Vector2d_int:
         """
         *
@@ -1286,7 +1316,8 @@ class Vector2d_int:
         *
            * @brief Return a scaled version of the vector, divided by the provided
            *        value.
-           * @param v Value the vector should be divided by.
+           * @param v Value the vector should be divided by. Dividing by 0 returns the
+           *          vector unchanged.
            * @return Resultant scaled vector.
         """
     @typing.overload
@@ -1295,8 +1326,25 @@ class Vector2d_int:
         *
            * @brief Return a scaled version of the vector, divided by the provided
            *        vector value. Scales x and y independently.
-           * @param v Vector values the vector should be divided by.
+           * @param v Vector values the vector should be divided by. An element of 0
+           *          leaves that element unchanged.
            * @return Resultant scaled vector.
+        """
+    def cross(self, other: Vector2d_int) -> int:
+        """
+        *
+           * @brief The 2D cross product: the z part of the 3D cross product of the
+           *        two vectors with z = 0.
+           * @param other The second vector.
+           * @return x1*y2 - y1*x2: > 0 when \\p other is counter-clockwise from this
+           *         vector, 0 when they are parallel.
+        """
+    def distance(self, other: Vector2d_int) -> int:
+        """
+        *
+           * @brief Distance from this point to another.
+           * @param other The other point.
+           * @return ||this - other||, truncated for an integer vector (see magnitude()).
         """
     def dot(self, other: Vector2d_int) -> int:
         """
@@ -1305,11 +1353,21 @@ class Vector2d_int:
            * @param other The second vector
            * @return The dot product (x1*x2 + y1*y2)
         """
+    def is_near(self, other: Vector2d_int, tolerance: typing.SupportsInt | typing.SupportsIndex) -> bool:
+        """
+        *
+           * @brief Whether this vector is within a tolerance of another, per element.
+           * @param other The other vector.
+           * @param tolerance The largest difference allowed in each element.
+           * @return True if |this[i] - other[i]| <= tolerance for each i.
+        """
     def magnitude(self) -> int:
         """
         *
            * @brief Returns vector magnitude: ||v||.
-           * @return The magnitude.
+           * @return The magnitude. For a floating point vector, without overflow or
+           *         underflow in between (std::hypot). For an integer vector, the
+           *         square root truncated: Vector2i(1, 1).magnitude() is 1.
         """
     def magnitude_squared(self) -> int:
         """
@@ -1317,11 +1375,37 @@ class Vector2d_int:
            * @brief Returns vector magnitude squared: ||v||^2.
            * @return The magnitude squared.
         """
+    def normalize(self) -> Vector2d_int:
+        """
+        *
+           * @brief Normalize this vector in place (the zero vector stays zero).
+           * @return This vector.
+        """
     def normalized(self) -> Vector2d_int:
         """
         *
            * @brief Return normalized (unit length) version of the vector.
-           * @return The normalized vector.
+           * @return The normalized vector, or the vector unchanged if it is zero. An
+           *         integer vector is divided by its truncated magnitude.
+        """
+    def perpendicular(self) -> Vector2d_int:
+        """
+        *
+           * @brief This vector turned a quarter turn counter-clockwise.
+           * @return (-y, x).
+        """
+    def scaled(self, other: Vector2d_int) -> Vector2d_int:
+        """
+        *
+           * @brief Element-wise (Hadamard) product.
+           * @param other The other vector.
+           * @return (x * other.x, y * other.y).
+        """
+    def to_array(self) -> typing.Annotated[list[int], "FixedSize(2)"]:
+        """
+        *
+           * @brief The two values as an array.
+           * @return {x, y}.
         """
     @typing.overload
     def x(self) -> int:
@@ -1356,13 +1440,30 @@ class Vector2d_float:
     *
      * @brief Container representing a 2 dimensional vector.
      *
-     * Provides getters/setters, index operator, and vector / scalar math
-     * utilities.
+     * Provides getters/setters, an index operator, and vector / scalar math
+     * utilities (dot and cross products, normalization, angles, rotation). Its
+     * floating point math runs in the vector's own type: a Vector2d<double>
+     * computes in double.
      *
      * \\section vector_ex1 Example
      * \\snippet math_example.cpp vector2d example
     """
     __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+    @staticmethod
+    def unit_x() -> Vector2d_float:
+        """
+        / @brief The unit vector along X.
+        """
+    @staticmethod
+    def unit_y() -> Vector2d_float:
+        """
+        / @brief The unit vector along Y.
+        """
+    @staticmethod
+    def zero() -> Vector2d_float:
+        """
+        / @brief The vector (0, 0).
+        """
     def __add__(self, rhs: Vector2d_float) -> Vector2d_float:
         """
         *
@@ -1377,7 +1478,7 @@ class Vector2d_float:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
         """
     def __ge__(self, other: Vector2d_float) -> bool:
         """
@@ -1385,15 +1486,11 @@ class Vector2d_float:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
         """
     def __getitem__(self, index: typing.SupportsInt | typing.SupportsIndex) -> float:
         """
-        *
-           * @brief Index operator for vector elements.
-           * @note Returns a mutable reference to the element.
-           * @param index The index to return.
-           * @return Mutable reference to the element at \\p index.
+        The element at index (0 = x, 1 = y; -1 = y).
         """
     def __gt__(self, other: Vector2d_float) -> bool:
         """
@@ -1401,7 +1498,7 @@ class Vector2d_float:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
         """
     def __iadd__(self, rhs: Vector2d_float) -> Vector2d_float:
         """
@@ -1433,6 +1530,13 @@ class Vector2d_float:
            * @param y The starting Y value.
         """
     @typing.overload
+    def __init__(self, values: typing.Annotated[collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], "FixedSize(2)"]) -> None:
+        """
+        *
+           * @brief Constructor from an array of two values.
+           * @param values The X and Y values, in that order.
+        """
+    @typing.overload
     def __init__(self, other: Vector2d_float) -> None:
         """
         *
@@ -1451,7 +1555,8 @@ class Vector2d_float:
         """
         *
            * @brief Return the vector divided by the provided value.
-           * @param v Value the vector should be divided by.
+           * @param v Value the vector should be divided by. Dividing by 0 leaves the
+           *          vector unchanged.
            * @return Resultant scaled vector.
         """
     @typing.overload
@@ -1459,7 +1564,8 @@ class Vector2d_float:
         """
         *
            * @brief Return the vector divided by the provided vector values.
-           * @param v Vector of values the vector should be divided by.
+           * @param v Vector of values the vector should be divided by. An element of
+           *          0 leaves that element unchanged.
            * @return Resultant scaled vector.
         """
     def __le__(self, other: Vector2d_float) -> bool:
@@ -1468,7 +1574,11 @@ class Vector2d_float:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
+        """
+    def __len__(self) -> int:
+        """
+        2: x and y.
         """
     def __lt__(self, other: Vector2d_float) -> bool:
         """
@@ -1476,7 +1586,7 @@ class Vector2d_float:
            * @brief Spaceship operator for comparing two vectors.
            * @param other The vector to compare against.
            * @return -1 if this vector is less than \\p other, 0 if they are equal, 1 if
-           *         this vector is greater than \\p other.
+           *         this vector is greater than \\p other (by x, then by y).
         """
     def __mul__(self, v: typing.SupportsFloat | typing.SupportsIndex) -> Vector2d_float:
         """
@@ -1492,6 +1602,10 @@ class Vector2d_float:
            * @brief Negate the vector.
            * @return The new vector which is the negative.
         """
+    def __setitem__(self, index: typing.SupportsInt | typing.SupportsIndex, value: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Set the element at index.
+        """
     def __sub__(self, rhs: Vector2d_float) -> Vector2d_float:
         """
         *
@@ -1506,7 +1620,8 @@ class Vector2d_float:
         *
            * @brief Return a scaled version of the vector, divided by the provided
            *        value.
-           * @param v Value the vector should be divided by.
+           * @param v Value the vector should be divided by. Dividing by 0 returns the
+           *          vector unchanged.
            * @return Resultant scaled vector.
         """
     @typing.overload
@@ -1515,8 +1630,25 @@ class Vector2d_float:
         *
            * @brief Return a scaled version of the vector, divided by the provided
            *        vector value. Scales x and y independently.
-           * @param v Vector values the vector should be divided by.
+           * @param v Vector values the vector should be divided by. An element of 0
+           *          leaves that element unchanged.
            * @return Resultant scaled vector.
+        """
+    def cross(self, other: Vector2d_float) -> float:
+        """
+        *
+           * @brief The 2D cross product: the z part of the 3D cross product of the
+           *        two vectors with z = 0.
+           * @param other The second vector.
+           * @return x1*y2 - y1*x2: > 0 when \\p other is counter-clockwise from this
+           *         vector, 0 when they are parallel.
+        """
+    def distance(self, other: Vector2d_float) -> float:
+        """
+        *
+           * @brief Distance from this point to another.
+           * @param other The other point.
+           * @return ||this - other||, truncated for an integer vector (see magnitude()).
         """
     def dot(self, other: Vector2d_float) -> float:
         """
@@ -1525,11 +1657,21 @@ class Vector2d_float:
            * @param other The second vector
            * @return The dot product (x1*x2 + y1*y2)
         """
+    def is_near(self, other: Vector2d_float, tolerance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        *
+           * @brief Whether this vector is within a tolerance of another, per element.
+           * @param other The other vector.
+           * @param tolerance The largest difference allowed in each element.
+           * @return True if |this[i] - other[i]| <= tolerance for each i.
+        """
     def magnitude(self) -> float:
         """
         *
            * @brief Returns vector magnitude: ||v||.
-           * @return The magnitude.
+           * @return The magnitude. For a floating point vector, without overflow or
+           *         underflow in between (std::hypot). For an integer vector, the
+           *         square root truncated: Vector2i(1, 1).magnitude() is 1.
         """
     def magnitude_squared(self) -> float:
         """
@@ -1537,11 +1679,37 @@ class Vector2d_float:
            * @brief Returns vector magnitude squared: ||v||^2.
            * @return The magnitude squared.
         """
+    def normalize(self) -> Vector2d_float:
+        """
+        *
+           * @brief Normalize this vector in place (the zero vector stays zero).
+           * @return This vector.
+        """
     def normalized(self) -> Vector2d_float:
         """
         *
            * @brief Return normalized (unit length) version of the vector.
-           * @return The normalized vector.
+           * @return The normalized vector, or the vector unchanged if it is zero. An
+           *         integer vector is divided by its truncated magnitude.
+        """
+    def perpendicular(self) -> Vector2d_float:
+        """
+        *
+           * @brief This vector turned a quarter turn counter-clockwise.
+           * @return (-y, x).
+        """
+    def scaled(self, other: Vector2d_float) -> Vector2d_float:
+        """
+        *
+           * @brief Element-wise (Hadamard) product.
+           * @param other The other vector.
+           * @return (x * other.x, y * other.y).
+        """
+    def to_array(self) -> typing.Annotated[list[float], "FixedSize(2)"]:
+        """
+        *
+           * @brief The two values as an array.
+           * @return {x, y}.
         """
     @typing.overload
     def x(self) -> float:

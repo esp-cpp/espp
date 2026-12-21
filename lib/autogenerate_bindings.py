@@ -196,7 +196,37 @@ def _fix_template_class_nested(code: str) -> str:
         code, "pyClassVector2d_float", None,
         "espp::Vector2d", "float", "pyClassVector2d",
     )
+    code = _fix_vector2d_index(code)
     code = _fix_3d_math(code)
+    return code
+
+
+def _fix_vector2d_index(code: str) -> str:
+    # Vector2d's operator[] is not range-checked and has a const and a non-const overload (which
+    # read the same from python): bind a __getitem__ / __setitem__ that take python's indices
+    # (-1 is y) and raise IndexError outside them, as the sequence protocol expects, and __len__,
+    # as for Vector3d.
+    for targ in ("int", "float"):
+        v = re.escape(f"espp::Vector2d<{targ}>")
+        doc = r'(?:\s*"(?:[^"\\]|\\.)*")+'
+        mutable = re.compile(r'\.def\(\s*"__getitem__",\s*py::overload_cast<size_t>\(&' + v +
+                             r'::operator\[\]\),\s*py::arg\("index"\),' + doc + r'\s*\)')
+        const = re.compile(r'\.def\(\s*"__getitem__",\s*py::overload_cast<size_t>\(&' + v +
+                           r'::operator\[\], py::const_\),\s*py::arg\("index"\),' + doc + r'\s*\)')
+        code, n1 = mutable.subn("", code)
+        vt = f"espp::Vector2d<{targ}>"
+        index = ('          if (index < 0) index += 2;\n'
+                 '          if (index < 0 || index >= 2) throw py::index_error("Vector2d index out of range");\n')
+        code, n2 = const.subn(
+            f'.def("__getitem__", [](const {vt} &self, py::ssize_t index) {{\n{index}'
+            f'          return self[static_cast<size_t>(index)];\n'
+            f'        }}, py::arg("index"), "The element at index (0 = x, 1 = y; -1 = y).")\n'
+            f'    .def("__setitem__", []({vt} &self, py::ssize_t index, {targ} value) {{\n{index}'
+            f'          self[static_cast<size_t>(index)] = value;\n'
+            f'        }}, py::arg("index"), py::arg("value"), "Set the element at index.")\n'
+            f'    .def("__len__", [](const {vt} &) {{ return 2; }}, "2: x and y.")', code)
+        if n1 != 1 or n2 != 1:
+            raise _BindingFixError(f"Vector2d<{targ}> __getitem__ matched {n1} / {n2} times")
     return code
 
 
@@ -710,12 +740,13 @@ def my_litgen_options() -> "litgen.LitgenOptions":
     # python cannot call usefully (the typed setters next to it cover the common options).
     # Vector2d::operator==: litgen already binds __eq__ (with the other comparisons) from
     # operator<=>, so binding operator== too would add an unreachable second __eq__ overload.
-    # Vector2d::angle is floating-point only, like the names above (Vector3d's angle is bound: it
-    # is bound for float and double only).
+    # Vector2d::angle and Vector2d::projected_onto are floating-point only, like the names above
+    # (Vector3d's are bound: it is bound for float and double only).
     options.fn_exclude_by_name_and_signature = {
         "set_option": "int, int, const void *, size_t",
         "operator==": "const Vector2d &",
         "angle": "const Vector2d &",
+        "projected_onto": "const Vector2d &",
     }
 
     # we'd like the following classes to be able to pick up new attributes
@@ -803,11 +834,18 @@ def _format_with_repo_clang_format(repository_dir: str, path: str) -> None:
             "pre-commit not found: install it (pip install pre-commit) so the generated bindings "
             "are formatted with the repository's pinned clang-format")
     rel = os.path.relpath(path, repository_dir)
-    # exit code 1 means "files were modified", which is the point
-    result = subprocess.run([pre_commit, "run", "clang-format", "--files", rel], cwd=repository_dir,
-                            capture_output=True, text=True)
-    if result.returncode not in (0, 1):
-        raise SystemExit(f"clang-format failed:\n{result.stdout}{result.stderr}")
+    # clang-format is not always idempotent on the long generated chains: one pass can leave a
+    # block that a second pass (the commit hook's) reformats. Run it until it changes nothing, so
+    # the file is a fixed point of the hook. Exit code 1 means "files were modified", 0 unchanged.
+    for _ in range(5):
+        result = subprocess.run([pre_commit, "run", "clang-format", "--files", rel],
+                                cwd=repository_dir, capture_output=True, text=True)
+        if result.returncode == 0:
+            break
+        if result.returncode != 1:
+            raise SystemExit(f"clang-format failed:\n{result.stdout}{result.stderr}")
+    else:
+        raise SystemExit(f"clang-format did not settle on {rel} after 5 passes")
     print(f"Formatted {path} with the pre-commit clang-format hook")
 
 

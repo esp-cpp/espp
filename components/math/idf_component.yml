@@ -21,6 +21,10 @@ tags:
   - Vector2d
   - Vector3d
   - Quaternion
+  - Angle
+  - Pose2d
+  - Twist2d
+  - Matrix
 dependencies:
   idf:
     version: '>=5.0'
