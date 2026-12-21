@@ -53,7 +53,9 @@ pieces: a joystick-style target through an `espp::TrajectoryPlanner`, a
 `ControlLoop` speed loop per wheel (each with its own simulated DC motor, or the
 real wheel through `left_measure` / `left_actuate` / `right_measure` /
 `right_actuate`), and the measured wheel speeds back to the base's linear /
-angular velocity and pose (x, y, heading). `espp::DriveService` serves it to the
+angular velocity and pose (x, y, heading), through `espp::DiffDriveKinematics`
+and `espp::PlanarOdometry` from the `drive_kinematics` component (`pose()` and
+`kinematics()` expose them). `espp::DriveService` serves it to the
 **Drive Lab** web app
 ([`drive_lab.html`](https://esp-cpp.github.io/espp/apps/drive_lab.html)) on
 module 13 (`espp.drive` v1, `drive_protocol.hpp`), with its signals on a

@@ -28,6 +28,10 @@ pieces: a joystick-style target through a :doc:`trajectory_planner` (velocity,
 acceleration and jerk limits), a `ControlLoop` speed loop per wheel (each with
 its own simulated DC motor, or the real wheel through callbacks), and the
 measured wheel speeds back to the base's linear / angular velocity and pose.
+The conversions are :doc:`drive_kinematics`' `DiffDriveKinematics` (planned
+velocity to wheel speeds, measured wheel speeds to velocity), and the pose is a
+`PlanarOdometry` (each step integrated exactly as an arc); `pose()` and
+`kinematics()` expose them.
 `espp::DriveService` serves it to the **Drive Lab** web app (`drive_lab.html`,
 module 13, `espp.drive`): drive it with an on-screen joystick, the keyboard or
 a gamepad, watch it move top-down, and tune the planner, the wheel loops, the
