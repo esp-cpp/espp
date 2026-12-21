@@ -6,7 +6,7 @@ import typing
 import typing_extensions
 from . import stream_frame
 from . import wdi
-__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'Hsv', 'Joystick', 'JpegFrame', 'JpegHeader', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'Pid', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'wdi']
+__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'DiffDriveKinematics', 'DiffDriveOdometry', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'Hsv', 'Joystick', 'JpegFrame', 'JpegHeader', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
 class Error:
     def __bool__(self) -> bool:
         ...
@@ -9720,6 +9720,766 @@ class Dispatcher:
         ...
     def unregister_module(self, module_id: typing.SupportsInt | typing.SupportsIndex) -> None:
         ...
+class Twist2d:
+    """
+    A planar body velocity (or displacement), in float.
+    """
+    __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+    def __add__(self, arg0: Twist2d) -> Twist2d:
+        ...
+    def __copy__(self) -> Twist2d:
+        ...
+    def __deepcopy__(self, memo: dict) -> Twist2d:
+        ...
+    def __eq__(self, arg0: Twist2d) -> bool:  # type: ignore[override]
+        ...
+    def __init__(self, vx: typing.SupportsFloat | typing.SupportsIndex = 0.0, vy: typing.SupportsFloat | typing.SupportsIndex = 0.0, wz: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        ...
+    def __mul__(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> Twist2d:
+        ...
+    def __ne__(self, arg0: Twist2d) -> bool:  # type: ignore[override]
+        ...
+    def __neg__(self) -> Twist2d:
+        ...
+    def __repr__(self) -> str:
+        ...
+    def __rmul__(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> Twist2d:
+        ...
+    def __sub__(self, arg0: Twist2d) -> Twist2d:
+        ...
+    def is_finite(self) -> bool:
+        """
+        Whether every component is finite.
+        """
+    def is_near(self, other: Twist2d, tolerance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        Whether each component is within tolerance of other's.
+        """
+    @property
+    def vx(self) -> float:
+        """
+        forward, m/s (or m for a displacement)
+        """
+    @vx.setter
+    def vx(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def vy(self) -> float:
+        """
+        left, m/s (or m)
+        """
+    @vy.setter
+    def vy(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def wz(self) -> float:
+        """
+        counter-clockwise, rad/s (or rad)
+        """
+    @wz.setter
+    def wz(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+class Twist2f64:
+    """
+    A planar body velocity (or displacement), in double.
+    """
+    __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+    def __add__(self, arg0: Twist2f64) -> Twist2f64:
+        ...
+    def __copy__(self) -> Twist2f64:
+        ...
+    def __deepcopy__(self, memo: dict) -> Twist2f64:
+        ...
+    def __eq__(self, arg0: Twist2f64) -> bool:  # type: ignore[override]
+        ...
+    def __init__(self, vx: typing.SupportsFloat | typing.SupportsIndex = 0.0, vy: typing.SupportsFloat | typing.SupportsIndex = 0.0, wz: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        ...
+    def __mul__(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> Twist2f64:
+        ...
+    def __ne__(self, arg0: Twist2f64) -> bool:  # type: ignore[override]
+        ...
+    def __neg__(self) -> Twist2f64:
+        ...
+    def __repr__(self) -> str:
+        ...
+    def __rmul__(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> Twist2f64:
+        ...
+    def __sub__(self, arg0: Twist2f64) -> Twist2f64:
+        ...
+    def is_finite(self) -> bool:
+        """
+        Whether every component is finite.
+        """
+    def is_near(self, other: Twist2f64, tolerance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        Whether each component is within tolerance of other's.
+        """
+    @property
+    def vx(self) -> float:
+        """
+        forward, m/s (or m for a displacement)
+        """
+    @vx.setter
+    def vx(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def vy(self) -> float:
+        """
+        left, m/s (or m)
+        """
+    @vy.setter
+    def vy(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def wz(self) -> float:
+        """
+        counter-clockwise, rad/s (or rad)
+        """
+    @wz.setter
+    def wz(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+class Pose2d:
+    """
+    A planar pose (x, y, yaw), in double.
+    """
+    __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+    @staticmethod
+    def exp(d: Twist2f64) -> Pose2d:
+        """
+        The pose reached from the origin by moving with a constant twist for one unit of time (the SE(2) exponential: a line or an arc).
+        """
+    @staticmethod
+    def from_translation(translation: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], yaw: typing.SupportsFloat | typing.SupportsIndex) -> Pose2d:
+        """
+        A pose from a (x, y) translation and a yaw (wrapped to [-pi, pi]).
+        """
+    @staticmethod
+    def identity() -> Pose2d:
+        """
+        The pose at the origin, along +x.
+        """
+    def __copy__(self) -> Pose2d:
+        ...
+    def __deepcopy__(self, memo: dict) -> Pose2d:
+        ...
+    def __eq__(self, arg0: Pose2d) -> bool:  # type: ignore[override]
+        ...
+    def __init__(self, x: typing.SupportsFloat | typing.SupportsIndex = 0.0, y: typing.SupportsFloat | typing.SupportsIndex = 0.0, yaw: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        """
+        A pose; yaw is kept as given (see wrapped()).
+        """
+    def __mul__(self, arg0: Pose2d) -> Pose2d:
+        ...
+    def __ne__(self, arg0: Pose2d) -> bool:  # type: ignore[override]
+        ...
+    def __repr__(self) -> str:
+        ...
+    def between(self, other: Pose2d) -> Pose2d:
+        """
+        other in this pose's frame.
+        """
+    def compose(self, rhs: Pose2d) -> Pose2d:
+        """
+        rhs, given in this pose's frame, in the frame this pose is in (also: a * b).
+        """
+    def inverse(self) -> Pose2d:
+        """
+        The pose p with compose(p) == identity().
+        """
+    def is_finite(self) -> bool:
+        """
+        Whether x, y and yaw are finite.
+        """
+    def is_near(self, other: Pose2d, tolerance: typing.SupportsFloat | typing.SupportsIndex, angle_tolerance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        Whether x and y are within tolerance and the yaws within angle_tolerance (wrapped).
+        """
+    def log(self) -> Twist2f64:
+        """
+        The constant twist that reaches this pose from the origin in one unit of time.
+        """
+    def moved_by(self, d: Twist2f64) -> Pose2d:
+        """
+        This pose moved by a body displacement d along an arc: compose(exp(d)).
+        """
+    def rotate(self, direction: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float]:
+        """
+        A direction (x, y) in this pose's frame, rotated by its yaw only.
+        """
+    def transform(self, point: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float]:
+        """
+        A point (x, y) given in this pose's frame, in the frame the pose is in.
+        """
+    def translation(self) -> tuple[float, float]:
+        """
+        The position, (x, y).
+        """
+    def wrapped(self) -> Pose2d:
+        """
+        This pose with its yaw wrapped to [-pi, pi].
+        """
+    @property
+    def x(self) -> float:
+        """
+        m
+        """
+    @x.setter
+    def x(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def y(self) -> float:
+        """
+        m
+        """
+    @y.setter
+    def y(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def yaw(self) -> float:
+        """
+        rad, counter-clockwise from +x
+        """
+    @yaw.setter
+    def yaw(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+class Pose2f:
+    """
+    A planar pose (x, y, yaw), in float.
+    """
+    __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+    @staticmethod
+    def exp(d: Twist2d) -> Pose2f:
+        """
+        The pose reached from the origin by moving with a constant twist for one unit of time (the SE(2) exponential: a line or an arc).
+        """
+    @staticmethod
+    def from_translation(translation: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], yaw: typing.SupportsFloat | typing.SupportsIndex) -> Pose2f:
+        """
+        A pose from a (x, y) translation and a yaw (wrapped to [-pi, pi]).
+        """
+    @staticmethod
+    def identity() -> Pose2f:
+        """
+        The pose at the origin, along +x.
+        """
+    def __copy__(self) -> Pose2f:
+        ...
+    def __deepcopy__(self, memo: dict) -> Pose2f:
+        ...
+    def __eq__(self, arg0: Pose2f) -> bool:  # type: ignore[override]
+        ...
+    def __init__(self, x: typing.SupportsFloat | typing.SupportsIndex = 0.0, y: typing.SupportsFloat | typing.SupportsIndex = 0.0, yaw: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        """
+        A pose; yaw is kept as given (see wrapped()).
+        """
+    def __mul__(self, arg0: Pose2f) -> Pose2f:
+        ...
+    def __ne__(self, arg0: Pose2f) -> bool:  # type: ignore[override]
+        ...
+    def __repr__(self) -> str:
+        ...
+    def between(self, other: Pose2f) -> Pose2f:
+        """
+        other in this pose's frame.
+        """
+    def compose(self, rhs: Pose2f) -> Pose2f:
+        """
+        rhs, given in this pose's frame, in the frame this pose is in (also: a * b).
+        """
+    def inverse(self) -> Pose2f:
+        """
+        The pose p with compose(p) == identity().
+        """
+    def is_finite(self) -> bool:
+        """
+        Whether x, y and yaw are finite.
+        """
+    def is_near(self, other: Pose2f, tolerance: typing.SupportsFloat | typing.SupportsIndex, angle_tolerance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        Whether x and y are within tolerance and the yaws within angle_tolerance (wrapped).
+        """
+    def log(self) -> Twist2d:
+        """
+        The constant twist that reaches this pose from the origin in one unit of time.
+        """
+    def moved_by(self, d: Twist2d) -> Pose2f:
+        """
+        This pose moved by a body displacement d along an arc: compose(exp(d)).
+        """
+    def rotate(self, direction: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float]:
+        """
+        A direction (x, y) in this pose's frame, rotated by its yaw only.
+        """
+    def transform(self, point: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float]:
+        """
+        A point (x, y) given in this pose's frame, in the frame the pose is in.
+        """
+    def translation(self) -> tuple[float, float]:
+        """
+        The position, (x, y).
+        """
+    def wrapped(self) -> Pose2f:
+        """
+        This pose with its yaw wrapped to [-pi, pi].
+        """
+    @property
+    def x(self) -> float:
+        """
+        m
+        """
+    @x.setter
+    def x(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def y(self) -> float:
+        """
+        m
+        """
+    @y.setter
+    def y(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def yaw(self) -> float:
+        """
+        rad, counter-clockwise from +x
+        """
+    @yaw.setter
+    def yaw(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+class DiffDriveKinematics:
+    """
+    Kinematics of a differential-drive base: body velocity <-> the two motors' speeds.
+    """
+    class Config:
+        """
+        The base's geometry and how its motors are mounted.
+        """
+        invert_left: bool
+        invert_right: bool
+        def __init__(self, wheel_radius: typing.SupportsFloat | typing.SupportsIndex = 0.0, track_width: typing.SupportsFloat | typing.SupportsIndex = 0.0, gear_ratio: typing.SupportsFloat | typing.SupportsIndex = 1.0, invert_left: bool = False, invert_right: bool = False, max_motor_speed: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        @property
+        def gear_ratio(self) -> float:
+            """
+            motor turns per wheel turn (> 0)
+            """
+        @gear_ratio.setter
+        def gear_ratio(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def max_motor_speed(self) -> float:
+            """
+            rad/s at the motor shafts; 0 for no limit
+            """
+        @max_motor_speed.setter
+        def max_motor_speed(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def track_width(self) -> float:
+            """
+            distance between the wheels' contact points, m (> 0)
+            """
+        @track_width.setter
+        def track_width(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def wheel_radius(self) -> float:
+            """
+            m (> 0)
+            """
+        @wheel_radius.setter
+        def wheel_radius(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class MotorSpeeds:
+        """
+        The two motors' speeds, rad/s at the shafts.
+        """
+        __hash__: typing.ClassVar[None]  # type: ignore[assignment]
+        def __eq__(self, arg0: DiffDriveKinematics.MotorSpeeds) -> bool:  # type: ignore[override]
+            ...
+        def __init__(self, left: typing.SupportsFloat | typing.SupportsIndex = 0.0, right: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        def __ne__(self, arg0: DiffDriveKinematics.MotorSpeeds) -> bool:  # type: ignore[override]
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def left(self) -> float:
+            ...
+        @left.setter
+        def left(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def right(self) -> float:
+            ...
+        @right.setter
+        def right(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    @staticmethod
+    def desaturate(motors: DiffDriveKinematics.MotorSpeeds, max_speed: typing.SupportsFloat | typing.SupportsIndex) -> DiffDriveKinematics.MotorSpeeds:
+        """
+        Scale two motor speeds down together so neither passes max_speed.
+        """
+    def __init__(self, config: DiffDriveKinematics.Config) -> None:
+        ...
+    def config(self) -> DiffDriveKinematics.Config:
+        """
+        The configuration.
+        """
+    def displacement(self, left_delta: typing.SupportsFloat | typing.SupportsIndex, right_delta: typing.SupportsFloat | typing.SupportsIndex) -> Twist2d:
+        """
+        The body displacement over a step from each motor's turn (rad at its shaft).
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether radius, track width and gear ratio are > 0.
+        """
+    def motor_speeds(self, velocity: Twist2d) -> DiffDriveKinematics.MotorSpeeds:
+        """
+        The motor speeds for a body velocity (vy ignored), scaled down together to max_motor_speed.
+        """
+    def twist(self, motors: DiffDriveKinematics.MotorSpeeds) -> Twist2d:
+        """
+        The body velocity for two motor speeds.
+        """
+class OmniDriveKinematics3:
+    """
+    Kinematics of a holonomic base with 3 omni / mecanum wheels: body velocity <-> motor speeds (least squares).
+    """
+    class Wheel:
+        """
+        One wheel: where it is, how it rolls, its motor.
+        """
+        def __init__(self, x: typing.SupportsFloat | typing.SupportsIndex = 0.0, y: typing.SupportsFloat | typing.SupportsIndex = 0.0, roll_direction: typing.SupportsFloat | typing.SupportsIndex = 0.0, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0, gear_ratio: typing.SupportsFloat | typing.SupportsIndex = 1.0, invert: bool = False) -> None:
+            ...
+        @property
+        def gear_ratio(self) -> float:
+            """
+            motor turns per wheel turn (> 0)
+            """
+        @gear_ratio.setter
+        def gear_ratio(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def invert(self) -> bool:
+            """
+            the motor's positive direction drives the wheel backward
+            """
+        @invert.setter
+        def invert(self, arg0: bool) -> None:
+            ...
+        @property
+        def radius(self) -> float:
+            """
+            m (> 0)
+            """
+        @radius.setter
+        def radius(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def roll_direction(self) -> float:
+            """
+            rad: the direction it drives its contact point, CCW from +x
+            """
+        @roll_direction.setter
+        def roll_direction(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def x(self) -> float:
+            """
+            contact point, m forward of the body origin
+            """
+        @x.setter
+        def x(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def y(self) -> float:
+            """
+            contact point, m left of the body origin
+            """
+        @y.setter
+        def y(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class Config:
+        """
+        The wheels and the motors' speed limit.
+        """
+        def __init__(self, wheels: typing.Annotated[collections.abc.Sequence[OmniDriveKinematics3.Wheel], "FixedSize(3)"], max_motor_speed: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        @property
+        def max_motor_speed(self) -> float:
+            """
+            rad/s at the motor shafts; 0 for no limit
+            """
+        @max_motor_speed.setter
+        def max_motor_speed(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def wheels(self) -> typing.Annotated[list[OmniDriveKinematics3.Wheel], "FixedSize(3)"]:
+            ...
+        @wheels.setter
+        def wheels(self, arg0: typing.Annotated[collections.abc.Sequence[OmniDriveKinematics3.Wheel], "FixedSize(3)"]) -> None:
+            ...
+    class Estimate:
+        """
+        The body velocity fit to the motor speeds, and its residual.
+        """
+        twist: Twist2d
+        def __init__(self) -> None:
+            ...
+        @property
+        def residual(self) -> float:
+            """
+            RMS of what the fit does not explain, m/s at the wheels (slip)
+            """
+        @residual.setter
+        def residual(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    @staticmethod
+    def desaturate(motors: typing.Annotated[collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], "FixedSize(3)"], max_speed: typing.SupportsFloat | typing.SupportsIndex) -> typing.Annotated[list[float], "FixedSize(3)"]:
+        """
+        Scale the motor speeds down together so none passes max_speed.
+        """
+    def __init__(self, config: OmniDriveKinematics3.Config) -> None:
+        ...
+    def config(self) -> OmniDriveKinematics3.Config:
+        """
+        The configuration.
+        """
+    def displacement(self, deltas: typing.Annotated[collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], "FixedSize(3)"]) -> Twist2d:
+        """
+        The body displacement over a step from each motor's turn (rad at its shaft).
+        """
+    def estimate(self, motors: typing.Annotated[collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], "FixedSize(3)"]) -> OmniDriveKinematics3.Estimate:
+        """
+        The body velocity that best explains the motor speeds, with its residual.
+        """
+    def is_full_rank(self) -> bool:
+        """
+        Whether the wheels determine all three of vx, vy and wz.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether every wheel is finite with radius and gear > 0.
+        """
+    def motor_speeds(self, velocity: Twist2d) -> typing.Annotated[list[float], "FixedSize(3)"]:
+        """
+        The motor speeds (rad/s at the shafts) for a body velocity (inverse kinematics).
+        """
+    def twist(self, motors: typing.Annotated[collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], "FixedSize(3)"]) -> Twist2d:
+        """
+        The body velocity for the motor speeds (forward kinematics, least squares).
+        """
+class OmniDriveKinematics4:
+    """
+    Kinematics of a holonomic base with 4 omni / mecanum wheels: body velocity <-> motor speeds (least squares).
+    """
+    class Wheel:
+        """
+        One wheel: where it is, how it rolls, its motor.
+        """
+        def __init__(self, x: typing.SupportsFloat | typing.SupportsIndex = 0.0, y: typing.SupportsFloat | typing.SupportsIndex = 0.0, roll_direction: typing.SupportsFloat | typing.SupportsIndex = 0.0, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0, gear_ratio: typing.SupportsFloat | typing.SupportsIndex = 1.0, invert: bool = False) -> None:
+            ...
+        @property
+        def gear_ratio(self) -> float:
+            """
+            motor turns per wheel turn (> 0)
+            """
+        @gear_ratio.setter
+        def gear_ratio(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def invert(self) -> bool:
+            """
+            the motor's positive direction drives the wheel backward
+            """
+        @invert.setter
+        def invert(self, arg0: bool) -> None:
+            ...
+        @property
+        def radius(self) -> float:
+            """
+            m (> 0)
+            """
+        @radius.setter
+        def radius(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def roll_direction(self) -> float:
+            """
+            rad: the direction it drives its contact point, CCW from +x
+            """
+        @roll_direction.setter
+        def roll_direction(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def x(self) -> float:
+            """
+            contact point, m forward of the body origin
+            """
+        @x.setter
+        def x(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def y(self) -> float:
+            """
+            contact point, m left of the body origin
+            """
+        @y.setter
+        def y(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class Config:
+        """
+        The wheels and the motors' speed limit.
+        """
+        def __init__(self, wheels: typing.Annotated[collections.abc.Sequence[OmniDriveKinematics4.Wheel], "FixedSize(4)"], max_motor_speed: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        @property
+        def max_motor_speed(self) -> float:
+            """
+            rad/s at the motor shafts; 0 for no limit
+            """
+        @max_motor_speed.setter
+        def max_motor_speed(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def wheels(self) -> typing.Annotated[list[OmniDriveKinematics4.Wheel], "FixedSize(4)"]:
+            ...
+        @wheels.setter
+        def wheels(self, arg0: typing.Annotated[collections.abc.Sequence[OmniDriveKinematics4.Wheel], "FixedSize(4)"]) -> None:
+            ...
+    class Estimate:
+        """
+        The body velocity fit to the motor speeds, and its residual.
+        """
+        twist: Twist2d
+        def __init__(self) -> None:
+            ...
+        @property
+        def residual(self) -> float:
+            """
+            RMS of what the fit does not explain, m/s at the wheels (slip)
+            """
+        @residual.setter
+        def residual(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    @staticmethod
+    def desaturate(motors: typing.Annotated[collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], "FixedSize(4)"], max_speed: typing.SupportsFloat | typing.SupportsIndex) -> typing.Annotated[list[float], "FixedSize(4)"]:
+        """
+        Scale the motor speeds down together so none passes max_speed.
+        """
+    def __init__(self, config: OmniDriveKinematics4.Config) -> None:
+        ...
+    def config(self) -> OmniDriveKinematics4.Config:
+        """
+        The configuration.
+        """
+    def displacement(self, deltas: typing.Annotated[collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], "FixedSize(4)"]) -> Twist2d:
+        """
+        The body displacement over a step from each motor's turn (rad at its shaft).
+        """
+    def estimate(self, motors: typing.Annotated[collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], "FixedSize(4)"]) -> OmniDriveKinematics4.Estimate:
+        """
+        The body velocity that best explains the motor speeds, with its residual.
+        """
+    def is_full_rank(self) -> bool:
+        """
+        Whether the wheels determine all three of vx, vy and wz.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether every wheel is finite with radius and gear > 0.
+        """
+    def motor_speeds(self, velocity: Twist2d) -> typing.Annotated[list[float], "FixedSize(4)"]:
+        """
+        The motor speeds (rad/s at the shafts) for a body velocity (inverse kinematics).
+        """
+    def twist(self, motors: typing.Annotated[collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex], "FixedSize(4)"]) -> Twist2d:
+        """
+        The body velocity for the motor speeds (forward kinematics, least squares).
+        """
+class PlanarOdometry:
+    """
+    A planar pose integrated from body-frame motion, each step exactly as an arc.
+    """
+    @typing.overload
+    def __init__(self) -> None:
+        ...
+    @typing.overload
+    def __init__(self, start: Pose2d) -> None:
+        ...
+    def integrate(self, velocity: Twist2d, dt: typing.SupportsFloat | typing.SupportsIndex) -> Pose2d:
+        """
+        Move at a body velocity for dt seconds; returns the new pose.
+        """
+    @typing.overload
+    def move_by(self, d: Twist2d) -> Pose2d:
+        """
+        Move by a body displacement (m, m, rad); returns the new pose.
+        """
+    @typing.overload
+    def move_by(self, d: Twist2f64) -> Pose2d:
+        """
+        Move by a body displacement in double; returns the new pose.
+        """
+    def pose(self) -> Pose2d:
+        """
+        The pose now.
+        """
+    def reset(self, start: Pose2d = ...) -> None:
+        """
+        Start again from a pose (its yaw wrapped).
+        """
+class DiffDriveOdometry:
+    """
+    Odometry for a differential-drive base from its two motors' multiturn angles.
+    """
+    class Config:
+        kinematics: DiffDriveKinematics.Config
+        def __init__(self, kinematics: DiffDriveKinematics.Config, max_step_angle: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        @property
+        def max_step_angle(self) -> float:
+            """
+            the most a motor may turn between two updates, rad (0: no limit)
+            """
+        @max_step_angle.setter
+        def max_step_angle(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    @typing.overload
+    def __init__(self, config: DiffDriveOdometry.Config) -> None:
+        ...
+    @typing.overload
+    def __init__(self, kinematics: DiffDriveKinematics.Config) -> None:
+        ...
+    def kinematics(self) -> DiffDriveKinematics:
+        """
+        The kinematics.
+        """
+    def pose(self) -> Pose2d:
+        """
+        The pose.
+        """
+    def reset(self, start: Pose2d = ...) -> None:
+        """
+        Start again from a pose (the recorded angles are kept).
+        """
+    def resync(self) -> None:
+        """
+        Forget the recorded angles (keeping the pose): the next update only records them.
+        """
+    def update(self, left: typing.SupportsFloat | typing.SupportsIndex, right: typing.SupportsFloat | typing.SupportsIndex) -> Pose2d:
+        """
+        Advance to new motor angles (rad, multiturn); returns the pose.
+        """
+    def velocity(self, motors: DiffDriveKinematics.MotorSpeeds) -> Twist2d:
+        """
+        The body velocity for two motor speeds.
+        """
+def angle_difference(from_angle: typing.SupportsFloat | typing.SupportsIndex, to_angle: typing.SupportsFloat | typing.SupportsIndex) -> float:
+    """
+    The shortest turn from one angle to another, in [-pi, pi].
+    """
 def cube(f: typing.SupportsFloat | typing.SupportsIndex) -> float:
     """
     *
@@ -9864,5 +10624,17 @@ def square(f: typing.SupportsFloat | typing.SupportsIndex) -> float:
      * @brief Simple square of the input.
      * @param f Value to square.
      * @return The square of f (f*f).
+    """
+def unwrap_angle(angle: typing.SupportsFloat | typing.SupportsIndex, reference: typing.SupportsFloat | typing.SupportsIndex) -> float:
+    """
+    The angle, moved by whole turns to within pi of the reference (continuous tracking).
+    """
+def wrap_angle(angle: typing.SupportsFloat | typing.SupportsIndex) -> float:
+    """
+    An angle wrapped to [-pi, pi].
+    """
+def wrap_angle_positive(angle: typing.SupportsFloat | typing.SupportsIndex) -> float:
+    """
+    An angle wrapped to [0, 2 pi).
     """
 __version__: str

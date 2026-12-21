@@ -12,6 +12,10 @@ and use SI units.
 `BasicTwist2d<float>`; `Pose2f` and `Twist2f64` are the other precisions. The
 drive kinematics and odometry (:doc:`../motor_control/drive_kinematics`) use them.
 
+The `espp` Python package binds all four under the same names (`espp.Pose2d`,
+`espp.Twist2d`, ...), with points as `(x, y)` tuples, as it does the angle
+helpers (`espp.wrap_angle`, `espp.angle_difference`, ...).
+
 .. ---------------------------- API Reference ----------------------------------
 
 API Reference

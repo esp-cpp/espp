@@ -347,6 +347,12 @@ they use types it registers, such as `Logger.Verbosity`, `UdpSocket` and
   (`py_init_dispatcher`) and [wdi_bindings.cpp](./python_bindings/wdi_bindings.cpp)
   (`py_init_wdi`): bytes-friendly APIs in their own submodules (`espp.stream_frame`,
   `espp.wdi`).
+- [planar_bindings.cpp](./python_bindings/planar_bindings.cpp)
+  (`py_init_planar`): the planar math (`wrap_angle` and friends, `Pose2d` /
+  `Pose2f`, `Twist2d` / `Twist2f64`) and `drive_kinematics`
+  (`DiffDriveKinematics`, `OmniDriveKinematics3` / `4`, `PlanarOdometry`,
+  `DiffDriveOdometry`): litgen cannot specialize these templates and their nested
+  structs. Points are `(x, y)` tuples.
 
 `cdr` has no python bindings: python uses a pycdr2 dataclass with the same wire
 format (see components/cdr/README.md). Edit the hand-written files directly;

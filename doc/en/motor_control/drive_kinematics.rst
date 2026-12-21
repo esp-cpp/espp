@@ -21,6 +21,11 @@ stick asks for before the kinematics turn it into motor speeds. Its planar
 types, `Twist2d` and `Pose2d`, and the angle helpers come from the math
 component (:doc:`../math/pose2d`, :doc:`../math/angle`).
 
+From Python (the `espp` package), all of it is available as `espp.DiffDriveKinematics`,
+`espp.OmniDriveKinematics3` / `espp.OmniDriveKinematics4`, `espp.PlanarOdometry`,
+`espp.DiffDriveOdometry`, `espp.Pose2d` / `espp.Twist2d` and `espp.wrap_angle` and
+its friends, with points as `(x, y)` tuples.
+
 .. ------------------------------- Example -------------------------------------
 
 .. toctree::
