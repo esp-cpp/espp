@@ -51,6 +51,12 @@ This section gives a brief overview of what the scripts in this folder do.
   rotations and the ROS (Z-Y-X) Euler convention, the round trips through
   axis-angle, rotation vectors and rotation matrices, swing-twist, slerp, the
   bounds-checked index and the reprs. Part of the wheel test command.
+- `planar_test.py`: Self-checking test of the planar math and drive kinematics
+  bindings: the angle helpers, `Pose2d` / `Pose2f` (compose, inverse, between,
+  transform, exp / log), `Twist2d` / `Twist2f64` arithmetic, the differential-
+  and omni-drive kinematics round trips and desaturation, and the odometry (exact
+  arcs, the motor-angle odometry's first update, step limit and resync). Part of
+  the wheel test command.
 - `rtsp_client.py` and `rtsp_server.py`: These scripts demonstrate how to use the
   `espp` library to create an RTSP client and server. The server streams MJPEG
   video from a webcam or display capture. The camera path captures live

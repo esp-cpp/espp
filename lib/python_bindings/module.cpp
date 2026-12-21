@@ -30,6 +30,9 @@ void py_init_dispatcher(py::module &m);
 // Hand-written bindings for the `wdi` (Wheelchair Digital Interface) protocol core
 // (reports / bitfields, header-only + dependency-free; see wdi_bindings.cpp).
 void py_init_wdi(py::module &m);
+// Hand-written bindings for the planar math (angle helpers, Pose2d / Twist2d) and the
+// drive_kinematics component (templates litgen cannot specialize; see planar_bindings.cpp).
+void py_init_planar(py::module &m);
 
 // This builds the native python extension module `espp._espp`, which the
 // `espp` python package (python_bindings/espp/__init__.py) re-exports.
@@ -46,6 +49,7 @@ PYBIND11_MODULE(_espp, m) {
   py_init_odrive_native(m);
   py_init_dispatcher(m);
   py_init_wdi(m);
+  py_init_planar(m);
 
   // Stop the threads of every live Task / Timer / TrajectoryPlanner / ... before the interpreter
   // finalises (see stop_registry.h): their destructors run during finalisation, when a thread
