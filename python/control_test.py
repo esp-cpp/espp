@@ -33,6 +33,15 @@ def near(a, b, tol):
     return abs(a - b) <= tol
 
 
+def raises(exception, call):
+    """Whether call() raises the exception."""
+    try:
+        call()
+    except exception:
+        return True
+    return False
+
+
 Plant = espp.Plant
 Model = Plant.Model
 
@@ -103,11 +112,7 @@ check(near(cfg.effects.noise, 0.1, 1e-7) and cfg.effects.seed == 7, "get_config"
 quiet = Plant(Plant.Config(model=fo, log_level=espp.Logger.Verbosity.none))
 check(not quiet.set_config(Plant.Config(model=Model(a=[1.0, 2.0]))) and quiet.get_config().model.a == fo.a,
       "set_config refuses a bad model")
-try:
-    Plant.Config(Model())  # keyword-only
-    check(False, "Plant.Config is keyword-only")
-except TypeError:
-    pass
+check(raises(TypeError, lambda: Plant.Config(Model())), "Plant.Config is keyword-only")
 
 
 def run(controller, plant, reference, dt, seconds):
@@ -153,11 +158,8 @@ td = espp.HanTrackingDifferentiator(espp.HanTrackingDifferentiator.Config(tracki
 for _ in range(2000):
     s = td.update(1.0, 0.001)
 check(near(s.position, 1.0, 1e-3) and near(s.rate, 0.0, 1e-2), f"tracking differentiator: {s!r}")
-try:
-    espp.LinearAdrcFirstOrder.Config(b0=1.0)  # the rest are required
-    check(False, "ADRC config fields without a default are required")
-except TypeError:
-    pass
+check(raises(TypeError, lambda: espp.LinearAdrcFirstOrder.Config(b0=1.0)),
+      "ADRC config fields without a default are required")
 
 # --- ControlLoop -----------------------------------------------------------------
 CL = espp.ControlLoop
