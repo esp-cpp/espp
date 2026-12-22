@@ -104,6 +104,13 @@ stops in `travel`. A tool on a part that a parallel link keeps at a fixed angle
 (a fork that holds its wheel upright) is `parallel_offset` from its pin; pass it
 to `from_points()` as `tool`, with the pin as `tool_pin`.
 
+A parallelogram (`Config::parallelogram(pivot_a, pivot_b, arm)`) keeps its
+coupler parallel to the line between its pivots, as on a leg that keeps its wheel
+upright. It stays a parallelogram all the way round, also where the crank passes
+the line through the pivots and all four links line up. There the crank alone
+does not hold the rocker, and `singularity()` says so: a machine that goes past it
+needs something else to, such as a second crank.
+
 ## JointMap
 
 `espp::JointMap<T>` maps a motor's angle (multiturn, at its shaft) to a joint's

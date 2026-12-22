@@ -38,6 +38,18 @@ namespace espp {
  * is configuration: Config::closure. Config::from_points() reads it, and the
  * lengths, off one drawing of the machine.
  *
+ * A parallelogram (opposite links equal: Config::parallelogram()) is the
+ * exception. When its crank passes the line through the pivots all four links
+ * line up, and it can carry on as a parallelogram or fold into the crossed form,
+ * so there the side changes without the machine changing. For it closure names
+ * the form instead, by the side with the crank counter-clockwise of pivot A ->
+ * pivot B: Left the parallelogram, Right the crossed one, and either is followed
+ * all the way round. In that line the crank alone does not hold the rocker
+ * (singularity() says so): a machine that passes it needs something else to, such
+ * as a second crank. Any other linkage whose links can all line up (the shortest
+ * and longest as long as the other two) keeps its side there: keep its travel to
+ * one side of it.
+ *
  * The tool is rigid with the rocker (a wheel on a swing arm) or the coupler. A
  * tool on a part that a parallel link keeps at a fixed angle, such as a fork
  * that holds its wheel upright, sits at a constant offset from the pin that
@@ -132,6 +144,18 @@ namespace espp {
  * its crossings are bracketed along the travel and bisected, well over a hundred
  * forward solves, so keep that out of a fast loop.
  *
+ * <b>A parallelogram</b> (\f$a = r\f$ and \f$b = |\mathbf{p}_B - \mathbf{p}_A|\f$)
+ * needs none of this: the coupler keeps the direction of the pivots' line and the
+ * rocker turns with the crank,
+ * \f[
+ *   \mathbf{c} = \mathbf{k} + (\mathbf{p}_B - \mathbf{p}_A), \qquad
+ *   \frac{d\theta_r}{dq} = 1, \qquad \frac{d\theta_b}{dq} = 0
+ * \f]
+ * so every point of it moves on a circle with the crank's angle, its inverse is
+ * in closed form whichever link carries the tool, and nothing is ill-conditioned
+ * where the links line up. The crossed form's joint is that one mirrored in the
+ * line \f$\mathbf{k} \to \mathbf{p}_B\f$.
+ *
  * \section four_bar_ex1 Example
  * \snippet linkage_example.cpp four bar example
  */
@@ -161,7 +185,9 @@ public:
     T crank{0};       ///< pivot A to the crank's pin (> 0)
     T coupler{0};     ///< the crank's pin to the joint (> 0)
     T rocker{0};      ///< pivot B to the joint (> 0)
-    /// The side of the line crank pin -> pivot B the joint is on.
+    /// The side of the line crank pin -> pivot B the joint is on. (With opposite
+    /// links equal: Left the parallelogram, Right the crossed form, at every
+    /// crank angle.)
     Side closure{Side::Left};
     Link tool_link{Link::Rocker}; ///< the link the tool is rigid with
     /// The tool from the joint, rigid with tool_link: x along the link (away from
@@ -178,21 +204,63 @@ public:
      * @param p Its joints in that pose. Any pose will do, except a dead point
      *        (the coupler and rocker in line), which does not show the side.
      * @return The lengths, the closure and the tool; set travel separately.
+     * @note It is a parallelogram only if the drawing's opposite links are equal
+     *       to about a millionth of its size: parallelogram() makes them so.
      */
     static Config from_points(const Points &p) {
       const Vector end = p.tool_link == Link::Rocker ? p.pivot_b : p.crank_pin;
       const Vector along = (p.joint - end).normalized();
       const Vector offset = p.tool_pin - p.joint;
-      return {.pivot_a = p.pivot_a,
-              .pivot_b = p.pivot_b,
-              .crank = p.pivot_a.distance(p.crank_pin),
-              .coupler = p.crank_pin.distance(p.joint),
-              .rocker = p.pivot_b.distance(p.joint),
-              .closure = (p.pivot_b - p.crank_pin).cross(p.joint - p.crank_pin) >= 0 ? Side::Left
-                                                                                     : Side::Right,
-              .tool_link = p.tool_link,
-              .tool = Vector{along.dot(offset), along.cross(offset)},
-              .parallel_offset = p.tool ? *p.tool - p.tool_pin : Vector{}};
+      Config c{.pivot_a = p.pivot_a,
+               .pivot_b = p.pivot_b,
+               .crank = p.pivot_a.distance(p.crank_pin),
+               .coupler = p.crank_pin.distance(p.joint),
+               .rocker = p.pivot_b.distance(p.joint),
+               .closure = (p.pivot_b - p.crank_pin).cross(p.joint - p.crank_pin) >= 0 ? Side::Left
+                                                                                      : Side::Right,
+               .tool_link = p.tool_link,
+               .tool = Vector{along.dot(offset), along.cross(offset)},
+               .parallel_offset = p.tool ? *p.tool - p.tool_pin : Vector{}};
+      if (c.opposite_links_equal()) { // which form, not which side
+        const Vector parallel = p.crank_pin + (p.pivot_b - p.pivot_a);
+        c.closure = p.joint.distance(parallel) <=
+                            p.joint.distance(mirrored(parallel, p.crank_pin, p.pivot_b))
+                        ? Side::Left
+                        : Side::Right;
+      }
+      return c;
+    }
+
+    /**
+     * @brief A parallelogram: the coupler keeps the direction of pivot A -> pivot
+     *        B, whatever the crank does.
+     * @param pivot_a The crank's fixed, driven pivot.
+     * @param pivot_b The rocker's fixed pivot; the coupler is as long as they are
+     *        apart.
+     * @param arm The length of the crank and of the rocker.
+     * @param tool The tool from the joint, rigid with \p tool_link (as
+     *        Config::tool).
+     * @param tool_link The link the tool is on.
+     * @return The configuration; set travel separately.
+     */
+    static Config parallelogram(const Vector &pivot_a, const Vector &pivot_b, T arm,
+                                const Vector &tool = Vector{}, Link tool_link = Link::Coupler) {
+      return {.pivot_a = pivot_a,
+              .pivot_b = pivot_b,
+              .crank = arm,
+              .coupler = pivot_a.distance(pivot_b),
+              .rocker = arm,
+              .closure = Side::Left,
+              .tool_link = tool_link,
+              .tool = tool};
+    }
+
+    /// @brief Whether opposite links are equal, to about a millionth of the
+    ///        linkage's size: a parallelogram, or its crossed form.
+    bool opposite_links_equal() const {
+      const T base = pivot_a.distance(pivot_b);
+      const T tolerance = T(2e-6) * (crank + coupler + rocker + base);
+      return std::abs(crank - rocker) <= tolerance && std::abs(coupler - base) <= tolerance;
     }
 
     /// @brief The same linkage in another floating point type (a geometry kept
@@ -244,7 +312,8 @@ public:
   struct Singularity {
     /// |sin| of the transmission angle, between the coupler and the rocker: 0 at
     /// a dead point, where the crank's travel ends and it cannot push the
-    /// rocker on. Designs usually stay above about 0.64 (40 degrees).
+    /// rocker on (or where a parallelogram's links line up, and it does not
+    /// hold it). Designs usually stay above about 0.64 (40 degrees).
     T transmission{};
     /// |sin| of the angle between the crank and the coupler: 0 in toggle, where
     /// the rocker stops and turns back, and a load on it needs no crank torque.
@@ -263,7 +332,9 @@ public:
       , valid_(usable(config))
       , length_tolerance_(linkage::detail::length_tolerance(
             config.crank + config.coupler + config.rocker +
-            config.pivot_a.distance(config.pivot_b) + config.tool.magnitude())) {}
+            config.pivot_a.distance(config.pivot_b) + config.tool.magnitude()))
+      , base_(config.pivot_b - config.pivot_a)
+      , equal_(config.opposite_links_equal()) {}
 
   /// @brief The configuration.
   const Config &config() const { return config_; }
@@ -291,11 +362,21 @@ public:
     Pose p;
     p.q = q;
     p.crank_pin = c.pivot_a + linkage::detail::direction(q) * c.crank;
-    const auto joint = linkage::detail::circles_meet(p.crank_pin, c.coupler, c.pivot_b, c.rocker,
-                                                     c.closure == Side::Left, length_tolerance_);
-    if (!joint)
-      return std::nullopt;
-    p.joint = *joint;
+    if (equal_) {
+      // the parallelogram's joint, exact where the links line up as well
+      p.joint = p.crank_pin + base_;
+      if (!parallel()) {
+        if (p.crank_pin.distance(c.pivot_b) < linkage::detail::tiny<T>())
+          return std::nullopt; // a crossed rhombus folded on itself: any joint would do
+        p.joint = mirrored(p.joint, p.crank_pin, c.pivot_b);
+      }
+    } else {
+      const auto joint = linkage::detail::circles_meet(p.crank_pin, c.coupler, c.pivot_b, c.rocker,
+                                                       c.closure == Side::Left, length_tolerance_);
+      if (!joint)
+        return std::nullopt;
+      p.joint = *joint;
+    }
     const Vector along_coupler = (p.joint - p.crank_pin) / c.coupler;
     const Vector along_rocker = (p.joint - c.pivot_b) / c.rocker;
     const Vector along = c.tool_link == Link::Rocker ? along_rocker : along_coupler;
@@ -317,7 +398,8 @@ public:
    *         forward(pose.q) gives the same pose. A value past the tool's reach
    *         by no more than the rounding tolerance (a few hundred epsilon of
    *         the linkage's size) solves to the nearest pose.
-   * @note For a tool on the coupler this is a search: see the class docs.
+   * @note For a tool on the coupler this is a search (except a
+   *       parallelogram's): see the class docs.
    */
   std::optional<Pose> inverse(const Vector &axis, T value) const {
     const auto all = inverse_all(axis, value);
@@ -340,7 +422,9 @@ public:
         !(axis.magnitude() > 0))
       return out;
     const Vector n = axis.normalized();
-    if (config_.tool_link == Link::Rocker)
+    if (parallel())
+      solve_parallel(n, value, out);
+    else if (config_.tool_link == Link::Rocker)
       solve_rocker(n, value, out);
     else
       search(n, value, out);
@@ -366,7 +450,7 @@ public:
    * @param q The crank angle.
    * @return d(tool) / dq: the tool's velocity per rad/s of the crank; or nothing
    *         when forward(q) has no pose or it is at a dead point, where this is
-   *         unbounded.
+   *         unbounded (a parallelogram's is not, where its links line up).
    */
   std::optional<Vector> jacobian(T q) const {
     const auto pose = forward(q);
@@ -444,6 +528,20 @@ public:
   }
 
 protected:
+  /// A point mirrored in the line from -> to.
+  static Vector mirrored(const Vector &point, const Vector &from, const Vector &to) {
+    const Vector along = (to - from).normalized(), v = point - from;
+    return from + along * (2 * along.dot(v)) - v;
+  }
+  /// Whether it is a parallelogram, not crossed.
+  bool parallel() const { return equal_ && config_.closure == Side::Left; }
+  /// Whether the joint is left of the line crank pin -> pivot B with the crank's
+  /// pin here. Where a crossed parallelogram's links line up it changes sides.
+  bool joint_left(const Vector &crank_pin) const {
+    const bool left = config_.closure == Side::Left;
+    return equal_ && base_.cross(crank_pin - config_.pivot_a) < 0 ? !left : left;
+  }
+
   /// How far a crank angle can round past a stop: inverse() solves for it.
   static constexpr T travel_tolerance() { return T(64) * std::numeric_limits<T>::epsilon(); }
   /// How close two solutions may be and still be one: near where the tool turns
@@ -462,6 +560,10 @@ protected:
     const Vector along_rocker = (p.joint - c.pivot_b) / c.rocker;     // e_r
     const T sine = along_rocker.cross(along_coupler);
     const Vector pin = p.tool - c.parallel_offset;
+    if (parallel()) // the rocker turns with the crank, the coupler does not turn
+      return {c.tool_link == Link::Rocker ? (pin - c.pivot_b).perpendicular()
+                                          : crank.perpendicular(),
+              T(1)};
     if (c.tool_link == Link::Rocker)
       return {(pin - c.pivot_b).perpendicular() * (crank.cross(along_coupler) / c.rocker), sine};
     return {crank.perpendicular() * sine +
@@ -484,31 +586,52 @@ protected:
     out.poses[out.count++] = *pose;
   }
 
-  /// inverse_all() for a tool on the rocker, in closed form.
-  void solve_rocker(const Vector &n, T value, Solutions &out) const {
-    const auto &c = config_;
-    // the tool's circle about pivot B: its radius, and its turn from the rocker
-    const Vector body{c.rocker + c.tool.x(), c.tool.y()};
-    const T radius = body.magnitude();
-    const T height = value - n.dot(c.pivot_b + c.parallel_offset);
+  /// Visit the turns of a rigid body about a centre that put one of its points,
+  /// at `arm` from the centre when not turned, at `value` along an axis.
+  template <typename Visit>
+  void turns_to(const Vector &n, T value, const Vector &centre, const Vector &arm,
+                const Visit &visit) const {
+    const T radius = arm.magnitude(), height = value - n.dot(centre);
     if (radius < linkage::detail::tiny<T>() || std::abs(height) > radius + length_tolerance_)
       return;
     const T turn = std::acos(std::clamp(height / radius, T(-1), T(1)));
-    const T middle = std::atan2(n.y(), n.x()) - std::atan2(body.y(), body.x());
-    for (const T rocker : {middle + turn, middle - turn}) {
-      const Vector joint = c.pivot_b + linkage::detail::direction(rocker) * c.rocker;
-      std::array<T, 2> q{};
-      const size_t count = linkage::detail::two_link(c.pivot_a, c.crank, c.coupler, joint,
-                                                     length_tolerance_, true, q);
-      for (size_t i = 0; i < count; i++) {
-        // the crank reaches that joint in either assembly: keep the machine's
-        const Vector pin = c.pivot_a + linkage::detail::direction(q[i]) * c.crank;
-        if (linkage::detail::on_side(pin, c.pivot_b, joint, c.closure == Side::Left))
-          add(q[i], out);
-      }
-      if (!(turn > 0))
-        break; // the top or the bottom of the circle
+    const T middle = std::atan2(n.y(), n.x()) - std::atan2(arm.y(), arm.x());
+    visit(middle + turn);
+    if (turn > 0) // not the top or the bottom of the circle
+      visit(middle - turn);
+  }
+
+  /// inverse_all() for a parallelogram, in closed form: the coupler does not
+  /// turn, and the rocker's direction is the crank's.
+  void solve_parallel(const Vector &n, T value, Solutions &out) const {
+    const auto &c = config_;
+    const auto visit = [&](T q) { add(wrap_angle(q), out); };
+    if (c.tool_link == Link::Rocker) {
+      turns_to(n, value, c.pivot_b + c.parallel_offset, Vector{c.rocker + c.tool.x(), c.tool.y()},
+               visit);
+      return;
     }
+    const Vector along = base_ / c.coupler;
+    const Vector tool = along * c.tool.x() + along.perpendicular() * c.tool.y();
+    turns_to(n, value, c.pivot_b + tool + c.parallel_offset, Vector{c.crank, 0}, visit);
+  }
+
+  /// inverse_all() for a tool on the rocker, in closed form.
+  void solve_rocker(const Vector &n, T value, Solutions &out) const {
+    const auto &c = config_;
+    turns_to(n, value, c.pivot_b + c.parallel_offset, Vector{c.rocker + c.tool.x(), c.tool.y()},
+             [&](T rocker) {
+               const Vector joint = c.pivot_b + linkage::detail::direction(rocker) * c.rocker;
+               std::array<T, 2> q{};
+               const size_t count = linkage::detail::two_link(c.pivot_a, c.crank, c.coupler, joint,
+                                                              length_tolerance_, true, q);
+               for (size_t i = 0; i < count; i++) {
+                 // the crank reaches that joint in either assembly: keep the machine's
+                 const Vector pin = c.pivot_a + linkage::detail::direction(q[i]) * c.crank;
+                 if (linkage::detail::on_side(pin, c.pivot_b, joint, joint_left(pin)))
+                   add(q[i], out);
+               }
+             });
   }
 
   /// A crank angle tried by search().
@@ -628,5 +751,7 @@ protected:
   // worked out once, since the configuration never changes
   bool valid_{false};
   T length_tolerance_{}; ///< how far past a reach limit a length may be and still count as on it
+  Vector base_{};        ///< pivot A to pivot B
+  bool equal_{false};    ///< opposite links are equal: a parallelogram, or crossed
 };
 } // namespace espp

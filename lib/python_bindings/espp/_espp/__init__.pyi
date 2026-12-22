@@ -13166,6 +13166,11 @@ class FourBar:
             """
             The configuration of a linkage drawn in one pose: its joints there, (u, v). tool_pin is the point of tool_link that carries the tool; tool is the tool, when a parallel link holds it off that pin. Set travel separately.
             """
+        @staticmethod
+        def parallelogram(*, pivot_a: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], pivot_b: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], arm: typing.SupportsFloat | typing.SupportsIndex, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), tool_link: linkage.Link = linkage.Link.Coupler) -> FourBar.Config:
+            """
+            A parallelogram: crank and rocker are arm long, the coupler keeps the direction of pivot A -> pivot B, and it stays one all the way round. Set travel separately.
+            """
         def __copy__(self) -> FourBar.Config:
             ...
         def __deepcopy__(self, memo: dict) -> FourBar.Config:
@@ -13174,10 +13179,14 @@ class FourBar:
             ...
         def __repr__(self) -> str:
             ...
+        def opposite_links_equal(self) -> bool:
+            """
+            Whether opposite links are equal, to about a millionth of the linkage's size: a parallelogram (closure Left) or its crossed form (Right).
+            """
         @property
         def closure(self) -> linkage.Side:
             """
-            the side of the line crank pin -> pivot B the joint is on
+            the side of the line crank pin -> pivot B the joint is on (with opposite links equal: Left the parallelogram, Right the crossed form)
             """
         @closure.setter
         def closure(self, arg0: linkage.Side) -> None:
@@ -13413,6 +13422,11 @@ class FourBarf:
             """
             The configuration of a linkage drawn in one pose: its joints there, (u, v). tool_pin is the point of tool_link that carries the tool; tool is the tool, when a parallel link holds it off that pin. Set travel separately.
             """
+        @staticmethod
+        def parallelogram(*, pivot_a: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], pivot_b: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], arm: typing.SupportsFloat | typing.SupportsIndex, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), tool_link: linkage.Link = linkage.Link.Coupler) -> FourBarf.Config:
+            """
+            A parallelogram: crank and rocker are arm long, the coupler keeps the direction of pivot A -> pivot B, and it stays one all the way round. Set travel separately.
+            """
         def __copy__(self) -> FourBarf.Config:
             ...
         def __deepcopy__(self, memo: dict) -> FourBarf.Config:
@@ -13421,10 +13435,14 @@ class FourBarf:
             ...
         def __repr__(self) -> str:
             ...
+        def opposite_links_equal(self) -> bool:
+            """
+            Whether opposite links are equal, to about a millionth of the linkage's size: a parallelogram (closure Left) or its crossed form (Right).
+            """
         @property
         def closure(self) -> linkage.Side:
             """
-            the side of the line crank pin -> pivot B the joint is on
+            the side of the line crank pin -> pivot B the joint is on (with opposite links equal: Left the parallelogram, Right the crossed form)
             """
         @closure.setter
         def closure(self, arg0: linkage.Side) -> None:

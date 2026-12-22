@@ -370,13 +370,29 @@ template <typename T> void bind_four_bar(py::module &m, const char *name, const 
       "The configuration of a linkage drawn in one pose: its joints there, (u, v). tool_pin is "
       "the point of tool_link that carries the tool; tool is the tool, when a parallel link holds "
       "it off that pin. Set travel separately.");
+  config
+      .def_static(
+          "parallelogram",
+          [](const Point<T> &pivot_a, const Point<T> &pivot_b, T arm, const Point<T> &tool,
+             Link tool_link) {
+            return Config::parallelogram(to_vector(pivot_a), to_vector(pivot_b), arm,
+                                         to_vector(tool), tool_link);
+          },
+          py::kw_only(), py::arg("pivot_a"), py::arg("pivot_b"), py::arg("arm"),
+          py::arg("tool") = Point<T>{0, 0}, py::arg("tool_link") = Link::Coupler,
+          "A parallelogram: crank and rocker are arm long, the coupler keeps the direction of "
+          "pivot A -> pivot B, and it stays one all the way round. Set travel separately.")
+      .def("opposite_links_equal", &Config::opposite_links_equal,
+           "Whether opposite links are equal, to about a millionth of the linkage's size: a "
+           "parallelogram (closure Left) or its crossed form (Right).");
   POINT_PROPERTY(config, Config, pivot_a, "the crank's fixed, driven pivot, (u, v)");
   POINT_PROPERTY(config, Config, pivot_b, "the rocker's fixed pivot, (u, v)");
   config.def_readwrite("crank", &Config::crank, "pivot A to the crank's pin (> 0)")
       .def_readwrite("coupler", &Config::coupler, "the crank's pin to the joint (> 0)")
       .def_readwrite("rocker", &Config::rocker, "pivot B to the joint (> 0)")
       .def_readwrite("closure", &Config::closure,
-                     "the side of the line crank pin -> pivot B the joint is on")
+                     "the side of the line crank pin -> pivot B the joint is on (with opposite "
+                     "links equal: Left the parallelogram, Right the crossed form)")
       .def_readwrite("tool_link", &Config::tool_link, "the link the tool is rigid with");
   POINT_PROPERTY(config, Config, tool,
                  "the tool from the joint, rigid with tool_link: x along the link (away from its "

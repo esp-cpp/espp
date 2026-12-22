@@ -425,6 +425,150 @@ TEST_CASE("dead points and toggles") {
   CHECK(near(*press.joint_torque(*toggle, V(1000, 0)), 0, 1e-6));
 }
 
+TEST_CASE("a parallelogram stays one all the way round, also where its links line up") {
+  for (int base = 0; base < 360; base += 45) {
+    for (const Link link : {Link::Coupler, Link::Rocker}) {
+      CAPTURE(base);
+      CAPTURE(link == Link::Coupler);
+      const V a(0.3, -0.2), b = a + V(0.1, 0).rotated(deg(base));
+      const auto c = Four::Config::parallelogram(a, b, 0.2, V(0.03, -0.05), link);
+      CHECK(c.opposite_links_equal());
+      const Four four(c);
+      const FourBar<float> small(c.cast<float>());
+      REQUIRE(four.is_valid());
+      const V first = four.forward(0)->joint - four.forward(0)->crank_pin;
+      for (int i = -720; i <= 720; i++) {
+        const double q = deg(i / 2.0);
+        CAPTURE(i);
+        const auto p = four.forward(q);
+        REQUIRE(p);
+        CHECK(near(p->joint - p->crank_pin, b - a, 1e-15));
+        CHECK(near(p->joint - p->crank_pin, first, 1e-15));
+        CHECK(near_angle(p->rocker_angle, q, 1e-12));
+        CHECK(near_angle(p->coupler_angle, deg(base), 1e-12));
+        // the tool goes round with the crank: d(tool)/dq is its arm turned a quarter
+        const auto j = four.jacobian(*p);
+        REQUIRE(j);
+        const double h = 1e-6;
+        CHECK(near(*j, (four.forward(q + h)->tool - four.forward(q - h)->tool) / (2 * h), 1e-8));
+        CHECK(near(four.singularity(*p).transmission, std::abs(std::sin(q - deg(base))), 1e-12));
+        // float loses nothing where the links line up
+        const auto f = small.forward(static_cast<float>(q));
+        REQUIRE(f);
+        CHECK(near(V(f->tool.x(), f->tool.y()), p->tool, 3e-7));
+        CHECK(small.jacobian(*f));
+      }
+    }
+  }
+}
+
+TEST_CASE("a parallelogram leg lifts its wheel by the sine of the crank") {
+  // pivots one above the other, the wheel on the coupler
+  const double arm = 0.15;
+  const Four leg(Four::Config::parallelogram(V(0, 0.1), V(0, 0), arm, V(0.02, 0.06)));
+  const double level = leg.forward(0)->tool.y();
+  for (int a = -80; a <= 80; a += 5) {
+    CAPTURE(a);
+    CHECK(near(leg.forward(deg(a))->tool.y() - level, arm * std::sin(deg(a)), 1e-12));
+    const auto all = leg.inverse_all(kUp, level + arm * std::sin(deg(a)));
+    REQUIRE(all.size() == 2); // the crank forward or back
+    CHECK(std::any_of(all.begin(), all.end(),
+                      [&](const auto &p) { return near(p.q, deg(a), 1e-9); }));
+  }
+  auto c = leg.config();
+  c.travel = AngleRange<double>{deg(-85), deg(85)};
+  const auto pose = Four(c).inverse(kUp, level + 0.05);
+  REQUIRE(pose);
+  CHECK(near(pose->q, std::asin(0.05 / arm), 1e-12));
+}
+
+TEST_CASE("a parallelogram's inverse agrees with a search, and with forward()") {
+  Random random;
+  for (int i = 0; i < 1000; i++) {
+    CAPTURE(i);
+    const V a(random(-1, 1), random(-1, 1)), b(random(-1, 1), random(-1, 1));
+    auto c = Four::Config::parallelogram(a, b, random(0.1, 1), V(random(-1, 1), random(-1, 1)),
+                                         i % 2 ? Link::Rocker : Link::Coupler);
+    c.parallel_offset = V(random(-0.3, 0.3), random(-0.3, 0.3));
+    const Searching four(c);
+    const double q = random(-kPi, kPi);
+    const V axis(random(-1, 1), random(-1, 1));
+    const double value = axis.normalized().dot(four.forward(q)->tool);
+    const auto closed = four.inverse_all(axis, value), searched = four.by_search(axis, value);
+    CHECK(closed.size() >= searched.size());
+    CHECK(closed.size() <= 2);
+    CHECK(std::any_of(closed.begin(), closed.end(),
+                      [&](const auto &p) { return near_angle(p.q, q, 1e-6); }));
+    for (const auto &p : closed)
+      CHECK(near(axis.normalized().dot(p.tool), value, 1e-9));
+    for (const auto &s : searched)
+      CHECK(std::any_of(closed.begin(), closed.end(),
+                        [&](const auto &p) { return near_angle(p.q, s.q, 1e-6); }));
+  }
+}
+
+TEST_CASE("the crossed form of a parallelogram stays crossed") {
+  Random random;
+  for (int i = 0; i < 40; i++) {
+    CAPTURE(i);
+    const V a(random(-1, 1), random(-1, 1)), b(random(-1, 1), random(-1, 1));
+    auto c = Four::Config::parallelogram(a, b, a.distance(b) * random(0.3, 0.8), V(0.1, 0.05),
+                                         i % 2 ? Link::Rocker : Link::Coupler);
+    c.closure = Side::Right;
+    const Searching four(c);
+    std::optional<Four::Pose> last;
+    for (int k = 0; k <= 3600; k++) {
+      const double q = 2 * kPi * k / 3600 - kPi;
+      const auto p = four.forward(q);
+      REQUIRE(p);
+      CHECK(near(p->joint.distance(p->crank_pin), c.coupler, 1e-12));
+      CHECK(near(p->joint.distance(b), c.rocker, 1e-12));
+      if (last) // it never jumps to the other form
+        CHECK(p->joint.distance(last->joint) < 0.1 * c.rocker);
+      last = p;
+      if (k % 60 == 0) {
+        const auto all = four.inverse_all(kUp, p->tool.y());
+        CHECK(std::any_of(all.begin(), all.end(),
+                          [&](const auto &s) { return near_angle(s.q, q, 1e-5); }));
+        for (const auto &s : all)
+          CHECK(near(s.tool.y(), p->tool.y(), 1e-7));
+      }
+    }
+  }
+}
+
+TEST_CASE("from_points() tells a parallelogram from its crossed form in any pose") {
+  Random random;
+  for (int i = 0; i < 1000; i++) {
+    CAPTURE(i);
+    auto c = Four::Config::parallelogram(V(0, 0), V(0.3, 0.1), 0.2);
+    if (i % 2)
+      c.closure = Side::Right;
+    const auto pose = Four(c).forward(random(-kPi, kPi));
+    REQUIRE(pose);
+    const auto r = Four::Config::from_points({.pivot_a = c.pivot_a,
+                                              .pivot_b = c.pivot_b,
+                                              .crank_pin = pose->crank_pin,
+                                              .joint = pose->joint,
+                                              .tool_pin = pose->tool,
+                                              .tool_link = Link::Coupler});
+    CHECK(r.opposite_links_equal());
+    CHECK(r.closure == c.closure);
+  }
+  // drawn with every link in line, it is taken for the parallelogram
+  const auto flat = Four::Config::from_points({.pivot_a = V(0, 0),
+                                               .pivot_b = V(0.1, 0),
+                                               .crank_pin = V(0.2, 0),
+                                               .joint = V(0.3, 0),
+                                               .tool_pin = V(0.3, 0)});
+  CHECK(flat.closure == Side::Left);
+  CHECK(near(Four(flat).forward(deg(-40))->rocker_angle, deg(-40), 1e-12));
+  // a tenth of a millimetre out is not a parallelogram: its rigid links would fold
+  auto rough = Four::Config::parallelogram(V(0, 0), V(0.1, 0), 0.2);
+  rough.rocker += 1e-4;
+  CHECK_FALSE(rough.opposite_links_equal());
+}
+
 TEST_CASE("a mirrored linkage moves as the mirror image") {
   const auto l = golden_four_bar::corner();
   auto p = golden_four_bar::corner_points();

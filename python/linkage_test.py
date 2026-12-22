@@ -284,6 +284,23 @@ check(raises(TypeError, lambda: espp.FourBar.Config((0.0, 0.0))), "FourBar.Confi
 check(repr(at_cad).startswith("FourBar.Pose(q=") and "Link.Rocker" in repr(c), "FourBar reprs")
 check(copy.deepcopy(c).travel.max == 4.5, "deepcopy keeps travel")
 
+# --- a parallelogram, past the line where its links line up ------------------------------
+para = espp.FourBar(espp.FourBar.Config.parallelogram(pivot_a=(0.0, 0.0), pivot_b=(0.1, 0.0),
+                                                      arm=0.2, tool=(0.03, -0.05)))
+check(para.config().opposite_links_equal() and not c.opposite_links_equal(),
+      "opposite_links_equal()")
+for angle in (170, 60, 5, 0, -5, -60, -170):
+    p = para.forward(math.radians(angle))
+    check(near_angle(p.rocker_angle, math.radians(angle), 1e-12) and
+          near_angle(p.coupler_angle, 0.0, 1e-12) and
+          near_point(p.tool, (p.crank_pin[0] + 0.13, p.crank_pin[1] - 0.05), 1e-12),
+          f"parallelogram at {angle} deg: {p}")
+    check(near_point(para.jacobian(p), (-0.2 * math.sin(math.radians(angle)),
+                                        0.2 * math.cos(math.radians(angle))), 1e-12),
+          f"parallelogram jacobian at {angle} deg")
+    check(any(near_angle(s.q, math.radians(angle), 1e-6) for s in para.inverse_all(UP, p.tool[1])),
+          f"parallelogram inverse at {angle} deg")
+
 # --- JointMap ------------------------------------------------------------------------------
 jm = espp.JointMap(offset=0.3, gear=9.0, invert=True, wrap_center=3.0, min=2.0, max=4.0)
 check(jm.is_valid(), "JointMap valid")
