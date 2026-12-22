@@ -1,9 +1,10 @@
 #pragma once
 
 // The linkage console's C++ side: what the linkage_console web app shows,
-// computed by the solver the firmware runs (espp::FiveBar), as JSON strings
-// the page renders. Built into WebAssembly by build_wasm.sh
-// (linkage_console_wasm.cpp), host-tested by test/linkage_console_host_test.cpp.
+// computed by the solvers the firmware runs, as JSON strings the page renders.
+// Built into WebAssembly by build_wasm.sh (linkage_console_wasm.cpp),
+// host-tested by test/linkage_console_host_test.cpp. This is the five-bars'
+// (espp::FiveBar) and the presets; the four-bars' is four_bar_console.hpp.
 //
 //   check_json(config)           -> whether a geometry is usable, and why not
 //   forward_json(five, q, force) -> the pose at two joint angles, or why there
@@ -20,141 +21,31 @@
 // Lengths in m, angles in rad, forces in N, torques in N m (the page shows mm
 // and degrees). The solvers take FiveBar<double> (as on a PC or in a
 // simulation) or FiveBar<float> (as on a microcontroller): the page lets you
-// pick, since the two differ near the reach and near singularities. A geometry is written in the
-// espp.linkage/1 fields (see the component's README): pivot_a, pivot_b, proximal_a, distal_a,
-// proximal_b, distal_b, tool, bend_a, bend_b, closure, knee_a, knee_b.
+// pick, since the two differ near the reach and near singularities. A geometry
+// is written in the espp.linkage/1 fields (see the component's README):
+// pivot_a, pivot_b, proximal_a, distal_a, proximal_b, distal_b, tool, bend_a,
+// bend_b, closure, knee_a, knee_b.
 
 #include <algorithm>
 #include <cmath>
 #include <concepts>
-#include <cstdio>
 #include <limits>
 #include <string>
-#include <string_view>
 #include <vector>
 
+#include "console_json.hpp"
 #include "five_bar.hpp"
+#include "four_bar_console.hpp"
 
 namespace espp::linkage_console {
 
 using Five = FiveBar<double>;
-using V = Vector2d<double>;
 
 namespace detail {
-/// A minimal JSON writer (objects, arrays, strings, numbers, booleans).
-class Json {
-public:
-  Json &begin_object() { return open('{'); }
-  Json &end_object() { return close('}'); }
-  Json &begin_array() { return open('['); }
-  Json &end_array() { return close(']'); }
-  Json &key(std::string_view k) {
-    comma();
-    string_literal(k);
-    out_ += ':';
-    after_key_ = true;
-    return *this;
-  }
-  Json &value(std::string_view s) {
-    comma();
-    string_literal(s);
-    return *this;
-  }
-  Json &value(const char *s) { return value(std::string_view(s)); }
-  Json &value(bool b) {
-    comma();
-    out_ += b ? "true" : "false";
-    return *this;
-  }
-  Json &value(int n) {
-    comma();
-    out_ += std::to_string(n);
-    return *this;
-  }
-  /// A number with 10 significant digits; null when it is not finite.
-  Json &value(double d) {
-    comma();
-    if (!std::isfinite(d)) {
-      out_ += "null";
-      return *this;
-    }
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.10g", d);
-    out_ += buf;
-    return *this;
-  }
-  Json &value(float f) { return value(static_cast<double>(f)); }
-  /// A point as [x, y].
-  template <std::floating_point T> Json &value(const Vector2d<T> &v) {
-    begin_array();
-    value(v.x());
-    value(v.y());
-    return end_array();
-  }
-  Json &null() {
-    comma();
-    out_ += "null";
-    return *this;
-  }
-  /// Raw JSON, already formatted.
-  Json &raw(std::string_view json) {
-    comma();
-    out_ += json;
-    return *this;
-  }
-  template <typename T> Json &field(std::string_view k, const T &v) { return key(k).value(v); }
-  const std::string &str() const { return out_; }
-
-private:
-  Json &open(char c) {
-    comma();
-    out_ += c;
-    first_ = true;
-    return *this;
-  }
-  Json &close(char c) {
-    out_ += c;
-    first_ = false;
-    return *this;
-  }
-  void comma() {
-    if (after_key_) {
-      after_key_ = false;
-      return;
-    }
-    if (!first_ && !out_.empty())
-      out_ += ',';
-    first_ = false;
-  }
-  void string_literal(std::string_view s) {
-    out_ += '"';
-    for (char c : s) {
-      if (c == '"' || c == '\\') {
-        out_ += '\\';
-        out_ += c;
-      } else if (static_cast<unsigned char>(c) < 0x20) {
-        char buf[8];
-        std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned char>(c));
-        out_ += buf;
-      } else {
-        out_ += c;
-      }
-    }
-    out_ += '"';
-  }
-  std::string out_;
-  bool first_{true};
-  bool after_key_{false};
-};
-
 // (by reference: CI's cppcheck asks for an enum parameter to be one)
 inline const char *bend_name(const linkage::Bend &b) {
   return b == linkage::Bend::Ccw ? "ccw" : "cw";
 }
-inline const char *side_name(const linkage::Side &s) {
-  return s == linkage::Side::Left ? "left" : "right";
-}
-
 /// The espp.linkage/1 geometry fields of a config, into an open object.
 inline void geometry_fields(Json &j, const Five::Config &c) {
   j.field("pivot_a", c.pivot_a).field("pivot_b", c.pivot_b);
@@ -167,10 +58,6 @@ inline void geometry_fields(Json &j, const Five::Config &c) {
     j.field("knee_a", V(c.knee_a->min, c.knee_a->max));
   if (c.knee_b)
     j.field("knee_b", V(c.knee_b->min, c.knee_b->max));
-}
-
-template <std::floating_point T> Vector2d<T> to(const V &v) {
-  return Vector2d<T>(static_cast<T>(v.x()), static_cast<T>(v.y()));
 }
 
 /// Every point of a pose, into an open object.
@@ -268,7 +155,8 @@ inline std::vector<Preset> presets() {
   };
 }
 
-/// The presets as JSON: [{name, description, linkage: {espp.linkage/1}, q}].
+/// The five-bar and four-bar presets as JSON: [{name, description, linkage:
+/// {espp.linkage/1}, q}], q the joint angles (one for a four-bar).
 inline std::string presets_json() {
   detail::Json j;
   j.begin_array();
@@ -279,6 +167,14 @@ inline std::string presets_json() {
     detail::geometry_fields(j, p.config);
     j.end_object();
     j.field("q", p.q).end_object();
+  }
+  for (const auto &p : four_presets()) {
+    j.begin_object().field("name", p.name).field("description", p.description);
+    j.key("linkage").begin_object();
+    j.field("format", "espp.linkage/1").field("name", p.name).field("type", "four_bar");
+    detail::geometry_fields(j, p.config);
+    j.end_object();
+    j.key("q").begin_array().value(p.q).end_array().end_object();
   }
   j.end_array();
   return j.str();

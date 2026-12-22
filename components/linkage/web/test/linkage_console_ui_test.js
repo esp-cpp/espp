@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // The Linkage Console in headless Chrome, with its WebAssembly module (the
-// firmware's espp::FiveBar, components/linkage/console): the presets load,
+// firmware's espp::FiveBar and espp::FourBar, components/linkage/console): the
+// presets load,
 // forward kinematics from the joint sliders lands on the STEM seat's golden
 // pose (and its holding torques), inverse kinematics finds its angles and
 // lists all four assemblies, picking another assembly reconfigures the
 // geometry, a target out of reach is reported (and why), a bad geometry is
 // refused with its reason, an espp.linkage/1 file round-trips through save and
 // open, the workspace is drawn, the solver switches to float (as a
-// microcontroller runs it), and the page has no script errors.
+// microcontroller runs it). Then a four-bar, the base's corner leg: its golden
+// poses both ways, dragging the tool along its path and past the crank's stop, a
+// height the tool passes twice, the other assembly, a dead point, a coupler tool,
+// its file, and changing between the two types. And the page has no script errors.
 //
 // Needs the built module (components/linkage/web/linkage_solver.js, from
 // components/linkage/console/build_wasm.sh) and Google Chrome (or $CHROME);
@@ -42,6 +46,11 @@ const row = (page, tbody, label) => page.eval((t, l) => {
 const status = (page) => page.text("#poseStatus");
 const golden = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "test", "golden_poses.json"), "utf8"));
 const stem = golden.linkages.find((l) => l.name === "stem_seat");
+const corner = golden.linkages.find((l) => l.name === "base_corner");
+const DEG = Math.PI / 180;
+const visible = (page, sel) => page.eval((s) => document.querySelector(s).offsetParent !== null, sel);
+const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#" + t + " tr")].map((tr) => ({
+  configured: tr.classList.contains("configured"), cells: [...tr.children].map((td) => td.textContent) })), tbody);
 
 (async () => {
   // a fresh profile: no geometry saved from an earlier run
@@ -238,6 +247,137 @@ const stem = golden.linkages.find((l) => l.name === "stem_seat");
       assert.deepStrictEqual(configured, ["↺ ccw"]);
       await page.set("#precision", "double");
       assert.strictEqual(await page.eval(() => document.getElementById("precision").value), "double");
+    });
+    // --- a four-bar ---
+    await test("four-bar: the corner leg's preset shows its form, and the golden geometry", async () => {
+      const i = await page.eval(() => [...document.getElementById("preset").options].find((o) => o.textContent === "Lift-drive base corner leg").value);
+      await page.set("#preset", i);
+      assert.strictEqual(await visible(page, "#crank"), true);
+      assert.strictEqual(await visible(page, "#proximal_a"), false);
+      assert.strictEqual(await visible(page, "#qb"), false);
+      const v = (id) => page.eval((k) => Number(document.getElementById(k).value), id);
+      for (const k of ["crank", "coupler", "rocker"]) near(await v(k), corner.config[k] * 1000, 1e-4, k);
+      near(await v("travel_min"), corner.config.travel[0] / DEG, 1e-3, "lowest stop");
+      assert.match(await page.text("#geomStatus"), /^usable/);
+    });
+    await test("four-bar: each golden pose, by crank angle and by wheel height", async () => {
+      for (const p of corner.poses) {
+        await page.set("#qaNum", String(p.q / DEG));
+        for (const [label, key] of [["tool", "tool"], ["crank's pin", "crank_pin"], ["joint", "joint"]]) {
+          const at = await row(page, "poseTable", label);
+          near(at[0], p[key][0] * 1000, 0.03, p.name + " " + label + " x"); near(at[1], p[key][1] * 1000, 0.03, p.name + " " + label + " y");
+        }
+        await page.set("#qaNum", "120");
+        await page.set("#ty", String(p.tool[1] * 1000));
+        await page.click("#solveYBtn");
+        near(await page.eval(() => Number(document.getElementById("qaNum").value)), p.q / DEG, 0.03, p.name + " q");
+        assert.strictEqual(await status(page), "", p.name);
+      }
+    });
+    await test("four-bar: the crank torque for a load, and its transmission", async () => {
+      await page.set("#qaNum", String(corner.poses[0].q / DEG));
+      await page.set("#fx", "0"); await page.set("#fy", "500");
+      near((await row(page, "torqueTable", "crank torque"))[0], -42.72, 0.02, "torque");
+      near((await row(page, "singTable", "transmission"))[0], 0.982, 0.001, "transmission");
+    });
+    await test("four-bar: dragging the tool follows its path, and stops at the crank's stop", async () => {
+      const drag = (dx, dy) => page.eval((x, y) => {
+        const c = document.getElementById("view"), r = c.getBoundingClientRect();
+        const fire = (type, px, py) => c.dispatchEvent(new PointerEvent(type, { clientX: px, clientY: py, pointerId: 1, bubbles: true }));
+        const [sx, sy] = toScreen(pose.tool); // eslint-disable-line no-undef
+        fire("pointerdown", r.left + sx, r.top + sy);
+        for (let i = 1; i <= 40; i++) fire("pointermove", r.left + sx + x * i / 40, r.top + sy + y * i / 40);
+        fire("pointerup", r.left + sx + x, r.top + sy + y);
+        return [q[0], pose.tool[0], pose.tool[1]]; // eslint-disable-line no-undef
+      }, dx, dy);
+      const start = await page.eval(() => pose.tool); // eslint-disable-line no-undef
+      const up = await drag(5, -30);
+      assert.ok(up[2] > start[1] + 0.005, "the wheel rose: " + start[1] + " to " + up[2]);
+      const top = await drag(0, -2000);
+      near(top[0], corner.config.travel[0], 1e-4, "at the lowest crank angle");
+      assert.strictEqual(await status(page), "", "on the stop is inside it");
+      await page.set("#qaNum", "55");
+      assert.match(await status(page), /Past the crank's stop/);
+    });
+    await test("four-bar: a height the tool passes twice has no single answer, until a stop decides", async () => {
+      await page.set("#qaNum", "100");
+      await page.set("#travel_on", false);
+      await page.set("#ty", "150");
+      await page.click("#solveYBtn");
+      assert.match(await status(page), /passes y = 150\.0 mm 2 times a turn, so there is no single answer/);
+      let list = await cells(page, "crossTable");
+      assert.strictEqual(list.length, 2);
+      near(Number(list[0].cells[0]), 14.17, 0.01, "the other crank angle");
+      assert.strictEqual(list[1].configured, true, "the nearest is shown");
+      await page.eval(() => document.querySelector("#crossTable tr").click());
+      near(await page.eval(() => Number(document.getElementById("qaNum").value)), 14.17, 0.01, "picked");
+      await page.set("#travel_on", true); await page.set("#travel_min", "59.645"); await page.set("#travel_max", "263.962");
+      await page.set("#ty", "150");
+      await page.click("#solveYBtn");
+      list = await cells(page, "crossTable");
+      assert.strictEqual(list.length, 1);
+      assert.strictEqual(await status(page), "");
+      await page.set("#ty", "300");
+      await page.click("#solveYBtn");
+      assert.match(await status(page), /never gets to y = 300\.0 mm between the crank's stops/);
+    });
+    await test("four-bar: picking the other assembly, and a dead point", async () => {
+      await page.set("#qaNum", "109.26");
+      const list = await cells(page, "closeTable");
+      assert.deepStrictEqual(list.map((r) => [r.cells[0], r.configured]), [["left", true], ["right", false]]);
+      await page.eval(() => document.querySelectorAll("#closeTable tr")[1].click());
+      assert.strictEqual(await page.eval(() => document.getElementById("closure").value), "right");
+      near((await row(page, "poseTable", "tool"))[1], Number(list[1].cells[2].replace("−", "-")), 0.02, "the other assembly's tool");
+      await page.set("#closure", "left");
+      await page.set("#qaNum", "0");
+      assert.match(await status(page), /No pose at this angle: the crank is past a dead point/);
+      await page.set("#qaNum", "109.26");
+    });
+    await test("four-bar: a bad geometry is refused with its reason", async () => {
+      await page.set("#rocker", "2000");
+      assert.match(await page.text("#geomStatus"), /not usable the coupler and the rocker differ too much to meet/);
+      await page.set("#rocker", "170.0081");
+      assert.match(await page.text("#geomStatus"), /^usable/);
+    });
+    await test("four-bar: its espp.linkage/1 file, saved and opened", async () => {
+      const obj = JSON.parse(await page.eval(() => JSON.stringify(writeLinkage(formToGeometry())))); // eslint-disable-line no-undef
+      assert.strictEqual(obj.type, "four_bar");
+      for (const k of ["crank", "coupler", "rocker"]) near(obj[k], corner.config[k], 1e-7, k);
+      assert.strictEqual(obj.closure, "left"); assert.strictEqual(obj.tool_link, "rocker");
+      near(obj.parallel_offset[0], corner.config.parallel_offset[0], 1e-9, "offset");
+      assert.ok(!("bend_a" in obj) && !("knee_a" in obj), "no five-bar fields");
+      // the golden file's own config opens as it is
+      const open = (o) => page.eval((text) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([text], "leg.json", { type: "application/json" }));
+        const input = document.getElementById("fileInput");
+        input.files = dt.files;
+        input.dispatchEvent(new Event("change"));
+        return new Promise((r) => setTimeout(r, 200));
+      }, JSON.stringify(o));
+      await open(Object.assign({ format: "espp.linkage/1", type: "four_bar", name: "leg" }, corner.config));
+      assert.match(await page.text("#presetDesc"), /leg\.json/);
+      near(await page.eval(() => q[0]), (corner.config.travel[0] + corner.config.travel[1]) / 2, 0.02, "starts mid-travel"); // eslint-disable-line no-undef
+      await open({ format: "espp.linkage/1", type: "six_bar" });
+      assert.match(await page.text("#geomStatus"), /handles five_bar and four_bar linkages/);
+    });
+    await test("four-bar: Hoeken's coupler point runs level, and its file says so", async () => {
+      const i = await page.eval(() => [...document.getElementById("preset").options].find((o) => o.textContent.startsWith("Hoeken")).value);
+      await page.set("#preset", i);
+      assert.strictEqual(await page.eval(() => document.getElementById("tool_link").value), "coupler");
+      for (const a of ["100", "140", "180", "-140", "-100"]) {
+        await page.set("#qaNum", a);
+        near((await row(page, "poseTable", "tool"))[1], 200, 1, "height at " + a);
+      }
+    });
+    await test("back to a five-bar: its form, workspace and file again", async () => {
+      await page.set("#preset", "0");
+      assert.strictEqual(await visible(page, "#proximal_a"), true);
+      assert.strictEqual(await visible(page, "#crank"), false);
+      const obj = JSON.parse(await page.eval(() => JSON.stringify(writeLinkage(formToGeometry())))); // eslint-disable-line no-undef
+      assert.strictEqual(obj.type, "five_bar");
+      assert.ok(!("crank" in obj) && !("travel" in obj), "no four-bar fields");
+      assert.strictEqual(await page.eval(() => document.getElementById("qa").min), "-180");
     });
     await test("no script errors", async () => assert.deepStrictEqual(page.errors, []));
   } finally { await page.close(); }
