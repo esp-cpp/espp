@@ -244,7 +244,8 @@ public:
      * @return The configuration; set travel separately.
      */
     static Config parallelogram(const Vector &pivot_a, const Vector &pivot_b, T arm,
-                                const Vector &tool = Vector{}, Link tool_link = Link::Coupler) {
+                                const Vector &tool = Vector{},
+                                linkage::Link tool_link = Link::Coupler) {
       return {.pivot_a = pivot_a,
               .pivot_b = pivot_b,
               .crank = arm,
