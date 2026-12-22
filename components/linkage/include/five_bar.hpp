@@ -9,7 +9,7 @@
 #include <numbers>
 #include <optional>
 
-#include "angle.hpp"
+#include "detail/linkage_math.hpp"
 #include "linkage_types.hpp"
 #include "matrix.hpp"
 #include "vector2d.hpp"
@@ -340,9 +340,9 @@ public:
   explicit FiveBar(const Config &config)
       : config_(config)
       , valid_(usable(config))
-      , length_tolerance_(T(256) * std::numeric_limits<T>::epsilon() *
-                          (config.proximal_a + config.distal_a + config.proximal_b +
-                           config.distal_b + config.tool.magnitude()))
+      , length_tolerance_(linkage::detail::length_tolerance(config.proximal_a + config.distal_a +
+                                                            config.proximal_b + config.distal_b +
+                                                            config.tool.magnitude()))
       , body_{config.distal_a + config.tool.x(), config.tool.y()}
       , reach_a_(body_.magnitude()) {}
 
@@ -365,26 +365,19 @@ public:
    *         outside the knee ranges is returned (see within_knee_ranges()).
    */
   std::optional<Pose> forward(const Vector &q) const {
-    if (!valid_ || !finite(q))
+    if (!valid_ || !linkage::detail::finite(q))
       return std::nullopt;
     const auto &c = config_;
-    const Vector u_a = direction(q.x()), u_b = direction(q.y());
+    const Vector u_a = linkage::detail::direction(q.x()), u_b = linkage::detail::direction(q.y());
     const Vector knee_a = c.pivot_a + u_a * c.proximal_a;
     const Vector knee_b = c.pivot_b + u_b * c.proximal_b;
     // the joint: circle (knee A, distal A) meets circle (knee B, distal B), on
     // the configured side of knee A -> knee B
-    const Vector between = knee_b - knee_a;
-    const T d = between.magnitude();
-    const T tol = length_tolerance_;
-    if (d < tiny() || d > c.distal_a + c.distal_b + tol ||
-        d < std::abs(c.distal_a - c.distal_b) - tol)
+    const auto joint = linkage::detail::circles_meet(knee_a, c.distal_a, knee_b, c.distal_b,
+                                                     c.closure == Side::Left, length_tolerance_);
+    if (!joint)
       return std::nullopt;
-    const T along = (c.distal_a * c.distal_a - c.distal_b * c.distal_b + d * d) / (2 * d);
-    const T h = std::sqrt(std::max(c.distal_a * c.distal_a - along * along, T(0)));
-    const Vector unit = between / d;
-    const T side = c.closure == Side::Left ? T(1) : T(-1);
-    const Vector joint = knee_a + unit * along + unit.perpendicular() * (side * h);
-    const Pose pose = complete(q, u_a, u_b, knee_a, knee_b, joint);
+    const Pose pose = complete(q, u_a, u_b, knee_a, knee_b, *joint);
     if (!branch_matches(pose))
       return std::nullopt;
     return pose;
@@ -485,7 +478,7 @@ public:
     const Vector e_a = (p.joint - p.knee_a) / c.distal_a;
     const Vector e_b = (p.joint - p.knee_b) / c.distal_b;
     const T det = e_a.cross(e_b); // rows e_a, e_b
-    if (std::abs(det) <= straight_tolerance())
+    if (std::abs(det) <= linkage::detail::straight_tolerance<T>())
       return std::nullopt;
     const Vector dk_a = (p.knee_a - c.pivot_a).perpendicular(); // per unit dq_a
     const Vector dk_b = (p.knee_b - c.pivot_b).perpendicular(); // per unit dq_b
@@ -530,8 +523,8 @@ public:
     // proximal_a reach_a sin and proximal_b distal_b sin of each arm's bend
     const T sin_a = (p.knee_a - c.pivot_a).cross(to_tool);
     const T sin_b = (p.knee_b - c.pivot_b).cross(to_joint);
-    if (!(std::abs(sin_a) > straight_tolerance() * c.proximal_a * reach_a_) ||
-        !(std::abs(sin_b) > straight_tolerance() * c.proximal_b * c.distal_b))
+    if (!(std::abs(sin_a) > linkage::detail::straight_tolerance<T>() * c.proximal_a * reach_a_) ||
+        !(std::abs(sin_b) > linkage::detail::straight_tolerance<T>() * c.proximal_b * c.distal_b))
       return std::nullopt;
     const Vector dk_a = (p.knee_a - c.pivot_a).perpendicular(); // d(knee A) / dq_a
     const Vector to_joint_from_tool = (p.joint - p.tool).perpendicular();
@@ -569,7 +562,7 @@ public:
    * @return As joint_torques(q, force).
    */
   std::optional<Vector> joint_torques(const Pose &pose, const Vector &force) const {
-    if (!finite(force))
+    if (!linkage::detail::finite(force))
       return std::nullopt;
     const auto j = jacobian(pose);
     if (!j)
@@ -619,37 +612,17 @@ public:
   }
 
 protected:
-  static Vector direction(T angle) { return Vector{std::cos(angle), std::sin(angle)}; }
-  static bool finite(const Vector &v) { return std::isfinite(v.x()) && std::isfinite(v.y()); }
-  static T tiny() { return std::numeric_limits<T>::min() * T(1e6); }
-
-  /// |sin| below which a knee counts as straight (either bend). The angle of
-  /// a nearly straight knee is ill-conditioned (acos near 1), so this is
-  /// about sqrt(epsilon).
-  static T straight_tolerance() { return T(4) * std::sqrt(std::numeric_limits<T>::epsilon()); }
-  /// |sin| below which the joint counts as on the knee-to-knee line (either
-  /// side). The side is a cross product of well-conditioned vectors, so this
-  /// is a few epsilon: a wider one would let inverse() return a pose of the
-  /// other closure, which forward() of its angles does not reproduce.
-  static T line_tolerance() { return T(64) * std::numeric_limits<T>::epsilon(); }
   /// How far a knee's angle can round past its stop: inverse() and forward()
   /// reach the same pose by different arithmetic.
-  static T knee_tolerance() { return T(64) * std::numeric_limits<T>::epsilon(); }
-  /// Whether `after` turns counter-clockwise (or clockwise) from `before`, or
-  /// the two are in line (to straight_tolerance()); `lengths` is the product
-  /// of their lengths.
-  static bool turns(const Vector &before, const Vector &after, T lengths, bool counter_clockwise) {
-    const T s = before.cross(after);
-    return std::abs(s) <= straight_tolerance() * lengths || (s > 0) == counter_clockwise;
-  }
+  static constexpr T knee_tolerance() { return T(64) * std::numeric_limits<T>::epsilon(); }
   /// Whether knee A (the line from it to the tool) or knee B bends a way.
   bool bends_a(const Pose &p, bool counter_clockwise) const {
-    return turns(p.knee_a - config_.pivot_a, p.tool - p.knee_a, config_.proximal_a * reach_a_,
-                 counter_clockwise);
+    return linkage::detail::turns(p.knee_a - config_.pivot_a, p.tool - p.knee_a,
+                                  config_.proximal_a * reach_a_, counter_clockwise);
   }
   bool bends_b(const Pose &p, bool counter_clockwise) const {
-    return turns(p.knee_b - config_.pivot_b, p.joint - p.knee_b,
-                 config_.proximal_b * config_.distal_b, counter_clockwise);
+    return linkage::detail::turns(p.knee_b - config_.pivot_b, p.joint - p.knee_b,
+                                  config_.proximal_b * config_.distal_b, counter_clockwise);
   }
 
   /// The configured branch: both knees bent the configured way, the joint on
@@ -660,18 +633,9 @@ protected:
            closes(p, config_.closure == Side::Left);
   }
 
-  /// Whether a pose's joint is left (or right) of the line knee A -> knee B,
-  /// or on it (to line_tolerance()).
+  /// Whether a pose's joint is left (or right) of the line knee A -> knee B.
   static bool closes(const Pose &p, bool left) {
-    const Vector knee_line = p.knee_b - p.knee_a;
-    const Vector to_joint = p.joint - p.knee_a;
-    const T m = knee_line.magnitude() * to_joint.magnitude();
-    if (!(m > 0))
-      return true;
-    const T s = knee_line.cross(to_joint) / m;
-    if (std::abs(s) <= line_tolerance())
-      return true;
-    return (s > 0) == left;
+    return linkage::detail::on_side(p.knee_a, p.knee_b, p.joint, left);
   }
 
   /// Fill a pose from its joint angles, the proximal links' directions at them,
@@ -701,13 +665,13 @@ protected:
     // Arm A is a two-link arm from pivot A to the tool: proximal A, then the
     // rigid distal body from knee A to the tool. With the tool on knee A, q_b
     // cannot be found from it.
-    if (!valid_ || !finite(tool) || reach_a_ < tiny())
+    if (!valid_ || !linkage::detail::finite(tool) || reach_a_ < linkage::detail::tiny<T>())
       return;
     std::array<T, 2> q_a{}, q_b{};
-    const size_t n_a =
-        two_link(c.pivot_a, c.proximal_a, reach_a_, tool, c.bend_a == Bend::Ccw, q_a);
+    const size_t n_a = linkage::detail::two_link(c.pivot_a, c.proximal_a, reach_a_, tool,
+                                                 length_tolerance_, c.bend_a == Bend::Ccw, q_a);
     for (size_t i = 0; i < n_a; i++) {
-      const Vector u_a = direction(q_a[i]);
+      const Vector u_a = linkage::detail::direction(q_a[i]);
       const Vector knee_a = c.pivot_a + u_a * c.proximal_a;
       // a unit vector even just past the reach, where |tool - knee_a| is a
       // little more than reach_a: the pose then stays consistent (forward()
@@ -717,10 +681,10 @@ protected:
       const Vector distal_a{(e.x() * body_.x() + e.y() * body_.y()) / reach_a_,
                             (e.y() * body_.x() - e.x() * body_.y()) / reach_a_};
       const Vector joint = knee_a + distal_a * c.distal_a;
-      const size_t n_b =
-          two_link(c.pivot_b, c.proximal_b, c.distal_b, joint, c.bend_b == Bend::Ccw, q_b);
+      const size_t n_b = linkage::detail::two_link(c.pivot_b, c.proximal_b, c.distal_b, joint,
+                                                   length_tolerance_, c.bend_b == Bend::Ccw, q_b);
       for (size_t j = 0; j < n_b; j++) {
-        const Vector u_b = direction(q_b[j]);
+        const Vector u_b = linkage::detail::direction(q_b[j]);
         const Vector knee_b = c.pivot_b + u_b * c.proximal_b;
         if (visit(complete(Vector{q_a[i], q_b[j]}, u_a, u_b, knee_a, knee_b, joint)))
           return;
@@ -728,36 +692,13 @@ protected:
     }
   }
 
-  /**
-   * The two directions of a two-link arm's first link that put the end of
-   * its second link at a target (one when the arm is straight or folded), the
-   * one that bends the knee counter-clockwise first or second.
-   * @return How many (0 when out of reach).
-   */
-  size_t two_link(const Vector &pivot, T first, T second, const Vector &target, bool ccw_first,
-                  std::array<T, 2> &angles) const {
-    const Vector to = target - pivot;
-    const T d = to.magnitude();
-    const T tol = length_tolerance_;
-    if (d < tiny() || d > first + second + tol || d < std::abs(first - second) - tol)
-      return 0;
-    const T cos_interior =
-        std::clamp((first * first + d * d - second * second) / (2 * first * d), T(-1), T(1));
-    const T interior = std::acos(cos_interior);
-    const T base = std::atan2(to.y(), to.x());
-    const T bend = ccw_first ? -interior : interior;
-    angles[0] = wrap_angle(base + bend);
-    angles[1] = wrap_angle(base - bend);
-    return interior > 0 ? 2 : 1;
-  }
-
   /// Whether a configuration is usable: is_valid().
   static bool usable(const Config &c) {
-    const auto positive = [](T v) { return std::isfinite(v) && v > 0; };
-    if (!positive(c.proximal_a) || !positive(c.distal_a) || !positive(c.proximal_b) ||
-        !positive(c.distal_b))
+    if (!linkage::detail::positive(c.proximal_a) || !linkage::detail::positive(c.distal_a) ||
+        !linkage::detail::positive(c.proximal_b) || !linkage::detail::positive(c.distal_b))
       return false;
-    if (!finite(c.pivot_a) || !finite(c.pivot_b) || !finite(c.tool))
+    if (!linkage::detail::finite(c.pivot_a) || !linkage::detail::finite(c.pivot_b) ||
+        !linkage::detail::finite(c.tool))
       return false;
     if ((c.knee_a && !c.knee_a->is_valid()) || (c.knee_b && !c.knee_b->is_valid()))
       return false;
@@ -765,7 +706,7 @@ protected:
     const T base = c.pivot_a.distance(c.pivot_b);
     const T far_a = c.proximal_a + c.distal_a, near_a = std::abs(c.proximal_a - c.distal_a);
     const T far_b = c.proximal_b + c.distal_b, near_b = std::abs(c.proximal_b - c.distal_b);
-    return base > tiny() && base <= far_a + far_b && near_a <= base + far_b &&
+    return base > linkage::detail::tiny<T>() && base <= far_a + far_b && near_a <= base + far_b &&
            near_b <= base + far_a;
   }
 

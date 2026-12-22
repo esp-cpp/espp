@@ -7,7 +7,7 @@ import typing_extensions
 from . import stream_frame
 from . import wdi
 from . import linkage
-__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'ControlLoop', 'DiffDriveKinematics', 'DiffDriveOdometry', 'DifferentialDrive', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FiveBar', 'FiveBarf', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'HanAdrcFirstOrder', 'HanAdrcSecondOrder', 'HanTrackingDifferentiator', 'Hsv', 'JointMap', 'JointMapf', 'Joystick', 'JpegFrame', 'JpegHeader', 'LinearAdrcFirstOrder', 'LinearAdrcSecondOrder', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Plant', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'linkage', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
+__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'ControlLoop', 'DiffDriveKinematics', 'DiffDriveOdometry', 'DifferentialDrive', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FiveBar', 'FiveBarf', 'FourBar', 'FourBarf', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'HanAdrcFirstOrder', 'HanAdrcSecondOrder', 'HanTrackingDifferentiator', 'Hsv', 'JointMap', 'JointMapf', 'Joystick', 'JpegFrame', 'JpegHeader', 'LinearAdrcFirstOrder', 'LinearAdrcSecondOrder', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Plant', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'linkage', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
 class Error:
     def __bool__(self) -> bool:
         ...
@@ -13152,6 +13152,500 @@ class FiveBarf:
     def within_knee_ranges(self, pose: FiveBarf.Pose, margin: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
         """
         Whether a pose's knees are inside the configured ranges (True for a knee with no range); margin (rad) is how far past a stop still counts, for a measured pose.
+        """
+class FourBar:
+    """
+    Kinematics of a planar four-bar linkage, in double: a driven crank, a coupler and a rocker, with the tool on the rocker or the coupler. inverse() finds the crank angle for the tool's height, or its position along any axis.
+    """
+    class Config:
+        """
+        The linkage's geometry and the assembly it is built in.
+        """
+        @staticmethod
+        def from_points(*, pivot_a: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], pivot_b: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], crank_pin: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], joint: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], tool_pin: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], tool_link: linkage.Link = linkage.Link.Rocker, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] | None = None) -> FourBar.Config:
+            """
+            The configuration of a linkage drawn in one pose: its joints there, (u, v). tool_pin is the point of tool_link that carries the tool; tool is the tool, when a parallel link holds it off that pin. Set travel separately.
+            """
+        def __copy__(self) -> FourBar.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> FourBar.Config:
+            ...
+        def __init__(self, *, pivot_a: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), pivot_b: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), crank: typing.SupportsFloat | typing.SupportsIndex = 0.0, coupler: typing.SupportsFloat | typing.SupportsIndex = 0.0, rocker: typing.SupportsFloat | typing.SupportsIndex = 0.0, closure: linkage.Side = linkage.Side.Left, tool_link: linkage.Link = linkage.Link.Rocker, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), parallel_offset: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), travel: linkage.AngleRange | None = None) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def closure(self) -> linkage.Side:
+            """
+            the side of the line crank pin -> pivot B the joint is on
+            """
+        @closure.setter
+        def closure(self, arg0: linkage.Side) -> None:
+            ...
+        @property
+        def coupler(self) -> float:
+            """
+            the crank's pin to the joint (> 0)
+            """
+        @coupler.setter
+        def coupler(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def crank(self) -> float:
+            """
+            pivot A to the crank's pin (> 0)
+            """
+        @crank.setter
+        def crank(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def parallel_offset(self) -> tuple[float, float]:
+            """
+            added to the tool in the plane, whatever the pose: the tool on a part a parallel link keeps at a fixed angle
+            """
+        @parallel_offset.setter
+        def parallel_offset(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def pivot_a(self) -> tuple[float, float]:
+            """
+            the crank's fixed, driven pivot, (u, v)
+            """
+        @pivot_a.setter
+        def pivot_a(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def pivot_b(self) -> tuple[float, float]:
+            """
+            the rocker's fixed pivot, (u, v)
+            """
+        @pivot_b.setter
+        def pivot_b(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def rocker(self) -> float:
+            """
+            pivot B to the joint (> 0)
+            """
+        @rocker.setter
+        def rocker(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def tool(self) -> tuple[float, float]:
+            """
+            the tool from the joint, rigid with tool_link: x along the link (away from its other end), y 90 degrees counter-clockwise of it; (0, 0) puts it on the joint
+            """
+        @tool.setter
+        def tool(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def tool_link(self) -> linkage.Link:
+            """
+            the link the tool is rigid with
+            """
+        @tool_link.setter
+        def tool_link(self, arg0: linkage.Link) -> None:
+            ...
+        @property
+        def travel(self) -> linkage.AngleRange | None:
+            """
+            the crank's travel, modulo 2 pi; None for all of it
+            """
+        @travel.setter
+        def travel(self, arg0: linkage.AngleRange | None) -> None:
+            ...
+    class Pose:
+        """
+        Every point of the linkage in one pose.
+        """
+        def __copy__(self) -> FourBar.Pose:
+            ...
+        def __deepcopy__(self, memo: dict) -> FourBar.Pose:
+            ...
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def coupler_angle(self) -> float:
+            """
+            direction from the crank's pin to the joint, rad in [-pi, pi]
+            """
+        @coupler_angle.setter
+        def coupler_angle(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def crank_pin(self) -> tuple[float, float]:
+            """
+            where the crank meets the coupler, (u, v)
+            """
+        @crank_pin.setter
+        def crank_pin(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def joint(self) -> tuple[float, float]:
+            """
+            where the coupler meets the rocker, (u, v)
+            """
+        @joint.setter
+        def joint(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def q(self) -> float:
+            """
+            the crank angle, rad
+            """
+        @q.setter
+        def q(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def rocker_angle(self) -> float:
+            """
+            direction from pivot B to the joint, rad in [-pi, pi]
+            """
+        @rocker_angle.setter
+        def rocker_angle(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def tool(self) -> tuple[float, float]:
+            """
+            the tool, (u, v)
+            """
+        @tool.setter
+        def tool(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+    class Singularity:
+        """
+        How close a pose is to a singularity.
+        """
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        def is_singular(self, tolerance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+            """
+            Whether either is within tolerance of 0.
+            """
+        @property
+        def toggle(self) -> float:
+            """
+            |sin| of the angle between the crank and the coupler (0: the rocker stops and turns back, and a load on it needs no torque)
+            """
+        @toggle.setter
+        def toggle(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def transmission(self) -> float:
+            """
+            |sin| of the angle between the coupler and the rocker (0: a dead point, the end of the crank's travel)
+            """
+        @transmission.setter
+        def transmission(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    def __init__(self, config: FourBar.Config) -> None:
+        """
+        Kinematics for a linkage; with an invalid config (see is_valid()) every solver returns None.
+        """
+    def config(self) -> FourBar.Config:
+        """
+        The configuration.
+        """
+    def forward(self, q: typing.SupportsFloat | typing.SupportsIndex) -> FourBar.Pose | None:
+        """
+        The pose at a crank angle, rad; None when the links cannot close there. A pose outside the travel is returned (see within_travel()).
+        """
+    def inverse(self, axis: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], value: typing.SupportsFloat | typing.SupportsIndex) -> FourBar.Pose | None:
+        """
+        The pose in the travel whose tool is at value along axis: axis (0, 1) for its height. None when there is none, or more than one (see inverse_all()).
+        """
+    def inverse_all(self, axis: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], value: typing.SupportsFloat | typing.SupportsIndex) -> list[FourBar.Pose]:
+        """
+        Every pose in the travel whose tool is at value along axis, by crank angle.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether the configuration is usable: the lengths finite and > 0, the points finite, the pivots apart, the links able to close at some crank angle, the travel (if any) valid.
+        """
+    @typing.overload
+    def jacobian(self, q: typing.SupportsFloat | typing.SupportsIndex) -> tuple[float, float] | None:
+        """
+        (du/dq, dv/dq): the tool's velocity per rad/s of the crank; None where forward(q) has no pose or at a dead point.
+        """
+    @typing.overload
+    def jacobian(self, pose: FourBar.Pose) -> tuple[float, float] | None:
+        """
+        jacobian() at a pose, without solving forward() again.
+        """
+    @typing.overload
+    def joint_torque(self, q: typing.SupportsFloat | typing.SupportsIndex, force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> float | None:
+        """
+        The crank torque, counter-clockwise positive, that makes the tool push with a force. To hold a weight m g pulling -v, pass force = (0, m g). None where jacobian() has none.
+        """
+    @typing.overload
+    def joint_torque(self, pose: FourBar.Pose, force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> float | None:
+        """
+        joint_torque() at a pose, without solving forward() again.
+        """
+    @typing.overload
+    def singularity(self, q: typing.SupportsFloat | typing.SupportsIndex) -> FourBar.Singularity | None:
+        """
+        How close the pose at q is to a singularity; None when forward(q) has none.
+        """
+    @typing.overload
+    def singularity(self, pose: FourBar.Pose) -> FourBar.Singularity:
+        """
+        How close a pose is to a singularity.
+        """
+    def within_travel(self, pose: FourBar.Pose, margin: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
+        """
+        Whether a pose's crank is inside the travel (True with none); margin (rad) is how far past a stop still counts, for a measured pose.
+        """
+class FourBarf:
+    """
+    FourBar in float: the arithmetic a microcontroller runs, to check the firmware's rounding.
+    """
+    class Config:
+        """
+        The linkage's geometry and the assembly it is built in.
+        """
+        @staticmethod
+        def from_points(*, pivot_a: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], pivot_b: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], crank_pin: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], joint: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], tool_pin: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], tool_link: linkage.Link = linkage.Link.Rocker, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] | None = None) -> FourBarf.Config:
+            """
+            The configuration of a linkage drawn in one pose: its joints there, (u, v). tool_pin is the point of tool_link that carries the tool; tool is the tool, when a parallel link holds it off that pin. Set travel separately.
+            """
+        def __copy__(self) -> FourBarf.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> FourBarf.Config:
+            ...
+        def __init__(self, *, pivot_a: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), pivot_b: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), crank: typing.SupportsFloat | typing.SupportsIndex = 0.0, coupler: typing.SupportsFloat | typing.SupportsIndex = 0.0, rocker: typing.SupportsFloat | typing.SupportsIndex = 0.0, closure: linkage.Side = linkage.Side.Left, tool_link: linkage.Link = linkage.Link.Rocker, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), parallel_offset: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), travel: linkage.AngleRangef | None = None) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def closure(self) -> linkage.Side:
+            """
+            the side of the line crank pin -> pivot B the joint is on
+            """
+        @closure.setter
+        def closure(self, arg0: linkage.Side) -> None:
+            ...
+        @property
+        def coupler(self) -> float:
+            """
+            the crank's pin to the joint (> 0)
+            """
+        @coupler.setter
+        def coupler(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def crank(self) -> float:
+            """
+            pivot A to the crank's pin (> 0)
+            """
+        @crank.setter
+        def crank(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def parallel_offset(self) -> tuple[float, float]:
+            """
+            added to the tool in the plane, whatever the pose: the tool on a part a parallel link keeps at a fixed angle
+            """
+        @parallel_offset.setter
+        def parallel_offset(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def pivot_a(self) -> tuple[float, float]:
+            """
+            the crank's fixed, driven pivot, (u, v)
+            """
+        @pivot_a.setter
+        def pivot_a(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def pivot_b(self) -> tuple[float, float]:
+            """
+            the rocker's fixed pivot, (u, v)
+            """
+        @pivot_b.setter
+        def pivot_b(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def rocker(self) -> float:
+            """
+            pivot B to the joint (> 0)
+            """
+        @rocker.setter
+        def rocker(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def tool(self) -> tuple[float, float]:
+            """
+            the tool from the joint, rigid with tool_link: x along the link (away from its other end), y 90 degrees counter-clockwise of it; (0, 0) puts it on the joint
+            """
+        @tool.setter
+        def tool(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def tool_link(self) -> linkage.Link:
+            """
+            the link the tool is rigid with
+            """
+        @tool_link.setter
+        def tool_link(self, arg0: linkage.Link) -> None:
+            ...
+        @property
+        def travel(self) -> linkage.AngleRangef | None:
+            """
+            the crank's travel, modulo 2 pi; None for all of it
+            """
+        @travel.setter
+        def travel(self, arg0: linkage.AngleRangef | None) -> None:
+            ...
+    class Pose:
+        """
+        Every point of the linkage in one pose.
+        """
+        def __copy__(self) -> FourBarf.Pose:
+            ...
+        def __deepcopy__(self, memo: dict) -> FourBarf.Pose:
+            ...
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def coupler_angle(self) -> float:
+            """
+            direction from the crank's pin to the joint, rad in [-pi, pi]
+            """
+        @coupler_angle.setter
+        def coupler_angle(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def crank_pin(self) -> tuple[float, float]:
+            """
+            where the crank meets the coupler, (u, v)
+            """
+        @crank_pin.setter
+        def crank_pin(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def joint(self) -> tuple[float, float]:
+            """
+            where the coupler meets the rocker, (u, v)
+            """
+        @joint.setter
+        def joint(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def q(self) -> float:
+            """
+            the crank angle, rad
+            """
+        @q.setter
+        def q(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def rocker_angle(self) -> float:
+            """
+            direction from pivot B to the joint, rad in [-pi, pi]
+            """
+        @rocker_angle.setter
+        def rocker_angle(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def tool(self) -> tuple[float, float]:
+            """
+            the tool, (u, v)
+            """
+        @tool.setter
+        def tool(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+    class Singularity:
+        """
+        How close a pose is to a singularity.
+        """
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        def is_singular(self, tolerance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+            """
+            Whether either is within tolerance of 0.
+            """
+        @property
+        def toggle(self) -> float:
+            """
+            |sin| of the angle between the crank and the coupler (0: the rocker stops and turns back, and a load on it needs no torque)
+            """
+        @toggle.setter
+        def toggle(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def transmission(self) -> float:
+            """
+            |sin| of the angle between the coupler and the rocker (0: a dead point, the end of the crank's travel)
+            """
+        @transmission.setter
+        def transmission(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    def __init__(self, config: FourBarf.Config) -> None:
+        """
+        Kinematics for a linkage; with an invalid config (see is_valid()) every solver returns None.
+        """
+    def config(self) -> FourBarf.Config:
+        """
+        The configuration.
+        """
+    def forward(self, q: typing.SupportsFloat | typing.SupportsIndex) -> FourBarf.Pose | None:
+        """
+        The pose at a crank angle, rad; None when the links cannot close there. A pose outside the travel is returned (see within_travel()).
+        """
+    def inverse(self, axis: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], value: typing.SupportsFloat | typing.SupportsIndex) -> FourBarf.Pose | None:
+        """
+        The pose in the travel whose tool is at value along axis: axis (0, 1) for its height. None when there is none, or more than one (see inverse_all()).
+        """
+    def inverse_all(self, axis: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], value: typing.SupportsFloat | typing.SupportsIndex) -> list[FourBarf.Pose]:
+        """
+        Every pose in the travel whose tool is at value along axis, by crank angle.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether the configuration is usable: the lengths finite and > 0, the points finite, the pivots apart, the links able to close at some crank angle, the travel (if any) valid.
+        """
+    @typing.overload
+    def jacobian(self, q: typing.SupportsFloat | typing.SupportsIndex) -> tuple[float, float] | None:
+        """
+        (du/dq, dv/dq): the tool's velocity per rad/s of the crank; None where forward(q) has no pose or at a dead point.
+        """
+    @typing.overload
+    def jacobian(self, pose: FourBarf.Pose) -> tuple[float, float] | None:
+        """
+        jacobian() at a pose, without solving forward() again.
+        """
+    @typing.overload
+    def joint_torque(self, q: typing.SupportsFloat | typing.SupportsIndex, force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> float | None:
+        """
+        The crank torque, counter-clockwise positive, that makes the tool push with a force. To hold a weight m g pulling -v, pass force = (0, m g). None where jacobian() has none.
+        """
+    @typing.overload
+    def joint_torque(self, pose: FourBarf.Pose, force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> float | None:
+        """
+        joint_torque() at a pose, without solving forward() again.
+        """
+    @typing.overload
+    def singularity(self, q: typing.SupportsFloat | typing.SupportsIndex) -> FourBarf.Singularity | None:
+        """
+        How close the pose at q is to a singularity; None when forward(q) has none.
+        """
+    @typing.overload
+    def singularity(self, pose: FourBarf.Pose) -> FourBarf.Singularity:
+        """
+        How close a pose is to a singularity.
+        """
+    def within_travel(self, pose: FourBarf.Pose, margin: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
+        """
+        Whether a pose's crank is inside the travel (True with none); margin (rad) is how far past a stop still counts, for a measured pose.
         """
 class JointMap:
     """

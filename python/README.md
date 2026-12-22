@@ -66,10 +66,10 @@ This section gives a brief overview of what the scripts in this folder do.
   place, the pose). Part of the wheel test command.
 - `linkage_test.py`: Self-checking test of the linkage bindings: every golden
   pose in `components/linkage/test/golden_poses.json` solved both ways in double
-  (`FiveBar`) and float (`FiveBarf`), the assemblies `inverse_all()` lists and
-  their labels, the knee stops, the Jacobian against finite differences, the
-  joint torques by virtual work, and `JointMap`'s round trips and unwrapping.
-  Part of the wheel test command.
+  (`FiveBar`, `FourBar`) and float (`FiveBarf`, `FourBarf`), the assemblies
+  `inverse_all()` lists and their labels, the knee stops and the crank's travel,
+  the Jacobians against finite differences, the joint torques by virtual work,
+  and `JointMap`'s round trips and unwrapping. Part of the wheel test command.
 - `rtsp_client.py` and `rtsp_server.py`: These scripts demonstrate how to use the
   `espp` library to create an RTSP client and server. The server streams MJPEG
   video from a webcam or display capture. The camera path captures live

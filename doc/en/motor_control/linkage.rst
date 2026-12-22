@@ -18,6 +18,12 @@ simulation of it and in host tools:
   by both solvers, so neither can drift into another assembly. The inverse
   Jacobian gives the joint speeds for a tool velocity. Every query takes a pose
   as well as joint angles, so a control loop solves the linkage once per tick.
+* `FourBar`: a planar four-bar (a driven crank, a coupler and a rocker) with the
+  tool on the rocker or the coupler, configured from its joints in one drawn
+  pose: forward kinematics, the crank angle for the tool's height (or its
+  position along any axis; in closed form for a tool on the rocker), the
+  Jacobian, the crank torque for a load, and how close a pose is to a dead
+  point.
 * `JointMap`: a motor's angle to a joint's and back (offset, gear ratio,
   inversion), unwrapped about the middle of the joint's travel so a travel
   across +-180 degrees cannot read a turn away. It converts speeds and torques
@@ -37,10 +43,11 @@ by how well-conditioned it is, the singularities and the joint torques for a
 load, and edit, open and save `espp.linkage/1` geometries. The solver runs in
 double or in float, as a microcontroller runs it.
 
-From Python (the `espp` package) they are `espp.FiveBar` and `espp.JointMap`
-in double, with `espp.FiveBarf` and `espp.JointMapf` running the float
-arithmetic a microcontroller does; the assembly labels and angle ranges are
-in `espp.linkage` (`Bend`, `Side`, `AngleRange`). Points are `(x, y)` tuples,
+From Python (the `espp` package) they are `espp.FiveBar`, `espp.FourBar` and
+`espp.JointMap` in double, with `espp.FiveBarf`, `espp.FourBarf` and
+`espp.JointMapf` running the float arithmetic a microcontroller does; the
+assembly labels and angle ranges are in `espp.linkage` (`Bend`, `Side`, `Link`,
+`AngleRange`). Points are `(x, y)` tuples,
 and every config takes keyword arguments only.
 
 .. toctree::
@@ -53,5 +60,6 @@ API Reference
 -------------
 
 .. include-build-file:: inc/five_bar.inc
+.. include-build-file:: inc/four_bar.inc
 .. include-build-file:: inc/joint_map.inc
 .. include-build-file:: inc/linkage_types.inc

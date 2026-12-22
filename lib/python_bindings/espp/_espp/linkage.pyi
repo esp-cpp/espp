@@ -1,9 +1,9 @@
 """
-Assembly labels and angle ranges of the planar linkages (espp.FiveBar).
+Assembly labels and angle ranges of the planar linkages (espp.FiveBar, espp.FourBar).
 """
 from __future__ import annotations
 import typing
-__all__: list[str] = ['AngleRange', 'AngleRangef', 'Bend', 'Side']
+__all__: list[str] = ['AngleRange', 'AngleRangef', 'Bend', 'Link', 'Side']
 class Bend:
     """
     Which way a knee bends: the link after it turns counter-clockwise or clockwise from the link before it.
@@ -82,6 +82,53 @@ class Side:
         ...
     @typing.overload
     def __ne__(self, other: Side) -> bool:
+        ...
+    @typing.overload
+    def __ne__(self, other: typing.Any) -> bool:
+        ...
+    def __repr__(self) -> str:
+        ...
+    def __setstate__(self, state: typing.SupportsInt | typing.SupportsIndex) -> None:
+        ...
+    def __str__(self) -> str:
+        ...
+    @property
+    def name(self) -> str:
+        ...
+    @property
+    def value(self) -> int:
+        ...
+class Link:
+    """
+    The moving links of a four-bar other than the crank.
+    
+    Members:
+    
+      Coupler
+    
+      Rocker
+    """
+    Coupler: typing.ClassVar[Link]
+    Rocker: typing.ClassVar[Link]
+    __members__: typing.ClassVar[dict[str, Link]]
+    @typing.overload
+    def __eq__(self, other: Link) -> bool:
+        ...
+    @typing.overload
+    def __eq__(self, other: typing.Any) -> bool:
+        ...
+    def __getstate__(self) -> int:
+        ...
+    def __hash__(self) -> int:
+        ...
+    def __index__(self) -> int:
+        ...
+    def __init__(self, value: typing.SupportsInt | typing.SupportsIndex) -> None:
+        ...
+    def __int__(self) -> int:
+        ...
+    @typing.overload
+    def __ne__(self, other: Link) -> bool:
         ...
     @typing.overload
     def __ne__(self, other: typing.Any) -> bool:

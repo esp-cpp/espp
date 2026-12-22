@@ -221,6 +221,69 @@ check(not wrap.contains(2.4) and wrap.contains(2.4, margin=0.2) and wrap.contain
 check(espp.linkage.AngleRange().contains(1234.5), "the default range is a whole turn")
 check(espp.linkage.AngleRangef(min=-0.5, max=0.5).contains(0.25), "AngleRangef")
 
+# --- the four-bar: golden poses, from_points, travel ------------------------------------
+Link = espp.linkage.Link
+UP = (0.0, 1.0)
+for entry in golden["linkages"]:
+    if entry["type"] != "four_bar":
+        continue
+    c = entry["config"]
+    length_tol, angle_tol = entry["tolerance"]["length"], entry["tolerance"]["angle"]
+    for cls, limits in ((espp.FourBar, espp.linkage.AngleRange),
+                        (espp.FourBarf, espp.linkage.AngleRangef)):
+        four = cls(cls.Config(
+            pivot_a=tuple(c["pivot_a"]), pivot_b=tuple(c["pivot_b"]), crank=c["crank"],
+            coupler=c["coupler"], rocker=c["rocker"],
+            closure=Side.Left if c["closure"] == "left" else Side.Right,
+            tool_link=Link.Rocker if c["tool_link"] == "rocker" else Link.Coupler,
+            tool=tuple(c["tool"]), parallel_offset=tuple(c["parallel_offset"]),
+            travel=limits(min=c["travel"][0], max=c["travel"][1])))
+        check(four.is_valid(), f"{cls.__name__} {entry['name']}: valid")
+        for g in entry["poses"]:
+            where = f"{cls.__name__} {entry['name']} {g['name']}"
+            fk = four.forward(g["q"])
+            check(fk is not None and all(near_point(getattr(fk, point), g[point], length_tol)
+                                         for point in ("tool", "crank_pin", "joint")),
+                  f"{where}: forward() {fk}")
+            ik = four.inverse(UP, g["tool"][1])
+            check(ik is not None and near_angle(ik.q, g["q"], angle_tol),
+                  f"{where}: inverse() {ik} vs {g['q']}")
+            checked += 1
+check(checked >= 22, f"checked {checked} golden poses in all")
+
+corner = espp.FourBar(espp.FourBar.Config.from_points(
+    pivot_a=(-0.325, 0.1607), pivot_b=(-0.235, 0.1107), crank_pin=(-0.3547, 0.2457),
+    joint=(-0.2604, 0.2788), tool_pin=(-0.3935, 0.1565), tool=(-0.4834, 0.1061)))
+cad = math.atan2(0.2457 - 0.1607, -0.3547 + 0.325)
+at_cad = corner.forward(cad)
+check(near_point(at_cad.tool, (-0.4834, 0.1061), 1e-12), "from_points() reproduces its pose")
+h = 1e-6
+numeric = [(b - a) / (2 * h) for a, b in zip(corner.forward(cad - h).tool,
+                                             corner.forward(cad + h).tool)]
+j = corner.jacobian(at_cad)
+check(near_point(j, numeric, 1e-6) and corner.jacobian(cad) == j, "FourBar.jacobian()")
+check(near(corner.joint_torque(at_cad, (10.0, 500.0)), 10 * j[0] + 500 * j[1], 1e-9) and
+      corner.joint_torque(cad, (10.0, 500.0)) == corner.joint_torque(at_cad, (10.0, 500.0)),
+      "FourBar.joint_torque()")
+sing = corner.singularity(at_cad)
+check(0 < sing.transmission <= 1 and 0 < sing.toggle <= 1 and not sing.is_singular(0.1) and
+      corner.singularity(cad).toggle == sing.toggle, f"FourBar.singularity(): {sing}")
+twice = corner.inverse_all(UP, 0.15)
+check(len(twice) == 2 and corner.inverse(UP, 0.15) is None,
+      "all the way round, the wheel passes 0.15 m twice")
+check(all(near(p.tool[1], 0.15, 1e-9) for p in twice), "every one is at that height")
+c = corner.config()
+c.travel = espp.linkage.AngleRange(min=1.2, max=4.5)
+check(espp.FourBar(c).inverse(UP, 0.15) is not None, "in its travel, once")
+check(not espp.FourBar(c).within_travel(corner.forward(1.15)) and
+      espp.FourBar(c).within_travel(corner.forward(1.15), margin=0.1), "within_travel()'s margin")
+check(corner.forward(0.0) is None and corner.jacobian(math.nan) is None and
+      corner.inverse((0.0, 0.0), 0.1) is None and
+      not espp.FourBar(espp.FourBar.Config()).is_valid(), "no pose: None")
+check(raises(TypeError, lambda: espp.FourBar.Config((0.0, 0.0))), "FourBar.Config is keyword-only")
+check(repr(at_cad).startswith("FourBar.Pose(q=") and "Link.Rocker" in repr(c), "FourBar reprs")
+check(copy.deepcopy(c).travel.max == 4.5, "deepcopy keeps travel")
+
 # --- JointMap ------------------------------------------------------------------------------
 jm = espp.JointMap(offset=0.3, gear=9.0, invert=True, wrap_center=3.0, min=2.0, max=4.0)
 check(jm.is_valid(), "JointMap valid")

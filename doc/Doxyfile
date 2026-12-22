@@ -424,6 +424,7 @@ INPUT = \
   $(PROJECT_PATH)/components/led_strip/include/led_strip.hpp \
   $(PROJECT_PATH)/components/lilygo-t5-47/include/lilygo-t5-47.hpp \
   $(PROJECT_PATH)/components/linkage/include/five_bar.hpp \
+  $(PROJECT_PATH)/components/linkage/include/four_bar.hpp \
   $(PROJECT_PATH)/components/linkage/include/joint_map.hpp \
   $(PROJECT_PATH)/components/linkage/include/linkage_types.hpp \
   $(PROJECT_PATH)/components/logger/include/logger.hpp \

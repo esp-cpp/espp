@@ -17,6 +17,7 @@ drawing's mm and degrees at the edges.
 
 - [Linkage Component](#linkage-component)
   - [FiveBar](#fivebar)
+  - [FourBar](#fourbar)
   - [JointMap](#jointmap)
   - [Golden poses](#golden-poses)
   - [Python](#python)
@@ -72,6 +73,37 @@ few hundred epsilon of the linkage's size: tens of micrometres for a
 half-metre arm in float) solves to the nearest pose in reach, and the returned
 pose's `tool` says where that is.
 
+## FourBar
+
+`espp::FourBar<T>` is a planar four-bar: a driven crank, a coupler and a
+rocker, with the tool on the rocker (a wheel on a swing arm) or on the coupler.
+Give it the joints as drawn in one pose; the lengths and the assembly follow:
+
+```cpp
+auto config = espp::FourBar<float>::Config::from_points({
+    .pivot_a = ..., .pivot_b = ..., .crank_pin = ..., .joint = ..., .tool_pin = ...});
+config.travel = {.min = ..., .max = ...}; // the crank's stops, rad
+```
+
+It gives:
+
+- `forward(q)`: the pose (crank pin, joint, tool, link angles) at a crank angle;
+- `inverse(axis, value)`: the crank angle for the tool's position along an axis,
+  such as a wheel's height with axis (0, 1), in closed form for a tool on the
+  rocker and by a search for one on the coupler. If the tool passes that value
+  more than once in the travel there is no one answer and it gives none;
+  `inverse_all()` lists them;
+- `jacobian(q)`, `joint_torque(q, force)` and `singularity(q)`: the tool's
+  velocity per crank speed, the crank torque that holds a load, and how close
+  the pose is to a dead point (the end of the crank's travel) or a toggle.
+
+As with `FiveBar`, the assembly is configuration (`closure`: the side of the
+line from the crank's pin to the rocker's pivot the joint is on), queries take a
+pose as well as an angle, and links are lines, not parts: give the machine's
+stops in `travel`. A tool on a part that a parallel link keeps at a fixed angle
+(a fork that holds its wheel upright) is `parallel_offset` from its pin; pass it
+to `from_points()` as `tool`, with the pin as `tool_pin`.
+
 ## JointMap
 
 `espp::JointMap<T>` maps a motor's angle (multiturn, at its shaft) to a joint's
@@ -92,10 +124,11 @@ it from its catalogue and checks the committed file is current.
 
 ## Python
 
-The `espp` python package binds `FiveBar` and `JointMap` in double
-(`espp.FiveBar`, `espp.JointMap`) and in float (`espp.FiveBarf`,
-`espp.JointMapf`, the arithmetic a microcontroller runs); the assembly labels
-and angle ranges are in `espp.linkage`. Points are `(x, y)` tuples and every
+The `espp` python package binds `FiveBar`, `FourBar` and `JointMap` in double
+(`espp.FiveBar`, `espp.FourBar`, `espp.JointMap`) and in float
+(`espp.FiveBarf`, `espp.FourBarf`, `espp.JointMapf`, the arithmetic a
+microcontroller runs); the assembly labels and angle ranges are in
+`espp.linkage`. Points are `(x, y)` tuples and every
 config takes keyword arguments only:
 
 ```python
@@ -163,5 +196,6 @@ the linkage controller.
 ## Example
 
 The [example](./example) solves a seat lift's five-bar both ways, the torques
-that hold a load on it, and every assembly that reaches a point, then maps a
-geared crank's motor angle to its joint angle across 180 degrees.
+that hold a load on it, and every assembly that reaches a point; finds the crank
+angle that puts a four-bar's wheel at a height; then maps a geared crank's motor
+angle to its joint angle across 180 degrees.
