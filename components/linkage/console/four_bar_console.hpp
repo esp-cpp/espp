@@ -82,7 +82,7 @@ struct FourPreset {
 };
 
 /// The four-bar presets: the machine the component's golden poses come from,
-/// and two textbook ones.
+/// and textbook ones.
 inline std::vector<FourPreset> four_presets() {
   using linkage::Link;
   using linkage::Side;
@@ -125,6 +125,10 @@ inline std::vector<FourPreset> four_presets() {
         .tool_link = Link::Coupler,
         .tool = V(0.125, 0.0)},
        150.0 * deg},
+      {"Parallelogram leg",
+       "a textbook example: 150 mm arms on pivots one above the other keep the wheel's carrier "
+       "upright, and lift the wheel by the sine of the crank",
+       Four::Config::parallelogram(V(0.0, 0.100), V(0.0, 0.0), 0.150, V(-0.020, -0.060)), 0.0},
   };
 }
 

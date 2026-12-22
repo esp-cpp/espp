@@ -499,6 +499,11 @@
       const [left, right] = els.closure.options;
       const line = isFour() ? "crank pin → B" : "knee A → knee B";
       left.textContent = "left of " + line; right.textContent = "right of " + line;
+      // with opposite links equal it is the form that is set (FourBar::Config::closure)
+      const near = (a, b) => Math.abs(a - b) <= 2e-6 * (g.crank + g.coupler + g.rocker);
+      if (isFour() && near(g.crank, g.rocker) && near(g.coupler, Math.hypot(g.pivot_b[0] - g.pivot_a[0], g.pivot_b[1] - g.pivot_a[1]))) {
+        left.textContent = "parallelogram"; right.textContent = "crossed";
+      }
       const n = (v) => (typeof v === "number" ? v : NaN);
       const ka = g.knee_a, kb = g.knee_b, tr = g.travel;
       const r = isFour() ? call("four_set", n(g.pivot_a[0]), n(g.pivot_a[1]), n(g.pivot_b[0]), n(g.pivot_b[1]),

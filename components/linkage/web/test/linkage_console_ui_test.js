@@ -389,6 +389,17 @@ const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#
       }
       await page.set("#precision", "double");
     });
+    await test("four-bar: a parallelogram stays one past the line through its pivots", async () => {
+      const i = await page.eval(() => [...document.getElementById("preset").options].find((o) => o.textContent === "Parallelogram leg").value);
+      await page.set("#preset", i);
+      assert.strictEqual(await page.eval(() => { const s = document.getElementById("closure"); return s.options[s.selectedIndex].textContent; }), "parallelogram");
+      for (const a of ["0", "80", "90", "100", "170", "-80", "-90", "-100"]) {
+        await page.set("#qaNum", a);
+        near((await row(page, "poseTable", "rocker angle"))[0], Number(a), 0.01, "rocker at " + a);
+        near((await row(page, "poseTable", "coupler angle"))[0], -90, 0.01, "coupler at " + a);
+        near((await row(page, "poseTable", "tool"))[1] - 20, 150 * Math.sin(Number(a) * DEG), 0.01, "wheel height at " + a);
+      }
+    });
     await test("back to a five-bar: its form, workspace and file again", async () => {
       await page.set("#preset", "0");
       assert.strictEqual(await visible(page, "#proximal_a"), true);
