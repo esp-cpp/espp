@@ -331,6 +331,26 @@ TEST_CASE("Matrix::solve_symmetric solves normal equations and sees rank loss") 
   CHECK_FALSE((r.transposed() * r).solve_symmetric(rhs).has_value());
 }
 
+TEST_CASE("Matrix::solve_symmetric in float sees rank loss through float rounding") {
+  // rank-2 normal matrices whose third column mixes the first two: rounding
+  // leaves a last pivot of a few float epsilons, not zero
+  const espp::ColumnVector<float, 3> rhs(std::array<float, 3>{1, 2, 3});
+  for (int k = 1; k <= 200; k++) {
+    CAPTURE(k);
+    const float a = std::sin(1.7f * k), b = std::cos(2.3f * k), c = std::sin(0.9f * k + 1.0f),
+                d = std::cos(1.1f * k + 2.0f);
+    const Matrix<float, 2, 3> j(
+        std::array<float, 6>{a, b, 1.3f * a - 0.7f * b, c, d, 1.3f * c - 0.7f * d});
+    CHECK_FALSE((j.transposed() * j).solve_symmetric(rhs).has_value());
+  }
+  // and still solves a full-rank one
+  const Matrix<float, 4, 3> j(std::array<float, 12>{1, 0, 2, 0, 1, -1, 1, 1, 0, 2, -1, 1});
+  const auto n = j.transposed() * j;
+  const auto x = n.solve_symmetric(rhs);
+  REQUIRE(x.has_value());
+  CHECK((n * *x).is_near(rhs, 1e-5f));
+}
+
 TEST_CASE("damped_least_squares: least squares, minimum norm, and bounded near a singularity") {
   // over-determined, consistent: the exact solution
   const Matrix<double, 3, 2> j(std::array<double, 6>{1, 0, 0, 1, 1, 1});

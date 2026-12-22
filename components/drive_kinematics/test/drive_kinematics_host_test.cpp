@@ -417,6 +417,36 @@ TEST_CASE("OmniDriveKinematics: displacement stays in double") {
   CHECK(k.displacement({NAN, 0.0, 0.0}) == Twist2d{});
 }
 
+TEST_CASE("OmniDriveKinematics: float speeds agree with the double model") {
+  // motor_speeds() and estimate() multiply by float matrices worked out once
+  // in double: they stay within a few float epsilons of the model in double
+  const auto c = x_layout();
+  OmniDriveKinematics<4> k(c);
+  for (int n = 0; n < 200; n++) {
+    CAPTURE(n);
+    const double vx = std::sin(1.3 * n), vy = std::cos(0.7 * n), wz = 2.0 * std::sin(2.1 * n + 1);
+    const auto m =
+        k.motor_speeds({static_cast<float>(vx), static_cast<float>(vy), static_cast<float>(wz)});
+    for (int i = 0; i < 4; i++) {
+      const auto &w = c.wheels[i];
+      const double th = w.roll_direction, x = w.x, y = w.y;
+      const double speed = (std::cos(th) * (vx - wz * y) + std::sin(th) * (vy + wz * x)) /
+                           w.radius * w.gear_ratio * (w.invert ? -1 : 1);
+      CHECK(std::abs(m[i] - speed) < 1e-4); // speeds up to about 150 rad/s
+    }
+    const auto e = k.estimate(m);
+    CHECK(std::abs(e.twist.vx - vx) < 1e-6);
+    CHECK(std::abs(e.twist.vy - vy) < 1e-6);
+    CHECK(std::abs(e.twist.wz - wz) < 2e-6);
+    CHECK(e.residual < 1e-6f);
+    // the same fit as displacement()'s, in double
+    const auto d = k.displacement({m[0], m[1], m[2], m[3]});
+    CHECK(e.twist.is_near(d, 2e-6f));
+  }
+  CHECK(k.estimate({INFINITY, 0.0f, 0.0f, 0.0f}).twist == Twist2d{});
+  CHECK(k.motor_speeds({0.0f, NAN, 0.0f}) == OmniDriveKinematics<4>::MotorSpeeds{});
+}
+
 TEST_CASE("Non-finite input: diff and omni agree, and a start pose that is not a number") {
   DiffDriveKinematics k(chair());
   CHECK(k.twist({NAN, 1.0f}) == Twist2d{});

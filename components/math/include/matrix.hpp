@@ -264,15 +264,17 @@ public:
    *        element counts as zero. With pivots taken from the diagonal, a
    *        direction the matrix cannot see shows as a pivot near zero (partial
    *        pivoting on an off-diagonal element could hide it), so this also
-   *        tells whether the matrix is full rank. 1e-12 (the default) is a
-   *        ratio of singular values of about 1e-6 for a normal matrix.
+   *        tells whether the matrix is full rank. The default is 1e-12 in
+   *        double and 64 machine epsilons (7.6e-6) in float, whose rounding
+   *        would hide anything smaller: for a normal matrix J^T J, a ratio of
+   *        J's singular values of about 1e-6 and 3e-3.
    * @return x, or nullopt if the matrix is (numerically) singular, not positive
    *         on its diagonal, or not finite.
    * @note Only the matrix's symmetric part is meaningful: it is not checked
    *       for symmetry.
    */
   std::optional<Matrix<T, R, 1>> solve_symmetric(const Matrix<T, R, 1> &b,
-                                                 T tolerance = T(1e-12)) const
+                                                 T tolerance = default_symmetric_tolerance()) const
       requires(R == C && std::is_floating_point_v<T>) {
     if (!is_finite() || !b.is_finite()) {
       return std::nullopt;
@@ -340,6 +342,11 @@ public:
 protected:
   template <typename, size_t, size_t> friend class Matrix;
 
+  /// solve_symmetric()'s default: 1e-12, but never below T's own rounding.
+  static constexpr T default_symmetric_tolerance() {
+    return std::max(T(1e-12), T(64) * std::numeric_limits<T>::epsilon());
+  }
+
   // In-place LU with partial pivoting: L (unit diagonal) below the diagonal,
   // U on and above it, rows permuted as perm. False if a pivot is <= min_pivot.
   bool lu_decompose(std::array<size_t, R> &perm, int &sign, T min_pivot) requires(R == C) {
@@ -402,8 +409,10 @@ typedef Matrix<double, 3, 3> Matrix3f64;               ///< A 3x3 double matrix.
  *        for C > R, the minimum-norm) solution when J is full rank; a little
  *        damping keeps the step bounded near a singularity, which is what
  *        inverse kinematics needs there.
- * @return x, C x 1; nullopt if the system is singular (only possible with
- *         lambda = 0) or not finite.
+ * @return x, C x 1; nullopt if the system is not finite, or singular: J rank
+ *         deficient and lambda = 0, or lambda too small to show beside J^T J
+ *         in T. In float keep lambda above about 1e-3 of J's largest singular
+ *         value (in double 1e-7) to always get an answer.
  * @details Solves (J^T J + lambda^2 I) x = J^T b when C <= R, and
  *          x = J^T (J J^T + lambda^2 I)^-1 b when C > R, so the system solved
  *          is always the smaller one.
