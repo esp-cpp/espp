@@ -37,6 +37,10 @@ void py_init_planar(py::module &m);
 // DifferentialDrive (span / complex builders and aliased value types litgen cannot bind; see
 // control_bindings.cpp). Runs after py_init_planar (DiffDriveKinematics, Pose2d).
 void py_init_control(py::module &m);
+// Hand-written bindings for the linkage component: FiveBar / JointMap in double and float, and the
+// espp.linkage submodule (Bend, Side, AngleRange); templates litgen cannot specialize (see
+// linkage_bindings.cpp).
+void py_init_linkage(py::module &m);
 
 // This builds the native python extension module `espp._espp`, which the
 // `espp` python package (python_bindings/espp/__init__.py) re-exports.
@@ -55,6 +59,7 @@ PYBIND11_MODULE(_espp, m) {
   py_init_wdi(m);
   py_init_planar(m);
   py_init_control(m);
+  py_init_linkage(m);
 
   // Stop the threads of every live Task / Timer / TrajectoryPlanner / ... before the interpreter
   // finalises (see stop_registry.h): their destructors run during finalisation, when a thread

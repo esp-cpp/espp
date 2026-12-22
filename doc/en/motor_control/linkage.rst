@@ -24,6 +24,12 @@ Its host test checks the solver against golden poses of real machines, which
 it also writes to `components/linkage/test/golden_poses.json` for other
 implementations to check against.
 
+From Python (the `espp` package) they are `espp.FiveBar` and `espp.JointMap`
+in double, with `espp.FiveBarf` and `espp.JointMapf` running the float
+arithmetic a microcontroller does; the assembly labels and angle ranges are
+in `espp.linkage` (`Bend`, `Side`, `AngleRange`). Points are `(x, y)` tuples,
+and every config takes keyword arguments only.
+
 .. toctree::
 
    linkage_example

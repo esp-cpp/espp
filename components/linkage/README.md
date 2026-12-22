@@ -19,6 +19,7 @@ drawing's mm and degrees at the edges.
   - [FiveBar](#fivebar)
   - [JointMap](#jointmap)
   - [Golden poses](#golden-poses)
+  - [Python](#python)
   - [Example](#example)
 
 <!-- markdown-toc end -->
@@ -74,6 +75,29 @@ turn away near one end.
 joint angles and where they put every point), in SI units, for every
 implementation of these solvers to check against: the C++ host test generates
 it from its catalogue and checks the committed file is current.
+
+## Python
+
+The `espp` python package binds `FiveBar` and `JointMap` in double
+(`espp.FiveBar`, `espp.JointMap`) and in float (`espp.FiveBarf`,
+`espp.JointMapf`, the arithmetic a microcontroller runs); the assembly labels
+and angle ranges are in `espp.linkage`. Points are `(x, y)` tuples and every
+config takes keyword arguments only:
+
+```python
+import espp
+
+stem = espp.FiveBar(espp.FiveBar.Config(
+    pivot_a=(0.0, 0.0), pivot_b=(0.17, 0.0),
+    proximal_a=0.31, distal_a=0.17, proximal_b=0.27, distal_b=0.27,
+    tool=(0.1, 0.0),
+    bend_a=espp.linkage.Bend.Ccw, bend_b=espp.linkage.Bend.Cw,
+    closure=espp.linkage.Side.Right))
+pose = stem.inverse((0.066, 0.2085))          # None when out of reach
+tau = stem.joint_torques(pose.q, (0.0, 9.81 * 20))  # hold 20 kg
+```
+
+`python/linkage_test.py` checks the golden poses through these bindings.
 
 ## Example
 
