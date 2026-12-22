@@ -370,6 +370,24 @@ const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#
         await page.set("#qaNum", a);
         near((await row(page, "poseTable", "tool"))[1], 200, 1, "height at " + a);
       }
+      // in float, where much of the line is within rounding of one height
+      await page.set("#precision", "float");
+      for (const a of ["175", "180", "-100", "-90"]) {
+        await page.set("#qaNum", a);
+        const list = await cells(page, "crossTable");
+        assert.ok(list.length <= 6, list.length + " crank angles at " + a);
+        assert.strictEqual(list.filter((r) => r.configured).length, 1, "the one shown is listed at " + a);
+      }
+      // between the stops of the straight half turn: a linear drive
+      await page.set("#travel_on", true); await page.set("#travel_min", "90"); await page.set("#travel_max", "270");
+      for (const x of [20, 90, 170]) {
+        await page.set("#tx", String(x));
+        await page.click("#solveXBtn");
+        assert.strictEqual(await status(page), "");
+        const at = await row(page, "poseTable", "tool");
+        near(at[0], x, 0.01, "tool x"); near(at[1], 200.25, 0.26, "on the line at " + x);
+      }
+      await page.set("#precision", "double");
     });
     await test("back to a five-bar: its form, workspace and file again", async () => {
       await page.set("#preset", "0");

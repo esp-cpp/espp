@@ -950,8 +950,11 @@
       const none = (tbody) => { const tr = document.createElement("tr"), td = document.createElement("td"); td.colSpan = 3; td.className = "muted"; td.textContent = "none"; tr.append(td); tbody.append(tr); };
       els.axisName.textContent = axis;
       els.crossTable.textContent = "";
+      // the one shown: the nearest (where the path runs level its angle is only so exact)
+      const off = (sol) => Math.abs(sol.q - q[0]);
+      const shown = solutions.length ? Math.min(...solutions.map(off)) : 0;
       for (const sol of solutions)
-        pick(els.crossTable, [fmt(sol.q / DEG, 2), fmt(mm(sol.tool[0]), 2), fmt(mm(sol.tool[1]), 2)], Math.abs(sol.q - q[0]) < 1e-3, "Turn the crank here", () => fourForward(sol.q));
+        pick(els.crossTable, [fmt(sol.q / DEG, 2), fmt(mm(sol.tool[0]), 2), fmt(mm(sol.tool[1]), 2)], off(sol) === shown && shown < 0.02, "Turn the crank here", () => fourForward(sol.q));
       if (!solutions.length) none(els.crossTable);
       els.closeTable.textContent = "";
       const flipped = geometry.closure === "left" ? "right" : "left";
