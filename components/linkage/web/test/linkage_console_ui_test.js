@@ -296,6 +296,7 @@ const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#
       const top = await drag(0, -2000);
       near(top[0], corner.config.travel[0], 1e-4, "at the lowest crank angle");
       assert.strictEqual(await status(page), "", "on the stop is inside it");
+      assert.strictEqual((await cells(page, "crossTable")).filter((r) => r.configured).length, 1, "and its crank angle is listed");
       await page.set("#qaNum", "55");
       assert.match(await status(page), /Past the crank's stop/);
     });

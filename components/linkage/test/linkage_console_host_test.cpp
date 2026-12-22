@@ -258,6 +258,17 @@ TEST_CASE("nearest: dragging the tool follows its path, inside the stops") {
   const auto top = nearest(leg, V(-0.4, 1.0), 109.26 * deg, std::numbers::pi);
   REQUIRE(top);
   CHECK(*top == doctest::Approx(corner().travel->min).epsilon(1e-6));
+  // and there the inverse still finds it, in float too
+  const espp::FourBar<float> small(corner().cast<float>());
+  for (const double y : {1.0, -1.0}) {
+    CAPTURE(y);
+    const auto q = nearest(leg, V(-0.4, y), 109.26 * deg, std::numbers::pi);
+    REQUIRE(q);
+    CHECK(leg.inverse(V(0, 1), leg.forward(*q)->tool.y()));
+    const auto f = nearest(small, V(-0.4, y), 109.26 * deg, std::numbers::pi);
+    REQUIRE(f);
+    CHECK(small.inverse(espp::Vector2d<float>(0, 1), small.forward(*f)->tool.y()));
+  }
   // nothing within reach of the search
   CHECK_FALSE(nearest(leg, V(0, 0), 0.0, 0.1));
   CHECK(nearest_json(leg, V(0, 0), 0.0, 0.1) == "{\"q\":null}");

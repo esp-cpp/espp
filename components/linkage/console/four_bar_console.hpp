@@ -227,9 +227,14 @@ template <std::floating_point T>
 std::optional<T> nearest(const FourBar<T> &four, const V &point, double from, double within) {
   const auto target = detail::to<T>(point);
   constexpr T far = std::numeric_limits<T>::infinity();
+  // up to the stops themselves, not the rounding within_travel() allows past them
+  const auto &travel = four.config().travel;
   const auto distance = [&](T q) {
+    const T turned = unwrap_angle(q, detail::middle(four));
+    if (travel && !(travel->min <= turned && turned <= travel->max))
+      return far;
     const auto p = four.forward(q);
-    return p && four.within_travel(*p) ? p->tool.distance(target) : far;
+    return p ? p->tool.distance(target) : far;
   };
   constexpr int kSteps = 180;
   const T step = static_cast<T>(within) / kSteps;
