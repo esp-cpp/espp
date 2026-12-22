@@ -63,6 +63,7 @@ template <std::floating_point T> struct AngleRange {
  *        links meet at one shared joint, with the tool anywhere on arm A's
  *        distal link.
  *
+ * \code{.unparsed}
  *            pivot_a                     pivot_b      (fixed, driven)
  *               \  q_a                  q_b  /
  *       proximal_a \                        / proximal_b
@@ -71,7 +72,8 @@ template <std::floating_point T> struct AngleRange {
  *                      \                  /
  *                       ---- joint -----               (passive, shared)
  *                              \
- *                               tool                   (on distal A, past the joint)
+ *                               tool                   (on distal A)
+ * \endcode
  *
  * Everything is in the linkage's own plane (u, v): positions in any length
  * unit (SI: m), angles in rad, counter-clockwise from +u. The joint angles
@@ -105,6 +107,126 @@ template <std::floating_point T> struct AngleRange {
  *
  * Header-only, no allocation, no state beyond the configuration; T is float
  * on a microcontroller, double on a host or in a simulation.
+ *
+ * \section five_bar_math The math
+ *
+ * Notation: the pivots \f$\mathbf{p}_A, \mathbf{p}_B\f$; the knees
+ * \f$\mathbf{k}_A, \mathbf{k}_B\f$; the shared joint \f$\mathbf{c}\f$; the
+ * tool \f$\mathbf{t}\f$. The link lengths are \f$a_1, a_2\f$ (proximal and
+ * distal A) and \f$b_1, b_2\f$ (proximal and distal B), and the tool's offset
+ * from the joint is \f$(o_x, o_y)\f$ (Config::tool). A unit direction is
+ * \f$\mathbf{u}(\theta) = (\cos\theta, \sin\theta)\f$, a quarter turn
+ * counter-clockwise is \f$(x, y)^\perp = (-y, x)\f$, and the 2D cross product
+ * is \f$\mathbf{v} \times \mathbf{w} = v_x w_y - v_y w_x\f$ (positive when
+ * \f$\mathbf{w}\f$ turns counter-clockwise from \f$\mathbf{v}\f$).
+ *
+ * <b>Forward kinematics</b> (forward()). The knees are where the joint angles
+ * point the proximal links:
+ * \f[
+ *   \mathbf{k}_A = \mathbf{p}_A + a_1 \mathbf{u}(q_A), \qquad
+ *   \mathbf{k}_B = \mathbf{p}_B + b_1 \mathbf{u}(q_B)
+ * \f]
+ * The joint is where the circle of radius \f$a_2\f$ about \f$\mathbf{k}_A\f$
+ * meets the circle of radius \f$b_2\f$ about \f$\mathbf{k}_B\f$. With
+ * \f$d = |\mathbf{k}_B - \mathbf{k}_A|\f$ and the unit vector
+ * \f$\mathbf{n} = (\mathbf{k}_B - \mathbf{k}_A) / d\f$, they meet when
+ * \f$|a_2 - b_2| \le d \le a_2 + b_2\f$, at
+ * \f[
+ *   s = \frac{a_2^2 - b_2^2 + d^2}{2d}, \qquad
+ *   h = \sqrt{a_2^2 - s^2}, \qquad
+ *   \mathbf{c} = \mathbf{k}_A + s\,\mathbf{n} + \sigma h\,\mathbf{n}^\perp
+ * \f]
+ * with \f$\sigma = +1\f$ for a joint that closes on the left of
+ * \f$\mathbf{k}_A \to \mathbf{k}_B\f$ and \f$-1\f$ for one on the right
+ * (Config::closure). The tool is rigid with distal A, whose unit direction is
+ * \f$\mathbf{e}_A = (\mathbf{c} - \mathbf{k}_A) / a_2\f$:
+ * \f[
+ *   \mathbf{t} = \mathbf{c} + o_x \mathbf{e}_A + o_y \mathbf{e}_A^\perp
+ * \f]
+ * A knee's angle is the signed turn from its proximal link to its distal link,
+ * \f$\phi_A = \mathrm{atan2}(\mathbf{u}(q_A) \times \mathbf{e}_A,\;
+ * \mathbf{u}(q_A) \cdot \mathbf{e}_A)\f$ (and \f$\phi_B\f$ the same
+ * with \f$\mathbf{e}_B = (\mathbf{c} - \mathbf{k}_B) / b_2\f$). Its sign
+ * is the bend: \f$\phi > 0\f$ counter-clockwise (Bend::Ccw), \f$\phi < 0\f$
+ * clockwise (Bend::Cw). forward() returns the pose only when both bends match
+ * the configuration (for arm A the test uses the line from knee A to the tool,
+ * which is distal A when the tool is on the joint).
+ *
+ * <b>Inverse kinematics</b> (inverse(), inverse_all()). Both arms are solved as
+ * two-link arms. A two-link arm from pivot \f$\mathbf{p}\f$ with links
+ * \f$l_1, l_2\f$ reaches a target \f$\mathbf{x}\f$, at distance
+ * \f$\delta = |\mathbf{x} - \mathbf{p}|\f$ with
+ * \f$|l_1 - l_2| \le \delta \le l_1 + l_2\f$, with its first link at
+ * \f[
+ *   q = \beta \pm \alpha, \qquad
+ *   \beta = \mathrm{atan2}(x_y - p_y,\; x_x - p_x), \qquad
+ *   \alpha = \arccos \frac{l_1^2 + \delta^2 - l_2^2}{2 l_1 \delta}
+ * \f]
+ * \f$+\alpha\f$ bends the knee clockwise and \f$-\alpha\f$ counter-clockwise;
+ * at \f$\alpha = 0\f$ the arm is straight or folded and the two coincide.
+ *
+ * Arm A runs from \f$\mathbf{p}_A\f$ to the tool: its second link is the rigid
+ * body from knee A to the tool, of length and angle (from distal A)
+ * \f[
+ *   r_A = \sqrt{(a_2 + o_x)^2 + o_y^2}, \qquad
+ *   \gamma = \mathrm{atan2}(o_y,\; a_2 + o_x)
+ * \f]
+ * so \f$q_A\f$ is the two-link solution for \f$(\mathbf{p}_A, a_1, r_A,
+ * \mathbf{t})\f$. Turning the knee-to-tool line back by \f$\gamma\f$ gives
+ * distal A, and so the joint:
+ * \f[
+ *   \mathbf{e}_A = R(-\gamma)\,
+ *     \frac{\mathbf{t} - \mathbf{k}_A}{|\mathbf{t} - \mathbf{k}_A|}, \qquad
+ *   \mathbf{c} = \mathbf{k}_A + a_2 \mathbf{e}_A
+ * \f]
+ * where \f$R(\theta)\f$ rotates by \f$\theta\f$. Then \f$q_B\f$ is the two-link
+ * solution for \f$(\mathbf{p}_B, b_1, b_2, \mathbf{c})\f$. Each sign of each
+ * \f$\pm\alpha\f$ is one assembly: up to four, of which inverse() returns the
+ * one in the configured assembly (both bends and the closure side, tested as in
+ * forward()) with its knees inside their ranges.
+ *
+ * <b>The Jacobian</b> (jacobian(), joint_torques()). The knees move on their
+ * circles:
+ * \f[
+ *   \frac{\partial \mathbf{k}_A}{\partial q_A} = a_1 \mathbf{u}(q_A)^\perp,
+ *   \qquad
+ *   \frac{\partial \mathbf{k}_B}{\partial q_B} = b_1 \mathbf{u}(q_B)^\perp
+ * \f]
+ * The distal links keep their lengths, so the joint moves across each one
+ * relative to its knee:
+ * \f$\mathbf{e}_A \cdot (d\mathbf{c} - d\mathbf{k}_A) = 0\f$ and
+ * \f$\mathbf{e}_B \cdot (d\mathbf{c} - d\mathbf{k}_B) = 0\f$. That is a
+ * 2x2 system for the joint's motion,
+ * \f[
+ *   \begin{bmatrix} \mathbf{e}_A^T \\ \mathbf{e}_B^T \end{bmatrix}
+ *   d\mathbf{c} =
+ *   \begin{bmatrix} \mathbf{e}_A \cdot d\mathbf{k}_A \\
+ *                   \mathbf{e}_B \cdot d\mathbf{k}_B \end{bmatrix},
+ *   \qquad
+ *   \det = \mathbf{e}_A \times \mathbf{e}_B
+ * \f]
+ * solved for \f$\partial \mathbf{c} / \partial q_A\f$ (with
+ * \f$d\mathbf{k}_B = 0\f$) and \f$\partial \mathbf{c} / \partial q_B\f$ (with
+ * \f$d\mathbf{k}_A = 0\f$) by Cramer's rule. The determinant is zero when the
+ * distal links line up: a parallel singularity, where the Jacobian is unbounded
+ * and jacobian() returns nothing. Distal A turns by
+ * \f$d\theta_A = \mathbf{e}_A^\perp \cdot (d\mathbf{c} - d\mathbf{k}_A) / a_2\f$,
+ * which carries the tool around the joint:
+ * \f[
+ *   d\mathbf{t} = d\mathbf{c} + (o_x \mathbf{e}_A^\perp - o_y \mathbf{e}_A)\, d\theta_A,
+ *   \qquad
+ *   J = \begin{bmatrix} \frac{\partial \mathbf{t}}{\partial q_A} &
+ *                       \frac{\partial \mathbf{t}}{\partial q_B} \end{bmatrix}
+ * \f]
+ * so \f$d\mathbf{t} = J\,d\mathbf{q}\f$. By virtual work
+ * (\f$\boldsymbol{\tau} \cdot d\mathbf{q} = \mathbf{F} \cdot d\mathbf{t}\f$), the
+ * joint torques that make the tool push with a force \f$\mathbf{F}\f$ are
+ * \f$\boldsymbol{\tau} = J^T \mathbf{F}\f$. singularity() reports
+ * \f$|\mathbf{u}(q_A) \times (\mathbf{t} - \mathbf{k}_A)| / |\mathbf{t} - \mathbf{k}_A|\f$,
+ * \f$|\mathbf{u}(q_B) \times \mathbf{e}_B|\f$ (serial: an arm
+ * straight or folded), \f$|\mathbf{e}_A \times \mathbf{e}_B|\f$
+ * (parallel) and the condition number \f$\sigma_{max} / \sigma_{min}\f$ of
+ * \f$J\f$.
  *
  * \section five_bar_ex1 Example
  * \snippet linkage_example.cpp five bar example
