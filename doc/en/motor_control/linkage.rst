@@ -15,10 +15,13 @@ simulation of it and in host tools:
   joint torques for a force at the tool, and how close a pose is to a
   singularity. The assembly the machine is built in is configuration (which
   way each knee bends, which side the joint closes on), checked the same way
-  by both solvers, so neither can drift into another assembly.
+  by both solvers, so neither can drift into another assembly. The inverse
+  Jacobian gives the joint speeds for a tool velocity. Every query takes a pose
+  as well as joint angles, so a control loop solves the linkage once per tick.
 * `JointMap`: a motor's angle to a joint's and back (offset, gear ratio,
   inversion), unwrapped about the middle of the joint's travel so a travel
-  across +-180 degrees cannot read a turn away.
+  across +-180 degrees cannot read a turn away. It converts speeds and torques
+  too.
 
 Its host test checks the solver against golden poses of real machines, which
 it also writes to `components/linkage/test/golden_poses.json` for other
@@ -51,3 +54,4 @@ API Reference
 
 .. include-build-file:: inc/five_bar.inc
 .. include-build-file:: inc/joint_map.inc
+.. include-build-file:: inc/linkage_types.inc

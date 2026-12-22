@@ -110,9 +110,9 @@ class AngleRange:
         ...
     def __repr__(self) -> str:
         ...
-    def contains(self, angle: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+    def contains(self, angle: typing.SupportsFloat | typing.SupportsIndex, margin: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
         """
-        Whether an angle (rad, any number of turns) is inside the range.
+        Whether an angle (rad, any number of turns) is inside the range; margin (rad) is how far past either end still counts. The ends are inside, to rounding.
         """
     def is_valid(self) -> bool:
         """
@@ -146,9 +146,9 @@ class AngleRangef:
         ...
     def __repr__(self) -> str:
         ...
-    def contains(self, angle: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+    def contains(self, angle: typing.SupportsFloat | typing.SupportsIndex, margin: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
         """
-        Whether an angle (rad, any number of turns) is inside the range.
+        Whether an angle (rad, any number of turns) is inside the range; margin (rad) is how far past either end still counts. The ends are inside, to rounding.
         """
     def is_valid(self) -> bool:
         """

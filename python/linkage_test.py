@@ -110,6 +110,7 @@ check(len(everything) == 4, f"four assemblies reach home: {everything}")
 check(len({(s.bend_a, s.bend_b) for s in everything}) == 4, "one per pair of knee bends")
 configured = [s for s in everything if s.configured]
 check(len(configured) == 1, "exactly one is the configured assembly")
+check(everything[0].configured, "the configured assembly is listed first")
 check(configured and configured[0].bend_a == Bend.Ccw and configured[0].bend_b == Bend.Cw and
       configured[0].closure == Side.Right, "the configured one carries the configured labels")
 check(configured and configured[0].pose.q == stem.inverse(home).q,
@@ -173,8 +174,26 @@ sing = stem.singularity(q)
 check(sing is not None and all(0 < v <= 1 for v in (sing.serial_a, sing.serial_b, sing.parallel))
       and sing.condition >= 1 and not sing.is_singular(0.1), f"home is far from singular: {sing}")
 check(sing.is_singular(1.0), "everything is within a tolerance of 1")
-check(stem.jacobian((0.0, 0.0)) is None and stem.singularity((0.0, 0.0)) is None,
-      "no pose: no Jacobian, no singularity")
+check(stem.jacobian((0.0, 0.0)) is None and stem.singularity((0.0, 0.0)) is None and
+      stem.inverse_jacobian((0.0, 0.0)) is None, "no pose: no Jacobian, no singularity")
+# the inverse Jacobian: the joint speeds for a tool velocity
+k = stem.inverse_jacobian(q)
+check(k is not None and all(
+    near(sum(k[r][i] * j[i][col] for i in range(2)), float(r == col), 1e-9)
+    for r in range(2) for col in range(2)), "inverse_jacobian() inverts jacobian()")
+# a pose in place of joint angles
+at_q = stem.forward(q)
+check(stem.jacobian(at_q) == j and stem.inverse_jacobian(at_q) == k and
+      stem.joint_torques(at_q, force) == tau and
+      stem.singularity(at_q).condition == sing.condition, "queries take a pose as well")
+# on a knee stop is inside it; past it, only within a margin
+at_stop = copy.copy(stem_cfg)
+at_stop.knee_a = espp.linkage.AngleRange(min=pose.knee_angle_a, max=pose.knee_angle_a + 1.0)
+check(espp.FiveBar(at_stop).within_knee_ranges(stem.forward(q)), "on a stop is inside it")
+at_stop.knee_a = espp.linkage.AngleRange(min=pose.knee_angle_a + 0.01, max=pose.knee_angle_a + 1.0)
+past = espp.FiveBar(at_stop)
+check(not past.within_knee_ranges(pose) and past.within_knee_ranges(pose, margin=0.02),
+      "within_knee_ranges() takes a margin")
 
 # --- float matches double to its rounding -------------------------------------------
 stem_f = espp.FiveBarf(config_from(espp.FiveBarf, golden["linkages"][0]["config"]))
@@ -197,6 +216,8 @@ check(not espp.linkage.AngleRange(min=1.0, max=0.0).is_valid(), "min > max is in
 wrap = espp.linkage.AngleRange(min=2.5, max=3.8)
 check(wrap.contains(-3.0) and wrap.contains(3.0 + 4 * math.pi) and not wrap.contains(0.0),
       "AngleRange works across +-pi and by whole turns")
+check(not wrap.contains(2.4) and wrap.contains(2.4, margin=0.2) and wrap.contains(2.5),
+      "AngleRange.contains() takes a margin; its ends are inside")
 check(espp.linkage.AngleRange().contains(1234.5), "the default range is a whole turn")
 check(espp.linkage.AngleRangef(min=-0.5, max=0.5).contains(0.25), "AngleRangef")
 
@@ -214,6 +235,11 @@ check(near(jm.to_motor(3.5 - 2 * math.pi), jm.to_motor(3.5), 1e-9),
       "to_motor() is the same for a whole turn more or less")
 check(not espp.JointMap(gear=0.0).is_valid(), "gear 0 is invalid")
 check(not espp.JointMap(wrap_center=0.0, min=-4.0).is_valid(), "min below wrap_center - pi")
+check(near(jm.to_motor_velocity(2.0), -18.0, 1e-12) and
+      near(jm.to_link_velocity(-18.0), 2.0, 1e-12), "speeds are geared and inverted")
+check(near(jm.to_motor_torque(18.0), -2.0, 1e-12) and
+      near(jm.to_link_torque(-2.0), 18.0, 1e-12), "torques are geared the other way")
+check(not jm.contains(4.1) and jm.contains(4.1, margin=0.2), "contains() takes a margin")
 jf = espp.JointMapf(gear=2.0)
 check(near(jf.to_motor(0.5), 1.0, 1e-6), "JointMapf")
 

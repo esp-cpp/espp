@@ -37,6 +37,21 @@ template <typename T> espp::Vector2d<T> to_vector(const Point<T> &p) {
 }
 template <typename T> Point<T> to_point(const espp::Vector2d<T> &v) { return {v.x(), v.y()}; }
 
+template <typename T>
+std::optional<Point<T>> to_optional_point(const std::optional<espp::Vector2d<T>> &v) {
+  if (!v)
+    return std::nullopt;
+  return to_point(*v);
+}
+
+// A 2x2 matrix as its rows.
+template <typename T>
+std::optional<std::pair<Point<T>, Point<T>>> to_rows(const std::optional<espp::Matrix2<T>> &m) {
+  if (!m)
+    return std::nullopt;
+  return std::pair<Point<T>, Point<T>>{{(*m)(0, 0), (*m)(0, 1)}, {(*m)(1, 0), (*m)(1, 1)}};
+}
+
 // copy.copy / copy.deepcopy of a plain value type.
 template <typename V, typename... Extra> void add_copy(py::class_<V, Extra...> &c) {
   c.def("__copy__", [](const V &v) { return v; })
@@ -69,8 +84,9 @@ template <typename T> void bind_angle_range(py::module &lm, const char *name, co
       .def_readwrite("min", &Range::min, "rad")
       .def_readwrite("max", &Range::max, "rad (>= min)")
       .def("is_valid", &Range::is_valid, "Both finite and min <= max.")
-      .def("contains", &Range::contains, py::arg("angle"),
-           "Whether an angle (rad, any number of turns) is inside the range.")
+      .def("contains", &Range::contains, py::arg("angle"), py::arg("margin") = T{0},
+           "Whether an angle (rad, any number of turns) is inside the range; margin (rad) is how "
+           "far past either end still counts. The ends are inside, to rounding.")
       .def("__repr__", [name](const Range &r) {
         return fmt::format("linkage.{}(min={}, max={})", name, r.min, r.max);
       });
@@ -242,37 +258,52 @@ template <typename T> void bind_five_bar(py::module &m, const char *name, const 
           "Every assembly that puts the tool at (u, v), labelled (up to four; empty when out of "
           "reach). At the reach boundary a straight knee's two bends coincide and the pose is "
           "listed once, with the configured bend.")
-      .def("within_knee_ranges", &FB::within_knee_ranges, py::arg("pose"),
+      .def("within_knee_ranges", &FB::within_knee_ranges, py::arg("pose"), py::arg("margin") = T{0},
            "Whether a pose's knees are inside the configured ranges (True for a knee with no "
-           "range).")
+           "range); margin (rad) is how far past a stop still counts, for a measured pose.")
       .def(
           "jacobian",
-          [](const FB &f, const Point<T> &q) -> std::optional<std::pair<Point<T>, Point<T>>> {
-            const auto j = f.jacobian(to_vector(q));
-            if (!j)
-              return std::nullopt;
-            return std::pair<Point<T>, Point<T>>{{(*j)(0, 0), (*j)(0, 1)},
-                                                 {(*j)(1, 0), (*j)(1, 1)}};
-          },
+          [](const FB &f, const Point<T> &q) { return to_rows(f.jacobian(to_vector(q))); },
           py::arg("q"),
           "J as rows ((du/dq_a, du/dq_b), (dv/dq_a, dv/dq_b)), so d(tool) = J d(q); None where "
           "forward(q) has no pose or the distal links line up.")
       .def(
+          "jacobian", [](const FB &f, const Pose &pose) { return to_rows(f.jacobian(pose)); },
+          py::arg("pose"), "jacobian() at a pose, without solving forward() again.")
+      .def(
+          "inverse_jacobian",
+          [](const FB &f, const Point<T> &q) { return to_rows(f.inverse_jacobian(to_vector(q))); },
+          py::arg("q"),
+          "K as rows ((dq_a/du, dq_a/dv), (dq_b/du, dq_b/dv)), so d(q) = K d(tool): the joint "
+          "speeds for a tool velocity. None where forward(q) has no pose or an arm is straight or "
+          "folded.")
+      .def(
+          "inverse_jacobian",
+          [](const FB &f, const Pose &pose) { return to_rows(f.inverse_jacobian(pose)); },
+          py::arg("pose"), "inverse_jacobian() at a pose, without solving forward() again.")
+      .def(
           "joint_torques",
-          [](const FB &f, const Point<T> &q, const Point<T> &force) -> std::optional<Point<T>> {
-            const auto tau = f.joint_torques(to_vector(q), to_vector(force));
-            if (!tau)
-              return std::nullopt;
-            return to_point(*tau);
+          [](const FB &f, const Point<T> &q, const Point<T> &force) {
+            return to_optional_point(f.joint_torques(to_vector(q), to_vector(force)));
           },
           py::arg("q"), py::arg("force"),
           "The joint torques (tau_a, tau_b), counter-clockwise positive, that make the tool push "
           "with a force (tau = J^T F). To hold a weight m g pulling -v, pass force = (0, m g). "
           "None where jacobian() has none.")
       .def(
+          "joint_torques",
+          [](const FB &f, const Pose &pose, const Point<T> &force) {
+            return to_optional_point(f.joint_torques(pose, to_vector(force)));
+          },
+          py::arg("pose"), py::arg("force"),
+          "joint_torques() at a pose, without solving forward() again.")
+      .def(
           "singularity", [](const FB &f, const Point<T> &q) { return f.singularity(to_vector(q)); },
           py::arg("q"),
-          "How close the pose at q is to a singularity; None when forward(q) has none.");
+          "How close the pose at q is to a singularity; None when forward(q) has none.")
+      .def(
+          "singularity", [](const FB &f, const Pose &pose) { return f.singularity(pose); },
+          py::arg("pose"), "How close a pose is to a singularity.");
 }
 
 template <typename T> void bind_joint_map(py::module &m, const char *name, const char *doc) {
@@ -301,8 +332,18 @@ template <typename T> void bind_joint_map(py::module &m, const char *name, const
       .def("unwrap", &Map::unwrap, py::arg("link"), "A link angle taken within pi of wrap_center.")
       .def("to_motor", &Map::to_motor, py::arg("link"),
            "The motor angle for a link angle (any number of turns: it is unwrapped first).")
-      .def("contains", &Map::contains, py::arg("link"),
-           "Whether a link angle (any number of turns) is inside [min, max].")
+      .def("to_link_velocity", &Map::to_link_velocity, py::arg("motor"),
+           "The link's speed for a motor's, rad/s.")
+      .def("to_motor_velocity", &Map::to_motor_velocity, py::arg("link"),
+           "The motor's speed for a link's, rad/s.")
+      .def("to_link_torque", &Map::to_link_torque, py::arg("motor"),
+           "The torque at the link for a motor's (N m), through a gearbox with no losses.")
+      .def("to_motor_torque", &Map::to_motor_torque, py::arg("link"),
+           "The motor torque that puts a torque on the link (N m), through a gearbox with no "
+           "losses.")
+      .def("contains", &Map::contains, py::arg("link"), py::arg("margin") = T{0},
+           "Whether a link angle (any number of turns) is inside [min, max]; margin (rad) is how "
+           "far past either end still counts, for a measured angle.")
       .def("__repr__", [name](const Map &j) {
         return fmt::format("{}(offset={}, gear={}, invert={}, wrap_center={}, min={}, max={})",
                            name, j.offset, j.gear, j.invert ? "True" : "False", j.wrap_center,
