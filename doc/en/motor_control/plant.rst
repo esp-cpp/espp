@@ -17,6 +17,11 @@ test, a simulation or a virtual device.
 Plants can also be described as data, in the `espp.plant/1` JSON spec, which
 the component's README documents.
 
+From Python (the `espp` package) it is `espp.Plant`, with the builders on
+`espp.Plant.Model` (`transfer_function` and `zeros_poles_gain` raise
+`ValueError` with the reason for a model they cannot build), so a controller
+can be tuned against the same plant on the host.
+
 .. ------------------------------- Example -------------------------------------
 
 .. toctree::
