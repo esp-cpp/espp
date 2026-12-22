@@ -100,6 +100,17 @@ device may serve a protocol on any dispatcher module id.
   (the loop around its simulated DC motor) compiled to WebAssembly and running
   in the page, so controllers can be tried and tuned without any hardware.
 
+- **Linkage Console** (``linkage_console.html``) — design and check a
+  :doc:`five-bar linkage <motor_control/linkage>` with the solver the firmware
+  runs: drag the tool to solve for the joints (every assembly that reaches it,
+  the configured one highlighted, and pick one to configure it), move the
+  joints for the pose, see the reachable workspace shaded by how
+  well-conditioned it is, the singularity measures, the Jacobian and the joint
+  torques for a load at the tool, and edit, open and save the geometry as an
+  ``espp.linkage/1`` file. The kinematics are espp's C++ compiled to
+  WebAssembly, in double or in float (as a microcontroller runs them); it
+  works offline, with no device.
+
 - **Drive Lab** (``drive_lab.html``) — drive a :doc:`differential-drive base
   <motor_control/control_loop>` from the browser with an on-screen joystick,
   the keyboard or a gamepad, and watch it move top-down along its path while

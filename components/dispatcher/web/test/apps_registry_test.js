@@ -51,9 +51,10 @@ for (const p of pages) {
   assert.ok(cat !== null, rel + ": missing <meta name=\"espp-category\">");
   assert.ok(CATEGORIES.includes(cat), rel + ": unknown category " + cat);
   const transports = (meta(src, "espp-transports") || "").split(/\s+/).filter(Boolean);
-  assert.ok(transports.length > 0, rel + ": no espp-transports");
   for (const t of transports) assert.ok(TRANSPORTS.includes(t), rel + ": unknown transport " + t);
   const protocols = parseProtocols(meta(src, "espp-protocols") || "");
+  // a page that talks to a device says how; an offline tool (no espp protocol) may declare none
+  assert.ok(transports.length > 0 || protocols.length === 0, rel + ": declares espp-protocols but no espp-transports");
   // a page that declares an espp protocol must mention that id in its script
   // (its own PROTOCOL constant) — and vice versa for the known id constants
   for (const pr of protocols) assert.ok(src.includes('"' + pr.id + '"'), rel + ": declares " + pr.id + " but its script never mentions it");

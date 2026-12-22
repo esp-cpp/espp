@@ -32,7 +32,7 @@ const expected = {
   "virtual device": 5, // the CAN bridge console and DS402 panel (virtual CAN bridge), the Gamepad Map console, the Control Lab, the Drive Lab
   "module discovery": 13, // every dispatcher-module console
   "connection helpers": 14, // ... and the hub
-  "app navigation": 22, // every web app
+  "app navigation": 23, // every web app
   "app hand-back": 13, // every dispatcher-module console
   "plant spec": 2, // the Control Lab and the Drive Lab
 };

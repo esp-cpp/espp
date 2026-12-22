@@ -20,6 +20,8 @@ drawing's mm and degrees at the edges.
   - [JointMap](#jointmap)
   - [Golden poses](#golden-poses)
   - [Python](#python)
+  - [espp.linkage/1 files](#espplinkage1-files)
+  - [Linkage Console](#linkage-console)
   - [Example](#example)
 
 <!-- markdown-toc end -->
@@ -98,6 +100,53 @@ tau = stem.joint_torques(pose.q, (0.0, 9.81 * 20))  # hold 20 kg
 ```
 
 `python/linkage_test.py` checks the golden poses through these bindings.
+
+## espp.linkage/1 files
+
+A geometry is saved as JSON in SI units (m, rad), the same fields as
+`FiveBar::Config`. The Linkage Console reads and writes it; the format is
+meant to carry a linkage tuned there unchanged into firmware, a simulation or
+Python, as their readers land:
+
+```json
+{
+  "format": "espp.linkage/1",
+  "name": "STEM seat lift",
+  "type": "five_bar",
+  "pivot_a": [0, 0],
+  "pivot_b": [0.17, 0],
+  "proximal_a": 0.31,
+  "distal_a": 0.17,
+  "proximal_b": 0.27,
+  "distal_b": 0.27,
+  "tool": [0.1, 0],
+  "bend_a": "ccw",
+  "bend_b": "cw",
+  "closure": "right",
+  "knee_a": [-1.2, 2.5]
+}
+```
+
+`tool` (default `[0, 0]`: the tool on the joint), `knee_a` and `knee_b`
+(`[min, max]`, no stop when absent) are optional. A reader keeps the keys it
+does not know (later versions add the joint maps and the workspace beside
+these).
+
+## Linkage Console
+
+`web/linkage_console.html` designs and checks a five-bar with this component's
+solver compiled to WebAssembly (`console/build_wasm.sh` builds
+`web/linkage_solver.js`; the published copy is on the
+[apps page](https://esp-cpp.github.io/espp/apps/linkage_console.html)): drag the
+tool for inverse kinematics (every assembly, the configured one highlighted;
+pick one to configure it), move the joints for forward kinematics, see the
+workspace shaded by the Jacobian's condition number, the singularity measures,
+the Jacobian and the joint torques for a load, and open and save
+`espp.linkage/1` files. It starts from the golden machines' geometries. The
+solver runs in double (as on a PC) or float (as on a microcontroller): the two
+differ near the reach and near singularities, so pick float to see a
+microcontroller's answers. It works offline; connecting to a device comes with
+the linkage controller.
 
 ## Example
 
