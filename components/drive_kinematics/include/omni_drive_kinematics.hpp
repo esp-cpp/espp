@@ -90,6 +90,10 @@ public:
   explicit OmniDriveKinematics(const Config &config)
       : config_(config) {
     valid_ = true;
+    // the wheel's ground speed per unit (vx, vy, wz): its row of the Jacobian A
+    std::array<std::array<double, 3>, N> rows{};
+    // the wheel's ground distance per radian of its motor
+    std::array<double, N> ground_per_motor{};
     for (size_t i = 0; i < N; i++) {
       const Wheel &w = config_.wheels[i];
       if (!(std::isfinite(w.radius) && w.radius > 0.0f && std::isfinite(w.gear_ratio) &&
@@ -97,21 +101,46 @@ public:
             std::isfinite(w.roll_direction))) {
         valid_ = false;
       }
-      // the wheel's ground speed per unit (vx, vy, wz): its row of the Jacobian
       // (in double: std::cos of a float is a float)
       const double th = w.roll_direction, x = w.x, y = w.y;
       const double c = std::cos(th), s = std::sin(th);
-      rows_[i] = {c, s, x * s - y * c};
+      rows[i] = {c, s, x * s - y * c};
+      const double radius = w.radius, gear = w.gear_ratio;
+      ground_per_motor[i] = sign(w.invert) * radius / gear;
+      ground_per_motor_[i] = static_cast<float>(ground_per_motor[i]);
+      for (size_t j = 0; j < 3; j++) {
+        motor_per_twist_[i][j] = static_cast<float>(rows[i][j] * sign(w.invert) * gear / radius);
+      }
     }
-    // the normal matrix A^T A of the least-squares fit
+    if (!valid_) {
+      return;
+    }
+    // the least-squares fit, (A^T A) t = A^T ground, solved once for each
+    // motor: the columns of the pseudo-inverse, times the motor's scale
+    Matrix3f64 normal;
     for (size_t r = 0; r < 3; r++) {
       for (size_t c = 0; c < 3; c++) {
         for (size_t i = 0; i < N; i++) {
-          normal_(r, c) += rows_[i][r] * rows_[i][c];
+          normal(r, c) += rows[i][r] * rows[i][c];
         }
       }
     }
-    full_rank_ = valid_ && normal_.solve_symmetric(ColumnVector<double, 3>{}).has_value();
+    for (size_t i = 0; i < N; i++) {
+      ColumnVector<double, 3> row;
+      for (size_t j = 0; j < 3; j++) {
+        row(j, 0) = rows[i][j];
+      }
+      // with symmetric pivoting, which sees rank loss: see Matrix::solve_symmetric
+      const auto column = normal.solve_symmetric(row);
+      if (!column) {
+        return;
+      }
+      for (size_t j = 0; j < 3; j++) {
+        twist_per_motor_[j][i] = (*column)(j, 0) * ground_per_motor[i];
+        twist_per_motor_f_[j][i] = static_cast<float>(twist_per_motor_[j][i]);
+      }
+    }
+    full_rank_ = true;
   }
 
   /// @brief Whether every wheel's radius, gear ratio and placement is usable.
@@ -136,10 +165,8 @@ public:
       return m;
     }
     for (size_t i = 0; i < N; i++) {
-      const Wheel &w = config_.wheels[i];
-      const double ground =
-          rows_[i][0] * velocity.vx + rows_[i][1] * velocity.vy + rows_[i][2] * velocity.wz;
-      m[i] = static_cast<float>(ground / w.radius * w.gear_ratio * sign(w.invert));
+      const auto &k = motor_per_twist_[i];
+      m[i] = k[0] * velocity.vx + k[1] * velocity.vy + k[2] * velocity.wz;
     }
     return desaturate(m, config_.max_motor_speed);
   }
@@ -152,9 +179,24 @@ public:
    *         invalid or not full rank, or a speed is not finite.
    */
   Estimate estimate(const MotorSpeeds &motors) const {
-    std::array<double, N> m{};
-    std::copy(motors.begin(), motors.end(), m.begin());
-    return fit(m);
+    Estimate e;
+    if (!full_rank_) {
+      return e;
+    }
+    const std::array<float, 3> t = fit(twist_per_motor_f_, motors);
+    if (!finite(t)) {
+      return e;
+    }
+    e.twist = Twist2d{t[0], t[1], t[2]};
+    float sum = 0.0f;
+    for (size_t i = 0; i < N; i++) {
+      const auto &k = motor_per_twist_[i];
+      const float slip =
+          (motors[i] - (k[0] * t[0] + k[1] * t[1] + k[2] * t[2])) * ground_per_motor_[i];
+      sum += slip * slip;
+    }
+    e.residual = std::sqrt(sum / static_cast<float>(N));
+    return e;
   }
 
   /// @brief The body velocity for the motor speeds (estimate() without the residual).
@@ -170,7 +212,14 @@ public:
   Twist2d displacement(const std::array<double, N> &deltas) const {
     // in double until the end, as DiffDriveKinematics::displacement(): a step's
     // turn is the difference of two large multiturn angles
-    return fit(deltas).twist;
+    if (!full_rank_) {
+      return {};
+    }
+    const std::array<double, 3> t = fit(twist_per_motor_, deltas);
+    if (!finite(t)) {
+      return {};
+    }
+    return Twist2d{static_cast<float>(t[0]), static_cast<float>(t[1]), static_cast<float>(t[2])};
   }
 
   /**
@@ -205,46 +254,32 @@ public:
 protected:
   static double sign(bool invert) { return invert ? -1.0 : 1.0; }
 
-  /// The least-squares fit of motor turns (or speeds) in double; zero if the
-  /// configuration is not full rank or a value is not finite.
-  Estimate fit(const std::array<double, N> &motors) const {
-    Estimate e;
-    if (!full_rank_) {
-      return e;
-    }
-    std::array<double, N> ground{};
-    for (size_t i = 0; i < N; i++) {
-      const Wheel &w = config_.wheels[i];
-      ground[i] = motors[i] * sign(w.invert) * w.radius / w.gear_ratio;
-      if (!std::isfinite(ground[i])) {
-        return e;
+  /// The body motion the motors' speeds (or turns) fit best: the pseudo-inverse
+  /// times them. Not finite if one of them is not.
+  template <typename T>
+  static std::array<T, 3> fit(const std::array<std::array<T, N>, 3> &twist_per_motor,
+                              const std::array<T, N> &motors) {
+    std::array<T, 3> t{};
+    for (size_t j = 0; j < 3; j++) {
+      for (size_t i = 0; i < N; i++) {
+        t[j] += twist_per_motor[j][i] * motors[i];
       }
     }
-    ColumnVector<double, 3> atb;
-    for (size_t i = 0; i < N; i++) {
-      for (size_t j = 0; j < 3; j++) {
-        atb(j, 0) += rows_[i][j] * ground[i];
-      }
-    }
-    // (A^T A) t = A^T ground, with symmetric pivoting: see Matrix::solve_symmetric
-    const auto solved = normal_.solve_symmetric(atb);
-    if (!solved) {
-      return e;
-    }
-    const std::array<double, 3> t{(*solved)(0, 0), (*solved)(1, 0), (*solved)(2, 0)};
-    e.twist = Twist2d{static_cast<float>(t[0]), static_cast<float>(t[1]), static_cast<float>(t[2])};
-    double sum = 0.0;
-    for (size_t i = 0; i < N; i++) {
-      const double predicted = rows_[i][0] * t[0] + rows_[i][1] * t[1] + rows_[i][2] * t[2];
-      sum += (ground[i] - predicted) * (ground[i] - predicted);
-    }
-    e.residual = static_cast<float>(std::sqrt(sum / static_cast<double>(N)));
-    return e;
+    return t;
+  }
+
+  template <typename T> static bool finite(const std::array<T, 3> &t) {
+    return std::isfinite(t[0]) && std::isfinite(t[1]) && std::isfinite(t[2]);
   }
 
   Config config_;
-  std::array<std::array<double, 3>, N> rows_{};
-  Matrix3f64 normal_;
+  // Both directions as matrices, worked out once in double. Speeds then take
+  // only float multiplies (a microcontroller's FPU is single precision, so
+  // double arithmetic runs in software there); displacement() alone uses double.
+  std::array<std::array<float, 3>, N> motor_per_twist_{};   ///< motor speed per (vx, vy, wz)
+  std::array<float, N> ground_per_motor_{};                 ///< ground speed per motor speed
+  std::array<std::array<float, N>, 3> twist_per_motor_f_{}; ///< the least-squares fit
+  std::array<std::array<double, N>, 3> twist_per_motor_{};  ///< the same, in double
   bool valid_{false};
   bool full_rank_{false};
 };
