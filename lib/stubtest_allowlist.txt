@@ -22,6 +22,7 @@ espp\._espp\.Socket\.__init__
 
 # pybind11-stubgen writes __all__ for each module; the extension has none.
 espp\._espp\.__all__
+espp\._espp\.linkage\.__all__
 espp\._espp\.stream_frame\.__all__
 espp\._espp\.wdi\.__all__
 

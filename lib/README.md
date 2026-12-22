@@ -361,6 +361,13 @@ they use types it registers, such as `Logger.Verbosity`, `UdpSocket` and
   value types `ControlLoop` re-exports, and configs whose defaults are other bound
   types. Every config takes keyword arguments only; `measure` / `actuate` are
   python callables.
+- [linkage_bindings.cpp](./python_bindings/linkage_bindings.cpp)
+  (`py_init_linkage`): the `linkage` component's `FiveBar` and `JointMap` in
+  double and float (`FiveBarf`, `JointMapf`), with the assembly labels and
+  angle ranges in their own submodule (`espp.linkage`: `Bend`, `Side`,
+  `AngleRange` / `AngleRangef`): litgen cannot specialize these templates and
+  their nested structs. Points are `(x, y)` tuples; every config takes keyword
+  arguments only.
 
 `cdr` has no python bindings: python uses a pycdr2 dataclass with the same wire
 format (see components/cdr/README.md). Edit the hand-written files directly;

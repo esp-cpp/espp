@@ -26,6 +26,8 @@ from espp._espp import Error
 from espp._espp import EulerAngles_double
 from espp._espp import EulerAngles_float
 from espp._espp import EventManager
+from espp._espp import FiveBar
+from espp._espp import FiveBarf
 from espp._espp import FtpServer
 from espp._espp import Gaussian
 from espp._espp import GenericDepacketizer
@@ -36,6 +38,8 @@ from espp._espp import HanAdrcFirstOrder
 from espp._espp import HanAdrcSecondOrder
 from espp._espp import HanTrackingDifferentiator
 from espp._espp import Hsv
+from espp._espp import JointMap
+from espp._espp import JointMapf
 from espp._espp import Joystick
 from espp._espp import JpegFrame
 from espp._espp import JpegHeader
@@ -99,6 +103,7 @@ from espp._espp import fast_ln
 from espp._espp import fast_sin
 from espp._espp import inv_lerp
 from espp._espp import lerp
+from espp._espp import linkage
 from espp._espp import odrive_crc16
 from espp._espp import odrive_crc8
 from espp._espp import odrive_stream_frame
@@ -116,5 +121,5 @@ import espp_odrive as odrive
 from . import _espp
 from . import rtps
 from . import persistent_data
-__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'ControlLoop', 'DiffDriveKinematics', 'DiffDriveOdometry', 'DifferentialDrive', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'HanAdrcFirstOrder', 'HanAdrcSecondOrder', 'HanTrackingDifferentiator', 'Hsv', 'Joystick', 'JpegFrame', 'JpegHeader', 'LinearAdrcFirstOrder', 'LinearAdrcSecondOrder', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Plant', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'odrive', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'persistent_data', 'piecewise_linear', 'rad_to_deg', 'round', 'rtps', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
+__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'ControlLoop', 'DiffDriveKinematics', 'DiffDriveOdometry', 'DifferentialDrive', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FiveBar', 'FiveBarf', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'HanAdrcFirstOrder', 'HanAdrcSecondOrder', 'HanTrackingDifferentiator', 'Hsv', 'JointMap', 'JointMapf', 'Joystick', 'JpegFrame', 'JpegHeader', 'LinearAdrcFirstOrder', 'LinearAdrcSecondOrder', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Plant', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'linkage', 'odrive', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'persistent_data', 'piecewise_linear', 'rad_to_deg', 'round', 'rtps', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
 __version__: str

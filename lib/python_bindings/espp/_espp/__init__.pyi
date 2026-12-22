@@ -6,7 +6,8 @@ import typing
 import typing_extensions
 from . import stream_frame
 from . import wdi
-__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'ControlLoop', 'DiffDriveKinematics', 'DiffDriveOdometry', 'DifferentialDrive', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'HanAdrcFirstOrder', 'HanAdrcSecondOrder', 'HanTrackingDifferentiator', 'Hsv', 'Joystick', 'JpegFrame', 'JpegHeader', 'LinearAdrcFirstOrder', 'LinearAdrcSecondOrder', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Plant', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
+from . import linkage
+__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'ControlLoop', 'DiffDriveKinematics', 'DiffDriveOdometry', 'DifferentialDrive', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FiveBar', 'FiveBarf', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'HanAdrcFirstOrder', 'HanAdrcSecondOrder', 'HanTrackingDifferentiator', 'Hsv', 'JointMap', 'JointMapf', 'Joystick', 'JpegFrame', 'JpegHeader', 'LinearAdrcFirstOrder', 'LinearAdrcSecondOrder', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Plant', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'linkage', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
 class Error:
     def __bool__(self) -> bool:
         ...
@@ -12448,6 +12449,814 @@ class DifferentialDrive(BaseComponent):
         """
         The wheels' simulated motor (None for real wheels).
         """
+class FiveBar:
+    """
+    Kinematics of a planar five-bar linkage, in double: two driven arms whose distal links meet at one shared joint, with the tool on arm A's distal link. The assembly is configuration, so forward(inverse(p)) is p.
+    """
+    class Config:
+        """
+        The linkage's geometry and the assembly it is built in.
+        """
+        def __copy__(self) -> FiveBar.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBar.Config:
+            ...
+        def __init__(self, *, pivot_a: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), pivot_b: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), proximal_a: typing.SupportsFloat | typing.SupportsIndex = 0.0, distal_a: typing.SupportsFloat | typing.SupportsIndex = 0.0, proximal_b: typing.SupportsFloat | typing.SupportsIndex = 0.0, distal_b: typing.SupportsFloat | typing.SupportsIndex = 0.0, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), bend_a: linkage.Bend = linkage.Bend.Ccw, bend_b: linkage.Bend = linkage.Bend.Cw, closure: linkage.Side = linkage.Side.Right, knee_a: linkage.AngleRange | None = None, knee_b: linkage.AngleRange | None = None) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def bend_a(self) -> linkage.Bend:
+            """
+            which way knee A bends: the line from knee A to the tool turns this way from proximal A
+            """
+        @bend_a.setter
+        def bend_a(self, arg0: linkage.Bend) -> None:
+            ...
+        @property
+        def bend_b(self) -> linkage.Bend:
+            """
+            which way knee B bends: distal B turns this way from proximal B
+            """
+        @bend_b.setter
+        def bend_b(self, arg0: linkage.Bend) -> None:
+            ...
+        @property
+        def closure(self) -> linkage.Side:
+            """
+            the side of the line knee A -> knee B the joint closes on
+            """
+        @closure.setter
+        def closure(self, arg0: linkage.Side) -> None:
+            ...
+        @property
+        def distal_a(self) -> float:
+            """
+            knee A to the joint (> 0)
+            """
+        @distal_a.setter
+        def distal_a(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def distal_b(self) -> float:
+            """
+            knee B to the joint (> 0)
+            """
+        @distal_b.setter
+        def distal_b(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def knee_a(self) -> linkage.AngleRange | None:
+            """
+            knee A's travel (signed angle from proximal A to distal A, 0 straight); None for no stop
+            """
+        @knee_a.setter
+        def knee_a(self, arg0: linkage.AngleRange | None) -> None:
+            ...
+        @property
+        def knee_b(self) -> linkage.AngleRange | None:
+            """
+            knee B's travel, as knee_a
+            """
+        @knee_b.setter
+        def knee_b(self, arg0: linkage.AngleRange | None) -> None:
+            ...
+        @property
+        def pivot_a(self) -> tuple[float, float]:
+            """
+            arm A's driven pivot, (u, v)
+            """
+        @pivot_a.setter
+        def pivot_a(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def pivot_b(self) -> tuple[float, float]:
+            """
+            arm B's driven pivot, (u, v)
+            """
+        @pivot_b.setter
+        def pivot_b(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def proximal_a(self) -> float:
+            """
+            pivot A to knee A (> 0)
+            """
+        @proximal_a.setter
+        def proximal_a(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def proximal_b(self) -> float:
+            """
+            pivot B to knee B (> 0)
+            """
+        @proximal_b.setter
+        def proximal_b(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def tool(self) -> tuple[float, float]:
+            """
+            the tool from the joint, rigid with distal A: x along it (away from knee A), y 90 degrees counter-clockwise of it; (0, 0) puts the tool on the joint
+            """
+        @tool.setter
+        def tool(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+    class Pose:
+        """
+        Every point of the linkage in one pose.
+        """
+        def __copy__(self) -> FiveBar.Pose:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBar.Pose:
+            ...
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def joint(self) -> tuple[float, float]:
+            """
+            the shared joint, (u, v)
+            """
+        @joint.setter
+        def joint(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def knee_a(self) -> tuple[float, float]:
+            """
+            knee A, (u, v)
+            """
+        @knee_a.setter
+        def knee_a(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def knee_angle_a(self) -> float:
+            """
+            signed angle from proximal A to distal A, rad in [-pi, pi]
+            """
+        @knee_angle_a.setter
+        def knee_angle_a(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def knee_angle_b(self) -> float:
+            """
+            signed angle from proximal B to distal B, rad in [-pi, pi]
+            """
+        @knee_angle_b.setter
+        def knee_angle_b(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def knee_b(self) -> tuple[float, float]:
+            """
+            knee B, (u, v)
+            """
+        @knee_b.setter
+        def knee_b(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def q(self) -> tuple[float, float]:
+            """
+            the joint angles (q_a, q_b), rad
+            """
+        @q.setter
+        def q(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def tool(self) -> tuple[float, float]:
+            """
+            the tool, (u, v)
+            """
+        @tool.setter
+        def tool(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+    class Solution:
+        """
+        One assembly for a tool position, with its labels.
+        """
+        def __copy__(self) -> FiveBar.Solution:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBar.Solution:
+            ...
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def bend_a(self) -> linkage.Bend:
+            """
+            which way knee A bends in it
+            """
+        @bend_a.setter
+        def bend_a(self, arg0: linkage.Bend) -> None:
+            ...
+        @property
+        def bend_b(self) -> linkage.Bend:
+            """
+            which way knee B bends in it
+            """
+        @bend_b.setter
+        def bend_b(self, arg0: linkage.Bend) -> None:
+            ...
+        @property
+        def closure(self) -> linkage.Side:
+            """
+            the side of knee A -> knee B its joint is on
+            """
+        @closure.setter
+        def closure(self, arg0: linkage.Side) -> None:
+            ...
+        @property
+        def configured(self) -> bool:
+            """
+            its assembly is the configured one (bends and closure)
+            """
+        @configured.setter
+        def configured(self, arg0: bool) -> None:
+            ...
+        @property
+        def pose(self) -> FiveBar.Pose:
+            """
+            the pose; pose.tool is where it puts the tool (the position solved for, or just inside the reach when that was past it by no more than the rounding tolerance)
+            """
+        @pose.setter
+        def pose(self, arg0: FiveBar.Pose) -> None:
+            ...
+        @property
+        def within_knee_ranges(self) -> bool:
+            """
+            its knees are inside the configured ranges
+            """
+        @within_knee_ranges.setter
+        def within_knee_ranges(self, arg0: bool) -> None:
+            ...
+    class Singularity:
+        """
+        How close a pose is to a singularity.
+        """
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        def is_singular(self, tolerance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+            """
+            Whether any of serial_a, serial_b and parallel is within tolerance of 0.
+            """
+        @property
+        def condition(self) -> float:
+            """
+            the Jacobian's condition number: 1 isotropic, infinite at a singularity
+            """
+        @condition.setter
+        def condition(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def parallel(self) -> float:
+            """
+            |sin| of the angle between the distal links (0: they line up, and the motors cannot resist a force across them)
+            """
+        @parallel.setter
+        def parallel(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def serial_a(self) -> float:
+            """
+            |sin| of the angle between proximal A and the line from knee A to the tool (0: arm A straight or folded, at the edge of the reach)
+            """
+        @serial_a.setter
+        def serial_a(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def serial_b(self) -> float:
+            """
+            |sin| of the angle between proximal B and distal B (0: arm B straight or folded)
+            """
+        @serial_b.setter
+        def serial_b(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    def __init__(self, config: FiveBar.Config) -> None:
+        """
+        Kinematics for a linkage; with an invalid config (see is_valid()) every solver returns None.
+        """
+    def config(self) -> FiveBar.Config:
+        """
+        The configuration.
+        """
+    def forward(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBar.Pose | None:
+        """
+        The pose at the joint angles q = (q_a, q_b), rad; None when the distal links cannot meet there or the pose is not in the configured assembly. A pose outside the knee ranges is returned (see within_knee_ranges()).
+        """
+    def inverse(self, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBar.Pose | None:
+        """
+        The pose that puts the tool at (u, v) in the configured assembly with the knees inside their ranges (joint angles in [-pi, pi]), or None. forward(pose.q) gives the same pose back.
+        """
+    def inverse_all(self, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> list[FiveBar.Solution]:
+        """
+        Every assembly that puts the tool at (u, v), labelled (up to four; empty when out of reach). At the reach boundary a straight knee's two bends coincide and the pose is listed once, with the configured bend.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether the configuration is usable: the lengths finite and > 0, the pivots and the tool finite, the pivots apart and close enough for the arms to meet, the knee ranges (if any) valid.
+        """
+    def jacobian(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """
+        J as rows ((du/dq_a, du/dq_b), (dv/dq_a, dv/dq_b)), so d(tool) = J d(q); None where forward(q) has no pose or the distal links line up.
+        """
+    def joint_torques(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float] | None:
+        """
+        The joint torques (tau_a, tau_b), counter-clockwise positive, that make the tool push with a force (tau = J^T F). To hold a weight m g pulling -v, pass force = (0, m g). None where jacobian() has none.
+        """
+    def singularity(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBar.Singularity | None:
+        """
+        How close the pose at q is to a singularity; None when forward(q) has none.
+        """
+    def within_knee_ranges(self, pose: FiveBar.Pose) -> bool:
+        """
+        Whether a pose's knees are inside the configured ranges (True for a knee with no range).
+        """
+class FiveBarf:
+    """
+    FiveBar in float: the arithmetic a microcontroller runs, to check the firmware's rounding.
+    """
+    class Config:
+        """
+        The linkage's geometry and the assembly it is built in.
+        """
+        def __copy__(self) -> FiveBarf.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBarf.Config:
+            ...
+        def __init__(self, *, pivot_a: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), pivot_b: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), proximal_a: typing.SupportsFloat | typing.SupportsIndex = 0.0, distal_a: typing.SupportsFloat | typing.SupportsIndex = 0.0, proximal_b: typing.SupportsFloat | typing.SupportsIndex = 0.0, distal_b: typing.SupportsFloat | typing.SupportsIndex = 0.0, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), bend_a: linkage.Bend = linkage.Bend.Ccw, bend_b: linkage.Bend = linkage.Bend.Cw, closure: linkage.Side = linkage.Side.Right, knee_a: linkage.AngleRangef | None = None, knee_b: linkage.AngleRangef | None = None) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def bend_a(self) -> linkage.Bend:
+            """
+            which way knee A bends: the line from knee A to the tool turns this way from proximal A
+            """
+        @bend_a.setter
+        def bend_a(self, arg0: linkage.Bend) -> None:
+            ...
+        @property
+        def bend_b(self) -> linkage.Bend:
+            """
+            which way knee B bends: distal B turns this way from proximal B
+            """
+        @bend_b.setter
+        def bend_b(self, arg0: linkage.Bend) -> None:
+            ...
+        @property
+        def closure(self) -> linkage.Side:
+            """
+            the side of the line knee A -> knee B the joint closes on
+            """
+        @closure.setter
+        def closure(self, arg0: linkage.Side) -> None:
+            ...
+        @property
+        def distal_a(self) -> float:
+            """
+            knee A to the joint (> 0)
+            """
+        @distal_a.setter
+        def distal_a(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def distal_b(self) -> float:
+            """
+            knee B to the joint (> 0)
+            """
+        @distal_b.setter
+        def distal_b(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def knee_a(self) -> linkage.AngleRangef | None:
+            """
+            knee A's travel (signed angle from proximal A to distal A, 0 straight); None for no stop
+            """
+        @knee_a.setter
+        def knee_a(self, arg0: linkage.AngleRangef | None) -> None:
+            ...
+        @property
+        def knee_b(self) -> linkage.AngleRangef | None:
+            """
+            knee B's travel, as knee_a
+            """
+        @knee_b.setter
+        def knee_b(self, arg0: linkage.AngleRangef | None) -> None:
+            ...
+        @property
+        def pivot_a(self) -> tuple[float, float]:
+            """
+            arm A's driven pivot, (u, v)
+            """
+        @pivot_a.setter
+        def pivot_a(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def pivot_b(self) -> tuple[float, float]:
+            """
+            arm B's driven pivot, (u, v)
+            """
+        @pivot_b.setter
+        def pivot_b(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def proximal_a(self) -> float:
+            """
+            pivot A to knee A (> 0)
+            """
+        @proximal_a.setter
+        def proximal_a(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def proximal_b(self) -> float:
+            """
+            pivot B to knee B (> 0)
+            """
+        @proximal_b.setter
+        def proximal_b(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def tool(self) -> tuple[float, float]:
+            """
+            the tool from the joint, rigid with distal A: x along it (away from knee A), y 90 degrees counter-clockwise of it; (0, 0) puts the tool on the joint
+            """
+        @tool.setter
+        def tool(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+    class Pose:
+        """
+        Every point of the linkage in one pose.
+        """
+        def __copy__(self) -> FiveBarf.Pose:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBarf.Pose:
+            ...
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def joint(self) -> tuple[float, float]:
+            """
+            the shared joint, (u, v)
+            """
+        @joint.setter
+        def joint(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def knee_a(self) -> tuple[float, float]:
+            """
+            knee A, (u, v)
+            """
+        @knee_a.setter
+        def knee_a(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def knee_angle_a(self) -> float:
+            """
+            signed angle from proximal A to distal A, rad in [-pi, pi]
+            """
+        @knee_angle_a.setter
+        def knee_angle_a(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def knee_angle_b(self) -> float:
+            """
+            signed angle from proximal B to distal B, rad in [-pi, pi]
+            """
+        @knee_angle_b.setter
+        def knee_angle_b(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def knee_b(self) -> tuple[float, float]:
+            """
+            knee B, (u, v)
+            """
+        @knee_b.setter
+        def knee_b(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def q(self) -> tuple[float, float]:
+            """
+            the joint angles (q_a, q_b), rad
+            """
+        @q.setter
+        def q(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def tool(self) -> tuple[float, float]:
+            """
+            the tool, (u, v)
+            """
+        @tool.setter
+        def tool(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+    class Solution:
+        """
+        One assembly for a tool position, with its labels.
+        """
+        def __copy__(self) -> FiveBarf.Solution:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBarf.Solution:
+            ...
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def bend_a(self) -> linkage.Bend:
+            """
+            which way knee A bends in it
+            """
+        @bend_a.setter
+        def bend_a(self, arg0: linkage.Bend) -> None:
+            ...
+        @property
+        def bend_b(self) -> linkage.Bend:
+            """
+            which way knee B bends in it
+            """
+        @bend_b.setter
+        def bend_b(self, arg0: linkage.Bend) -> None:
+            ...
+        @property
+        def closure(self) -> linkage.Side:
+            """
+            the side of knee A -> knee B its joint is on
+            """
+        @closure.setter
+        def closure(self, arg0: linkage.Side) -> None:
+            ...
+        @property
+        def configured(self) -> bool:
+            """
+            its assembly is the configured one (bends and closure)
+            """
+        @configured.setter
+        def configured(self, arg0: bool) -> None:
+            ...
+        @property
+        def pose(self) -> FiveBarf.Pose:
+            """
+            the pose; pose.tool is where it puts the tool (the position solved for, or just inside the reach when that was past it by no more than the rounding tolerance)
+            """
+        @pose.setter
+        def pose(self, arg0: FiveBarf.Pose) -> None:
+            ...
+        @property
+        def within_knee_ranges(self) -> bool:
+            """
+            its knees are inside the configured ranges
+            """
+        @within_knee_ranges.setter
+        def within_knee_ranges(self, arg0: bool) -> None:
+            ...
+    class Singularity:
+        """
+        How close a pose is to a singularity.
+        """
+        def __init__(self) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        def is_singular(self, tolerance: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+            """
+            Whether any of serial_a, serial_b and parallel is within tolerance of 0.
+            """
+        @property
+        def condition(self) -> float:
+            """
+            the Jacobian's condition number: 1 isotropic, infinite at a singularity
+            """
+        @condition.setter
+        def condition(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def parallel(self) -> float:
+            """
+            |sin| of the angle between the distal links (0: they line up, and the motors cannot resist a force across them)
+            """
+        @parallel.setter
+        def parallel(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def serial_a(self) -> float:
+            """
+            |sin| of the angle between proximal A and the line from knee A to the tool (0: arm A straight or folded, at the edge of the reach)
+            """
+        @serial_a.setter
+        def serial_a(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def serial_b(self) -> float:
+            """
+            |sin| of the angle between proximal B and distal B (0: arm B straight or folded)
+            """
+        @serial_b.setter
+        def serial_b(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    def __init__(self, config: FiveBarf.Config) -> None:
+        """
+        Kinematics for a linkage; with an invalid config (see is_valid()) every solver returns None.
+        """
+    def config(self) -> FiveBarf.Config:
+        """
+        The configuration.
+        """
+    def forward(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBarf.Pose | None:
+        """
+        The pose at the joint angles q = (q_a, q_b), rad; None when the distal links cannot meet there or the pose is not in the configured assembly. A pose outside the knee ranges is returned (see within_knee_ranges()).
+        """
+    def inverse(self, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBarf.Pose | None:
+        """
+        The pose that puts the tool at (u, v) in the configured assembly with the knees inside their ranges (joint angles in [-pi, pi]), or None. forward(pose.q) gives the same pose back.
+        """
+    def inverse_all(self, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> list[FiveBarf.Solution]:
+        """
+        Every assembly that puts the tool at (u, v), labelled (up to four; empty when out of reach). At the reach boundary a straight knee's two bends coincide and the pose is listed once, with the configured bend.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether the configuration is usable: the lengths finite and > 0, the pivots and the tool finite, the pivots apart and close enough for the arms to meet, the knee ranges (if any) valid.
+        """
+    def jacobian(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """
+        J as rows ((du/dq_a, du/dq_b), (dv/dq_a, dv/dq_b)), so d(tool) = J d(q); None where forward(q) has no pose or the distal links line up.
+        """
+    def joint_torques(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float] | None:
+        """
+        The joint torques (tau_a, tau_b), counter-clockwise positive, that make the tool push with a force (tau = J^T F). To hold a weight m g pulling -v, pass force = (0, m g). None where jacobian() has none.
+        """
+    def singularity(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBarf.Singularity | None:
+        """
+        How close the pose at q is to a singularity; None when forward(q) has none.
+        """
+    def within_knee_ranges(self, pose: FiveBarf.Pose) -> bool:
+        """
+        Whether a pose's knees are inside the configured ranges (True for a knee with no range).
+        """
+class JointMap:
+    """
+    How a motor's angle maps to a linkage joint's angle and back, and the joint's travel, in double.
+    """
+    def __copy__(self) -> JointMap:
+        ...
+    def __deepcopy__(self, memo: dict) -> JointMap:
+        ...
+    def __init__(self, *, offset: typing.SupportsFloat | typing.SupportsIndex = 0.0, gear: typing.SupportsFloat | typing.SupportsIndex = 1.0, invert: bool = False, wrap_center: typing.SupportsFloat | typing.SupportsIndex = 0.0, min: typing.SupportsFloat | typing.SupportsIndex = -3.141592653589793, max: typing.SupportsFloat | typing.SupportsIndex = 3.141592653589793) -> None:
+        ...
+    def __repr__(self) -> str:
+        ...
+    def contains(self, link: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        Whether a link angle (any number of turns) is inside [min, max].
+        """
+    def is_valid(self) -> bool:
+        """
+        Every value finite, gear > 0, and wrap_center - pi <= min <= wrap_center <= max <= wrap_center + pi.
+        """
+    def to_link(self, motor: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The link angle for a motor angle (rad, multiturn, at the motor's shaft); not wrapped.
+        """
+    def to_motor(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The motor angle for a link angle (any number of turns: it is unwrapped first).
+        """
+    def unwrap(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        A link angle taken within pi of wrap_center.
+        """
+    @property
+    def gear(self) -> float:
+        """
+        motor turns per link turn (> 0)
+        """
+    @gear.setter
+    def gear(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def invert(self) -> bool:
+        """
+        the motor's positive direction turns the link clockwise
+        """
+    @invert.setter
+    def invert(self, arg0: bool) -> None:
+        ...
+    @property
+    def max(self) -> float:
+        """
+        the link's highest angle, rad (wrap_center + pi or less)
+        """
+    @max.setter
+    def max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def min(self) -> float:
+        """
+        the link's lowest angle, rad (wrap_center - pi or more)
+        """
+    @min.setter
+    def min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def offset(self) -> float:
+        """
+        the link angle when the motor reads 0, rad
+        """
+    @offset.setter
+    def offset(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def wrap_center(self) -> float:
+        """
+        mid-travel, rad: link angles are taken within pi of it
+        """
+    @wrap_center.setter
+    def wrap_center(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+class JointMapf:
+    """
+    JointMap in float.
+    """
+    def __copy__(self) -> JointMapf:
+        ...
+    def __deepcopy__(self, memo: dict) -> JointMapf:
+        ...
+    def __init__(self, *, offset: typing.SupportsFloat | typing.SupportsIndex = 0.0, gear: typing.SupportsFloat | typing.SupportsIndex = 1.0, invert: bool = False, wrap_center: typing.SupportsFloat | typing.SupportsIndex = 0.0, min: typing.SupportsFloat | typing.SupportsIndex = -3.1415927410125732, max: typing.SupportsFloat | typing.SupportsIndex = 3.1415927410125732) -> None:
+        ...
+    def __repr__(self) -> str:
+        ...
+    def contains(self, link: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+        """
+        Whether a link angle (any number of turns) is inside [min, max].
+        """
+    def is_valid(self) -> bool:
+        """
+        Every value finite, gear > 0, and wrap_center - pi <= min <= wrap_center <= max <= wrap_center + pi.
+        """
+    def to_link(self, motor: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The link angle for a motor angle (rad, multiturn, at the motor's shaft); not wrapped.
+        """
+    def to_motor(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The motor angle for a link angle (any number of turns: it is unwrapped first).
+        """
+    def unwrap(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        A link angle taken within pi of wrap_center.
+        """
+    @property
+    def gear(self) -> float:
+        """
+        motor turns per link turn (> 0)
+        """
+    @gear.setter
+    def gear(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def invert(self) -> bool:
+        """
+        the motor's positive direction turns the link clockwise
+        """
+    @invert.setter
+    def invert(self, arg0: bool) -> None:
+        ...
+    @property
+    def max(self) -> float:
+        """
+        the link's highest angle, rad (wrap_center + pi or less)
+        """
+    @max.setter
+    def max(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def min(self) -> float:
+        """
+        the link's lowest angle, rad (wrap_center - pi or more)
+        """
+    @min.setter
+    def min(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def offset(self) -> float:
+        """
+        the link angle when the motor reads 0, rad
+        """
+    @offset.setter
+    def offset(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+    @property
+    def wrap_center(self) -> float:
+        """
+        mid-travel, rad: link angles are taken within pi of it
+        """
+    @wrap_center.setter
+    def wrap_center(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
 def angle_difference(from_angle: typing.SupportsFloat | typing.SupportsIndex, to_angle: typing.SupportsFloat | typing.SupportsIndex) -> float:
     """
     The shortest turn from one angle to another, in [-pi, pi].

@@ -1,0 +1,241 @@
+"""Test of the linkage bindings: FiveBar / FiveBarf and JointMap / JointMapf.
+
+Checks the C++ results through python: every golden pose in
+components/linkage/test/golden_poses.json (the poses every implementation of
+the solvers checks against) solves both ways in double and in float; the
+assemblies inverse_all() lists and their labels, a pose in another assembly
+refused by forward(), out-of-reach targets, the knee stops (inverse() refuses,
+forward() still returns), the Jacobian against finite differences, the joint
+torques by virtual work, the singularity measures, an invalid geometry, and
+JointMap's motor <-> link round trips and unwrapping. Also keyword-only
+configs, copies and reprs.
+
+Exit code 0 on full pass, 1 on any failure.
+"""
+
+import copy
+import json
+import math
+import pathlib
+import sys
+
+import espp
+
+failures = 0
+
+
+def check(cond, what):
+    global failures
+    if not cond:
+        failures += 1
+        print(f"FAIL: {what}")
+
+
+def near(a, b, tol):
+    return abs(a - b) <= tol
+
+
+def near_point(a, b, tol):
+    return math.hypot(a[0] - b[0], a[1] - b[1]) <= tol
+
+
+def near_angle(a, b, tol):
+    return abs(espp.angle_difference(a, b)) <= tol
+
+
+def raises(exception, call):
+    """Whether call() raises the exception."""
+    try:
+        call()
+    except exception:
+        return True
+    return False
+
+
+Bend = espp.linkage.Bend
+Side = espp.linkage.Side
+GOLDEN = pathlib.Path(__file__).resolve().parent.parent / "components/linkage/test/golden_poses.json"
+
+
+def config_from(cls, c):
+    """A FiveBar(f).Config from a golden file's config."""
+    return cls.Config(pivot_a=tuple(c["pivot_a"]), pivot_b=tuple(c["pivot_b"]),
+                      proximal_a=c["proximal_a"], distal_a=c["distal_a"],
+                      proximal_b=c["proximal_b"], distal_b=c["distal_b"], tool=tuple(c["tool"]),
+                      bend_a=Bend.Ccw if c["bend_a"] == "ccw" else Bend.Cw,
+                      bend_b=Bend.Ccw if c["bend_b"] == "ccw" else Bend.Cw,
+                      closure=Side.Left if c["closure"] == "left" else Side.Right)
+
+
+# --- golden poses, both ways, in double and in float -------------------------------
+golden = json.loads(GOLDEN.read_text())
+check(golden["format"] == "espp.linkage.golden/1", "golden file format")
+checked = 0
+for linkage in golden["linkages"]:
+    if linkage["type"] != "five_bar":
+        continue
+    length_tol = linkage["tolerance"]["length"]
+    angle_tol = linkage["tolerance"]["angle"]
+    for cls, round_trip in ((espp.FiveBar, 1e-9), (espp.FiveBarf, 1e-5)):
+        five = cls(config_from(cls, linkage["config"]))
+        tag = f"{cls.__name__} {linkage['name']}"
+        check(five.is_valid(), f"{tag}: valid")
+        for pose in linkage["poses"]:
+            where = f"{tag} {pose['name']}"
+            fk = five.forward(tuple(pose["q"]))
+            check(fk is not None, f"{where}: forward() solves")
+            if fk is not None:
+                for point in ("tool", "knee_a", "knee_b", "joint"):
+                    if point in pose:
+                        check(near_point(getattr(fk, point), pose[point], length_tol),
+                              f"{where}: forward() {point} {getattr(fk, point)} vs {pose[point]}")
+            ik = five.inverse(tuple(pose["tool"]))
+            check(ik is not None, f"{where}: inverse() solves")
+            if ik is not None:
+                check(all(near_angle(a, b, angle_tol) for a, b in zip(ik.q, pose["q"])),
+                      f"{where}: inverse() q {ik.q} vs {pose['q']}")
+                back = five.forward(ik.q)
+                check(back is not None and near_point(back.tool, ik.tool, round_trip) and
+                      near_point(back.joint, ik.joint, round_trip),
+                      f"{where}: forward(inverse(p)) is inverse(p)")
+            checked += 1
+check(checked >= 12, f"checked {checked} golden poses")
+
+# --- the STEM seat: assemblies and labels ------------------------------------------
+stem_cfg = config_from(espp.FiveBar, golden["linkages"][0]["config"])
+stem = espp.FiveBar(stem_cfg)
+home = (0.066, 0.2085)
+everything = stem.inverse_all(home)
+check(len(everything) == 4, f"four assemblies reach home: {everything}")
+check(len({(s.bend_a, s.bend_b) for s in everything}) == 4, "one per pair of knee bends")
+configured = [s for s in everything if s.configured]
+check(len(configured) == 1, "exactly one is the configured assembly")
+check(configured and configured[0].bend_a == Bend.Ccw and configured[0].bend_b == Bend.Cw and
+      configured[0].closure == Side.Right, "the configured one carries the configured labels")
+check(configured and configured[0].pose.q == stem.inverse(home).q,
+      "inverse() is the configured one of inverse_all()")
+for s in everything:
+    check(near_point(s.pose.tool, home, 1e-12), f"every assembly puts the tool at home: {s}")
+    # a linkage built in that assembly reproduces it from its joint angles
+    built = copy.copy(stem_cfg)
+    built.bend_a, built.bend_b, built.closure = s.bend_a, s.bend_b, s.closure
+    other = espp.FiveBar(built).forward(s.pose.q)
+    check(other is not None and near_point(other.joint, s.pose.joint, 1e-9),
+          f"forward() in the solution's own assembly reproduces it: {s}")
+    # the configured linkage refuses angles that close only with a knee bent the other way
+    if not s.configured and s.closure == stem_cfg.closure:
+        check(stem.forward(s.pose.q) is None,
+              f"forward() refuses a pose in another assembly: {s}")
+check(stem.inverse((1.0, 1.0)) is None and stem.inverse_all((1.0, 1.0)) == [],
+      "out of reach: no pose")
+check(stem.inverse((math.nan, 0.0)) is None and stem.forward((math.inf, 0.0)) is None,
+      "not finite: no pose")
+
+# --- knee stops ----------------------------------------------------------------------
+pose = stem.inverse(home)
+stopped_cfg = copy.copy(stem_cfg)
+stopped_cfg.knee_a = espp.linkage.AngleRange(min=pose.knee_angle_a + 0.1,
+                                              max=pose.knee_angle_a + 0.5)
+stopped = espp.FiveBar(stopped_cfg)
+check(stopped.inverse(home) is None, "inverse() refuses a pose past a knee stop")
+pressed = stopped.forward(pose.q)
+check(pressed is not None and not stopped.within_knee_ranges(pressed),
+      "forward() still returns it, and within_knee_ranges() tells")
+check(all(not s.within_knee_ranges for s in stopped.inverse_all(home) if s.configured),
+      "inverse_all() labels it outside the knee ranges")
+check(stem.within_knee_ranges(pose), "no stops: every pose is within the knee ranges")
+
+# --- Jacobian, torques, singularity ------------------------------------------------
+q = pose.q
+j = stem.jacobian(q)
+h = 1e-6
+for col in range(2):
+    dq = [0.0, 0.0]
+    dq[col] = h
+    plus = stem.forward((q[0] + dq[0], q[1] + dq[1])).tool
+    minus = stem.forward((q[0] - dq[0], q[1] - dq[1])).tool
+    for row in range(2):
+        numeric = (plus[row] - minus[row]) / (2 * h)
+        check(near(j[row][col], numeric, 1e-6),
+              f"jacobian[{row}][{col}] {j[row][col]} vs finite difference {numeric}")
+force = (3.0, 9.81 * 20)  # push forward and hold 20 kg
+tau = stem.joint_torques(q, force)
+check(tau is not None and
+      near(tau[0], j[0][0] * force[0] + j[1][0] * force[1], 1e-9) and
+      near(tau[1], j[0][1] * force[0] + j[1][1] * force[1], 1e-9), "joint_torques = J^T F")
+# virtual work: the motors' work over a small move equals the tool's
+dq = (1e-6, -2e-6)
+moved = stem.forward((q[0] + dq[0], q[1] + dq[1])).tool
+tool_work = force[0] * (moved[0] - pose.tool[0]) + force[1] * (moved[1] - pose.tool[1])
+check(near(tau[0] * dq[0] + tau[1] * dq[1], tool_work, 1e-9), "virtual work balances")
+check(stem.joint_torques(q, (math.nan, 0.0)) is None, "a non-finite force: no torques")
+sing = stem.singularity(q)
+check(sing is not None and all(0 < v <= 1 for v in (sing.serial_a, sing.serial_b, sing.parallel))
+      and sing.condition >= 1 and not sing.is_singular(0.1), f"home is far from singular: {sing}")
+check(sing.is_singular(1.0), "everything is within a tolerance of 1")
+check(stem.jacobian((0.0, 0.0)) is None and stem.singularity((0.0, 0.0)) is None,
+      "no pose: no Jacobian, no singularity")
+
+# --- float matches double to its rounding -------------------------------------------
+stem_f = espp.FiveBarf(config_from(espp.FiveBarf, golden["linkages"][0]["config"]))
+pose_f = stem_f.inverse(home)
+check(pose_f is not None and all(near(a, b, 1e-5) for a, b in zip(pose_f.q, pose.q)),
+      f"float inverse() agrees with double: {pose_f} vs {pose}")
+
+# --- an invalid geometry ----------------------------------------------------------------
+bad = espp.FiveBar(espp.FiveBar.Config())
+check(not bad.is_valid(), "a default config is not valid")
+check(bad.forward((0.0, 0.0)) is None and bad.inverse((0.0, 0.0)) is None and
+      bad.inverse_all((0.0, 0.0)) == [] and bad.singularity((0.0, 0.0)) is None,
+      "an invalid linkage solves nothing")
+check(not espp.FiveBar(espp.FiveBar.Config(
+    pivot_b=(10.0, 0.0), proximal_a=1.0, distal_a=1.0, proximal_b=1.0, distal_b=1.0)).is_valid(),
+    "pivots too far apart for the arms to meet")
+check(not espp.linkage.AngleRange(min=1.0, max=0.0).is_valid(), "min > max is invalid")
+
+# --- AngleRange across +-pi ------------------------------------------------------------
+wrap = espp.linkage.AngleRange(min=2.5, max=3.8)
+check(wrap.contains(-3.0) and wrap.contains(3.0 + 4 * math.pi) and not wrap.contains(0.0),
+      "AngleRange works across +-pi and by whole turns")
+check(espp.linkage.AngleRange().contains(1234.5), "the default range is a whole turn")
+check(espp.linkage.AngleRangef(min=-0.5, max=0.5).contains(0.25), "AngleRangef")
+
+# --- JointMap ------------------------------------------------------------------------------
+jm = espp.JointMap(offset=0.3, gear=9.0, invert=True, wrap_center=3.0, min=2.0, max=4.0)
+check(jm.is_valid(), "JointMap valid")
+for motor in (-20.0, 0.0, 1.0, 7.5):
+    link = jm.to_link(motor)
+    check(near(link, 0.3 - motor / 9.0, 1e-12), f"to_link({motor}) is inverted and geared")
+check(near(jm.unwrap(-3.0), 2 * math.pi - 3.0, 1e-12), "unwrap() takes -3 within pi of 3")
+check(jm.contains(-3.0) and not jm.contains(0.0), "contains() unwraps first")
+link = jm.unwrap(3.5)
+check(near(jm.to_link(jm.to_motor(link)), link, 1e-12), "to_link(to_motor(l)) == l in travel")
+check(near(jm.to_motor(3.5 - 2 * math.pi), jm.to_motor(3.5), 1e-9),
+      "to_motor() is the same for a whole turn more or less")
+check(not espp.JointMap(gear=0.0).is_valid(), "gear 0 is invalid")
+check(not espp.JointMap(wrap_center=0.0, min=-4.0).is_valid(), "min below wrap_center - pi")
+jf = espp.JointMapf(gear=2.0)
+check(near(jf.to_motor(0.5), 1.0, 1e-6), "JointMapf")
+
+# --- keyword-only configs, copies and reprs ------------------------------------------
+check(raises(TypeError, lambda: espp.FiveBar.Config((0.0, 0.0))), "Config is keyword-only")
+check(raises(TypeError, lambda: espp.JointMap(0.0, 1.0)), "JointMap is keyword-only")
+check(raises(TypeError, lambda: espp.linkage.AngleRange(0.0, 1.0)), "AngleRange is keyword-only")
+c = copy.copy(stem_cfg)
+c.proximal_a = 1.0
+check(stem_cfg.proximal_a == 0.31, "copy.copy(Config) is a copy")
+d = copy.deepcopy(stopped_cfg)
+check(d.knee_a is not None and d.knee_a.min == stopped_cfg.knee_a.min, "deepcopy keeps knee_a")
+check(stem.config().pivot_b == (0.17, 0.0), "config() returns the configuration")
+check(repr(stem_cfg).startswith("FiveBar.Config(pivot_a=(0, 0), pivot_b=(0.17, 0)"),
+      f"Config repr: {stem_cfg!r}")
+check(repr(pose).startswith("FiveBar.Pose(q=("), "Pose repr")
+check("configured=True" in repr(configured[0]), "Solution repr")
+check(repr(jm).startswith("JointMap(offset=0.3, gear=9, invert=True"), f"JointMap repr: {jm!r}")
+check(repr(espp.linkage.AngleRange(min=-1, max=1)) == "linkage.AngleRange(min=-1, max=1)",
+      "AngleRange repr")
+
+if failures:
+    print(f"{failures} failure(s)")
+    sys.exit(1)
+print("linkage_test: all checks passed")
