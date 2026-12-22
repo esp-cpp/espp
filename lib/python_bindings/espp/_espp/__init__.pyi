@@ -12753,25 +12753,53 @@ class FiveBar:
         """
         Every assembly that puts the tool at (u, v), labelled (up to four; empty when out of reach). At the reach boundary a straight knee's two bends coincide and the pose is listed once, with the configured bend.
         """
+    @typing.overload
+    def inverse_jacobian(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """
+        K as rows ((dq_a/du, dq_a/dv), (dq_b/du, dq_b/dv)), so d(q) = K d(tool): the joint speeds for a tool velocity. None where forward(q) has no pose or an arm is straight or folded.
+        """
+    @typing.overload
+    def inverse_jacobian(self, pose: FiveBar.Pose) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """
+        inverse_jacobian() at a pose, without solving forward() again.
+        """
     def is_valid(self) -> bool:
         """
         Whether the configuration is usable: the lengths finite and > 0, the pivots and the tool finite, the pivots apart and close enough for the arms to meet, the knee ranges (if any) valid.
         """
+    @typing.overload
     def jacobian(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[tuple[float, float], tuple[float, float]] | None:
         """
         J as rows ((du/dq_a, du/dq_b), (dv/dq_a, dv/dq_b)), so d(tool) = J d(q); None where forward(q) has no pose or the distal links line up.
         """
+    @typing.overload
+    def jacobian(self, pose: FiveBar.Pose) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """
+        jacobian() at a pose, without solving forward() again.
+        """
+    @typing.overload
     def joint_torques(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float] | None:
         """
         The joint torques (tau_a, tau_b), counter-clockwise positive, that make the tool push with a force (tau = J^T F). To hold a weight m g pulling -v, pass force = (0, m g). None where jacobian() has none.
         """
+    @typing.overload
+    def joint_torques(self, pose: FiveBar.Pose, force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float] | None:
+        """
+        joint_torques() at a pose, without solving forward() again.
+        """
+    @typing.overload
     def singularity(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBar.Singularity | None:
         """
         How close the pose at q is to a singularity; None when forward(q) has none.
         """
-    def within_knee_ranges(self, pose: FiveBar.Pose) -> bool:
+    @typing.overload
+    def singularity(self, pose: FiveBar.Pose) -> FiveBar.Singularity:
         """
-        Whether a pose's knees are inside the configured ranges (True for a knee with no range).
+        How close a pose is to a singularity.
+        """
+    def within_knee_ranges(self, pose: FiveBar.Pose, margin: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
+        """
+        Whether a pose's knees are inside the configured ranges (True for a knee with no range); margin (rad) is how far past a stop still counts, for a measured pose.
         """
 class FiveBarf:
     """
@@ -13077,25 +13105,53 @@ class FiveBarf:
         """
         Every assembly that puts the tool at (u, v), labelled (up to four; empty when out of reach). At the reach boundary a straight knee's two bends coincide and the pose is listed once, with the configured bend.
         """
+    @typing.overload
+    def inverse_jacobian(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """
+        K as rows ((dq_a/du, dq_a/dv), (dq_b/du, dq_b/dv)), so d(q) = K d(tool): the joint speeds for a tool velocity. None where forward(q) has no pose or an arm is straight or folded.
+        """
+    @typing.overload
+    def inverse_jacobian(self, pose: FiveBarf.Pose) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """
+        inverse_jacobian() at a pose, without solving forward() again.
+        """
     def is_valid(self) -> bool:
         """
         Whether the configuration is usable: the lengths finite and > 0, the pivots and the tool finite, the pivots apart and close enough for the arms to meet, the knee ranges (if any) valid.
         """
+    @typing.overload
     def jacobian(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[tuple[float, float], tuple[float, float]] | None:
         """
         J as rows ((du/dq_a, du/dq_b), (dv/dq_a, dv/dq_b)), so d(tool) = J d(q); None where forward(q) has no pose or the distal links line up.
         """
+    @typing.overload
+    def jacobian(self, pose: FiveBarf.Pose) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """
+        jacobian() at a pose, without solving forward() again.
+        """
+    @typing.overload
     def joint_torques(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float] | None:
         """
         The joint torques (tau_a, tau_b), counter-clockwise positive, that make the tool push with a force (tau = J^T F). To hold a weight m g pulling -v, pass force = (0, m g). None where jacobian() has none.
         """
+    @typing.overload
+    def joint_torques(self, pose: FiveBarf.Pose, force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float] | None:
+        """
+        joint_torques() at a pose, without solving forward() again.
+        """
+    @typing.overload
     def singularity(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBarf.Singularity | None:
         """
         How close the pose at q is to a singularity; None when forward(q) has none.
         """
-    def within_knee_ranges(self, pose: FiveBarf.Pose) -> bool:
+    @typing.overload
+    def singularity(self, pose: FiveBarf.Pose) -> FiveBarf.Singularity:
         """
-        Whether a pose's knees are inside the configured ranges (True for a knee with no range).
+        How close a pose is to a singularity.
+        """
+    def within_knee_ranges(self, pose: FiveBarf.Pose, margin: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
+        """
+        Whether a pose's knees are inside the configured ranges (True for a knee with no range); margin (rad) is how far past a stop still counts, for a measured pose.
         """
 class JointMap:
     """
@@ -13109,9 +13165,9 @@ class JointMap:
         ...
     def __repr__(self) -> str:
         ...
-    def contains(self, link: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+    def contains(self, link: typing.SupportsFloat | typing.SupportsIndex, margin: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
         """
-        Whether a link angle (any number of turns) is inside [min, max].
+        Whether a link angle (any number of turns) is inside [min, max]; margin (rad) is how far past either end still counts, for a measured angle.
         """
     def is_valid(self) -> bool:
         """
@@ -13121,9 +13177,25 @@ class JointMap:
         """
         The link angle for a motor angle (rad, multiturn, at the motor's shaft); not wrapped.
         """
+    def to_link_torque(self, motor: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The torque at the link for a motor's (N m), through a gearbox with no losses.
+        """
+    def to_link_velocity(self, motor: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The link's speed for a motor's, rad/s.
+        """
     def to_motor(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
         """
         The motor angle for a link angle (any number of turns: it is unwrapped first).
+        """
+    def to_motor_torque(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The motor torque that puts a torque on the link (N m), through a gearbox with no losses.
+        """
+    def to_motor_velocity(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The motor's speed for a link's, rad/s.
         """
     def unwrap(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
         """
@@ -13189,9 +13261,9 @@ class JointMapf:
         ...
     def __repr__(self) -> str:
         ...
-    def contains(self, link: typing.SupportsFloat | typing.SupportsIndex) -> bool:
+    def contains(self, link: typing.SupportsFloat | typing.SupportsIndex, margin: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
         """
-        Whether a link angle (any number of turns) is inside [min, max].
+        Whether a link angle (any number of turns) is inside [min, max]; margin (rad) is how far past either end still counts, for a measured angle.
         """
     def is_valid(self) -> bool:
         """
@@ -13201,9 +13273,25 @@ class JointMapf:
         """
         The link angle for a motor angle (rad, multiturn, at the motor's shaft); not wrapped.
         """
+    def to_link_torque(self, motor: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The torque at the link for a motor's (N m), through a gearbox with no losses.
+        """
+    def to_link_velocity(self, motor: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The link's speed for a motor's, rad/s.
+        """
     def to_motor(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
         """
         The motor angle for a link angle (any number of turns: it is unwrapped first).
+        """
+    def to_motor_torque(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The motor torque that puts a torque on the link (N m), through a gearbox with no losses.
+        """
+    def to_motor_velocity(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
+        """
+        The motor's speed for a link's, rad/s.
         """
     def unwrap(self, link: typing.SupportsFloat | typing.SupportsIndex) -> float:
         """

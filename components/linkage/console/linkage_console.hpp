@@ -40,31 +40,6 @@ namespace espp::linkage_console {
 using Five = FiveBar<double>;
 using V = Vector2d<double>;
 
-/// A geometry (in double, as the page and the files hold it) for a solver of
-/// another precision.
-template <std::floating_point T> typename FiveBar<T>::Config convert(const Five::Config &c) {
-  const auto v = [](const V &p) {
-    return Vector2d<T>(static_cast<T>(p.x()), static_cast<T>(p.y()));
-  };
-  const auto range = [](const auto &r) -> std::optional<linkage::AngleRange<T>> {
-    if (!r)
-      return std::nullopt;
-    return linkage::AngleRange<T>{static_cast<T>(r->min), static_cast<T>(r->max)};
-  };
-  return {.pivot_a = v(c.pivot_a),
-          .pivot_b = v(c.pivot_b),
-          .proximal_a = static_cast<T>(c.proximal_a),
-          .distal_a = static_cast<T>(c.distal_a),
-          .proximal_b = static_cast<T>(c.proximal_b),
-          .distal_b = static_cast<T>(c.distal_b),
-          .tool = v(c.tool),
-          .bend_a = c.bend_a,
-          .bend_b = c.bend_b,
-          .closure = c.closure,
-          .knee_a = range(c.knee_a),
-          .knee_b = range(c.knee_b)};
-}
-
 namespace detail {
 /// A minimal JSON writer (objects, arrays, strings, numbers, booleans).
 class Json {
@@ -210,9 +185,10 @@ void pose_fields(Json &j, const FiveBar<T> &five, const typename FiveBar<T>::Pos
 /// How a configured pose moves and loads: its Jacobian, singularity measures
 /// and the joint torques for a force at the tool (null where there are none).
 template <std::floating_point T>
-void analysis(Json &j, const FiveBar<T> &five, const Vector2d<T> &q, const Vector2d<T> &force) {
+void analysis(Json &j, const FiveBar<T> &five, const typename FiveBar<T>::Pose &pose,
+              const Vector2d<T> &force) {
   j.key("analysis").begin_object();
-  if (const auto jac = five.jacobian(q)) {
+  if (const auto jac = five.jacobian(pose)) {
     j.key("jacobian").begin_array();
     j.begin_array().value((*jac)(0, 0)).value((*jac)(0, 1)).end_array();
     j.begin_array().value((*jac)(1, 0)).value((*jac)(1, 1)).end_array();
@@ -220,15 +196,12 @@ void analysis(Json &j, const FiveBar<T> &five, const Vector2d<T> &q, const Vecto
   } else {
     j.key("jacobian").null();
   }
-  if (const auto s = five.singularity(q)) {
-    j.key("singularity").begin_object();
-    j.field("serial_a", s->serial_a).field("serial_b", s->serial_b);
-    j.field("parallel", s->parallel).field("condition", s->condition);
-    j.end_object();
-  } else {
-    j.key("singularity").null();
-  }
-  if (const auto tau = five.joint_torques(q, force))
+  const auto s = five.singularity(pose);
+  j.key("singularity").begin_object();
+  j.field("serial_a", s.serial_a).field("serial_b", s.serial_b);
+  j.field("parallel", s.parallel).field("condition", s.condition);
+  j.end_object();
+  if (const auto tau = five.joint_torques(pose, force))
     j.field("torques", *tau);
   else
     j.key("torques").null();
@@ -333,6 +306,10 @@ template <typename Config> std::string invalid_reason(const Config &c) {
     return "the two pivots must be apart";
   if (base > c.proximal_a + c.distal_a + c.proximal_b + c.distal_b)
     return "the pivots are farther apart than the two arms reach";
+  if (std::abs(c.proximal_a - c.distal_a) > base + c.proximal_b + c.distal_b)
+    return "arm A's links differ too much for arm B to reach its joint";
+  if (std::abs(c.proximal_b - c.distal_b) > base + c.proximal_a + c.distal_a)
+    return "arm B's links differ too much for arm A to reach its joint";
   if (!FiveBar<T>(c).is_valid())
     return "the geometry is not usable";
   return "";
@@ -408,7 +385,7 @@ std::string forward_json(const FiveBar<T> &five, const V &q_in, const V &force_i
     j.key("pose").begin_object();
     detail::pose_fields(j, five, *pose);
     j.end_object();
-    detail::analysis(j, five, q, force);
+    detail::analysis(j, five, *pose, force);
   } else {
     j.field("reason", no_pose_reason(five, q));
   }
@@ -445,7 +422,7 @@ std::string inverse_json(const FiveBar<T> &five, const V &tool, const V &force) 
   j.field("reachable", chosen >= 0);
   if (chosen >= 0) {
     j.field("chosen", chosen);
-    detail::analysis(j, five, all.solutions[static_cast<size_t>(chosen)].pose.q,
+    detail::analysis(j, five, all.solutions[static_cast<size_t>(chosen)].pose,
                      detail::to<T>(force));
   } else {
     j.key("chosen").null();
@@ -483,9 +460,7 @@ std::string workspace_json(const FiveBar<T> &five, const V &min, const V &max, i
           cell = -1;
           continue;
         }
-        const auto sing = five.singularity(s.pose.q);
-        cell =
-            sing ? static_cast<double>(sing->condition) : std::numeric_limits<double>::infinity();
+        cell = static_cast<double>(five.singularity(s.pose).condition);
         // an infinite condition number (a singular pose) still marks reach
         if (!std::isfinite(cell))
           cell = 1e9;

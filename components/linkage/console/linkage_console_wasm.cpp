@@ -57,7 +57,7 @@ const char *lk_set(double pivot_ax, double pivot_ay, double pivot_bx, double piv
   if (has_knee_b)
     c.knee_b = AngleRange<double>{knee_b_min, knee_b_max};
   five = Five(c);
-  five_float = espp::FiveBar<float>(espp::linkage_console::convert<float>(c));
+  five_float = espp::FiveBar<float>(c.cast<float>());
   return keep(espp::linkage_console::check_json(c));
 }
 

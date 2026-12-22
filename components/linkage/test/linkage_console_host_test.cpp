@@ -98,7 +98,7 @@ TEST_CASE("inverse_json: every assembly, labelled, the configured one chosen") {
   const std::string json = inverse_json(five, V(0.066, 0.2085), V(0, 0));
   check_numbers(json);
   CHECK(contains(json, "\"reachable\":true"));
-  CHECK(contains(json, "\"chosen\":2"));
+  CHECK(contains(json, "\"chosen\":0"));
   CHECK(contains(json,
                  "\"bend_a\":\"ccw\",\"bend_b\":\"cw\",\"closure\":\"right\",\"configured\":true"));
   // out of reach: no solutions, nothing chosen, no analysis
@@ -131,7 +131,7 @@ TEST_CASE("workspace_json: condition numbers, other assemblies, knee stops, unre
 
 TEST_CASE("float: the solver a microcontroller runs, from the same geometry") {
   using Float = espp::FiveBar<float>;
-  const Float five(convert<float>(stem()));
+  const Float five(stem().cast<float>());
   // home, as forward_json in double has it
   const std::string ok = forward_json(five, V(14.03 * deg, 168.88 * deg), V(0, 2001.7));
   check_numbers(ok);
@@ -149,6 +149,6 @@ TEST_CASE("float: the solver a microcontroller runs, from the same geometry") {
   auto stops = stem();
   stops.knee_a = AngleRange<double>{-10 * deg, 100 * deg};
   const std::string cell =
-      workspace_json(Float(convert<float>(stops)), V(0.065, 0.2075), V(0.067, 0.2095), 1, 1);
+      workspace_json(Float(stops.cast<float>()), V(0.065, 0.2075), V(0.067, 0.2095), 1, 1);
   CHECK(contains(cell, "\"cells\":[-1]"));
 }

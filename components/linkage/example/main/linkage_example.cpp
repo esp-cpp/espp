@@ -35,11 +35,14 @@ extern "C" void app_main(void) {
       // and back: where is the seat for those crank angles?
       auto check = seat.forward(pose->q);
       logger.info("forward: tool ({:.4f}, {:.4f}) m", check->tool.x(), check->tool.y());
-      // what must the motors hold to lift 2000 N there?
-      auto tau = seat.joint_torques(pose->q, V(0.0f, 2000.0f));
+      // what must the motors hold to lift 2000 N there? (ask about the pose just
+      // solved: given joint angles, each query solves forward() again)
+      auto tau = seat.joint_torques(*pose, V(0.0f, 2000.0f));
       logger.info("holding 2000 N: tau_a {:.1f} N m, tau_b {:.1f} N m", tau->x(), tau->y());
-      auto s = seat.singularity(pose->q);
-      logger.info("condition number {:.2f}", s->condition);
+      // how fast must the cranks turn for the seat to rise at 20 mm/s?
+      auto rates = *seat.inverse_jacobian(*pose) * V(0.0f, 0.020f);
+      logger.info("rising 20 mm/s: q_a {:.3f} rad/s, q_b {:.3f} rad/s", rates.x(), rates.y());
+      logger.info("condition number {:.2f}", seat.singularity(*pose).condition);
     }
     // out of reach, or only reachable in another assembly: nothing
     logger.info("(0, 1) m reachable: {}", seat.inverse(V(0.0f, 1.0f)).has_value());
@@ -70,6 +73,8 @@ extern "C" void app_main(void) {
     logger.info("link -170 deg -> motor {:.1f} deg", crank.to_motor(-170.0f * deg) / deg);
     logger.info("motor 360 deg -> link {:.1f} deg", crank.to_link(360.0f * deg) / deg);
     logger.info("link 0 deg inside the travel: {}", crank.contains(0.0f));
+    // 180 N m on the crank takes -5 N m from the motor (geared 36:1, inverted)
+    logger.info("180 N m on the link -> motor {:.1f} N m", crank.to_motor_torque(180.0f));
     //! [joint map example]
   }
 

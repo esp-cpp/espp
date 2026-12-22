@@ -29,9 +29,9 @@
 #include <vector>
 
 #include <doctest/doctest.h>
-#include <fmt/format.h>
 
 #include "five_bar.hpp"
+#include "format.hpp"
 #include "joint_map.hpp"
 #include "linkage_console.hpp"
 
@@ -193,21 +193,7 @@ std::string golden_json() {
 }
 
 /// A config in float.
-FiveBar<float>::Config to_float(const Five::Config &c) {
-  auto f = [](const V &v) {
-    return espp::Vector2d<float>(static_cast<float>(v.x()), static_cast<float>(v.y()));
-  };
-  return {.pivot_a = f(c.pivot_a),
-          .pivot_b = f(c.pivot_b),
-          .proximal_a = static_cast<float>(c.proximal_a),
-          .distal_a = static_cast<float>(c.distal_a),
-          .proximal_b = static_cast<float>(c.proximal_b),
-          .distal_b = static_cast<float>(c.distal_b),
-          .tool = f(c.tool),
-          .bend_a = c.bend_a,
-          .bend_b = c.bend_b,
-          .closure = c.closure};
-}
+FiveBar<float>::Config to_float(const Five::Config &c) { return c.cast<float>(); }
 
 /// A deterministic pseudo-random number in [lo, hi).
 struct Random {
@@ -772,6 +758,157 @@ TEST_CASE("knee ranges: inverse() refuses a pose outside them, forward() reports
   CHECK(Five(c).inverse(V(0.066, 0.2085)));
 }
 
+TEST_CASE("a query at a pose is the query at its joint angles") {
+  for (const auto &l : golden()) {
+    const Five five(l.config);
+    for (const auto &g : l.poses) {
+      CAPTURE(l.name + " " + g.name);
+      const auto pose = five.forward(g.q);
+      REQUIRE(pose);
+      const V force(120, -340);
+      const auto jq = five.jacobian(g.q), jp = five.jacobian(*pose);
+      REQUIRE(jq);
+      REQUIRE(jp);
+      CHECK(*jp == *jq);
+      CHECK(*five.inverse_jacobian(*pose) == *five.inverse_jacobian(g.q));
+      CHECK(*five.joint_torques(*pose, force) == *five.joint_torques(g.q, force));
+      CHECK(five.singularity(*pose).condition == five.singularity(g.q)->condition);
+    }
+  }
+}
+
+TEST_CASE("the inverse Jacobian undoes the Jacobian") {
+  Random random;
+  int checked = 0;
+  for (int i = 0; i < 4000; i++) {
+    CAPTURE(i);
+    Five::Config c{.pivot_a = V(random(-1, 1), random(-1, 1)),
+                   .pivot_b = V(random(-1, 1), random(-1, 1)),
+                   .proximal_a = random(0.2, 1),
+                   .distal_a = random(0.2, 1),
+                   .proximal_b = random(0.2, 1),
+                   .distal_b = random(0.2, 1),
+                   .tool = V(random(-0.5, 0.5), random(-0.5, 0.5))};
+    c = with_branch(c, random(0, 1) < 0.5 ? Bend::Ccw : Bend::Cw,
+                    random(0, 1) < 0.5 ? Bend::Ccw : Bend::Cw,
+                    random(0, 1) < 0.5 ? Side::Left : Side::Right);
+    const Five five(c);
+    const auto pose = five.forward(V(random(-kPi, kPi), random(-kPi, kPi)));
+    if (!pose || five.singularity(*pose).is_singular(0.05))
+      continue;
+    const auto j = five.jacobian(*pose), k = five.inverse_jacobian(*pose);
+    REQUIRE(j);
+    REQUIRE(k);
+    CHECK((*k * *j).is_near(espp::Matrix2f64::identity(), 1e-9));
+    checked++;
+  }
+  CHECK(checked > 200);
+  // where the distal links line up the Jacobian is unbounded, but the joints
+  // still follow the tool: both cranks up, the distal links in one line
+  // between their knees. A tool moving straight across takes both cranks with it.
+  const Five wide(Five::Config{.pivot_a = V(0, 0),
+                               .pivot_b = V(0.3, 0),
+                               .proximal_a = 0.1,
+                               .distal_a = 0.15,
+                               .proximal_b = 0.1,
+                               .distal_b = 0.15,
+                               .bend_a = Bend::Cw,
+                               .bend_b = Bend::Ccw});
+  const V up{kPi / 2, kPi / 2};
+  CHECK_FALSE(wide.jacobian(up));
+  const auto k = wide.inverse_jacobian(up);
+  REQUIRE(k);
+  CHECK(near(*k * V(0.01, 0), V(-0.1, -0.1), 1e-9)); // 10 mm/s on a 100 mm crank
+  // and none where an arm is straight
+  const Five::Config s{.pivot_a = V(0, 0),
+                       .pivot_b = V(0.2, 0),
+                       .proximal_a = 0.15,
+                       .distal_a = 0.25,
+                       .proximal_b = 0.25,
+                       .distal_b = 0.35};
+  const auto stretched = Five(s).inverse(V(0, -0.4));
+  REQUIRE(stretched);
+  CHECK_FALSE(Five(s).inverse_jacobian(*stretched));
+}
+
+TEST_CASE("float: near the reach, inverse() keeps the configured bend") {
+  // within the straight tolerance either bend matches; the configured one
+  // must come back, or the crank steps as the tool nears the reach
+  for (const Bend bend : {Bend::Ccw, Bend::Cw}) {
+    CAPTURE(json_bend(bend));
+    const FiveBar<float> five({.pivot_a = F(0, 0),
+                               .pivot_b = F(0.2f, 0),
+                               .proximal_a = 0.15f,
+                               .distal_a = 0.25f,
+                               .proximal_b = 0.25f,
+                               .distal_b = 0.35f,
+                               .bend_a = bend});
+    int solved = 0, other_bend = 0;
+    for (int i = 0; i <= 2000; i++) {
+      const auto pose = five.inverse(F(0, -0.4f + 1e-6f * static_cast<float>(i) / 2000));
+      if (!pose)
+        continue;
+      solved++;
+      if (std::abs(pose->knee_angle_a) > 1e-5f && (pose->knee_angle_a > 0) != (bend == Bend::Ccw))
+        other_bend++;
+    }
+    CHECK(solved > 1000);
+    CHECK(other_bend == 0);
+  }
+}
+
+TEST_CASE("float: a pose on a knee stop is inside it, forward and inverse") {
+  Random random;
+  const auto base = to_float(stem_seat().config);
+  const FiveBar<float> free(base);
+  int checked = 0;
+  for (int i = 0; i < 5000; i++) {
+    const F tool(static_cast<float>(random(0.05, 0.15)), static_cast<float>(random(0.2, 0.35)));
+    const auto pose = free.inverse(tool);
+    if (!pose)
+      continue;
+    CAPTURE(i);
+    auto c = base;
+    c.knee_a = AngleRange<float>{pose->knee_angle_a, pose->knee_angle_a + 0.5f};
+    c.knee_b = AngleRange<float>{pose->knee_angle_b - 0.5f, pose->knee_angle_b};
+    const FiveBar<float> stopped(c);
+    CHECK(stopped.inverse(tool));
+    const auto measured = stopped.forward(pose->q);
+    REQUIRE(measured);
+    CHECK(stopped.within_knee_ranges(*measured));
+    checked++;
+  }
+  CHECK(checked > 1000);
+}
+
+TEST_CASE("knee ranges: a margin allows for a measured pose's settling error") {
+  auto c = stem_seat().config;
+  const auto home = Five(c).inverse(V(0.066, 0.2085));
+  REQUIRE(home);
+  c.knee_a = AngleRange<double>{home->knee_angle_a + deg(1), home->knee_angle_a + deg(60)};
+  const Five five(c);
+  CHECK_FALSE(five.within_knee_ranges(*home));
+  CHECK(five.within_knee_ranges(*home, deg(1.5)));
+  CHECK_FALSE(five.within_knee_ranges(*home, deg(0.5)));
+}
+
+TEST_CASE("arms that can never meet are not a valid linkage") {
+  // arm A's joint is at least 0.9 from its pivot, arm B's at most 0.2 from
+  // its own, 0.1 away
+  Five::Config c{.pivot_a = V(0, 0),
+                 .pivot_b = V(0.1, 0),
+                 .proximal_a = 1,
+                 .distal_a = 0.1,
+                 .proximal_b = 0.1,
+                 .distal_b = 0.1};
+  CHECK_FALSE(Five(c).is_valid());
+  std::swap(c.proximal_a, c.proximal_b);
+  std::swap(c.distal_a, c.distal_b);
+  CHECK_FALSE(Five(c).is_valid());
+  c.distal_a = 0.75; // now arm A reaches out to 0.85
+  CHECK(Five(c).is_valid());
+}
+
 TEST_CASE("AngleRange works across +-pi and modulo 2 pi") {
   const AngleRange<double> r{deg(170), deg(190)};
   CHECK(r.contains(deg(180)));
@@ -781,6 +918,35 @@ TEST_CASE("AngleRange works across +-pi and modulo 2 pi") {
   CHECK(AngleRange<double>{}.contains(1.0));
   CHECK(AngleRange<double>{-10, 10}.contains(123.0));
   CHECK_FALSE(AngleRange<double>{}.contains(std::numeric_limits<double>::quiet_NaN()));
+  // a margin widens it, or narrows it when negative
+  CHECK_FALSE(r.contains(deg(169)));
+  CHECK(r.contains(deg(169), deg(2)));
+  CHECK(r.contains(deg(-169), deg(2)));
+  CHECK_FALSE(r.contains(deg(171), deg(-2)));
+  CHECK_FALSE(r.contains(deg(180), deg(-11)));
+  CHECK_FALSE(r.contains(deg(180), std::numeric_limits<double>::quiet_NaN()));
+}
+
+TEST_CASE("float: a limit is inside its own range, turns and a motor's gearing later") {
+  Random random;
+  constexpr float pi = std::numbers::pi_v<float>;
+  for (int i = 0; i < 5000; i++) {
+    CAPTURE(i);
+    const float lo = static_cast<float>(random(-3, 3));
+    const AngleRange<float> r{lo, lo + static_cast<float>(random(0, 3))};
+    CHECK(r.contains(r.min - 2 * pi));
+    CHECK(r.contains(r.max + 2 * pi));
+    const float center = static_cast<float>(random(-3, 3));
+    const JointMap<float> m{.offset = static_cast<float>(random(-3, 3)),
+                            .gear = 36,
+                            .invert = random(0, 1) < 0.5,
+                            .wrap_center = center,
+                            .min = center - static_cast<float>(random(0, 2)),
+                            .max = center + static_cast<float>(random(0, 2))};
+    CHECK(m.contains(m.to_link(m.to_motor(m.min))));
+    CHECK(m.contains(m.to_link(m.to_motor(m.max))));
+    CHECK_FALSE(m.contains(m.max + 1e-3f));
+  }
 }
 
 TEST_CASE("singularities") {
@@ -851,6 +1017,20 @@ TEST_CASE("JointMap: travel across +-180 deg unwraps about mid-travel") {
   CHECK(m.contains(deg(-150)));
   CHECK_FALSE(m.contains(deg(0)));
   CHECK(near(m.unwrap(deg(-100)), deg(260), 1e-12));
+}
+
+TEST_CASE("JointMap: speeds and torques, conserving power") {
+  const JointMap<double> m{.offset = deg(30), .gear = 36, .invert = true, .wrap_center = deg(30)};
+  // a speed is the angle's rate
+  const double dt = 1e-3, link_speed = 0.4;
+  CHECK(near((m.to_motor(deg(40) + link_speed * dt) - m.to_motor(deg(40))) / dt,
+             m.to_motor_velocity(link_speed), 1e-9));
+  CHECK(near(m.to_motor_velocity(link_speed), -14.4, 1e-12));
+  CHECK(near(m.to_link_velocity(m.to_motor_velocity(link_speed)), link_speed, 1e-12));
+  // 72 N m on the link takes 2 N m from the motor, the other way round
+  CHECK(near(m.to_motor_torque(72), -2, 1e-12));
+  CHECK(near(m.to_link_torque(-2), 72, 1e-12));
+  CHECK(near(m.to_motor_torque(72) * m.to_motor_velocity(link_speed), 72 * link_speed, 1e-12));
 }
 
 TEST_CASE("JointMap: invalid maps") {

@@ -38,7 +38,15 @@ past it, as on a seat lift). It gives:
   every assembly that does (up to four), labelled;
 - `jacobian(q)` (analytic), `joint_torques(q, force)` (J^T F: what the motors
   must hold for a force at the tool) and `singularity(q)` (how close a pose is
-  to a serial or a parallel singularity, and the Jacobian's condition number).
+  to a serial or a parallel singularity, and the Jacobian's condition number);
+- `inverse_jacobian(q)`: the joint speeds for a tool velocity (a velocity
+  feed-forward), and its transpose the tool force that joint torques make.
+
+Each of these takes joint angles or a `Pose`. `forward()` is most of the work,
+so in a control loop solve once and ask about that pose
+(`five.jacobian(*pose)`). A `FiveBar` never changes after construction, so
+tasks can share one, and `Config::cast<float>()` turns a geometry kept in
+double into the microcontroller's.
 
 A five-bar reaches one tool position in up to four assemblies (each knee can
 bend either way), and one pair of joint angles closes in two (the joint on
@@ -49,7 +57,9 @@ apply the same checks. Nothing is chosen by closeness to a previous pose, so
 neither solver can wander into another assembly, and `forward(inverse(p))` is
 `p`. Optional knee ranges model passive knee stops: `inverse()` refuses a pose
 outside them, `forward()` still returns it (a reading pressed past a stop is
-still where the linkage is) and `within_knee_ranges()` tells.
+still where the linkage is) and `within_knee_ranges()` tells. A pose exactly on
+a stop is inside it; for a measured one, pass the settling error allowed there
+as a margin.
 
 `FiveBar` treats the links as lines, not parts: it does not check that the
 links, their pins or anything mounted on them miss each other. An assembly can
@@ -69,7 +79,9 @@ angle in the linkage's plane and back: an offset (the calibration), a gear
 ratio, an inversion, and the joint's travel. Before a joint angle becomes a
 motor angle it is unwrapped to within half a turn of `wrap_center`, the
 travel's middle, so a joint whose travel crosses +-180 degrees cannot read a
-turn away near one end.
+turn away near one end. It converts speeds and torques as well (the gearbox
+taken as lossless), so `to_motor_torque()` turns `joint_torques()` into what the
+motors must give.
 
 ## Golden poses
 

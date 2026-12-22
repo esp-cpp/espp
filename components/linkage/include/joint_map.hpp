@@ -2,9 +2,11 @@
 
 #include <cmath>
 #include <concepts>
+#include <limits>
 #include <numbers>
 
 #include "angle.hpp"
+#include "linkage_types.hpp"
 
 namespace espp {
 /**
@@ -54,15 +56,44 @@ template <std::floating_point T = float> struct JointMap {
   /// The motor angle for a link angle (any number of turns: it is unwrapped first).
   T to_motor(T link) const { return sign() * gear * (unwrap(link) - offset); }
 
-  /// Whether a link angle (any number of turns) is inside [min, max].
-  bool contains(T link) const {
-    if (!std::isfinite(link))
-      return false;
-    const T u = unwrap(link);
-    return min <= u && u <= max;
+  /// The link's speed for a motor's (rad/s).
+  T to_link_velocity(T motor) const { return sign() * motor / gear; }
+
+  /// The motor's speed for a link's (rad/s).
+  T to_motor_velocity(T link) const { return sign() * gear * link; }
+
+  /// The torque at the link for a motor's (N m), through a gearbox with no losses.
+  T to_link_torque(T motor) const { return sign() * gear * motor; }
+
+  /// The motor torque that puts a torque on the link (N m), through a gearbox
+  /// with no losses: FiveBar::joint_torques() to what the motor must give.
+  T to_motor_torque(T link) const { return sign() * link / gear; }
+
+  /**
+   * @brief Whether a link angle is inside the travel, [min, max].
+   * @param link The angle, rad, any number of turns.
+   * @param margin How far past either end still counts as inside, rad: 0 for a
+   *        target, the settling error allowed there for a measured angle.
+   * @return True inside; the ends are inside to T's rounding, so an angle
+   *         sent to the motor and read back at a limit still is.
+   */
+  bool contains(T link, T margin = T(0)) const {
+    return linkage::AngleRange<T>{min, max}.contains(link, margin + rounding());
+  }
+
+  /// @brief The same map in another floating point type.
+  template <std::floating_point U> constexpr JointMap<U> cast() const {
+    return {.offset = static_cast<U>(offset),
+            .gear = static_cast<U>(gear),
+            .invert = invert,
+            .wrap_center = static_cast<U>(wrap_center),
+            .min = static_cast<U>(min),
+            .max = static_cast<U>(max)};
   }
 
 protected:
   T sign() const { return invert ? T(-1) : T(1); }
+  /// What a link angle can pick up going to the motor and back.
+  T rounding() const { return T(8) * std::numeric_limits<T>::epsilon() * std::abs(offset); }
 };
 } // namespace espp
