@@ -517,7 +517,7 @@ protected:
     bool closes{false}; ///< whether the linkage closes there
     T above{};          ///< how far the tool is past the value
     bool rising{false}; ///< whether that grows with q
-    int side(T tolerance) const { return above > tolerance ? 1 : above < -tolerance ? -1 : 0; }
+    bool past() const { return above >= 0; }
   };
 
   /// inverse_all() by walking the travel: each step that crosses the value, or
@@ -549,41 +549,63 @@ protected:
       }
       return a;
     };
-    // the crossings between two samples where it closes, turning back at most once
-    const auto crossings = [&](const Sample &a, const Sample &b) {
-      const auto cross = [&](const Sample &from, const Sample &to) {
-        if (from.side(0) * to.side(0) < 0)
-          add(bisect(from, to, [&](const Sample &s) { return s.side(0) == from.side(0); }).q, out);
-      };
-      for (const Sample &end : {a, b}) {
-        if (end.side(length_tolerance_) == 0)
-          add(end.q, out);
+    // Only a change of side is a crossing: on a nearly straight path many
+    // angles are within the rounding tolerance of one value. Where the tool
+    // turns back, or at the end of a stretch, it may just miss the value: that
+    // is a pose too when it is only this solve's own rounding (a few epsilon),
+    // or, up to the whole tolerance, when there is no other (a value just past
+    // the tool's reach).
+    std::optional<Sample> near_miss;
+    // (returns whether they are on two sides)
+    const auto cross = [&](const Sample &a, const Sample &b) {
+      if (a.past() == b.past())
+        return false;
+      add(bisect(a, b, [&](const Sample &s) { return s.past() == a.past(); }).q, out);
+      return true;
+    };
+    const auto touch = [&](const Sample &s) {
+      if (std::abs(s.above) <= length_tolerance_ / 32)
+        add(s.q, out);
+      else if (!near_miss || std::abs(s.above) < std::abs(near_miss->above))
+        near_miss = s;
+    };
+    // between two samples where it closes, turning back at most once
+    const auto step = [&](const Sample &a, const Sample &b) {
+      if (cross(a, b))
+        return true;
+      // on one side at both, but heading for the value and back
+      if (a.rising == b.rising || a.rising == a.past())
+        return false;
+      const Sample turn = bisect(a, b, [&](const Sample &s) { return s.rising == a.rising; });
+      if (cross(a, turn)) {
+        cross(turn, b);
+        return true;
       }
-      if (a.side(0) * b.side(0) > 0 && a.rising != b.rising && a.rising == (a.above < 0)) {
-        const Sample turn = bisect(a, b, [&](const Sample &s) { return s.rising == a.rising; });
-        if (turn.side(length_tolerance_) == 0) {
-          add(turn.q, out); // it just touches the value
-        } else {
-          cross(a, turn);
-          cross(turn, b);
-        }
-      } else {
-        cross(a, b);
-      }
+      touch(turn);
+      return false;
     };
     const auto closes = [](const Sample &s) { return s.closes; };
     Sample last = sample(first);
+    bool starting = true; // at the start of a stretch that closes
     for (int i = 1; i <= kSteps; i++) {
       const Sample next = sample(first + span * static_cast<T>(i) / static_cast<T>(kSteps));
-      // where it stops closing in between is a dead point: search up to it
-      if (last.closes && next.closes)
-        crossings(last, next);
-      else if (last.closes)
-        crossings(last, bisect(last, next, closes));
-      else if (next.closes)
-        crossings(bisect(next, last, closes), next);
+      if (last.closes || next.closes) {
+        // where it stops closing in between is a dead point: search up to it
+        const Sample from = last.closes ? last : bisect(next, last, closes);
+        const Sample to = next.closes ? next : bisect(last, next, closes);
+        const bool ending = !next.closes || i == kSteps;
+        if (!step(from, to)) {
+          if (starting || !last.closes)
+            touch(from);
+          if (ending)
+            touch(to);
+        }
+      }
+      starting = false;
       last = next;
     }
+    if (out.empty() && near_miss && std::abs(near_miss->above) <= length_tolerance_)
+      add(near_miss->q, out);
   }
 
   /// Whether a configuration is usable: is_valid().

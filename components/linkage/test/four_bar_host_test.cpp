@@ -287,6 +287,58 @@ TEST_CASE("a coupler point of Hoeken's linkage draws its straight line") {
   }
 }
 
+TEST_CASE(
+    "float: a nearly straight path still gives each crossing once, and the pose asked about") {
+  // along Hoeken's line the tool stays within half a millimetre, so many crank
+  // angles are within the solver's rounding of one height
+  const Four::Config level{.pivot_a = V(0, 0),
+                           .pivot_b = V(0.1, 0),
+                           .crank = 0.05,
+                           .coupler = 0.125,
+                           .rocker = 0.125,
+                           .closure = Side::Left,
+                           .tool_link = Link::Coupler,
+                           .tool = V(0.125, 0)};
+  auto stopped = level;
+  stopped.travel = AngleRange<double>{deg(90), deg(270)};
+  for (const auto &config : {level, stopped}) {
+    CAPTURE(config.travel.has_value());
+    const Four exact(config);
+    const FourBar<float> four(config.cast<float>());
+    for (int a = 90; a <= 270; a++) {
+      CAPTURE(a);
+      const auto pose = four.forward(static_cast<float>(deg(a)));
+      REQUIRE(pose);
+      const auto all = four.inverse_all(F(0, 1), pose->tool.y());
+      // a coupler's curve crosses a line six times at the most
+      CHECK(all.size() <= 6);
+      CHECK(all.size() <= exact.inverse_all(kUp, pose->tool.y()).size() + 2);
+      CHECK(std::any_of(all.begin(), all.end(),
+                        [&](const auto &p) { return near_angle(p.q, pose->q, 0.02); }));
+      for (const auto &p : all)
+        CHECK(near(p.tool.y(), pose->tool.y(), 1e-6));
+    }
+    // just past the top of its whole path, by the solver's tolerance or less, it is the top
+    if (!config.travel) {
+      const float top = four.forward(0)->tool.y();
+      const auto pose = four.inverse(F(0, 1), top + 5e-6f);
+      REQUIRE(pose);
+      CHECK(near(pose->q, 0, 0.01));
+      CHECK_FALSE(four.inverse(F(0, 1), top + 5e-5f));
+    }
+    // across the line there is one angle for each position, between the stops
+    if (config.travel) {
+      for (int x = 1; x < 200; x++) {
+        CAPTURE(x);
+        const auto pose = four.inverse(F(1, 0), static_cast<float>(x) * 1e-3f);
+        REQUIRE(pose);
+        CHECK(near(pose->tool.x(), x * 1e-3, 1e-6));
+        CHECK(near(pose->tool.y(), 0.20025, 0.00026)); // the straight line
+      }
+    }
+  }
+}
+
 TEST_CASE("a tool that passes a height twice has no single inverse, unless the travel says which") {
   // a parallelogram: the rocker follows the crank all the way round
   Four::Config c{.pivot_a = V(0, 0),
