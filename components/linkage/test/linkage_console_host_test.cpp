@@ -17,8 +17,7 @@ using namespace espp::linkage_console;
 using espp::linkage::AngleRange;
 
 namespace {
-constexpr double pi = std::numbers::pi;
-constexpr double deg = pi / 180.0;
+constexpr double deg = std::numbers::pi / 180.0;
 bool contains(const std::string &s, const std::string &part) {
   return s.find(part) != std::string::npos;
 }
@@ -280,15 +279,17 @@ TEST_CASE("nearest: where the tool passes a point twice, the crank stays on its 
   // the rocker swings to and fro, so every point of its arc has two crank angles
   const Four four(four_presets()[1].config);
   const espp::FourBar<float> small(four.config().cast<float>());
-  const auto turn = [](double a, double b) { return std::abs(std::remainder(a - b, 2 * pi)); };
+  const auto turn = [](double a, double b) {
+    return std::abs(std::remainder(a - b, 2 * std::numbers::pi));
+  };
   for (double q = -3.1; q < 3.1; q += 0.0737) {
     CAPTURE(q);
     // the tool pressed a little beside where it is
     const V at = four.forward(q)->tool + V(0.0004, -0.0003);
-    const auto held = nearest(four, at, q, pi);
+    const auto held = nearest(four, at, q, std::numbers::pi);
     REQUIRE(held);
     CHECK(turn(*held, q) < 0.2);
-    const auto f = nearest(small, at, q, pi);
+    const auto f = nearest(small, at, q, std::numbers::pi);
     REQUIRE(f);
     CHECK(turn(*f, q) < 0.2);
   }
