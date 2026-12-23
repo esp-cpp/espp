@@ -446,6 +446,7 @@ INPUT = \
   $(PROJECT_PATH)/components/math/include/range_mapper.hpp \
   $(PROJECT_PATH)/components/math/include/quaternion.hpp \
   $(PROJECT_PATH)/components/math/include/twist2d.hpp \
+  $(PROJECT_PATH)/components/math/include/units.hpp \
   $(PROJECT_PATH)/components/math/include/vector2d.hpp \
   $(PROJECT_PATH)/components/math/include/vector3d.hpp \
   $(PROJECT_PATH)/components/matouch-rotary-display/include/matouch-rotary-display.hpp \

@@ -15,6 +15,7 @@ signal-processing filters.
     matrix
     pose2d
     range_mapper
+    units
     vector2d
     vector3d
     quaternion
