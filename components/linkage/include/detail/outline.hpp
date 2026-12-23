@@ -69,23 +69,36 @@ T squared_to_segment(const Vector2d<T> &p, const Vector2d<T> &from, const Vector
   return (d - along * t).magnitude_squared();
 }
 
-/// Whether two segments cross at a point inside both.
+/// The largest coordinate in an outline, either way: what its corners round by.
+template <std::floating_point T> T reach_of(const Outline<T> &outline) {
+  const Box<T> box = box_of(outline);
+  return std::max({-box.min.x(), -box.min.y(), box.max.x(), box.max.y()});
+}
+
+/// Whether two segments cross at a point inside both, each end of one more than
+/// `tolerance` off the line of the other: nearer it is on that line, and which side
+/// it is on is only rounding.
 template <std::floating_point T>
 bool segments_cross(const Vector2d<T> &a, const Vector2d<T> &b, const Vector2d<T> &c,
-                    const Vector2d<T> &d) {
+                    const Vector2d<T> &d, T tolerance) {
   const Vector2d<T> ab = b - a, cd = d - c;
   const T c_side = ab.cross(c - a), d_side = ab.cross(d - a);
   const T a_side = cd.cross(a - c), b_side = cd.cross(b - c);
-  return ((c_side > 0 && d_side < 0) || (c_side < 0 && d_side > 0)) &&
-         ((a_side > 0 && b_side < 0) || (a_side < 0 && b_side > 0));
+  if ((c_side > 0) == (d_side > 0) || (a_side > 0) == (b_side > 0))
+    return false;
+  // a side is the distance off the line times the line's length
+  return std::min(std::abs(c_side), std::abs(d_side)) > tolerance * ab.magnitude() &&
+         std::min(std::abs(a_side), std::abs(b_side)) > tolerance * cd.magnitude();
 }
 
 /// Whether two of an outline's edges cross: its corners are out of order, and part
 /// of what it is drawn round is outside it.
 template <std::floating_point T> bool crosses_itself(const Outline<T> &outline) {
+  const T tolerance = T(16) * std::numeric_limits<T>::epsilon() * reach_of(outline);
   for (size_t i = 0; i < outline.size(); i++) {
     for (size_t j = i + 2; j < outline.size(); j++) {
-      if (segments_cross(outline[i], edge_end(outline, i), outline[j], edge_end(outline, j)))
+      if (segments_cross(outline[i], edge_end(outline, i), outline[j], edge_end(outline, j),
+                         tolerance))
         return true;
     }
   }
@@ -108,24 +121,61 @@ void each_turn(const Outline<T> &outline, const Visit &visit) {
   }
 }
 
-/// Whether an edge turns less than this from the line of the one before it: in line
-/// with it, but for rounding.
-template <std::floating_point T> bool in_line(const Vector2d<T> &before, const Vector2d<T> &after) {
-  return std::abs(before.cross(after)) <=
-         T(64) * std::numeric_limits<T>::epsilon() * before.magnitude() * after.magnitude();
+/// Whether an edge is in line with the one before it, but for rounding: its own and
+/// that of the corners, which reach as far as `reach`.
+template <std::floating_point T>
+bool in_line(const Vector2d<T> &before, const Vector2d<T> &after, T reach) {
+  const T first = before.magnitude(), second = after.magnitude();
+  return std::abs(before.cross(after)) <= T(4) * std::numeric_limits<T>::epsilon() *
+                                              (T(16) * first * second + reach * (first + second));
 }
 
 /// Whether a closed outline turns once in all, as one that goes round once does,
 /// and never straight back. What one drawn round twice, or as a star, encloses twice
 /// would count as outside, and a spike of no width as nothing.
 template <std::floating_point T> bool goes_round_once(const Outline<T> &outline) {
+  const T reach = reach_of(outline);
   T turned = 0;
   bool back = false;
   each_turn(outline, [&](const Vector2d<T> &before, const Vector2d<T> &after) {
     turned += std::atan2(before.cross(after), before.dot(after));
-    back = back || (before.dot(after) < 0 && in_line(before, after));
+    back = back || (before.dot(after) < 0 && in_line(before, after, reach));
   });
   return !back && std::abs(std::abs(turned) - 2 * std::numbers::pi_v<T>) < T(1);
+}
+
+/// How many times an outline goes round a point, > 0 counter-clockwise.
+template <std::floating_point T> int winding(const Outline<T> &outline, const Vector2d<T> &p) {
+  int times = 0;
+  for (size_t i = 0; i < outline.size(); i++) {
+    const auto &a = outline[i], &b = edge_end(outline, i);
+    if ((a.y() > p.y()) != (b.y() > p.y()) &&
+        p.x() < (b.x() - a.x()) * (p.y() - a.y()) / (b.y() - a.y()) + a.x())
+      times += b.y() > a.y() ? 1 : -1;
+  }
+  return times;
+}
+
+/// Whether what lies along a closed outline's edges, on either side of both their
+/// ends, is in it once or not at all: an outline that crosses itself at a corner
+/// has it twice, or the other way round, somewhere there.
+template <std::floating_point T> bool encloses_once(const Outline<T> &outline) {
+  const int once = doubled_area(outline) > 0 ? 1 : -1;
+  const T rounding = T(16) * std::numeric_limits<T>::epsilon() * reach_of(outline);
+  for (size_t i = 0; i < outline.size(); i++) {
+    const Vector2d<T> along = edge_end(outline, i) - outline[i];
+    const Vector2d<T> beside = along.perpendicular() * T(0.0005);
+    if (!(beside.magnitude() > rounding))
+      continue; // too short an edge to tell its sides
+    for (const T share : {T(0.02), T(0.98)}) {
+      for (const T side : {T(-1), T(1)}) {
+        const int times = winding(outline, outline[i] + along * share + beside * side);
+        if (times != 0 && times != once)
+          return false;
+      }
+    }
+  }
+  return true;
 }
 
 /// At least `corners` corners, all finite; three or more enclose an area, go round
@@ -139,7 +189,7 @@ template <std::floating_point T> bool usable_outline(const Outline<T> &outline, 
   const auto box = box_of(outline);
   return std::abs(doubled_area(outline)) >
              T(64) * std::numeric_limits<T>::epsilon() * (box.max - box.min).magnitude_squared() &&
-         goes_round_once(outline) && !crosses_itself(outline);
+         goes_round_once(outline) && !crosses_itself(outline) && encloses_once(outline);
 }
 
 /// Whether a usable outline turns only one way (a point and a segment do), but
@@ -147,9 +197,10 @@ template <std::floating_point T> bool usable_outline(const Outline<T> &outline, 
 template <std::floating_point T> bool convex(const Outline<T> &outline) {
   if (outline.size() < 4)
     return true;
+  const T reach = reach_of(outline);
   bool left = false, right = false;
   each_turn(outline, [&](const Vector2d<T> &before, const Vector2d<T> &after) {
-    if (!in_line(before, after))
+    if (!in_line(before, after, reach))
       (before.cross(after) > 0 ? left : right) = true;
   });
   return !(left && right);
@@ -280,7 +331,7 @@ T outline_gap(const Outline<T> &a, const Outline<T> &b, const ToA &to_a, const T
     const Vector2d<T> from = to_a(b[j]), to = to_a(edge_end(b, j));
     for (size_t i = 0; i < edge_count(a); i++) {
       const auto &start = a[i], &end = edge_end(a, i);
-      if (segments_cross(start, end, from, to)) {
+      if (segments_cross(start, end, from, to, touching / 4)) {
         overlap = true;
         break;
       }
@@ -293,7 +344,7 @@ T outline_gap(const Outline<T> &a, const Outline<T> &b, const ToA &to_a, const T
     return std::sqrt(best);
   // a line square to which they are apart, or the least there is to go
   const T way_out = std::min(shortest_way_out(a, b, to_a), shortest_way_out(b, a, to_b));
-  if (way_out <= touching || (a.size() == 1 && b.size() == 1))
+  if (way_out <= touching || std::isinf(way_out)) // two points have no such line
     return 0;
   if (convex)
     return -way_out;

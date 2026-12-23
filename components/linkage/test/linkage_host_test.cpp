@@ -1003,6 +1003,93 @@ TEST_CASE("JointMap: travel across +-180 deg unwraps about mid-travel") {
   CHECK(near(m.unwrap(deg(-100)), deg(260), 1e-12));
 }
 
+TEST_CASE("matches: the poses of the machine as it is built, and no others") {
+  auto config = stem_seat().config;
+  const Five five(config);
+  const FiveBar<float> in_float(config.cast<float>());
+  // every way it could have been put together, at the same angles
+  int own = 0, others = 0;
+  for (const Bend a : {Bend::Ccw, Bend::Cw}) {
+    for (const Bend b : {Bend::Ccw, Bend::Cw}) {
+      for (const Side side : {Side::Left, Side::Right}) {
+        auto other = config;
+        other.bend_a = a;
+        other.bend_b = b;
+        other.closure = side;
+        const bool built = a == config.bend_a && b == config.bend_b && side == config.closure;
+        const Five as_other(other);
+        for (double q_a = -180; q_a < 180; q_a += 7) {
+          for (double q_b = -180; q_b < 180; q_b += 7) {
+            const auto pose = as_other.forward(V(deg(q_a), deg(q_b)));
+            if (!pose)
+              continue;
+            const auto lined_up = as_other.singularity(*pose);
+            if (std::min({lined_up.parallel, lined_up.serial_a, lined_up.serial_b}) < 0.02)
+              continue; // on the way from one to the other
+            CHECK(five.matches(*pose) == built);
+            (built ? own : others)++;
+          }
+        }
+      }
+    }
+  }
+  CHECK(own > 100);
+  CHECK(others > 500);
+
+  // where its reach ends the solvers round more, and it is still its own
+  for (double turn = 0; turn < 360; turn += 1) {
+    const V way(std::cos(deg(turn)), std::sin(deg(turn)));
+    double in = 0, out = 1.2;
+    for (int i = 0; i < 50; i++)
+      (five.inverse(way * ((in + out) / 2)) ? in : out) = (in + out) / 2;
+    if (const auto edge = five.inverse(way * in))
+      CHECK(five.matches(*edge));
+    if (const auto edge =
+            in_float.inverse(F(static_cast<float>(way.x() * in), static_cast<float>(way.y() * in))))
+      CHECK(in_float.matches(*edge));
+  }
+
+  // one thing wrong at a time, the rest of the pose made to fit it
+  const auto good = five.inverse(V(0.12, 0.3));
+  REQUIRE(good);
+  REQUIRE(five.matches(*good));
+  const auto wrong = [&](const auto &change) {
+    auto pose = *good;
+    change(pose);
+    return !five.matches(pose);
+  };
+  const auto about = [](const V &centre, const V &point, double angle) {
+    const V d = point - centre;
+    return centre + V(d.x() * std::cos(angle) - d.y() * std::sin(angle),
+                      d.x() * std::sin(angle) + d.y() * std::cos(angle));
+  };
+  const double turn = deg(2);
+  CHECK(wrong([&](auto &p) { p.q += V(turn, 0); }));
+  CHECK(wrong([&](auto &p) { p.q += V(0, turn); }));
+  // arm A in place and turned about its knee: arm B is too long or too short
+  CHECK(wrong([&](auto &p) {
+    p.joint = about(p.knee_a, p.joint, turn);
+    p.tool = about(p.knee_a, p.tool, turn);
+  }));
+  // the joint about knee B, the tool where arm A then has it: arm A is
+  CHECK(wrong([&](auto &p) {
+    p.joint = about(p.knee_b, p.joint, turn);
+    const V along = (p.joint - p.knee_a) / config.distal_a;
+    p.tool = p.knee_a + along * (config.distal_a + config.tool.x()) +
+             along.perpendicular() * config.tool.y();
+  }));
+  CHECK(wrong([&](auto &p) { p.tool = about(p.joint, p.tool, turn); }));
+  CHECK(wrong([&](auto &p) { p.joint = V(std::numeric_limits<double>::quiet_NaN(), 0); }));
+  CHECK_FALSE(wrong([&](auto &p) { p.q += V(2 * kPi, -2 * kPi); }));
+  CHECK_FALSE(wrong([&](auto &p) { p.knee_angle_b += 1; })); // not looked at without a stop
+  config.knee_b = AngleRange<double>{-1, 1};
+  auto pose = *good;
+  CHECK(Five(config).matches(pose)); // past the stop is still where it is
+  pose.knee_angle_b += deg(5);
+  CHECK_FALSE(Five(config).matches(pose));
+  CHECK_FALSE(Five(Five::Config{}).matches(*good));
+}
+
 TEST_CASE("JointMap: speeds and torques, conserving power") {
   const JointMap<double> m{.offset = deg(30), .gear = 36, .invert = true, .wrap_center = deg(30)};
   // a speed is the angle's rate

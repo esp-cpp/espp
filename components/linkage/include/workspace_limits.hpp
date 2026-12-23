@@ -115,7 +115,9 @@ template <std::floating_point T> struct PointSide {
   Side side{Side::Left};      ///< that side, looking from `start` to `end`
 
   /// Three different points. (A workspace also refuses points that are always in
-  /// one place, or on one link, on its linkage: they have one side in every pose.)
+  /// one place, or on one link, on its linkage: nothing changes how far to a side
+  /// they are. The side of some others, as the two knees and the joint, is the
+  /// assembly's, so only a Limit::keep makes them a limit.)
   bool is_valid() const { return start != end && point != start && point != end; }
   /// @brief The same limit in another floating point type.
   template <std::floating_point U> PointSide<U> cast() const {

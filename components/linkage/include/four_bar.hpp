@@ -529,6 +529,40 @@ public:
         .toggle = std::abs((pose.crank_pin - c.pivot_a).cross(coupler)) / (c.crank * c.coupler)};
   }
 
+  /**
+   * @brief Whether a pose is one this machine can be in: its points where its crank
+   *        angle and the links put them, on the configured side. forward()'s and
+   *        inverse()'s are; one of another linkage or put together by hand may not
+   *        be.
+   * @param pose The pose. Its coupler and rocker angles are not looked at.
+   * @return True to 1/1000 of the linkage's size, whether the crank is within its
+   *         travel or not. False when it is not finite.
+   */
+  bool matches(const Pose &pose) const {
+    using namespace linkage::detail;
+    const auto &c = config_;
+    if (!valid_ || !std::isfinite(pose.q) || !finite(pose.crank_pin) || !finite(pose.joint) ||
+        !finite(pose.tool))
+      return false;
+    const T size =
+        c.crank + c.coupler + c.rocker + c.pivot_a.distance(c.pivot_b) + c.tool.magnitude();
+    const T tolerance = pose_tolerance(size);
+    if ((c.pivot_a + direction(pose.q) * c.crank).distance(pose.crank_pin) > tolerance ||
+        !spans(pose.crank_pin, pose.joint, c.coupler, tolerance) ||
+        !spans(c.pivot_b, pose.joint, c.rocker, tolerance))
+      return false;
+    const T left = left_by(pose.crank_pin, c.pivot_b, pose.joint);
+    if (parallel() ? pose.joint.distance(pose.crank_pin + base_) > tolerance
+                   : (joint_left(pose.crank_pin) ? left : -left) < -tolerance)
+      return false;
+    const bool on_rocker = c.tool_link == Link::Rocker;
+    const T length = on_rocker ? c.rocker : c.coupler;
+    const Vector along = (pose.joint - (on_rocker ? c.pivot_b : pose.crank_pin)) / length;
+    const Vector tool =
+        pose.joint + along * c.tool.x() + along.perpendicular() * c.tool.y() + c.parallel_offset;
+    return tool.distance(pose.tool) <= tolerance * (2 + c.tool.magnitude() / length);
+  }
+
 protected:
   /// A point mirrored in the line from -> to.
   static Vector mirrored(const Vector &point, const Vector &from, const Vector &to) {

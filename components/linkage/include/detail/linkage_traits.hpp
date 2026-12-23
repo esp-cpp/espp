@@ -22,18 +22,6 @@ namespace linkage {
 namespace detail {
 template <typename Linkage> struct Traits;
 
-/// How far a pose may be from one the links close in, as a share of the linkage's
-/// size: what is this far out was never a pose of this linkage.
-template <std::floating_point T> constexpr T pose_tolerance(T size) { return size / 1000; }
-
-/// Whether two points are a link's length apart. False when not finite.
-template <std::floating_point T>
-bool spans(const Vector2d<T> &from, const Vector2d<T> &to, T length, T tolerance) {
-  // |d^2 - length^2| = |d - length| (d + length), without the square root
-  return std::abs((to - from).magnitude_squared() - length * length) <=
-         tolerance * (2 * length + tolerance);
-}
-
 /// Where a body the linkage does not have is: nowhere.
 template <std::floating_point T> Frame<T> no_frame() {
   constexpr T nan = std::numeric_limits<T>::quiet_NaN();
@@ -58,16 +46,6 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return detail::finite(p.q) && detail::finite(p.knee_a) && detail::finite(p.knee_b) &&
            detail::finite(p.joint) && detail::finite(p.tool) && std::isfinite(p.knee_angle_a) &&
            std::isfinite(p.knee_angle_b);
-  }
-  /// Whether this could be a pose of this linkage: finite, its links as long as they are.
-  static bool belongs(const Linkage &five, const Pose &p) {
-    const auto &c = five.config();
-    const T tolerance = pose_tolerance(size(five));
-    return finite(p) && spans(c.pivot_a, p.knee_a, c.proximal_a, tolerance) &&
-           spans(p.knee_a, p.joint, c.distal_a, tolerance) &&
-           spans(c.pivot_b, p.knee_b, c.proximal_b, tolerance) &&
-           spans(p.knee_b, p.joint, c.distal_b, tolerance) &&
-           spans(p.joint, p.tool, c.tool.magnitude(), tolerance);
   }
   static T joint(const Joints &q, size_t i) { return q[i]; }
   static Joints joints(const std::array<T, kJoints> &q) { return Joints{q[0], q[1]}; }
@@ -186,15 +164,6 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
   static bool finite(const Pose &p) {
     return std::isfinite(p.q) && detail::finite(p.crank_pin) && detail::finite(p.joint) &&
            detail::finite(p.tool);
-  }
-  static bool belongs(const Linkage &four, const Pose &p) {
-    const auto &c = four.config();
-    const T tolerance = pose_tolerance(size(four));
-    const Vector pin = p.tool - c.parallel_offset; // the tool's, on its link
-    return finite(p) && spans(c.pivot_a, p.crank_pin, c.crank, tolerance) &&
-           spans(p.crank_pin, p.joint, c.coupler, tolerance) &&
-           spans(c.pivot_b, p.joint, c.rocker, tolerance) &&
-           spans(p.joint, pin, c.tool.magnitude(), tolerance);
   }
   static T joint(const Joints &q, size_t) { return q; }
   static Joints joints(const std::array<T, kJoints> &q) { return q[0]; }

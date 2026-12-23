@@ -313,7 +313,10 @@ template <typename T> void bind_five_bar(py::module &m, const char *name, const 
           "How close the pose at q is to a singularity; None when forward(q) has none.")
       .def(
           "singularity", [](const FB &f, const Pose &pose) { return f.singularity(pose); },
-          py::arg("pose"), "How close a pose is to a singularity.");
+          py::arg("pose"), "How close a pose is to a singularity.")
+      .def("matches", &FB::matches, py::arg("pose"),
+           "Whether a pose is one this machine can be in: its points where its joint angles and "
+           "the links put them, in the configured assembly.");
 }
 
 template <typename T> void bind_four_bar(py::module &m, const char *name, const char *doc) {
@@ -508,7 +511,10 @@ template <typename T> void bind_four_bar(py::module &m, const char *name, const 
           "How close the pose at q is to a singularity; None when forward(q) has none.")
       .def(
           "singularity", [](const FB &f, const Pose &pose) { return f.singularity(pose); },
-          py::arg("pose"), "How close a pose is to a singularity.");
+          py::arg("pose"), "How close a pose is to a singularity.")
+      .def("matches", &FB::matches, py::arg("pose"),
+           "Whether a pose is one this machine can be in: its points where its joint angles and "
+           "the links put them, in the configured assembly.");
 }
 
 template <typename T> void bind_joint_map(py::module &m, const char *name, const char *doc) {

@@ -195,16 +195,23 @@ if (auto check = seat.check(pose); !check.ok())
   not be the way the motor goes.
 - **Getting back in.** A machine found outside (pushed there, or a limit was
   tightened) may move as long as it never gets further out of the limits it is
-  outside; the others hold as usual, and once inside it stays in. A move that ends
-  still outside is allowed as `Reason::Returning`. Two things to know when
-  drawing limits:
+  outside; the others hold as usual, and once inside it stays in. With a
+  `joint_error` that goes for every pose the machine may really be in, by itself. A
+  move that ends still outside is allowed as `Reason::Returning`. Two things to know
+  when drawing limits:
   - Out is the *nearest* way out, because a pose does not tell which side the
     machine came from. More than halfway through a thin wall, that is its far side.
     Draw what must not be passed at least twice as deep as the machine can be
     pushed into it: a `keep_out` zone over everything behind the wall.
   - Parts that cross in the model, when one is not convex, may leave no telling
-    which way is out; then every move is refused, and someone has to move the
-    machine another way. Give such a part as a few convex ones.
+    which way is out; then every move is refused. Give such a part as a few convex
+    ones.
+- **When it cannot get back in.** It can be that no move is allowed: with a
+  `joint_error`, one of the poses it stands for may get further out whichever way it
+  goes. Plan for it. A second `Workspace` without the `joint_error` has more ways, for
+  someone to use slowly and with their eyes on it: with the STEM's limits and 1 degree,
+  7 of 600 poses found within 20 mm of an allowed one had no way back, and without
+  the error none.
 - **Calibration.** With `joint_error` a pose has to be allowed with either or both
   joints off by that much either way. Those are the poses it looks at (nine for a
   five-bar, three for a four-bar), so a pin or a post smaller than the error moves
@@ -220,11 +227,12 @@ mechanical stops or a separate safety monitor. Two linkages that can hit each
 other need a check of their own (`linkage::gap()` takes parts of both).
 
 On an ESP32, solving a pose and checking it against the STEM's limits takes about
-3,700 instructions, against 1,500 to solve it, and about 31,000 with a joint
+4,700 instructions, against 1,500 to solve it, and about 36,000 with a joint
 error, which checks nine poses (counted in an emulator). A move is many poses:
 `check_line()` over 210 mm of the seat's travel looks at 180 and takes about 2
-million, or 7 million with a joint error, which is 8 and 28 ms at 240 MHz at best.
-So check a move once before it starts, and poses in the control loop. Outlines
+million, or 8 million with a joint error, which is 8 and 33 ms at 240 MHz at best.
+So check a move once before it starts, and poses in the control loop. The task
+that checks moves needs about 4 kB of stack for it (in float). Outlines
 with many corners cost the most, so list them last. Checking does not allocate,
 and tasks can share a workspace, if a `Custom` function in it can be called from
 each.

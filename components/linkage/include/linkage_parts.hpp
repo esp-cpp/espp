@@ -138,6 +138,8 @@ template <std::floating_point T> struct Bounds {
  * @param bounds_b Bounds::of(b).
  * @param enough A gap of this or more need not be exact: some value from `enough`
  *        up to the gap comes back, sooner. Infinite for the exact gap.
+ * @param rounding How far apart, or in each other, still counts as touching: at
+ *        least what the parts themselves round by.
  * @return The distance between them, 0 when they touch, < 0 when they overlap: by
  *         how far, as the shortest move that takes them apart. When one is not
  *         convex it is how deep the edges of one end in the other instead, or
@@ -150,7 +152,7 @@ template <std::floating_point T> struct Bounds {
 template <std::floating_point T>
 T gap(const Part<T> &a, const Frame<T> &frame_a, const Bounds<T> &bounds_a, const Part<T> &b,
       const Frame<T> &frame_b, const Bounds<T> &bounds_b,
-      T enough = std::numeric_limits<T>::infinity()) {
+      T enough = std::numeric_limits<T>::infinity(), T rounding = T(0)) {
   if (a.outline.empty() || b.outline.empty())
     return std::numeric_limits<T>::quiet_NaN();
   const T apart = frame_a.to_plane(bounds_a.centre).distance(frame_b.to_plane(bounds_b.centre)) -
@@ -164,7 +166,8 @@ T gap(const Part<T> &a, const Frame<T> &frame_a, const Bounds<T> &bounds_a, cons
       .origin = frame_a.to_body(frame_b.origin),
       .along = Vector2d<T>{frame_a.along.dot(frame_b.along), frame_a.along.cross(frame_b.along)}};
   const T touching =
-      detail::length_tolerance(b_in_a.origin.magnitude() + bounds_a.radius + bounds_b.radius);
+      std::max(rounding, detail::length_tolerance(b_in_a.origin.magnitude() + bounds_a.radius +
+                                                  bounds_b.radius));
   return detail::outline_gap(
              a.outline, b.outline, [&](const Vector2d<T> &p) { return b_in_a.to_plane(p); },
              [&](const Vector2d<T> &p) { return b_in_a.to_body(p); }, touching,

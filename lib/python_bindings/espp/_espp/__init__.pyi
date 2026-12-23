@@ -12787,6 +12787,10 @@ class FiveBar:
         """
         joint_torques() at a pose, without solving forward() again.
         """
+    def matches(self, pose: FiveBar.Pose) -> bool:
+        """
+        Whether a pose is one this machine can be in: its points where its joint angles and the links put them, in the configured assembly.
+        """
     @typing.overload
     def singularity(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBar.Singularity | None:
         """
@@ -13139,6 +13143,10 @@ class FiveBarf:
         """
         joint_torques() at a pose, without solving forward() again.
         """
+    def matches(self, pose: FiveBarf.Pose) -> bool:
+        """
+        Whether a pose is one this machine can be in: its points where its joint angles and the links put them, in the configured assembly.
+        """
     @typing.overload
     def singularity(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBarf.Singularity | None:
         """
@@ -13395,6 +13403,10 @@ class FourBar:
         """
         joint_torque() at a pose, without solving forward() again.
         """
+    def matches(self, pose: FourBar.Pose) -> bool:
+        """
+        Whether a pose is one this machine can be in: its points where its joint angles and the links put them, in the configured assembly.
+        """
     @typing.overload
     def singularity(self, q: typing.SupportsFloat | typing.SupportsIndex) -> FourBar.Singularity | None:
         """
@@ -13650,6 +13662,10 @@ class FourBarf:
     def joint_torque(self, pose: FourBarf.Pose, force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> float | None:
         """
         joint_torque() at a pose, without solving forward() again.
+        """
+    def matches(self, pose: FourBarf.Pose) -> bool:
+        """
+        Whether a pose is one this machine can be in: its points where its joint angles and the links put them, in the configured assembly.
         """
     @typing.overload
     def singularity(self, q: typing.SupportsFloat | typing.SupportsIndex) -> FourBarf.Singularity | None:
