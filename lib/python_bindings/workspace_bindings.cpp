@@ -320,7 +320,8 @@ template <typename Linkage> void bind_workspace(py::module &m, const char *name,
                      "the most a joint turns between two poses checked on a move, rad");
 
   py::class_<Check> check(space, "Check", "A pose's answer.");
-  check.def_readonly("reason", &Check::reason, "what refused it")
+  check.def(py::init<>(), "A refusal (Reason.Invalid), until a workspace answers.")
+      .def_readonly("reason", &Check::reason, "what refused it")
       .def_readonly("limit", &Check::limit, "which of the limits, for Reason.Limit")
       .def_readonly("margin", &Check::margin,
                     "how far outside it is, < 0, in that limit's unit; 0 inside or when not known")
@@ -332,7 +333,8 @@ template <typename Linkage> void bind_workspace(py::module &m, const char *name,
       });
 
   py::class_<Move> move(space, "Move", "A move's answer.");
-  move.def_readonly("check", &Move::check, "whether all of it is allowed, or what stops it")
+  move.def(py::init<>(), "A refusal (Reason.Invalid), until a workspace answers.")
+      .def_readonly("check", &Move::check, "whether all of it is allowed, or what stops it")
       .def_readonly("fraction", &Move::fraction, "how far along it is allowed, 0 to 1")
       .def_readonly("pose", &Move::pose, "the pose there")
       .def_readonly("inside", &Move::inside,

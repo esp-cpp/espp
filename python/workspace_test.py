@@ -233,6 +233,10 @@ check(config.center == (0.5, 2.5) and full.config.center is None, "as a copy")
 for text, value in (("Limit(name='box'", box.config.limits[0]), ("Check(ok=False", answer),
                     ("Move(ok=True", back), ("Part(2 corners", bar), ("Frame(origin", ground)):
     check(text in repr(value), f"repr: {value!r}")
+for cls in (Space, espp.FiveBarWorkspacef, espp.FourBarWorkspace, espp.FourBarWorkspacef):
+    check(not cls.Check().ok() and cls.Check().reason == Reason.Invalid and
+          not cls.Move().ok() and not cls.Move().inside,
+          f"{cls.__name__}: an answer nobody gave is a refusal")
 wrap = lk.AngleRange(min=2.5, max=3.8)
 check(near(wrap.depth(-3.0), 3.8 - (2 * math.pi - 3.0), 1e-12) and wrap.depth(2.4) < 0,
       "AngleRange.depth() across +-pi")

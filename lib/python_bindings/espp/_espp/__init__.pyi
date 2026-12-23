@@ -13943,6 +13943,10 @@ class FiveBarWorkspace:
         """
         A pose's answer.
         """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
         def __repr__(self) -> str:
             ...
         def ok(self) -> bool:
@@ -13968,6 +13972,10 @@ class FiveBarWorkspace:
         """
         A move's answer.
         """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
         def __repr__(self) -> str:
             ...
         def ok(self) -> bool:
@@ -14121,6 +14129,10 @@ class FiveBarWorkspacef:
         """
         A pose's answer.
         """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
         def __repr__(self) -> str:
             ...
         def ok(self) -> bool:
@@ -14146,6 +14158,10 @@ class FiveBarWorkspacef:
         """
         A move's answer.
         """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
         def __repr__(self) -> str:
             ...
         def ok(self) -> bool:
@@ -14299,6 +14315,10 @@ class FourBarWorkspace:
         """
         A pose's answer.
         """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
         def __repr__(self) -> str:
             ...
         def ok(self) -> bool:
@@ -14324,6 +14344,10 @@ class FourBarWorkspace:
         """
         A move's answer.
         """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
         def __repr__(self) -> str:
             ...
         def ok(self) -> bool:
@@ -14473,6 +14497,10 @@ class FourBarWorkspacef:
         """
         A pose's answer.
         """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
         def __repr__(self) -> str:
             ...
         def ok(self) -> bool:
@@ -14498,6 +14526,10 @@ class FourBarWorkspacef:
         """
         A move's answer.
         """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
         def __repr__(self) -> str:
             ...
         def ok(self) -> bool:
