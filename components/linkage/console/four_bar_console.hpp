@@ -4,7 +4,8 @@
 // app shows, computed by espp::FourBar, as JSON strings (see
 // linkage_console.hpp, which has the five-bars').
 //
-//   check_json(config)                -> whether a geometry is usable, and why not
+//   check_json(config)                -> whether a geometry is usable, and why not, and whether
+//                                        it is a parallelogram or its crossed form
 //   forward_json(four, q, force)      -> the pose at a crank angle with its Jacobian,
 //                                        singularity measures and crank torque, and the
 //                                        other way the links close there
@@ -19,6 +20,7 @@
 // parallel_offset, travel.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <concepts>
 #include <limits>
@@ -155,11 +157,14 @@ inline std::string invalid_reason(const Four::Config &c) {
   return "";
 }
 
-/// {valid, reason}: whether a geometry is usable, and why not.
+/// {valid, reason, opposite_links_equal}: whether a geometry is usable, and why
+/// not, and whether its closure names a form (parallelogram or crossed) instead
+/// of a side.
 inline std::string check_json(const Four::Config &config) {
   const std::string reason = invalid_reason(config);
   detail::Json j;
-  j.begin_object().field("valid", reason.empty()).field("reason", reason).end_object();
+  j.begin_object().field("valid", reason.empty()).field("reason", reason);
+  j.field("opposite_links_equal", config.opposite_links_equal()).end_object();
   return j.str();
 }
 
@@ -224,7 +229,9 @@ std::string inverse_json(const FourBar<T> &four, const V &axis, double value) {
  * The crank angle in the travel that brings the tool nearest a point: searched
  * for within `within` rad of `from` (pi for all of the travel, a little for a
  * drag, so the tool does not jump to another stretch of its path that passes
- * close by).
+ * close by). Of several as near as each other it is the one closest to `from`: a
+ * tool on the rocker passes each point of its arc twice a turn, and dragging it
+ * must not throw the crank to the other one.
  * @return The angle, or nothing when no pose is there.
  */
 template <std::floating_point T>
@@ -240,28 +247,42 @@ std::optional<T> nearest(const FourBar<T> &four, const V &point, double from, do
     const auto p = four.forward(q);
     return p ? p->tool.distance(target) : far;
   };
-  constexpr int kSteps = 180;
+  constexpr int kSteps = 180; // to each side
   const T step = static_cast<T>(within) / kSteps;
-  T best = static_cast<T>(from), least = distance(best);
-  for (int i = -kSteps; i <= kSteps; i++) {
-    const T q = static_cast<T>(from) + step * static_cast<T>(i);
-    if (const T d = distance(q); d < least) {
+  const auto angle = [&](int i) { return static_cast<T>(from) + step * static_cast<T>(i); };
+  std::array<T, 2 * kSteps + 3> distances; // with a far one past each end
+  distances.fill(far);
+  for (int i = -kSteps; i <= kSteps; i++)
+    distances[i + kSteps + 1] = distance(angle(i));
+  // two this close to each other are as near (a thousandth of the crank)
+  const T same = four.config().crank / 1000;
+  std::optional<T> best;
+  T least = far;
+  const auto visit = [&](int i) {
+    T d = distances[i + kSteps + 1];
+    if (!(d < far) || d > distances[i + kSteps] || d > distances[i + kSteps + 2])
+      return; // not the bottom of a dip
+    // close in on it (a pose past a stop is farther than any)
+    T q = angle(i);
+    for (T width = step; width > std::numeric_limits<T>::epsilon() * 4; width /= 2) {
+      for (const T next : {q - width, q + width}) {
+        if (const T closer = distance(next); closer < d) {
+          q = next;
+          d = closer;
+        }
+      }
+    }
+    if (!best || d < least - same) {
       best = q;
       least = d;
     }
+  };
+  visit(0);
+  for (int i = 1; i <= kSteps; i++) { // outwards, so the closest to `from` first
+    visit(i);
+    visit(-i);
   }
-  if (!(least < far))
-    return std::nullopt;
-  // then close in on it (a pose past a stop is farther than any)
-  for (T width = step; width > std::numeric_limits<T>::epsilon() * 4; width /= 2) {
-    for (const T q : {best - width, best + width}) {
-      if (const T d = distance(q); d < least) {
-        best = q;
-        least = d;
-      }
-    }
-  }
-  return unwrap_angle(best, detail::middle(four));
+  return best ? std::optional<T>(unwrap_angle(*best, detail::middle(four))) : std::nullopt;
 }
 
 /// nearest() as {q} (null for none).

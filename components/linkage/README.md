@@ -206,6 +206,10 @@ A four-bar's `type` is `four_bar`:
 `parallel_offset` (default `[0, 0]`) and `travel` (`[min, max]`, the whole turn
 when absent) are optional.
 
+With opposite links equal (to about a millionth of the linkage's size, so write
+them with all their digits) `closure` is the form: `"left"` the parallelogram,
+`"right"` the crossed one.
+
 A reader keeps the keys it does not know (later versions add the joint maps and
 the workspace beside these).
 

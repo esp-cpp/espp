@@ -1,13 +1,13 @@
 // The linkage console's C++ side (console/linkage_console.hpp), which the
 // linkage_console web app runs in WebAssembly: its JSON answers for the
 // checks, forward and inverse kinematics, the workspace grid and a four-bar's
-// tool path. (The web
-// app's own test, web/test/linkage_console_ui_test.js, parses every string and
-// checks the page against the golden poses.)
+// tool path. (The web app's own test, web/test/linkage_console_ui_test.js, parses
+// every string and checks the page against the golden poses.)
 
 #include <cmath>
 #include <numbers>
 #include <string>
+#include <utility>
 
 #include <doctest/doctest.h>
 
@@ -17,7 +17,8 @@ using namespace espp::linkage_console;
 using espp::linkage::AngleRange;
 
 namespace {
-constexpr double deg = std::numbers::pi / 180.0;
+constexpr double pi = std::numbers::pi;
+constexpr double deg = pi / 180.0;
 bool contains(const std::string &s, const std::string &part) {
   return s.find(part) != std::string::npos;
 }
@@ -185,7 +186,8 @@ TEST_CASE("four-bar presets: valid, in espp.linkage/1 fields, starting at a pose
 }
 
 TEST_CASE("four-bar check_json: usable, or the reason") {
-  CHECK(check_json(corner()) == "{\"valid\":true,\"reason\":\"\"}");
+  CHECK(check_json(corner()) == "{\"valid\":true,\"reason\":\"\",\"opposite_links_equal\":false}");
+  CHECK(contains(check_json(four_presets()[3].config), "\"opposite_links_equal\":true"));
   auto c = corner();
   c.rocker = 0;
   CHECK(contains(check_json(c), "every link must be longer than 0"));
@@ -272,6 +274,39 @@ TEST_CASE("nearest: dragging the tool follows its path, inside the stops") {
   // nothing within reach of the search
   CHECK_FALSE(nearest(leg, V(0, 0), 0.0, 0.1));
   CHECK(nearest_json(leg, V(0, 0), 0.0, 0.1) == "{\"q\":null}");
+}
+
+TEST_CASE("nearest: where the tool passes a point twice, the crank stays on its side") {
+  // the rocker swings to and fro, so every point of its arc has two crank angles
+  const Four four(four_presets()[1].config);
+  const espp::FourBar<float> small(four.config().cast<float>());
+  const auto turn = [](double a, double b) { return std::abs(std::remainder(a - b, 2 * pi)); };
+  for (double q = -3.1; q < 3.1; q += 0.0737) {
+    CAPTURE(q);
+    // the tool pressed a little beside where it is
+    const V at = four.forward(q)->tool + V(0.0004, -0.0003);
+    const auto held = nearest(four, at, q, pi);
+    REQUIRE(held);
+    CHECK(turn(*held, q) < 0.2);
+    const auto f = nearest(small, at, q, pi);
+    REQUIRE(f);
+    CHECK(turn(*f, q) < 0.2);
+  }
+  // dragged towards the ends of the arc (at 30.8 and -121.3 deg)
+  using Drag = std::pair<double, double>;
+  for (const auto &drag : {Drag(90, 33), Drag(-10, 28), Drag(-60, -118)}) {
+    const double from = drag.first, to = drag.second;
+    CAPTURE(from);
+    double q = from * deg;
+    for (int i = 1; i <= 60; i++) {
+      const double want = (from + (to - from) * i / 60) * deg;
+      const auto next = nearest(four, four.forward(want)->tool + V(0.0004, -0.0003), q, 0.6);
+      REQUIRE(next);
+      CHECK(turn(*next, q) < 0.2);
+      q = *next;
+    }
+    CHECK(turn(q, to * deg) < 0.2);
+  }
 }
 
 TEST_CASE("path_json: the tool's curve in both assemblies, null where the links cannot close") {

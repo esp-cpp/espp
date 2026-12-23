@@ -6,6 +6,7 @@
 // stays valid until the next call.
 
 #include <string>
+#include <utility>
 
 #include "linkage_console.hpp"
 

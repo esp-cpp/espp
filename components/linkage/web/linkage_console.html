@@ -219,7 +219,7 @@
             </div>
           </div>
           <div class="canvas-wrap" style="margin-top:10px;">
-            <canvas id="view" tabindex="0" aria-label="The linkage: drag the tool (inverse kinematics) or a knee (forward kinematics); wheel to zoom, shift-drag to pan"></canvas>
+            <canvas id="view" tabindex="0" aria-label="The linkage: drag the tool (inverse kinematics), or a knee or the crank's pin (forward kinematics); wheel to zoom, shift-drag to pan"></canvas>
             <div id="coords" class="coords"></div>
           </div>
           <div class="legend">
@@ -356,6 +356,7 @@
     let workspace = null;    // {nx, ny, min, max, cells}
     let path = null;         // a four-bar's tool path: {middle, points, other}
     let other = null;        // a four-bar's pose in the other assembly, or null
+    let forms = null;        // what a four-bar's closures are called when its opposite links are equal, or null
     const isFour = () => !!geometry && geometry.type === "four_bar";
     let view = { cx: 0, cy: 0, scale: 1000 }; // world centre (m) and pixels per m
 
@@ -428,63 +429,60 @@
 
     // ---- the form <-> the geometry ----
     const num = (el) => parseFloat(el.value);
+    const MM = 1000, DEGREES = 1 / DEG; // per m, per rad
+    // A field shows its value rounded and keeps the exact one until it is edited,
+    // so changing one field does not round the others (which could make a
+    // parallelogram's opposite links unequal).
+    function show(el, value, per, digits = 3) {
+      el.value = +(value * per).toFixed(digits);
+      el.exact = value; el.shown = el.value;
+    }
+    const read = (el, per) => (el.value === el.shown ? el.exact : num(el) / per);
+    const LINKS = { four_bar: ["crank", "coupler", "rocker"], five_bar: ["proximal_a", "distal_a", "proximal_b", "distal_b"] };
+    const showRange = (name, r) => {
+      els[name + "_on"].checked = !!r;
+      show(els[name + "_min"], r ? r[0] : -Math.PI, DEGREES); show(els[name + "_max"], r ? r[1] : Math.PI, DEGREES);
+      els[name + "_min"].disabled = els[name + "_max"].disabled = !r;
+    };
+    const readRange = (name) => {
+      const on = els[name + "_on"].checked;
+      els[name + "_min"].disabled = els[name + "_max"].disabled = !on;
+      return on ? [read(els[name + "_min"], DEGREES), read(els[name + "_max"], DEGREES)] : null;
+    };
     function geometryToForm(g) {
       els.name.value = g.name || "";
-      els.pivot_ax.value = +mm(g.pivot_a[0]).toFixed(3); els.pivot_ay.value = +mm(g.pivot_a[1]).toFixed(3);
-      els.pivot_bx.value = +mm(g.pivot_b[0]).toFixed(3); els.pivot_by.value = +mm(g.pivot_b[1]).toFixed(3);
-      els.tool_x.value = +mm(g.tool[0]).toFixed(3); els.tool_y.value = +mm(g.tool[1]).toFixed(3);
+      for (const [k, x, y] of [["pivot_a", "pivot_ax", "pivot_ay"], ["pivot_b", "pivot_bx", "pivot_by"], ["tool", "tool_x", "tool_y"]]) {
+        show(els[x], g[k][0], MM); show(els[y], g[k][1], MM);
+      }
+      for (const k of LINKS[g.type]) show(els[k], g[k], MM, 4);
       els.closure.value = g.closure;
       if (g.type === "four_bar") {
-        for (const k of ["crank", "coupler", "rocker"]) els[k].value = +mm(g[k]).toFixed(4);
         els.tool_link.value = g.tool_link;
-        els.offset_x.value = +mm(g.parallel_offset[0]).toFixed(3); els.offset_y.value = +mm(g.parallel_offset[1]).toFixed(3);
-        els.travel_on.checked = !!g.travel;
-        els.travel_min.value = g.travel ? +(g.travel[0] / DEG).toFixed(3) : -180;
-        els.travel_max.value = g.travel ? +(g.travel[1] / DEG).toFixed(3) : 180;
-        els.travel_min.disabled = els.travel_max.disabled = !g.travel;
+        show(els.offset_x, g.parallel_offset[0], MM); show(els.offset_y, g.parallel_offset[1], MM);
+        showRange("travel", g.travel);
         return;
       }
-      els.proximal_a.value = +mm(g.proximal_a).toFixed(3); els.distal_a.value = +mm(g.distal_a).toFixed(3);
-      els.proximal_b.value = +mm(g.proximal_b).toFixed(3); els.distal_b.value = +mm(g.distal_b).toFixed(3);
       els.bend_a.value = g.bend_a; els.bend_b.value = g.bend_b;
-      for (const k of ["a", "b"]) {
-        const r = g["knee_" + k];
-        els["knee_" + k + "_on"].checked = !!r;
-        els["knee_" + k + "_min"].value = r ? +(r[0] / DEG).toFixed(3) : -180;
-        els["knee_" + k + "_max"].value = r ? +(r[1] / DEG).toFixed(3) : 180;
-        els["knee_" + k + "_min"].disabled = els["knee_" + k + "_max"].disabled = !r;
-      }
+      showRange("knee_a", g.knee_a); showRange("knee_b", g.knee_b);
     }
     function formToGeometry() {
-      if (isFour()) {
-        const on = els.travel_on.checked;
-        els.travel_min.disabled = els.travel_max.disabled = !on;
-        return Object.assign({}, geometry, {
-          name: els.name.value,
-          pivot_a: [num(els.pivot_ax) / 1000, num(els.pivot_ay) / 1000],
-          pivot_b: [num(els.pivot_bx) / 1000, num(els.pivot_by) / 1000],
-          crank: num(els.crank) / 1000, coupler: num(els.coupler) / 1000, rocker: num(els.rocker) / 1000,
-          closure: els.closure.value, tool_link: els.tool_link.value,
-          tool: [num(els.tool_x) / 1000, num(els.tool_y) / 1000],
-          parallel_offset: [num(els.offset_x) / 1000, num(els.offset_y) / 1000],
-          travel: on ? [num(els.travel_min) * DEG, num(els.travel_max) * DEG] : null,
-        });
-      }
-      const g = Object.assign({}, geometry || {}, {
-        format: FORMAT, type: "five_bar", name: els.name.value,
-        pivot_a: [num(els.pivot_ax) / 1000, num(els.pivot_ay) / 1000],
-        pivot_b: [num(els.pivot_bx) / 1000, num(els.pivot_by) / 1000],
-        proximal_a: num(els.proximal_a) / 1000, distal_a: num(els.distal_a) / 1000,
-        proximal_b: num(els.proximal_b) / 1000, distal_b: num(els.distal_b) / 1000,
-        tool: [num(els.tool_x) / 1000, num(els.tool_y) / 1000],
-        bend_a: els.bend_a.value, bend_b: els.bend_b.value, closure: els.closure.value,
+      const g = Object.assign({}, geometry, {
+        name: els.name.value,
+        pivot_a: [read(els.pivot_ax, MM), read(els.pivot_ay, MM)],
+        pivot_b: [read(els.pivot_bx, MM), read(els.pivot_by, MM)],
+        tool: [read(els.tool_x, MM), read(els.tool_y, MM)],
+        closure: els.closure.value,
       });
-      for (const k of ["a", "b"]) {
-        const on = els["knee_" + k + "_on"].checked;
-        els["knee_" + k + "_min"].disabled = els["knee_" + k + "_max"].disabled = !on;
-        g["knee_" + k] = on ? [num(els["knee_" + k + "_min"]) * DEG, num(els["knee_" + k + "_max"]) * DEG] : null;
-      }
-      return g;
+      for (const k of LINKS[g.type]) g[k] = read(els[k], MM);
+      if (g.type === "four_bar") return Object.assign(g, {
+        tool_link: els.tool_link.value,
+        parallel_offset: [read(els.offset_x, MM), read(els.offset_y, MM)],
+        travel: readRange("travel"),
+      });
+      return Object.assign(g, {
+        bend_a: els.bend_a.value, bend_b: els.bend_b.value,
+        knee_a: readRange("knee_a"), knee_b: readRange("knee_b"),
+      });
     }
 
     // ---- solving ----
@@ -496,14 +494,7 @@
       }
       geometry = g;
       document.body.dataset.kind = g.type;
-      const [left, right] = els.closure.options;
-      const line = isFour() ? "crank pin → B" : "knee A → knee B";
-      left.textContent = "left of " + line; right.textContent = "right of " + line;
-      // with opposite links equal it is the form that is set (FourBar::Config::closure)
-      const near = (a, b) => Math.abs(a - b) <= 2e-6 * (g.crank + g.coupler + g.rocker);
-      if (isFour() && near(g.crank, g.rocker) && near(g.coupler, Math.hypot(g.pivot_b[0] - g.pivot_a[0], g.pivot_b[1] - g.pivot_a[1]))) {
-        left.textContent = "parallelogram"; right.textContent = "crossed";
-      }
+      for (const el of [els.qa, els.qaNum]) el.setAttribute("aria-label", isFour() ? "Crank angle (deg)" : "Joint A angle (deg)");
       const n = (v) => (typeof v === "number" ? v : NaN);
       const ka = g.knee_a, kb = g.knee_b, tr = g.travel;
       const r = isFour() ? call("four_set", n(g.pivot_a[0]), n(g.pivot_a[1]), n(g.pivot_b[0]), n(g.pivot_b[1]),
@@ -515,6 +506,10 @@
                      g.bend_a === "cw" ? 1 : 0, g.bend_b === "cw" ? 1 : 0, g.closure === "right" ? 1 : 0,
                      ka ? 1 : 0, ka ? ka[0] : 0, ka ? ka[1] : 0, kb ? 1 : 0, kb ? kb[0] : 0, kb ? kb[1] : 0);
       valid = r.valid;
+      // with opposite links equal it is the form that is set (FourBar::Config::closure)
+      forms = r.opposite_links_equal ? { left: "parallelogram", right: "crossed" } : null;
+      const line = isFour() ? "crank pin → B" : "knee A → knee B";
+      for (const o of els.closure.options) o.textContent = forms ? forms[o.value] : o.value + " of " + line;
       els.geomStatus.innerHTML = "";
       const badge = document.createElement("span");
       badge.className = "badge " + (valid ? "ok" : "bad");
@@ -554,16 +549,23 @@
       }
       render();
     }
+    // with no answer to an inverse the joints stay where they are, in the geometry
+    // and with the load there is now
+    function stay() {
+      const r = valid ? call("forward", ...q, ...force()) : { ok: false };
+      pose = r.ok ? r.pose : null; analysis = r.ok ? r.analysis : null;
+    }
     function solveInverse(x, y) {
       if (isFour()) { fourNearest(x, y); return; }
       target = [x, y];
-      if (!valid) { render(); return; }
+      if (!valid) { stay(); solutions = []; render(); return; }
       const r = call("inverse", x, y, ...force());
       solutions = r.solutions;
       if (r.reachable) {
         pose = r.solutions[r.chosen]; analysis = r.analysis; q = pose.q.slice();
         setStatus("", "");
       } else {
+        stay();
         const others = r.solutions.length;
         const outside = r.solutions.some((s) => s.configured && !s.within_knee_ranges);
         setStatus("bad", outside ? "Out of reach: the configured assembly would need a knee past its stop."
@@ -578,6 +580,8 @@
       const middle = path ? path.middle : 0;
       return a - 2 * Math.PI * Math.round((a - middle) / (2 * Math.PI));
     }
+    // how far the crank turns between two angles, the short way round
+    const turnBetween = (a, b) => Math.abs(a - b - 2 * Math.PI * Math.round((a - b) / (2 * Math.PI)));
     let axis = "y"; // the coordinate solved for last
     const axisVector = () => (axis === "x" ? [1, 0] : [0, 1]);
     // the pose at a crank angle; `keep` leaves the inverse's answers and status
@@ -599,24 +603,24 @@
     function fourInverse(which, value) {
       axis = which;
       target = [which, value];
-      if (!valid) { render(); return; }
+      if (!valid) { fourForward(q[0], true); return; }
       const r = call("four_inverse", ...axisVector(), value);
       solutions = r.solutions;
       if (!solutions.length) {
         setStatus("bad", "Out of reach: the tool never gets to " + which + " = " + fmt(mm(value), 1) + " mm" + (geometry.travel ? " between the crank's stops." : "."));
-        render();
+        fourForward(q[0], true); // the crank stays, in the geometry and with the load there is now
         return;
       }
-      const near = solutions.reduce((a, b) => (Math.abs(b.q - q[0]) < Math.abs(a.q - q[0]) ? b : a));
+      const near = solutions.reduce((a, b) => (turnBetween(b.q, q[0]) < turnBetween(a.q, q[0]) ? b : a));
       setStatus(r.unique ? "" : "warn", r.unique ? "" : "The tool passes " + which + " = " + fmt(mm(value), 1) + " mm " + solutions.length +
         " times" + (geometry.travel ? " between the crank's stops" : " a turn") + ", so there is no single answer (FourBar::inverse() gives none). Showing the nearest to the last pose: pick another from the list, or narrow the crank's stops.");
       fourForward(near.q, true);
     }
-    // the tool dragged to a point: the nearest place on its path. While dragging,
+    // the tool moved towards a point: the nearest place on its path. Dragged, it is
     // near where it is, so it does not jump to another stretch that passes close by.
     function fourNearest(x, y, anywhere) {
       if (!valid) { render(); return; }
-      const r = anywhere || !pose ? call("four_nearest", x, y, path.middle, Math.PI) : call("four_nearest", x, y, q[0], 0.6);
+      const r = call("four_nearest", x, y, q[0], anywhere || !pose ? Math.PI : 0.6);
       if (r.q !== null) fourForward(r.q);
     }
 
@@ -956,7 +960,7 @@
       els.axisName.textContent = axis;
       els.crossTable.textContent = "";
       // the one shown: the nearest (where the path runs level its angle is only so exact)
-      const off = (sol) => Math.abs(sol.q - q[0]);
+      const off = (sol) => turnBetween(sol.q, q[0]);
       const shown = solutions.length ? Math.min(...solutions.map(off)) : 0;
       for (const sol of solutions)
         pick(els.crossTable, [fmt(sol.q / DEG, 2), fmt(mm(sol.tool[0]), 2), fmt(mm(sol.tool[1]), 2)], off(sol) === shown && shown < 0.02, "Turn the crank here", () => fourForward(sol.q));
@@ -965,7 +969,7 @@
       const flipped = geometry.closure === "left" ? "right" : "left";
       for (const side of ["left", "right"]) {
         const p = side === geometry.closure ? pose : other;
-        if (p) pick(els.closeTable, [side, fmt(mm(p.tool[0]), 2), fmt(mm(p.tool[1]), 2)], side === geometry.closure, "Make this the configured assembly", () => {
+        if (p) pick(els.closeTable, [forms ? forms[side] : side, fmt(mm(p.tool[0]), 2), fmt(mm(p.tool[1]), 2)], side === geometry.closure, "Make this the configured assembly", () => {
           if (side !== flipped) return;
           els.closure.value = side;
           setGeometry(formToGeometry());
@@ -976,21 +980,22 @@
     }
 
     // ---- interaction ----
-    let drag = null; // {kind: "tool" | "a" | "b" | "pan", x, y, cx, cy}
+    let drag = null; // {kind: "tool" | "away" | "a" | "b" | "pan", x, y, cx, cy}
+    // what is under the pointer; "away" from all of it, the tool comes to the pointer
     function hit(sx, sy) {
-      if (!pose) return "tool";
+      if (!pose) return "away";
       const near = (p, r) => { const [x, y] = toScreen(p); return Math.hypot(x - sx, y - sy) <= r; };
       if (near(pose.tool, 12)) return "tool";
-      if (isFour()) return near(pose.crank_pin, 10) ? "a" : "tool";
+      if (isFour()) return near(pose.crank_pin, 10) ? "a" : "away";
       if (near(pose.knee_a, 10)) return "a";
       if (near(pose.knee_b, 10)) return "b";
-      return "tool";
+      return "away";
     }
     function pointer(e) { const r = els.view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
     function applyDrag(sx, sy) {
       const w = toWorld(sx, sy);
-      if (drag.kind === "tool" && isFour()) { fourNearest(w[0], w[1], !drag.moved); drag.moved = true; }
-      else if (drag.kind === "tool") solveInverse(w[0], w[1]);
+      if (drag.kind === "away" && isFour()) fourNearest(w[0], w[1], true);
+      else if (drag.kind === "tool" || drag.kind === "away") solveInverse(w[0], w[1]);
       else if (drag.kind === "a") solveForward(Math.atan2(w[1] - geometry.pivot_a[1], w[0] - geometry.pivot_a[0]), q[1]);
       else if (drag.kind === "b") solveForward(q[0], Math.atan2(w[1] - geometry.pivot_b[1], w[0] - geometry.pivot_b[0]));
     }
@@ -1000,6 +1005,7 @@
       try { els.view.setPointerCapture(e.pointerId); } catch (_) {}
       drag = e.shiftKey || e.button === 1 ? { kind: "pan", x: sx, y: sy, cx: view.cx, cy: view.cy } : { kind: hit(sx, sy) };
       if (drag.kind !== "pan") applyDrag(sx, sy);
+      if (drag.kind === "away") drag.kind = "tool"; // it is there now
     });
     els.view.addEventListener("pointermove", (e) => {
       const [sx, sy] = pointer(e);
@@ -1062,6 +1068,7 @@
                       "tool_x", "tool_y", "crank", "coupler", "rocker", "tool_link", "offset_x", "offset_y", "travel_on", "travel_min", "travel_max",
                       "bend_a", "bend_b", "closure", "knee_a_on", "knee_a_min", "knee_a_max", "knee_b_on", "knee_b_min", "knee_b_max"]) {
       els[id].addEventListener(els[id].tagName === "SELECT" || els[id].type === "checkbox" ? "change" : "input", () => {
+        if (!geometry) return;
         setGeometry(formToGeometry());
         resolve();
       });
