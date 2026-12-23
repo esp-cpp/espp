@@ -20,19 +20,51 @@
 namespace espp {
 namespace linkage {
 namespace detail {
-template <typename Linkage> struct Traits;
+/// A point of a linkage: one that moves with the pose, or a fixed one.
+template <typename Pose, std::floating_point T> struct Follow {
+  Vector2d<T> Pose::*moving{nullptr};
+  Vector2d<T> fixed{};
+  const Vector2d<T> &operator()(const Pose &pose) const {
+    return moving != nullptr ? pose.*moving : fixed;
+  }
+};
 
-/// Where a body the linkage does not have is: nowhere.
-template <std::floating_point T> Frame<T> no_frame() {
-  constexpr T nan = std::numeric_limits<T>::quiet_NaN();
-  return {.origin = Vector2d<T>{nan, nan}, .along = Vector2d<T>{nan, nan}};
-}
+/// A body of a linkage: a link from one point toward another, or one that does not turn.
+template <typename Pose, std::floating_point T> struct FollowBody {
+  Follow<Pose, T> origin{};                 ///< its origin
+  Follow<Pose, T> end{};                    ///< a point on its x axis
+  T inverse{0};                             ///< 1 / how far apart they are; 0 when it does not turn
+  Vector2d<T> along{Vector2d<T>::unit_x()}; ///< its x axis then
+  Frame<T> operator()(const Pose &pose) const {
+    const Vector2d<T> &from = origin(pose);
+    return {.origin = from, .along = inverse > 0 ? (end(pose) - from) * inverse : along};
+  }
+  /// One the linkage does not have, which is nowhere.
+  static FollowBody none() {
+    constexpr T nan = std::numeric_limits<T>::quiet_NaN();
+    return {.origin = {.fixed = Vector2d<T>{nan, nan}}, .along = Vector2d<T>{nan, nan}};
+  }
+};
 
-/// A body from one point toward another, `length` apart.
-template <std::floating_point T>
-Frame<T> link_frame(const Vector2d<T> &from, const Vector2d<T> &to, T length) {
-  return {.origin = from, .along = (to - from) / length};
-}
+/// A knee's range, or none, for telling which bends are well inside it without
+/// working out their angles.
+template <std::floating_point T> struct Stop {
+  Vector2d<T> middle{}; ///< the unit vector at the middle of the range
+  T cosine{-2};         ///< of half its width, less a little: with no range every bend is inside
+
+  /// Of a knee's range, if it has one.
+  static Stop of(const std::optional<AngleRange<T>> &range) {
+    if (!range || range->whole_turn())
+      return {};
+    return {.middle = direction((range->min + range->max) / 2),
+            .cosine = std::cos((range->max - range->min) / 2) + T(0.001)};
+  }
+  /// Whether a bend is well inside, given as a vector of any length at its angle.
+  bool well_inside(const Vector2d<T> &bend) const {
+    const T ahead = middle.dot(bend); // its cosine, times its length
+    return ahead * std::abs(ahead) > cosine * std::abs(cosine) * bend.magnitude_squared();
+  }
+};
 
 template <std::floating_point T> struct Traits<FiveBar<T>> {
   using Linkage = FiveBar<T>;
@@ -41,6 +73,11 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
   using Pose = typename Linkage::Pose;
   using Joints = Vector; ///< (q_a, q_b)
   static constexpr size_t kJoints = 2;
+  using Arms = std::array<Vector, kJoints>; ///< the driven links, from pivot to knee
+  /// The linkage's own stops, for stops().
+  struct Stops {
+    Stop<T> knee_a{}, knee_b{};
+  };
 
   static bool finite(const Pose &p) {
     return detail::finite(p.q) && detail::finite(p.knee_a) && detail::finite(p.knee_b) &&
@@ -68,51 +105,62 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return a != b && a != p && b != p && !(on_distal_a(a) && on_distal_a(b) && on_distal_a(p));
   }
 
-  static Vector point(const Linkage &five, const Pose &pose, Point p) {
+  /// How to find a point in a pose.
+  static Follow<Pose, T> follow(const Linkage &five, Point p) {
     switch (p) {
     case Point::Joint:
-      return pose.joint;
+      return {.moving = &Pose::joint};
     case Point::PivotA:
-      return five.config().pivot_a;
+      return {.fixed = five.config().pivot_a};
     case Point::PivotB:
-      return five.config().pivot_b;
+      return {.fixed = five.config().pivot_b};
     case Point::KneeA:
-      return pose.knee_a;
+      return {.moving = &Pose::knee_a};
     case Point::KneeB:
-      return pose.knee_b;
+      return {.moving = &Pose::knee_b};
     default:
-      return pose.tool;
+      return {.moving = &Pose::tool};
     }
   }
 
-  static Frame<T> frame(const Linkage &five, const Pose &pose, Body body) {
-    const auto &c = five.config();
+  /// How to find a body in a pose.
+  static FollowBody<Pose, T> follow(const Linkage &five, Body body) {
+    const auto link = [&](Point from, Point to, T inverse) {
+      return FollowBody<Pose, T>{
+          .origin = follow(five, from), .end = follow(five, to), .inverse = inverse};
+    };
     switch (body) {
     case Body::Tool:
-      return {.origin = pose.tool};
+      return {.origin = follow(five, Point::Tool)};
     case Body::ProximalA:
-      return link_frame(c.pivot_a, pose.knee_a, c.proximal_a);
+      return link(Point::PivotA, Point::KneeA, five.inverse_.proximal_a);
     case Body::DistalA:
-      return link_frame(pose.knee_a, pose.joint, c.distal_a);
+      return link(Point::KneeA, Point::Joint, five.inverse_.distal_a);
     case Body::ProximalB:
-      return link_frame(c.pivot_b, pose.knee_b, c.proximal_b);
+      return link(Point::PivotB, Point::KneeB, five.inverse_.proximal_b);
     case Body::DistalB:
-      return link_frame(pose.knee_b, pose.joint, c.distal_b);
+      return link(Point::KneeB, Point::Joint, five.inverse_.distal_b);
     case Body::Ground:
       return {};
     default:
-      return no_frame<T>();
+      return FollowBody<Pose, T>::none();
     }
   }
 
-  /// The knee ranges: how far inside the nearer stop.
-  static T stops(const Linkage &five, const Pose &pose) {
+  static Stops stops_of(const Linkage &five) {
+    const auto &c = five.config();
+    return {.knee_a = Stop<T>::of(c.knee_a), .knee_b = Stop<T>::of(c.knee_b)};
+  }
+  /// The knee ranges: how far inside the nearer stop, or 0 well inside both.
+  static T stops(const Linkage &five, const Stops &stops, const Pose &pose) {
     const auto &c = five.config();
     T margin = std::numeric_limits<T>::infinity();
-    if (c.knee_a)
-      margin = std::min(margin, c.knee_a->depth(pose.knee_angle_a));
-    if (c.knee_b)
-      margin = std::min(margin, c.knee_b->depth(pose.knee_angle_b));
+    const auto knee = [&](const auto &range, const Stop<T> &stop, const Vector &bend) {
+      if (range)
+        margin = std::min(margin, stop.well_inside(bend) ? T(0) : range->depth(angle_of(bend)));
+    };
+    knee(c.knee_a, stops.knee_a, five.knee_a_bend(pose));
+    knee(c.knee_b, stops.knee_b, five.knee_b_bend(pose));
     return margin;
   }
   /// The middle of a joint's travel, where the linkage's own configuration gives it.
@@ -121,14 +169,8 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
   /// |sin| between the links that hold the joint, and the driven links and the next:
   /// FiveBar::singularity()'s, without the condition number it also works out.
   static std::array<T, 2> sines(const Linkage &five, const Pose &pose) {
-    const auto &c = five.config();
-    const Vector to_a = pose.knee_a - c.pivot_a, to_b = pose.knee_b - c.pivot_b;
-    const Vector from_a = pose.joint - pose.knee_a, from_b = pose.joint - pose.knee_b;
-    const Vector to_tool = pose.tool - pose.knee_a;
-    const T serial_a = std::abs(to_a.cross(to_tool)) / (c.proximal_a * to_tool.magnitude());
-    const T serial_b = std::abs(to_b.cross(from_b)) / (c.proximal_b * c.distal_b);
-    return {std::abs(from_a.cross(from_b)) / (c.distal_a * c.distal_b),
-            std::min(serial_a, serial_b)};
+    const auto s = five.sines_of(pose);
+    return {s.parallel, std::min(s.serial_a, s.serial_b)};
   }
   static std::optional<std::array<T, kJoints>> torques(const Linkage &five, const Pose &pose,
                                                        const Vector &force) {
@@ -138,18 +180,30 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return std::array<T, kJoints>{tau->x(), tau->y()};
   }
   /// The linkage's size, for rounding and step lengths.
-  static T size(const Linkage &five) {
-    const auto &c = five.config();
-    return c.proximal_a + c.distal_a + c.proximal_b + c.distal_b + c.tool.magnitude();
+  static T size(const Linkage &five) { return five.size_; }
+
+  /// The driven links at joint angles, and in a pose of the solver's.
+  static Arms arms_at(const Linkage &five, const Joints &q) {
+    return {five.arm_a_at(q.x()), five.arm_b_at(q.y())};
   }
-  /// The configured assembly with the tool here, its knees where they may be.
+  static Arms arms_of(const Linkage &five, const Pose &pose) {
+    return {pose.knee_a - five.config().pivot_a, pose.knee_b - five.config().pivot_b};
+  }
+  /// Linkage::matches(), with the driven links at the pose's joint angles.
+  static bool matches(const Linkage &five, const Pose &pose, const Arms &arms) {
+    return five.fits(pose, arms[0], arms[1]);
+  }
+  /// The pose at joint angles, with the driven links at them, without its other angles.
+  /// Whether there is one.
+  static bool close(const Linkage &five, const Joints &q, const Arms &arms, Pose &pose) {
+    return five.close(q, arms[0], arms[1], pose);
+  }
+  /// Fill in the other angles.
+  static void set_angles(const Linkage &five, Pose &pose) { five.set_knee_angles(pose); }
+  /// The configured assembly with the tool here, its knees where they may be, without
+  /// its other angles.
   static std::optional<Pose> solve(const Linkage &five, const Vector &tool) {
-    const auto all = five.inverse_all(tool);
-    const auto found =
-        std::find_if(all.begin(), all.end(), [](const auto &s) { return s.configured; });
-    if (found == all.end())
-      return std::nullopt;
-    return found->pose;
+    return five.solve(tool);
   }
 };
 
@@ -160,6 +214,8 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
   using Pose = typename Linkage::Pose;
   using Joints = T; ///< the crank
   static constexpr size_t kJoints = 1;
+  using Arms = std::array<Vector, kJoints>;
+  struct Stops {}; ///< nothing to work out
 
   static bool finite(const Pose &p) {
     return std::isfinite(p.q) && detail::finite(p.crank_pin) && detail::finite(p.joint) &&
@@ -191,41 +247,45 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
     return a != b && a != p && b != p && !(on_tool_link(a) && on_tool_link(b) && on_tool_link(p));
   }
 
-  static Vector point(const Linkage &four, const Pose &pose, Point p) {
+  static Follow<Pose, T> follow(const Linkage &four, Point p) {
     switch (p) {
     case Point::Joint:
-      return pose.joint;
+      return {.moving = &Pose::joint};
     case Point::PivotA:
-      return four.config().pivot_a;
+      return {.fixed = four.config().pivot_a};
     case Point::PivotB:
-      return four.config().pivot_b;
+      return {.fixed = four.config().pivot_b};
     case Point::CrankPin:
-      return pose.crank_pin;
+      return {.moving = &Pose::crank_pin};
     default:
-      return pose.tool;
+      return {.moving = &Pose::tool};
     }
   }
 
-  static Frame<T> frame(const Linkage &four, const Pose &pose, Body body) {
-    const auto &c = four.config();
+  static FollowBody<Pose, T> follow(const Linkage &four, Body body) {
+    const auto link = [&](Point from, Point to, T inverse) {
+      return FollowBody<Pose, T>{
+          .origin = follow(four, from), .end = follow(four, to), .inverse = inverse};
+    };
     switch (body) {
     case Body::Tool:
-      return {.origin = pose.tool};
+      return {.origin = follow(four, Point::Tool)};
     case Body::Crank:
-      return link_frame(c.pivot_a, pose.crank_pin, c.crank);
+      return link(Point::PivotA, Point::CrankPin, four.inverse_.crank);
     case Body::Coupler:
-      return link_frame(pose.crank_pin, pose.joint, c.coupler);
+      return link(Point::CrankPin, Point::Joint, four.inverse_.coupler);
     case Body::Rocker:
-      return link_frame(c.pivot_b, pose.joint, c.rocker);
+      return link(Point::PivotB, Point::Joint, four.inverse_.rocker);
     case Body::Ground:
       return {};
     default:
-      return no_frame<T>();
+      return FollowBody<Pose, T>::none();
     }
   }
 
+  static Stops stops_of(const Linkage &) { return {}; }
   /// The crank's travel.
-  static T stops(const Linkage &four, const Pose &pose) {
+  static T stops(const Linkage &four, const Stops &, const Pose &pose) {
     const auto &travel = four.config().travel;
     return travel ? travel->depth(pose.q) : std::numeric_limits<T>::infinity();
   }
@@ -247,10 +307,19 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
       return std::nullopt;
     return std::array<T, kJoints>{*tau};
   }
-  static T size(const Linkage &four) {
-    const auto &c = four.config();
-    return c.crank + c.coupler + c.rocker + c.pivot_a.distance(c.pivot_b) + c.tool.magnitude();
+  static T size(const Linkage &four) { return four.size_; }
+
+  static Arms arms_at(const Linkage &four, const Joints &q) { return {four.crank_at(q)}; }
+  static Arms arms_of(const Linkage &four, const Pose &pose) {
+    return {pose.crank_pin - four.config().pivot_a};
   }
+  static bool matches(const Linkage &four, const Pose &pose, const Arms &arms) {
+    return four.fits(pose, arms[0]);
+  }
+  static bool close(const Linkage &four, const Joints &q, const Arms &arms, Pose &pose) {
+    return four.close(q, arms[0], pose);
+  }
+  static void set_angles(const Linkage &four, Pose &pose) { four.set_link_angles(pose); }
 };
 } // namespace detail
 } // namespace linkage

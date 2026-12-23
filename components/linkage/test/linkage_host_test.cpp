@@ -841,6 +841,71 @@ TEST_CASE("float: near the reach, inverse() keeps the configured bend") {
   }
 }
 
+TEST_CASE("float: with the distal links in line, inverse() finds what forward() gives") {
+  // the joint is then on the line between the knees, and which side of it is rounding
+  using Vec = espp::Vector2d<float>;
+  int found = 0;
+  for (float q = -1.4f; q < 1.4f; q += 0.0137f) {
+    const float base = 0.5f + 0.4f * std::cos(q); // the knees as far apart as the links reach
+    for (const auto side : {Side::Left, Side::Right}) {
+      const FiveBar<float> five({.pivot_b = Vec(base, 0),
+                                 .proximal_a = 0.2f,
+                                 .distal_a = 0.3f,
+                                 .proximal_b = 0.2f,
+                                 .distal_b = 0.2f,
+                                 .tool = Vec(0.1f, 0.05f),
+                                 .bend_a = q > 0 ? Bend::Cw : Bend::Ccw,
+                                 .bend_b = q > 0 ? Bend::Ccw : Bend::Cw,
+                                 .closure = side});
+      const auto pose = five.forward(Vec(q, std::numbers::pi_v<float> - q));
+      if (!pose || std::abs(q) < 0.4f) // (and not where the arms are straight as well)
+        continue;
+      found++;
+      CHECK(five.inverse(pose->tool).has_value());
+    }
+  }
+  CHECK(found > 200);
+}
+
+TEST_CASE_TEMPLATE("an arm folded right back over itself, at the inner end of its reach", T, float,
+                   double) {
+  using Linkage = FiveBar<T>;
+  using Vec = espp::Vector2d<T>;
+  constexpr T epsilon = std::numeric_limits<T>::epsilon();
+  int solved = 0;
+  // the first link the shorter, whose knee is then behind the pivot, and the longer
+  for (const T first : {T(0.1), T(0.3)}) {
+    const T second = T(0.4) - first, inner = std::abs(first - second);
+    const Linkage five({.pivot_b = Vec(T(0.25), 0),
+                        .proximal_a = first,
+                        .distal_a = second,
+                        .proximal_b = T(0.25),
+                        .distal_b = T(0.3)});
+    REQUIRE(five.is_valid());
+    for (T angle = -3; angle < 3; angle += T(0.21)) {
+      const Vec way(std::cos(angle), std::sin(angle));
+      const Vec knee = way * (first < second ? -first : first);
+      // on it, and nearer by less than the links' lengths round by
+      for (const T nearer : {T(0), T(100) * epsilon}) {
+        const Vec tool = way * (inner - nearer);
+        const auto all = five.inverse_all(tool);
+        // there whenever there is one a little further out, where it is not folded
+        CHECK(all.empty() == five.inverse_all(way * (inner + T(1000) * epsilon)).empty());
+        for (const auto &s : all) {
+          solved++;
+          // (the bend is the root of a small difference: that much of it can be left)
+          CHECK(s.pose.knee_a.distance(knee) < 40 * std::sqrt(epsilon));
+          CHECK(s.pose.tool.distance(tool) < 300 * epsilon);
+          CHECK(s.pose.knee_a.distance(s.pose.joint) == doctest::Approx(second).epsilon(1e-5));
+          CHECK(std::abs(s.pose.knee_angle_a) > T(std::numbers::pi) - 200 * std::sqrt(epsilon));
+        }
+      }
+      CHECK(five.inverse_all(way * (inner - T(3000) * epsilon)).empty());
+    }
+  }
+  CHECK(solved > 60);
+}
+
 TEST_CASE("float: a pose on a knee stop is inside it, forward and inverse") {
   Random random;
   const auto base = to_float(stem_seat().config);

@@ -227,25 +227,28 @@ limit says so, and it runs on the controller it protects: it does not replace
 mechanical stops or a separate safety monitor. Two linkages that can hit each
 other need a check of their own (`linkage::gap()` takes parts of both).
 
-Measured in float on an ESP32-S3 at 240 MHz, built with `-O2` and with 32 KB of
-instruction cache:
+Measured in float on an ESP32-S3 at 240 MHz, built with `-O2`:
 
 | | exact | with a `joint_error` |
 |---|---|---|
-| `check()` against the STEM's four limits | 21 µs | 0.22 ms |
-| `check()` against those and a `Clearance` | 37 µs | 0.37 ms |
-| `check_line()` over 210 mm of its travel (180 poses) | 15 ms | 52 ms |
+| `check()` against the STEM's four limits | 17 µs | 42 µs |
+| `check()` against those and a `Clearance` | 19 µs | 56 µs |
+| `check_line()` over 210 mm of its travel (180 poses) | 3.7 ms | 9.2 ms |
+| the same line, and a `Clearance` | | 11.4 ms |
+| `check()` of a four-bar against a `Clearance` | 9 µs | 15 µs |
 
-Solving a pose takes 12 µs. So check a move once before it starts, and poses in the
-control loop: solving and checking with a joint error and a clearance fits a 1 kHz
-loop, at 0.45 ms, while both cores check moves. Three things matter for that:
+Solving a five-bar's pose takes 8 µs, a four-bar's 6 µs. No pose in the STEM's reach
+takes longer than 0.12 ms to check with a joint error and a clearance: the slowest are
+outside a limit, where it works out by how much. So a 1 kHz loop that solves and checks
+one takes 8 % of a core, and 13 % while both cores check moves as well, which can wait
+their turn in a task of low priority. What makes a difference:
 
-- **The instruction cache.** With the S3's default 16 KB the code of a few kinds of
-  limit does not fit, and that same check in that loop takes 1.2 ms. Set
-  `CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB`.
 - **The build.** With ESP-IDF's defaults (160 MHz, `-Og`) everything takes two to
-  three times as long.
-- **The outlines.** Those with many corners cost the most, so list them last.
+  four times as long.
+- **The instruction cache.** Where other code competes for the S3's default 16 KB,
+  `CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB` keeps it all in: that busy loop then takes
+  8 % too.
+- **The limits.** An outline costs by its corners, so list those with many last.
 
 The task that checks moves needs about 4 kB of stack for it. Checking does not
 allocate, and tasks on both cores can share a workspace, if a `Custom` function in it

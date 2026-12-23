@@ -43,6 +43,31 @@ TEST_CASE_TEMPLATE("wrap_angle maps any angle to [-pi, pi]", T, float, double) {
   }
 }
 
+TEST_CASE_TEMPLATE("wrap_angle is std::remainder, to the last bit", T, float, double) {
+  // the quick way for angles up to a turn and a half has to give what the slow one does
+  constexpr T pi = std::numbers::pi_v<T>;
+  const auto same = [&](T angle) {
+    if (espp::wrap_angle(angle) != std::remainder(angle, 2 * pi))
+      FAIL_CHECK("not the same for ", angle);
+  };
+  int looked = 0;
+  for (const T middle : {T(0), pi, 2 * pi, T(9), 3 * pi, 5 * pi}) {
+    // each number next to the turning points, and a sweep of the rest
+    for (T up = middle, down = middle; looked % 1000 != 999; looked++) {
+      for (const T angle : {up, down, -up, -down})
+        same(angle);
+      up = std::nextafter(up, T(100));
+      down = std::nextafter(down, T(-100));
+    }
+    looked++;
+  }
+  for (T angle = -40; angle < 40; angle += T(0.00137))
+    same(angle);
+  CHECK(looked > 5000);
+  CHECK(std::isnan(espp::wrap_angle(std::numeric_limits<T>::quiet_NaN())));
+  CHECK(std::isnan(espp::wrap_angle(std::numeric_limits<T>::infinity())));
+}
+
 TEST_CASE_TEMPLATE("wrap_angle_positive maps any angle to [0, 2 pi)", T, float, double) {
   const T two_pi = T(2) * std::numbers::pi_v<T>;
   CHECK(espp::wrap_angle_positive(T(0)) == T(0));

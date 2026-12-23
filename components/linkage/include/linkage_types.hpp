@@ -6,6 +6,8 @@
 #include <limits>
 #include <numbers>
 
+#include "angle.hpp"
+
 namespace espp {
 namespace linkage {
 /// Which way a knee bends: the link after the knee turns counter-clockwise or
@@ -77,13 +79,12 @@ template <std::floating_point T> struct AngleRange {
    *         or the range is not valid.
    */
   T depth(T angle) const {
-    constexpr T whole = 2 * std::numbers::pi_v<T>;
     if (!std::isfinite(angle) || !is_valid())
       return std::numeric_limits<T>::quiet_NaN();
     if (whole_turn())
       return std::numeric_limits<T>::infinity();
     // from the middle of the range, the shorter way round
-    const T from_middle = std::remainder(angle - (min + max) / 2, whole);
+    const T from_middle = wrap_angle(angle - (min + max) / 2);
     return (max - min) / 2 - std::abs(from_middle);
   }
 

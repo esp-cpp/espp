@@ -45,13 +45,16 @@ template <std::floating_point T> struct Frame {
   Vector2d<T> along{Vector2d<T>::unit_x()}; ///< its x axis, a unit vector (y is a quarter turn on)
 
   /// A point of the body, in the plane.
-  Vector2d<T> to_plane(const Vector2d<T> &p) const {
-    return origin + along * p.x() + along.perpendicular() * p.y();
-  }
+  Vector2d<T> to_plane(const Vector2d<T> &p) const { return origin + turn_to_plane(p); }
   /// A point of the plane, in the body.
-  Vector2d<T> to_body(const Vector2d<T> &p) const {
-    const Vector2d<T> d = p - origin;
-    return Vector2d<T>{along.dot(d), along.cross(d)};
+  Vector2d<T> to_body(const Vector2d<T> &p) const { return turn_to_body(p - origin); }
+  /// A direction of the body, in the plane.
+  Vector2d<T> turn_to_plane(const Vector2d<T> &v) const {
+    return along * v.x() + along.perpendicular() * v.y();
+  }
+  /// A direction of the plane, in the body.
+  Vector2d<T> turn_to_body(const Vector2d<T> &v) const {
+    return Vector2d<T>{along.dot(v), along.cross(v)};
   }
 };
 
@@ -128,6 +131,74 @@ template <std::floating_point T> struct Bounds {
   }
 };
 
+namespace detail {
+/**
+ * linkage::gap(), for two parts that are asked about in one pose after another, near
+ * each other: the direction in the plane that they were apart along the last time is
+ * kept, along which they usually still are, and that is quick to tell.
+ */
+template <std::floating_point T> class GapFinder {
+public:
+  /// As linkage::gap(). The parts and their bounds have to stay where they are, and
+  /// `axis` is the direction kept: zero at first.
+  GapFinder(const Part<T> &a, const Bounds<T> &bounds_a, const Part<T> &b,
+            const Bounds<T> &bounds_b, T enough, T rounding, Vector2d<T> &axis)
+      : a_(a)
+      , b_(b)
+      , bounds_a_(bounds_a)
+      , bounds_b_(bounds_b)
+      , enough_(std::max(enough, T(0)))
+      , rounding_(rounding)
+      , circles_(enough_ + bounds_a.radius + bounds_b.radius)
+      , strip_(enough_ + a.radius + b.radius)
+      , axis_(axis) {}
+
+  /// The gap with their bodies here.
+  T operator()(const Frame<T> &frame_a, const Frame<T> &frame_b) {
+    const Vector2d<T> between =
+        frame_b.to_plane(bounds_b_.centre) - frame_a.to_plane(bounds_a_.centre);
+    const T distance_squared = between.magnitude_squared();
+    if (!std::isfinite(distance_squared))
+      return std::numeric_limits<T>::quiet_NaN();
+    // the circles round them, then a strip between them: neither needs a root or a division
+    if (distance_squared >= circles_ * circles_)
+      return enough_;
+    if (!(axis_.magnitude_squared() > 0))
+      axis_ = between;
+    if (apart_along(a_.outline, frame_a.turn_to_body(axis_), b_.outline,
+                    frame_b.turn_to_body(axis_), axis_.dot(frame_b.origin - frame_a.origin),
+                    strip_))
+      return enough_;
+    return measure(frame_a, frame_b);
+  }
+
+protected:
+  /// The gap itself, and the direction it is along.
+  T measure(const Frame<T> &frame_a, const Frame<T> &frame_b) {
+    // everything in a's frame: only b's points need moving
+    const Frame<T> b_in_a{.origin = frame_a.to_body(frame_b.origin),
+                          .along = frame_a.turn_to_body(frame_b.along)};
+    const T apart = std::sqrt(b_in_a.origin.magnitude_squared());
+    const T touching =
+        std::max(rounding_, length_tolerance(apart + bounds_a_.radius + bounds_b_.radius));
+    Vector2d<T> way;
+    const T gap = outline_gap(
+        a_.outline, b_.outline, [&](const Vector2d<T> &p) { return b_in_a.to_plane(p); },
+        [&](const Vector2d<T> &p) { return b_in_a.to_body(p); }, touching,
+        bounds_a_.convex && bounds_b_.convex, way);
+    axis_ = frame_a.turn_to_plane(way);
+    return gap - a_.radius - b_.radius;
+  }
+
+  const Part<T> &a_, &b_;
+  const Bounds<T> &bounds_a_, &bounds_b_;
+  T enough_, rounding_;
+  T circles_; ///< how far apart the middles of the circles round them are enough
+  T strip_;   ///< how wide a strip between the outlines is
+  Vector2d<T> &axis_;
+};
+} // namespace detail
+
 /**
  * @brief The gap between two parts.
  * @param a A part, and where its body is.
@@ -155,24 +226,8 @@ T gap(const Part<T> &a, const Frame<T> &frame_a, const Bounds<T> &bounds_a, cons
       T enough = std::numeric_limits<T>::infinity(), T rounding = T(0)) {
   if (a.outline.empty() || b.outline.empty())
     return std::numeric_limits<T>::quiet_NaN();
-  const T apart = frame_a.to_plane(bounds_a.centre).distance(frame_b.to_plane(bounds_b.centre)) -
-                  bounds_a.radius - bounds_b.radius;
-  if (!std::isfinite(apart))
-    return std::numeric_limits<T>::quiet_NaN();
-  if (apart >= enough)
-    return apart;
-  // everything in a's frame: only b's points need moving
-  const Frame<T> b_in_a{
-      .origin = frame_a.to_body(frame_b.origin),
-      .along = Vector2d<T>{frame_a.along.dot(frame_b.along), frame_a.along.cross(frame_b.along)}};
-  const T touching =
-      std::max(rounding, detail::length_tolerance(b_in_a.origin.magnitude() + bounds_a.radius +
-                                                  bounds_b.radius));
-  return detail::outline_gap(
-             a.outline, b.outline, [&](const Vector2d<T> &p) { return b_in_a.to_plane(p); },
-             [&](const Vector2d<T> &p) { return b_in_a.to_body(p); }, touching,
-             bounds_a.convex && bounds_b.convex) -
-         a.radius - b.radius;
+  Vector2d<T> axis;
+  return detail::GapFinder<T>(a, bounds_a, b, bounds_b, enough, rounding, axis)(frame_a, frame_b);
 }
 
 /// @brief The gap between two parts, asked once: what Bounds::of() finds is not kept.
