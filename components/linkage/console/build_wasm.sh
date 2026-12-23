@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build the linkage console's C++ side (espp::FiveBar and what the page asks of
-# it, linkage_console.hpp) for the linkage_console web app, with a pinned
-# Emscripten:
+# Build the linkage console's C++ side (espp::FiveBar, espp::FourBar and what the
+# page asks of them, linkage_console.hpp) for the linkage_console web app, with a
+# pinned Emscripten:
 #
 #   source <emsdk>/emsdk_env.sh   # emsdk install 4.0.10 && emsdk activate 4.0.10
 #   components/linkage/console/build_wasm.sh [out.js]
@@ -29,7 +29,7 @@ em++ -std=c++23 -Oz -fno-exceptions -flto -I"$here" -I"$components/linkage/inclu
   "$here/linkage_console_wasm.cpp" \
   -sMODULARIZE -sEXPORT_NAME=LinkageSolverModule -sENVIRONMENT=web,node -sSINGLE_FILE=1 \
   -sALLOW_MEMORY_GROWTH -sFILESYSTEM=0 -sASSERTIONS=0 \
-  -sEXPORTED_FUNCTIONS=_lk_presets,_lk_set,_lk_precision,_lk_forward,_lk_inverse,_lk_workspace \
+  -sEXPORTED_FUNCTIONS=_lk_presets,_lk_set,_lk_precision,_lk_forward,_lk_inverse,_lk_workspace,_lk_four_set,_lk_four_forward,_lk_four_inverse,_lk_four_nearest,_lk_four_path \
   -sEXPORTED_RUNTIME_METHODS=UTF8ToString \
   -o "$out"
 echo "wrote $out ($(wc -c < "$out" | tr -d ' ') bytes)"

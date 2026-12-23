@@ -4,15 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>espp Linkage Console</title>
-  <meta name="description" content="Design and check a five-bar linkage with the solver espp's firmware runs: drag the tool for inverse kinematics (every assembly, the configured one highlighted), move the joints for forward kinematics, see the reachable workspace shaded by how well-conditioned it is, the singularities and the motor torques for a load, and edit, load and save the geometry as an espp.linkage/1 file. The kinematics are espp's C++ (linkage's FiveBar) compiled to WebAssembly.">
+  <meta name="description" content="Design and check a five-bar or four-bar linkage with the solver espp's firmware runs: drag the tool for inverse kinematics (every assembly, the configured one highlighted), move the joints for forward kinematics, see the reachable workspace or the tool's path shaded by how well-conditioned it is, the singularities and the motor torques for a load, and edit, load and save the geometry as an espp.linkage/1 file. The kinematics are espp's C++ (linkage's FiveBar and FourBar) compiled to WebAssembly.">
   <meta name="espp-category" content="motor control">
   <!--
     espp Linkage Console
 
-    The C++ side (components/linkage/console/linkage_console.hpp: espp::FiveBar,
-    the solver the firmware runs, in double or in float, and what this page
-    asks of it) is compiled to
-    WebAssembly by components/linkage/console/build_wasm.sh into
+    The C++ side (components/linkage/console/linkage_console.hpp: espp::FiveBar
+    and espp::FourBar, the solvers the firmware runs, in double or in float, and
+    what this page asks of them) is compiled to WebAssembly by components/linkage/console/build_wasm.sh into
     linkage_solver.js next to this page (gitignored; the docs build publishes it
     with the apps). This page only draws the JSON it returns.
 
@@ -26,7 +25,7 @@
       --accent:#2563eb; --accent-hover:#1d4ed8; --accent-contrast:#fff; --danger:#dc2626; --ok:#16a34a;
       --warn:#b45309; --input-bg:#fff; --input-border:#c3cbd6; --chip-bg:#eef2f8; --row-alt:#f7f9fc;
       --shadow:0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04);
-      --arm-a:#c2410c; --arm-b:#0e7490; --tool:#7c3aed; --ground:#5c6675; --grid:#e4e8ef; --grid-major:#cfd6e0;
+      --arm-a:#c2410c; --arm-b:#0e7490; --tool:#7c3aed; --coupler:#475569; --ground:#5c6675; --grid:#e4e8ef; --grid-major:#cfd6e0;
       --ghost:#8a94a6; --canvas-bg:#fbfcfe;
     }
     @media (prefers-color-scheme: dark) {
@@ -35,7 +34,7 @@
         --accent:#3b82f6; --accent-hover:#60a5fa; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
         --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
         --shadow:0 1px 3px rgba(0,0,0,.4);
-        --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
+        --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --coupler:#cbd5e1; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
         --ghost:#5f6b80; --canvas-bg:#0e1219;
       }
     }
@@ -44,7 +43,7 @@
       --accent:#3b82f6; --accent-hover:#60a5fa; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
       --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
       --shadow:0 1px 3px rgba(0,0,0,.4);
-      --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
+      --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --coupler:#cbd5e1; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
       --ghost:#5f6b80; --canvas-bg:#0e1219;
     }
     * { box-sizing: border-box; }
@@ -60,6 +59,8 @@
     .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 0 0 10px; }
     .panel h3 { font-size: 12px; color: var(--text-muted); margin: 12px 0 6px; font-weight: 600; }
     [hidden] { display: none !important; }
+    /* data-for: only for that type of linkage */
+    body:not([data-kind="four_bar"]) [data-for="four_bar"], body[data-kind="four_bar"] [data-for="five_bar"] { display: none !important; }
     .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .row + .row { margin-top: 8px; }
     .muted { color: var(--text-muted); font-size: 12.5px; }
@@ -92,6 +93,7 @@
     table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
     th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--panel-border); font-size: 12.5px; white-space: nowrap; }
     th { color: var(--text-muted); font-weight: 600; }
+    th.num { text-align: right; }
     td.num { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     tr.configured td { font-weight: 700; color: var(--text); }
     tr.configured td:first-child { box-shadow: inset 3px 0 0 var(--tool); }
@@ -143,29 +145,56 @@
             <span class="lbl"><i class="swatch" style="background:var(--arm-a)"></i>A</span><input id="pivot_ax" type="number" step="1" aria-label="Pivot A x (mm)"><input id="pivot_ay" type="number" step="1" aria-label="Pivot A y (mm)">
             <span class="lbl"><i class="swatch" style="background:var(--arm-b)"></i>B</span><input id="pivot_bx" type="number" step="1" aria-label="Pivot B x (mm)"><input id="pivot_by" type="number" step="1" aria-label="Pivot B y (mm)">
           </div>
+          <div class="muted" data-for="four_bar" style="margin-top:6px;">A: the driven crank's. B: the rocker's.</div>
           <h3>Links (mm)</h3>
-          <div class="fields">
+          <div class="fields" data-for="four_bar">
+            <span></span><span class="hdr">length</span><span></span>
+            <span class="lbl"><i class="swatch" style="background:var(--arm-a)"></i>Crank</span><input id="crank" type="number" step="1" min="0" aria-label="Crank length (mm)"><span></span>
+            <span class="lbl"><i class="swatch" style="background:var(--coupler)"></i>Coupler</span><input id="coupler" type="number" step="1" min="0" aria-label="Coupler length (mm)"><span></span>
+            <span class="lbl"><i class="swatch" style="background:var(--arm-b)"></i>Rocker</span><input id="rocker" type="number" step="1" min="0" aria-label="Rocker length (mm)"><span></span>
+          </div>
+          <div class="fields" data-for="five_bar">
             <span></span><span class="hdr">proximal</span><span class="hdr">distal</span>
             <span class="lbl"><i class="swatch" style="background:var(--arm-a)"></i>Arm A</span><input id="proximal_a" type="number" step="1" min="0" aria-label="Arm A proximal length (mm)"><input id="distal_a" type="number" step="1" min="0" aria-label="Arm A distal length (mm)">
             <span class="lbl"><i class="swatch" style="background:var(--arm-b)"></i>Arm B</span><input id="proximal_b" type="number" step="1" min="0" aria-label="Arm B proximal length (mm)"><input id="distal_b" type="number" step="1" min="0" aria-label="Arm B distal length (mm)">
           </div>
-          <h3>Tool, from the joint along distal A (mm)</h3>
+          <h3 data-for="five_bar">Tool, from the joint along distal A (mm)</h3>
+          <h3 data-for="four_bar">Tool, from the joint along its link (mm)</h3>
+          <div class="fields" data-for="four_bar" style="margin-bottom:6px;">
+            <span class="lbl">On the</span>
+            <select id="tool_link" aria-label="The link that carries the tool" style="grid-column: span 2;"><option value="rocker">rocker</option><option value="coupler">coupler</option></select>
+          </div>
           <div class="fields">
             <span></span><span class="hdr">along</span><span class="hdr">across</span>
-            <span class="lbl"><i class="swatch" style="background:var(--tool)"></i>Tool</span><input id="tool_x" type="number" step="1" aria-label="Tool along distal A (mm)"><input id="tool_y" type="number" step="1" aria-label="Tool across distal A (mm)">
+            <span class="lbl"><i class="swatch" style="background:var(--tool)"></i>Tool</span><input id="tool_x" type="number" step="1" aria-label="Tool along its link (mm)"><input id="tool_y" type="number" step="1" aria-label="Tool across its link (mm)">
+          </div>
+          <div data-for="four_bar">
+            <h3>Held level by a parallel link (mm)</h3>
+            <div class="fields">
+              <span></span><span class="hdr">x</span><span class="hdr">y</span>
+              <span class="lbl">Offset</span><input id="offset_x" type="number" step="1" aria-label="Parallel offset x (mm)"><input id="offset_y" type="number" step="1" aria-label="Parallel offset y (mm)">
+            </div>
+            <div class="muted" style="margin-top:4px;">Added to the tool whatever the pose: a wheel on a fork that a parallel link keeps upright.</div>
           </div>
           <h3>Assembly</h3>
           <div class="fields">
-            <span class="lbl">Knee A</span>
-            <select id="bend_a" aria-label="Knee A bends" style="grid-column: span 2;"><option value="ccw">bends counter-clockwise</option><option value="cw">bends clockwise</option></select>
-            <span class="lbl">Knee B</span>
-            <select id="bend_b" aria-label="Knee B bends" style="grid-column: span 2;"><option value="ccw">bends counter-clockwise</option><option value="cw">bends clockwise</option></select>
+            <span class="lbl" data-for="five_bar">Knee A</span>
+            <select id="bend_a" data-for="five_bar" aria-label="Knee A bends" style="grid-column: span 2;"><option value="ccw">bends counter-clockwise</option><option value="cw">bends clockwise</option></select>
+            <span class="lbl" data-for="five_bar">Knee B</span>
+            <select id="bend_b" data-for="five_bar" aria-label="Knee B bends" style="grid-column: span 2;"><option value="ccw">bends counter-clockwise</option><option value="cw">bends clockwise</option></select>
             <span class="lbl">Joint</span>
             <select id="closure" aria-label="The joint closes" style="grid-column: span 2;"><option value="left">left of knee A → knee B</option><option value="right">right of knee A → knee B</option></select>
           </div>
           <div class="muted" style="margin-top:6px;">Not sure? Drag the tool to a pose the machine is in and pick its row under <em>Assemblies</em>.</div>
-          <h3>Knee stops (°, 0 = straight)</h3>
-          <div class="fields">
+          <div data-for="four_bar">
+            <h3>Crank's stops (°)</h3>
+            <div class="fields">
+              <span></span><span class="hdr">lowest</span><span class="hdr">highest</span>
+              <label class="check lbl"><input id="travel_on" type="checkbox">q</label><input id="travel_min" type="number" step="1" aria-label="Crank's lowest angle (deg)"><input id="travel_max" type="number" step="1" aria-label="Crank's highest angle (deg)">
+            </div>
+          </div>
+          <h3 data-for="five_bar">Knee stops (°, 0 = straight)</h3>
+          <div class="fields" data-for="five_bar">
             <span></span><span class="hdr">lowest</span><span class="hdr">highest</span>
             <label class="check lbl"><input id="knee_a_on" type="checkbox">A</label><input id="knee_a_min" type="number" step="1" aria-label="Knee A lowest angle (deg)"><input id="knee_a_max" type="number" step="1" aria-label="Knee A highest angle (deg)">
             <label class="check lbl"><input id="knee_b_on" type="checkbox">B</label><input id="knee_b_min" type="number" step="1" aria-label="Knee B lowest angle (deg)"><input id="knee_b_max" type="number" step="1" aria-label="Knee B highest angle (deg)">
@@ -184,19 +213,25 @@
                 <option value="double">double (PC)</option>
                 <option value="float">float (microcontroller)</option>
               </select>
-              <label class="check"><input id="showOthers" type="checkbox" checked>Other assemblies</label>
-              <label class="check"><input id="showWorkspace" type="checkbox" checked>Workspace</label>
+              <label class="check"><input id="showOthers" type="checkbox" checked><span data-for="five_bar">Other assemblies</span><span data-for="four_bar">Other assembly</span></label>
+              <label class="check"><input id="showWorkspace" type="checkbox" checked><span data-for="five_bar">Workspace</span><span data-for="four_bar">Tool path</span></label>
               <button id="fitBtn" title="Fit the linkage and its reach in the view">Fit</button>
             </div>
           </div>
           <div class="canvas-wrap" style="margin-top:10px;">
-            <canvas id="view" tabindex="0" aria-label="The linkage: drag the tool (inverse kinematics) or a knee (forward kinematics); wheel to zoom, shift-drag to pan"></canvas>
+            <canvas id="view" tabindex="0" aria-label="The linkage: drag the tool (inverse kinematics), or a knee or the crank's pin (forward kinematics); wheel to zoom, shift-drag to pan"></canvas>
             <div id="coords" class="coords"></div>
           </div>
           <div class="legend">
-            <span>Drag the <b style="color:var(--tool)">tool</b> to solve for the joints, or a <b>knee</b> to turn its crank. Wheel zooms, shift-drag pans.</span>
+            <span data-for="five_bar">Drag the <b style="color:var(--tool)">tool</b> to solve for the joints, or a <b>knee</b> to turn its crank. Wheel zooms, shift-drag pans.</span>
+            <span data-for="four_bar">Drag the <b style="color:var(--tool)">tool</b> along its path, or the <b>crank's pin</b> to turn the crank. Wheel zooms, shift-drag pans.</span>
           </div>
-          <div class="legend">
+          <div class="legend" data-for="four_bar">
+            <span>Tool path (configured assembly):</span>
+            <span>good transmission<i class="scale" id="pathBar"></i>near a dead point</span>
+            <span><i class="swatch" style="background:var(--ghost); opacity:.7"></i>past a stop, or the other assembly</span>
+          </div>
+          <div class="legend" data-for="five_bar">
             <span>Workspace (configured assembly):</span>
             <span>well-conditioned<i class="scale" id="scaleBar"></i>near a singularity</span>
             <span><i class="swatch" style="background:var(--ghost); opacity:.45"></i>another assembly only</span>
@@ -209,14 +244,22 @@
       <!-- the pose -->
       <div class="side-right">
         <div class="panel">
-          <h2>Joints (forward)</h2>
-          <div class="slider-row"><span class="lbl"><i class="swatch" style="background:var(--arm-a)"></i>q<sub>A</sub></span><input id="qa" type="range" min="-180" max="180" step="0.05" aria-label="Joint A angle (deg)"><input id="qaNum" type="number" step="0.1" aria-label="Joint A angle (deg)"></div>
-          <div class="slider-row"><span class="lbl"><i class="swatch" style="background:var(--arm-b)"></i>q<sub>B</sub></span><input id="qb" type="range" min="-180" max="180" step="0.05" aria-label="Joint B angle (deg)"><input id="qbNum" type="number" step="0.1" aria-label="Joint B angle (deg)"></div>
+          <h2><span data-for="five_bar">Joints (forward)</span><span data-for="four_bar">Crank (forward)</span></h2>
+          <div class="slider-row"><span class="lbl"><i class="swatch" style="background:var(--arm-a)"></i>q<sub data-for="five_bar">A</sub></span><input id="qa" type="range" min="-180" max="180" step="0.05" aria-label="Joint A angle (deg)"><input id="qaNum" type="number" step="0.1" aria-label="Joint A angle (deg)"></div>
+          <div class="slider-row" data-for="five_bar"><span class="lbl"><i class="swatch" style="background:var(--arm-b)"></i>q<sub>B</sub></span><input id="qb" type="range" min="-180" max="180" step="0.05" aria-label="Joint B angle (deg)"><input id="qbNum" type="number" step="0.1" aria-label="Joint B angle (deg)"></div>
           <h3>Tool (inverse)</h3>
           <div class="fields">
             <span class="lbl">mm</span><input id="tx" type="number" step="0.5" aria-label="Tool x (mm)"><input id="ty" type="number" step="0.5" aria-label="Tool y (mm)">
           </div>
-          <div class="row" style="margin-top:8px;"><button id="solveBtn" class="primary">Solve for the joints</button></div>
+          <div class="row" data-for="five_bar" style="margin-top:8px;"><button id="solveBtn" class="primary">Solve for the joints</button></div>
+          <div data-for="four_bar">
+            <div class="row" style="margin-top:8px;"><button id="solveXBtn">Solve for x</button><button id="solveYBtn" class="primary">Solve for y</button></div>
+            <div class="muted" style="margin-top:8px;">One motor, so one coordinate. Every crank angle with the tool at this <span id="axisName">y</span>:</div>
+            <table style="margin-top:4px;">
+              <thead><tr><th class="num">q °</th><th class="num">x mm</th><th class="num">y mm</th></tr></thead>
+              <tbody id="crossTable"></tbody>
+            </table>
+          </div>
         </div>
 
         <div class="panel">
@@ -226,8 +269,9 @@
           </table>
           <h3>Singularity <span class="muted">(|sin| of the angle; 0 = singular)</span></h3>
           <table><tbody id="singTable"></tbody></table>
+          <div class="muted" data-for="four_bar" style="margin-top:4px;">Transmission: coupler to rocker, 0 at a dead point, where the crank's travel ends. Toggle: crank to coupler, 0 where the rocker turns back.</div>
           <h3>Jacobian <span class="muted">(mm of tool per ° of joint)</span></h3>
-          <table><thead><tr><th></th><th class="num">q<sub>A</sub></th><th class="num">q<sub>B</sub></th></tr></thead><tbody id="jacTable"></tbody></table>
+          <table><thead data-for="five_bar"><tr><th></th><th class="num">q<sub>A</sub></th><th class="num">q<sub>B</sub></th></tr></thead><tbody id="jacTable"></tbody></table>
           <h3>Load at the tool</h3>
           <div class="fields">
             <span class="lbl">N</span><input id="fx" type="number" step="10" value="0" aria-label="Force at the tool, x (N)"><input id="fy" type="number" step="10" value="100" aria-label="Force at the tool, y (N)">
@@ -238,8 +282,15 @@
 
         <div class="panel">
           <h2>Assemblies</h2>
-          <div class="muted">Every way the linkage reaches the tool position. <b>Bold</b>: the configured one. Pick a row to make it the configured one.</div>
-          <table style="margin-top:6px;">
+          <div class="muted" data-for="five_bar">Every way the linkage reaches the tool position. <b>Bold</b>: the configured one. Pick a row to make it the configured one.</div>
+          <div data-for="four_bar">
+            <div class="muted">The two ways the links close at this crank angle. <b>Bold</b>: the configured one. Pick a row to make it the configured one.</div>
+            <table style="margin-top:6px;">
+              <thead><tr><th>joint</th><th class="num">x mm</th><th class="num">y mm</th></tr></thead>
+              <tbody id="closeTable"></tbody>
+            </table>
+          </div>
+          <table data-for="five_bar" style="margin-top:6px;">
             <thead><tr><th>knee A</th><th>knee B</th><th>joint</th><th class="num">q<sub>A</sub> °</th><th class="num">q<sub>B</sub> °</th></tr></thead>
             <tbody id="asmTable"></tbody>
           </table>
@@ -297,23 +348,30 @@
     let presets = [];
     let geometry = null;     // espp.linkage/1 object (m, rad)
     let valid = false;
-    let q = [0, 0];          // the joint angles shown (rad)
+    let q = [0, 0];          // the joint angles shown (rad; a four-bar's crank is q[0])
     let pose = null;         // the configured pose shown, or null
     let analysis = null;     // its analysis
     let solutions = [];      // inverse_all at the tool target
-    let target = null;       // the tool position asked for last (m), or null
+    let target = null;       // the tool position asked for last (m; a four-bar's: [axis, value]), or null
     let workspace = null;    // {nx, ny, min, max, cells}
+    let path = null;         // a four-bar's tool path: {middle, points, other}
+    let other = null;        // a four-bar's pose in the other assembly, or null
+    let forms = null;        // what a four-bar's closures are called when its opposite links are equal, or null
+    const isFour = () => !!geometry && geometry.type === "four_bar";
     let view = { cx: 0, cy: 0, scale: 1000 }; // world centre (m) and pixels per m
 
     // ---- espp.linkage/1 files ----
     // { format: "espp.linkage/1", name, type: "five_bar", pivot_a: [x, y], pivot_b,
     //   proximal_a, distal_a, proximal_b, distal_b, tool: [along, across],
     //   bend_a: "ccw" | "cw", bend_b, closure: "left" | "right",
-    //   knee_a: [min, max] (optional), knee_b } in m and rad. Unknown keys are kept.
+    //   knee_a: [min, max] (optional), knee_b }, or
+    // { ..., type: "four_bar", pivot_a, pivot_b, crank, coupler, rocker, closure,
+    //   tool_link: "rocker" | "coupler", tool, parallel_offset: [x, y] (optional),
+    //   travel: [min, max] (optional) }, in m and rad. Unknown keys are kept.
     function readLinkage(obj) {
       if (!obj || typeof obj !== "object") throw new Error("not a JSON object");
       if (obj.format !== FORMAT) throw new Error("not an " + FORMAT + " file (format: " + JSON.stringify(obj.format) + ")");
-      if (obj.type !== "five_bar") throw new Error("this console handles five_bar linkages (type: " + JSON.stringify(obj.type) + ")");
+      if (obj.type !== "five_bar" && obj.type !== "four_bar") throw new Error("this console handles five_bar and four_bar linkages (type: " + JSON.stringify(obj.type) + ")");
       const point = (k, dflt) => {
         const v = obj[k] === undefined ? dflt : obj[k];
         if (!Array.isArray(v) || v.length !== 2 || !v.every((n) => typeof n === "number" && isFinite(n))) throw new Error(k + " must be [x, y] in m");
@@ -334,9 +392,17 @@
         if (!Array.isArray(v) || v.length !== 2 || !v.every((n) => typeof n === "number" && isFinite(n))) throw new Error(k + " must be [min, max] in rad");
         return [v[0], v[1]];
       };
+      const name = typeof obj.name === "string" ? obj.name : "";
+      if (obj.type === "four_bar") return Object.assign({}, obj, {
+        name, pivot_a: point("pivot_a"), pivot_b: point("pivot_b"),
+        crank: length("crank"), coupler: length("coupler"), rocker: length("rocker"),
+        closure: choice("closure", ["left", "right"], "left"),
+        tool_link: choice("tool_link", ["rocker", "coupler"], "rocker"),
+        tool: point("tool", [0, 0]), parallel_offset: point("parallel_offset", [0, 0]),
+        travel: range("travel"),
+      });
       return Object.assign({}, obj, {
-        name: typeof obj.name === "string" ? obj.name : "",
-        pivot_a: point("pivot_a"), pivot_b: point("pivot_b"),
+        name, pivot_a: point("pivot_a"), pivot_b: point("pivot_b"),
         proximal_a: length("proximal_a"), distal_a: length("distal_a"),
         proximal_b: length("proximal_b"), distal_b: length("distal_b"),
         tool: point("tool", [0, 0]),
@@ -346,10 +412,14 @@
       });
     }
     function writeLinkage(g) {
-      const out = { format: FORMAT, name: g.name || "", type: "five_bar",
+      const four = g.type === "four_bar";
+      const out = four ? { format: FORMAT, name: g.name || "", type: "four_bar",
+                    pivot_a: g.pivot_a, pivot_b: g.pivot_b, crank: g.crank, coupler: g.coupler, rocker: g.rocker,
+                    closure: g.closure, tool_link: g.tool_link, tool: g.tool, parallel_offset: g.parallel_offset } : { format: FORMAT, name: g.name || "", type: "five_bar",
                     pivot_a: g.pivot_a, pivot_b: g.pivot_b, proximal_a: g.proximal_a, distal_a: g.distal_a,
                     proximal_b: g.proximal_b, distal_b: g.distal_b, tool: g.tool,
                     bend_a: g.bend_a, bend_b: g.bend_b, closure: g.closure };
+      if (four && g.travel) out.travel = g.travel;
       if (g.knee_a) out.knee_a = g.knee_a;
       if (g.knee_b) out.knee_b = g.knee_b;
       // keep what this console does not know about
@@ -359,50 +429,87 @@
 
     // ---- the form <-> the geometry ----
     const num = (el) => parseFloat(el.value);
+    const MM = 1000, DEGREES = 1 / DEG; // per m, per rad
+    // A field shows its value rounded and keeps the exact one until it is edited,
+    // so changing one field does not round the others (which could make a
+    // parallelogram's opposite links unequal).
+    function show(el, value, per, digits = 3) {
+      el.value = +(value * per).toFixed(digits);
+      el.exact = value; el.shown = el.value;
+    }
+    const read = (el, per) => (el.value === el.shown ? el.exact : num(el) / per);
+    const LINKS = { four_bar: ["crank", "coupler", "rocker"], five_bar: ["proximal_a", "distal_a", "proximal_b", "distal_b"] };
+    const showRange = (name, r) => {
+      els[name + "_on"].checked = !!r;
+      show(els[name + "_min"], r ? r[0] : -Math.PI, DEGREES); show(els[name + "_max"], r ? r[1] : Math.PI, DEGREES);
+      els[name + "_min"].disabled = els[name + "_max"].disabled = !r;
+    };
+    const readRange = (name) => {
+      const on = els[name + "_on"].checked;
+      els[name + "_min"].disabled = els[name + "_max"].disabled = !on;
+      return on ? [read(els[name + "_min"], DEGREES), read(els[name + "_max"], DEGREES)] : null;
+    };
     function geometryToForm(g) {
       els.name.value = g.name || "";
-      els.pivot_ax.value = +mm(g.pivot_a[0]).toFixed(3); els.pivot_ay.value = +mm(g.pivot_a[1]).toFixed(3);
-      els.pivot_bx.value = +mm(g.pivot_b[0]).toFixed(3); els.pivot_by.value = +mm(g.pivot_b[1]).toFixed(3);
-      els.proximal_a.value = +mm(g.proximal_a).toFixed(3); els.distal_a.value = +mm(g.distal_a).toFixed(3);
-      els.proximal_b.value = +mm(g.proximal_b).toFixed(3); els.distal_b.value = +mm(g.distal_b).toFixed(3);
-      els.tool_x.value = +mm(g.tool[0]).toFixed(3); els.tool_y.value = +mm(g.tool[1]).toFixed(3);
-      els.bend_a.value = g.bend_a; els.bend_b.value = g.bend_b; els.closure.value = g.closure;
-      for (const k of ["a", "b"]) {
-        const r = g["knee_" + k];
-        els["knee_" + k + "_on"].checked = !!r;
-        els["knee_" + k + "_min"].value = r ? +(r[0] / DEG).toFixed(3) : -180;
-        els["knee_" + k + "_max"].value = r ? +(r[1] / DEG).toFixed(3) : 180;
-        els["knee_" + k + "_min"].disabled = els["knee_" + k + "_max"].disabled = !r;
+      for (const [k, x, y] of [["pivot_a", "pivot_ax", "pivot_ay"], ["pivot_b", "pivot_bx", "pivot_by"], ["tool", "tool_x", "tool_y"]]) {
+        show(els[x], g[k][0], MM); show(els[y], g[k][1], MM);
       }
+      for (const k of LINKS[g.type]) show(els[k], g[k], MM, 4);
+      els.closure.value = g.closure;
+      if (g.type === "four_bar") {
+        els.tool_link.value = g.tool_link;
+        show(els.offset_x, g.parallel_offset[0], MM); show(els.offset_y, g.parallel_offset[1], MM);
+        showRange("travel", g.travel);
+        return;
+      }
+      els.bend_a.value = g.bend_a; els.bend_b.value = g.bend_b;
+      showRange("knee_a", g.knee_a); showRange("knee_b", g.knee_b);
     }
     function formToGeometry() {
-      const g = Object.assign({}, geometry || {}, {
-        format: FORMAT, type: "five_bar", name: els.name.value,
-        pivot_a: [num(els.pivot_ax) / 1000, num(els.pivot_ay) / 1000],
-        pivot_b: [num(els.pivot_bx) / 1000, num(els.pivot_by) / 1000],
-        proximal_a: num(els.proximal_a) / 1000, distal_a: num(els.distal_a) / 1000,
-        proximal_b: num(els.proximal_b) / 1000, distal_b: num(els.distal_b) / 1000,
-        tool: [num(els.tool_x) / 1000, num(els.tool_y) / 1000],
-        bend_a: els.bend_a.value, bend_b: els.bend_b.value, closure: els.closure.value,
+      const g = Object.assign({}, geometry, {
+        name: els.name.value,
+        pivot_a: [read(els.pivot_ax, MM), read(els.pivot_ay, MM)],
+        pivot_b: [read(els.pivot_bx, MM), read(els.pivot_by, MM)],
+        tool: [read(els.tool_x, MM), read(els.tool_y, MM)],
+        closure: els.closure.value,
       });
-      for (const k of ["a", "b"]) {
-        const on = els["knee_" + k + "_on"].checked;
-        els["knee_" + k + "_min"].disabled = els["knee_" + k + "_max"].disabled = !on;
-        g["knee_" + k] = on ? [num(els["knee_" + k + "_min"]) * DEG, num(els["knee_" + k + "_max"]) * DEG] : null;
-      }
-      return g;
+      for (const k of LINKS[g.type]) g[k] = read(els[k], MM);
+      if (g.type === "four_bar") return Object.assign(g, {
+        tool_link: els.tool_link.value,
+        parallel_offset: [read(els.offset_x, MM), read(els.offset_y, MM)],
+        travel: readRange("travel"),
+      });
+      return Object.assign(g, {
+        bend_a: els.bend_a.value, bend_b: els.bend_b.value,
+        knee_a: readRange("knee_a"), knee_b: readRange("knee_b"),
+      });
     }
 
     // ---- solving ----
     function setGeometry(g) {
+      if (geometry && geometry.type !== g.type) { // the last pose is another type's: not this one's to draw
+        pose = other = analysis = target = null;
+        solutions = [];
+        q = [0, 0];
+      }
       geometry = g;
+      document.body.dataset.kind = g.type;
+      for (const el of [els.qa, els.qaNum]) el.setAttribute("aria-label", isFour() ? "Crank angle (deg)" : "Joint A angle (deg)");
       const n = (v) => (typeof v === "number" ? v : NaN);
-      const ka = g.knee_a, kb = g.knee_b;
-      const r = call("set", n(g.pivot_a[0]), n(g.pivot_a[1]), n(g.pivot_b[0]), n(g.pivot_b[1]),
+      const ka = g.knee_a, kb = g.knee_b, tr = g.travel;
+      const r = isFour() ? call("four_set", n(g.pivot_a[0]), n(g.pivot_a[1]), n(g.pivot_b[0]), n(g.pivot_b[1]),
+                     n(g.crank), n(g.coupler), n(g.rocker), g.closure === "right" ? 1 : 0, g.tool_link === "rocker" ? 1 : 0,
+                     n(g.tool[0]), n(g.tool[1]), n(g.parallel_offset[0]), n(g.parallel_offset[1]),
+                     tr ? 1 : 0, tr ? tr[0] : 0, tr ? tr[1] : 0)
+              : call("set", n(g.pivot_a[0]), n(g.pivot_a[1]), n(g.pivot_b[0]), n(g.pivot_b[1]),
                      n(g.proximal_a), n(g.distal_a), n(g.proximal_b), n(g.distal_b), n(g.tool[0]), n(g.tool[1]),
                      g.bend_a === "cw" ? 1 : 0, g.bend_b === "cw" ? 1 : 0, g.closure === "right" ? 1 : 0,
                      ka ? 1 : 0, ka ? ka[0] : 0, ka ? ka[1] : 0, kb ? 1 : 0, kb ? kb[0] : 0, kb ? kb[1] : 0);
       valid = r.valid;
+      // with opposite links equal it is the form that is set (FourBar::Config::closure)
+      forms = r.opposite_links_equal ? { left: "parallelogram", right: "crossed" } : null;
+      const line = isFour() ? "crank pin → B" : "knee A → knee B";
+      for (const o of els.closure.options) o.textContent = forms ? forms[o.value] : o.value + " of " + line;
       els.geomStatus.innerHTML = "";
       const badge = document.createElement("span");
       badge.className = "badge " + (valid ? "ok" : "bad");
@@ -411,11 +518,21 @@
       if (!valid) els.geomStatus.append(" " + r.reason);
       els.saveBtn.disabled = !valid;
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(writeLinkage(g))); } catch (_) {}
-      workspace = null;
+      workspace = path = null;
       if (valid) computeWorkspace();
+      // the crank's angles are shown within half a turn of the middle of its travel
+      const middle = path ? path.middle / DEG : 0;
+      els.qa.min = middle - 180; els.qa.max = middle + 180;
+    }
+    // solve again after a change: for the tool position asked for, or at the same joint angles
+    function resolve() {
+      if (isFour()) { if (target) fourInverse(...target); else fourForward(q[0]); }
+      else if (target) solveInverse(...target);
+      else solveForward(...q);
     }
     function force() { return [num(els.fx) || 0, num(els.fy) || 0]; }
     function solveForward(qa, qb) {
+      if (isFour()) { fourForward(qa); return; }
       q = [qa, qb];
       target = null;
       solutions = [];
@@ -432,15 +549,23 @@
       }
       render();
     }
+    // with no answer to an inverse the joints stay where they are, in the geometry
+    // and with the load there is now
+    function stay() {
+      const r = valid ? call("forward", ...q, ...force()) : { ok: false };
+      pose = r.ok ? r.pose : null; analysis = r.ok ? r.analysis : null;
+    }
     function solveInverse(x, y) {
+      if (isFour()) { fourNearest(x, y); return; }
       target = [x, y];
-      if (!valid) { render(); return; }
+      if (!valid) { stay(); solutions = []; render(); return; }
       const r = call("inverse", x, y, ...force());
       solutions = r.solutions;
       if (r.reachable) {
         pose = r.solutions[r.chosen]; analysis = r.analysis; q = pose.q.slice();
         setStatus("", "");
       } else {
+        stay();
         const others = r.solutions.length;
         const outside = r.solutions.some((s) => s.configured && !s.within_knee_ranges);
         setStatus("bad", outside ? "Out of reach: the configured assembly would need a knee past its stop."
@@ -449,7 +574,58 @@
       }
       render();
     }
+    // ---- a four-bar ----
+    // a crank angle in the turn the sliders show
+    function crankTurn(a) {
+      const middle = path ? path.middle : 0;
+      return a - 2 * Math.PI * Math.round((a - middle) / (2 * Math.PI));
+    }
+    // how far the crank turns between two angles, the short way round
+    const turnBetween = (a, b) => Math.abs(a - b - 2 * Math.PI * Math.round((a - b) / (2 * Math.PI)));
+    let axis = "y"; // the coordinate solved for last
+    const axisVector = () => (axis === "x" ? [1, 0] : [0, 1]);
+    // the pose at a crank angle; `keep` leaves the inverse's answers and status
+    function fourForward(a, keep) {
+      q = [crankTurn(a), 0];
+      if (!keep) target = null;
+      if (!valid) { pose = analysis = other = null; solutions = []; render(); return; }
+      const r = call("four_forward", q[0], ...force());
+      pose = r.ok ? r.pose : null; other = r.ok ? r.other : null; analysis = r.ok ? r.analysis : null;
+      if (!keep) {
+        solutions = r.ok ? call("four_inverse", ...axisVector(), pose.tool[axis === "x" ? 0 : 1]).solutions : [];
+        if (!r.ok) setStatus("bad", "No pose at this angle: " + r.reason + ".");
+        else if (!pose.within_travel) setStatus("warn", "Past the crank's stop: inverse kinematics would refuse this pose.");
+        else setStatus("", "");
+      }
+      render();
+    }
+    // the crank angle for the tool's x or y (m)
+    function fourInverse(which, value) {
+      axis = which;
+      target = [which, value];
+      if (!valid) { fourForward(q[0], true); return; }
+      const r = call("four_inverse", ...axisVector(), value);
+      solutions = r.solutions;
+      if (!solutions.length) {
+        setStatus("bad", "Out of reach: the tool never gets to " + which + " = " + fmt(mm(value), 1) + " mm" + (geometry.travel ? " between the crank's stops." : "."));
+        fourForward(q[0], true); // the crank stays, in the geometry and with the load there is now
+        return;
+      }
+      const near = solutions.reduce((a, b) => (turnBetween(b.q, q[0]) < turnBetween(a.q, q[0]) ? b : a));
+      setStatus(r.unique ? "" : "warn", r.unique ? "" : "The tool passes " + which + " = " + fmt(mm(value), 1) + " mm " + solutions.length +
+        " times" + (geometry.travel ? " between the crank's stops" : " a turn") + ", so there is no single answer (FourBar::inverse() gives none). Showing the nearest to the last pose: pick another from the list, or narrow the crank's stops.");
+      fourForward(near.q, true);
+    }
+    // the tool moved towards a point: the nearest place on its path. Dragged, it is
+    // near where it is, so it does not jump to another stretch that passes close by.
+    function fourNearest(x, y, anywhere) {
+      if (!valid) { render(); return; }
+      const r = call("four_nearest", x, y, q[0], anywhere || !pose ? Math.PI : 0.6);
+      if (r.q !== null) fourForward(r.q);
+    }
+
     function computeWorkspace() {
+      if (isFour()) { path = call("four_path", 720); return; }
       const b = reachBox();
       const nx = 140, ny = Math.max(20, Math.round(140 * (b.max[1] - b.min[1]) / (b.max[0] - b.min[0])));
       workspace = call("workspace", b.min[0], b.min[1], b.max[0], b.max[1], nx, Math.min(ny, 200));
@@ -485,6 +661,13 @@
     // the box around the pivots and every cell some assembly reaches
     function reachedBox() {
       const g = geometry;
+      if (isFour()) {
+        const points = [g.pivot_b, [g.pivot_a[0] - g.crank, g.pivot_a[1] - g.crank], [g.pivot_a[0] + g.crank, g.pivot_a[1] + g.crank]];
+        for (const p of path.points) if (p) points.push(p);
+        if (pose) points.push(pose.joint);
+        const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+        return { min: [Math.min(...xs), Math.min(...ys)], max: [Math.max(...xs), Math.max(...ys)] };
+      }
       const min = [Math.min(g.pivot_a[0], g.pivot_b[0]), Math.min(g.pivot_a[1], g.pivot_b[1])];
       const max = [Math.max(g.pivot_a[0], g.pivot_b[0]), Math.max(g.pivot_a[1], g.pivot_b[1])];
       if (!workspace) return reachBox();
@@ -592,11 +775,63 @@
       dot(p.joint, 4.5, css("--panel-bg"), css("--text"));
       dot(p.tool, 7, css("--tool"), css("--panel-bg"));
     }
+    // |sin| of the transmission angle -> a colour: green from 40 degrees up, red at a dead point
+    function transmissionColour(s) { return "hsl(" + 140 * Math.min(1, s / 0.64) + ", 70%, 45%)"; }
+    function drawPath(points, plain) {
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i];
+        if (!a || !b) continue;
+        const inside = !plain && a[3] && b[3];
+        ctx.globalAlpha = inside ? 0.85 : plain ? 0.35 : 0.6;
+        line(a, b, inside ? transmissionColour((a[2] + b[2]) / 2) : css("--ghost"), inside ? 4 : 1.5);
+      }
+      ctx.globalAlpha = 1;
+    }
+    function drawFour(p, ghost) {
+      const g = geometry, w = ghost ? 1.5 : 5, dash = ghost ? [5, 4] : null;
+      const colour = (name) => css(ghost ? "--ghost" : name);
+      const pin = [p.tool[0] - g.parallel_offset[0], p.tool[1] - g.parallel_offset[1]];
+      const onRocker = g.tool_link === "rocker", end = onRocker ? g.pivot_b : p.crank_pin;
+      const body = colour(onRocker ? "--arm-b" : "--coupler");
+      if (Math.hypot(pin[0] - p.joint[0], pin[1] - p.joint[1]) > 1e-9) {
+        // the link and the tool's pin are one rigid part
+        const [ax, ay] = toScreen(end), [bx, by] = toScreen(p.joint), [cx, cy] = toScreen(pin);
+        ctx.fillStyle = body; ctx.globalAlpha = ghost ? 0.05 : 0.14;
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.lineTo(cx, cy); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+        line(end, pin, body, ghost ? 1 : 2, dash); line(p.joint, pin, body, ghost ? 1 : 2, dash);
+      }
+      line(g.pivot_b, p.joint, colour("--arm-b"), w, dash);
+      line(p.crank_pin, p.joint, colour("--coupler"), w, dash);
+      line(g.pivot_a, p.crank_pin, colour("--arm-a"), w, dash);
+      if (Math.hypot(...g.parallel_offset) > 1e-9) line(pin, p.tool, colour("--tool"), ghost ? 1 : 2.5, [3, 3]);
+      if (ghost) { dot(p.tool, 3, css("--ghost")); return; }
+      dot(p.crank_pin, 5, css("--panel-bg"), css("--arm-a"));
+      dot(p.joint, 4.5, css("--panel-bg"), css("--text"));
+      if (Math.hypot(...g.parallel_offset) > 1e-9) dot(pin, 3.5, css("--panel-bg"), body);
+      dot(p.tool, 7, css("--tool"), css("--panel-bg"));
+    }
+    function renderFour() {
+      const g = geometry;
+      if (els.showWorkspace.checked && path) {
+        if (els.showOthers.checked) drawPath(path.other, true);
+        drawPath(path.points, false);
+      }
+      if (g.travel) { // the crank's travel, as an arc about its pivot
+        const [x, y] = toScreen(g.pivot_a);
+        ctx.strokeStyle = css("--arm-a"); ctx.lineWidth = 3; ctx.globalAlpha = 0.3;
+        ctx.beginPath(); ctx.arc(x, y, 0.45 * g.crank * view.scale, -g.travel[0], -g.travel[1], true); ctx.stroke(); ctx.globalAlpha = 1;
+      }
+      if (els.showOthers.checked && other) drawFour(other, true);
+      ground(g.pivot_a); ground(g.pivot_b);
+      if (pose) drawFour(pose, false);
+    }
     function render() {
       if (!M) return;
       ctx.clearRect(0, 0, W(), H());
       drawGrid();
-      if (geometry && valid) {
+      if (isFour()) {
+        if (valid) renderFour();
+      } else if (geometry && valid) {
         if (els.showWorkspace.checked && workspace) {
           if (!workspaceImage) workspaceImage = buildWorkspaceImage();
           const [sx0, sy0] = toScreen([workspace.min[0], workspace.max[1]]);
@@ -639,6 +874,7 @@
     }
     function renderPanels() {
       // sliders follow q
+      if (isFour()) { renderFourPanels(); return; }
       const qa = q[0] / DEG, qb = q[1] / DEG;
       const wrap = (d) => ((d + 180) % 360 + 360) % 360 - 180;
       if (document.activeElement !== els.qa) els.qa.value = wrap(qa);
@@ -691,20 +927,75 @@
       }
     }
 
+    function renderFourPanels() {
+      const deg = q[0] / DEG;
+      if (document.activeElement !== els.qa) els.qa.value = deg;
+      if (document.activeElement !== els.qaNum) els.qaNum.value = +deg.toFixed(2);
+      if (pose) {
+        if (document.activeElement !== els.tx) els.tx.value = +mm(pose.tool[0]).toFixed(2);
+        if (document.activeElement !== els.ty) els.ty.value = +mm(pose.tool[1]).toFixed(2);
+      }
+      const pt = (p) => fmt(mm(p[0]), 2) + ", " + fmt(mm(p[1]), 2);
+      rows(els.poseTable, pose ? [
+        ["tool (mm)", pt(pose.tool)], ["crank's pin", pt(pose.crank_pin)], ["joint", pt(pose.joint)],
+        ["coupler angle", fmt(pose.coupler_angle / DEG, 2) + "°"], ["rocker angle", fmt(pose.rocker_angle / DEG, 2) + "°"],
+      ] : [["", "no pose"]]);
+      const s = analysis && analysis.singularity, j = analysis && analysis.jacobian;
+      rows(els.singTable, s ? [
+        ["transmission", meter(s.transmission), fmt(s.transmission, 3)],
+        ["toggle", meter(s.toggle), fmt(s.toggle, 3)],
+      ] : []);
+      rows(els.jacTable, j ? [["x", fmt(j[0] * 1000 * DEG, 3)], ["y", fmt(j[1] * 1000 * DEG, 3)]]
+                           : [["", analysis ? "at a dead point" : "—"]]);
+      rows(els.torqueTable, analysis && analysis.torque !== null ? [["crank torque", fmt(analysis.torque, 2) + " N·m"]]
+                                                                 : [["", analysis ? "none at a dead point" : "—"]]);
+      const pick = (tbody, cells, current, title, onPick) => {
+        const tr = document.createElement("tr");
+        tr.className = "pick" + (current ? " configured" : ""); tr.title = title;
+        for (const c of cells) { const td = document.createElement("td"); td.textContent = c; if (/^-?\d/.test(c)) td.className = "num"; tr.append(td); }
+        tr.addEventListener("click", onPick);
+        tbody.append(tr);
+      };
+      const none = (tbody) => { const tr = document.createElement("tr"), td = document.createElement("td"); td.colSpan = 3; td.className = "muted"; td.textContent = "none"; tr.append(td); tbody.append(tr); };
+      els.axisName.textContent = axis;
+      els.crossTable.textContent = "";
+      // the one shown: the nearest (where the path runs level its angle is only so exact)
+      const off = (sol) => turnBetween(sol.q, q[0]);
+      const shown = solutions.length ? Math.min(...solutions.map(off)) : 0;
+      for (const sol of solutions)
+        pick(els.crossTable, [fmt(sol.q / DEG, 2), fmt(mm(sol.tool[0]), 2), fmt(mm(sol.tool[1]), 2)], off(sol) === shown && shown < 0.02, "Turn the crank here", () => fourForward(sol.q));
+      if (!solutions.length) none(els.crossTable);
+      els.closeTable.textContent = "";
+      const flipped = geometry.closure === "left" ? "right" : "left";
+      for (const side of ["left", "right"]) {
+        const p = side === geometry.closure ? pose : other;
+        if (p) pick(els.closeTable, [forms ? forms[side] : side, fmt(mm(p.tool[0]), 2), fmt(mm(p.tool[1]), 2)], side === geometry.closure, "Make this the configured assembly", () => {
+          if (side !== flipped) return;
+          els.closure.value = side;
+          setGeometry(formToGeometry());
+          fourForward(q[0]);
+        });
+      }
+      if (!pose) none(els.closeTable);
+    }
+
     // ---- interaction ----
-    let drag = null; // {kind: "tool" | "a" | "b" | "pan", x, y, cx, cy}
+    let drag = null; // {kind: "tool" | "away" | "a" | "b" | "pan", x, y, cx, cy}
+    // what is under the pointer; "away" from all of it, the tool comes to the pointer
     function hit(sx, sy) {
-      if (!pose) return "tool";
+      if (!pose) return "away";
       const near = (p, r) => { const [x, y] = toScreen(p); return Math.hypot(x - sx, y - sy) <= r; };
       if (near(pose.tool, 12)) return "tool";
+      if (isFour()) return near(pose.crank_pin, 10) ? "a" : "away";
       if (near(pose.knee_a, 10)) return "a";
       if (near(pose.knee_b, 10)) return "b";
-      return "tool";
+      return "away";
     }
     function pointer(e) { const r = els.view.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
     function applyDrag(sx, sy) {
       const w = toWorld(sx, sy);
-      if (drag.kind === "tool") solveInverse(w[0], w[1]);
+      if (drag.kind === "away" && isFour()) fourNearest(w[0], w[1], true);
+      else if (drag.kind === "tool" || drag.kind === "away") solveInverse(w[0], w[1]);
       else if (drag.kind === "a") solveForward(Math.atan2(w[1] - geometry.pivot_a[1], w[0] - geometry.pivot_a[0]), q[1]);
       else if (drag.kind === "b") solveForward(q[0], Math.atan2(w[1] - geometry.pivot_b[1], w[0] - geometry.pivot_b[0]));
     }
@@ -714,6 +1005,7 @@
       try { els.view.setPointerCapture(e.pointerId); } catch (_) {}
       drag = e.shiftKey || e.button === 1 ? { kind: "pan", x: sx, y: sy, cx: view.cx, cy: view.cy } : { kind: hit(sx, sy) };
       if (drag.kind !== "pan") applyDrag(sx, sy);
+      if (drag.kind === "away") drag.kind = "tool"; // it is there now
     });
     els.view.addEventListener("pointermove", (e) => {
       const [sx, sy] = pointer(e);
@@ -750,8 +1042,11 @@
     els.qaNum.addEventListener("change", () => solveForward(num(els.qaNum) * DEG, q[1]));
     els.qbNum.addEventListener("change", () => solveForward(q[0], num(els.qbNum) * DEG));
     els.solveBtn.addEventListener("click", () => solveInverse(num(els.tx) / 1000, num(els.ty) / 1000));
-    for (const id of ["tx", "ty"]) els[id].addEventListener("keydown", (e) => { if (e.key === "Enter") els.solveBtn.click(); });
-    for (const id of ["fx", "fy"]) els[id].addEventListener("input", () => { if (target) solveInverse(...target); else solveForward(...q); });
+    els.solveXBtn.addEventListener("click", () => fourInverse("x", num(els.tx) / 1000));
+    els.solveYBtn.addEventListener("click", () => fourInverse("y", num(els.ty) / 1000));
+    for (const [id, button] of [["tx", els.solveXBtn], ["ty", els.solveYBtn]])
+      els[id].addEventListener("keydown", (e) => { if (e.key === "Enter") (isFour() ? button : els.solveBtn).click(); });
+    for (const id of ["fx", "fy"]) els[id].addEventListener("input", resolve);
     // the solver's precision: re-solve the workspace and the pose shown
     function setPrecision(p) {
       els.precision.value = p === "float" ? "float" : "double";
@@ -760,9 +1055,9 @@
     }
     els.precision.addEventListener("change", () => {
       setPrecision(els.precision.value);
-      workspace = null;
+      workspace = path = null;
       if (valid) computeWorkspace();
-      if (target) solveInverse(...target); else solveForward(...q);
+      resolve();
     });
     els.showOthers.addEventListener("change", render);
     els.showWorkspace.addEventListener("change", render);
@@ -770,10 +1065,12 @@
 
     // geometry edits re-solve at the same joint angles
     for (const id of ["name", "pivot_ax", "pivot_ay", "pivot_bx", "pivot_by", "proximal_a", "distal_a", "proximal_b", "distal_b",
-                      "tool_x", "tool_y", "bend_a", "bend_b", "closure", "knee_a_on", "knee_a_min", "knee_a_max", "knee_b_on", "knee_b_min", "knee_b_max"]) {
+                      "tool_x", "tool_y", "crank", "coupler", "rocker", "tool_link", "offset_x", "offset_y", "travel_on", "travel_min", "travel_max",
+                      "bend_a", "bend_b", "closure", "knee_a_on", "knee_a_min", "knee_a_max", "knee_b_on", "knee_b_min", "knee_b_max"]) {
       els[id].addEventListener(els[id].tagName === "SELECT" || els[id].type === "checkbox" ? "change" : "input", () => {
+        if (!geometry) return;
         setGeometry(formToGeometry());
-        if (target) solveInverse(...target); else solveForward(...q);
+        resolve();
       });
     }
 
@@ -784,6 +1081,7 @@
       const g = readLinkage(p.linkage);
       geometryToForm(g);
       setGeometry(g);
+      if (isFour()) { fourForward(p.q[0]); fit(); return; }
       fit();
       solveForward(p.q[0], p.q[1]);
     }
@@ -810,7 +1108,20 @@
       geometryToForm(g);
       setGeometry(g);
       fit();
-      // start at a pose in the middle of the workspace
+      startInTheMiddle();
+    }
+    // a pose in the middle of the workspace (a four-bar's: of the crank's travel)
+    function startInTheMiddle() {
+      if (isFour()) {
+        if (!path) { fourForward(0); return; }
+        // the closing angle nearest the middle, inside the stops
+        const n = path.points.length - 1;
+        let best = 0, least = Infinity;
+        path.points.forEach((p, i) => { const off = Math.abs(i / n - 0.5); if (p && p[3] && off < least) { least = off; best = i; } });
+        fourForward(path.middle + Math.PI * (2 * best / n - 1));
+        fit();
+        return;
+      }
       const mid = middleOfWorkspace();
       if (mid) solveInverse(mid[0], mid[1]); else solveForward(...q);
     }
@@ -845,6 +1156,7 @@
       const stops = [];
       for (let i = 0; i <= 10; i++) stops.push(conditionColour(Math.exp(i / 10 * Math.log(30))).replace("0.30", "0.9"));
       els.scaleBar.style.background = "linear-gradient(90deg," + stops.join(",") + ")";
+      els.pathBar.style.background = "linear-gradient(90deg," + [1, 0.64, 0.4, 0.2, 0].map(transmissionColour).join(",") + ")";
     }
     function moduleFailed(why) {
       els.missing.hidden = false;
@@ -853,8 +1165,12 @@
     async function start() {
       M = await window.LinkageSolverModule();
       presets = call("presets");
-      for (const [i, p] of presets.entries()) {
-        const o = document.createElement("option"); o.value = String(i); o.textContent = p.name; els.preset.append(o);
+      for (const [type, label] of [["five_bar", "Five-bars"], ["four_bar", "Four-bars"]]) {
+        const group = document.createElement("optgroup"); group.label = label; els.preset.append(group);
+        for (const [i, p] of presets.entries()) {
+          if (p.linkage.type !== type) continue;
+          const o = document.createElement("option"); o.value = String(i); o.textContent = p.name; group.append(o);
+        }
       }
       const custom = document.createElement("option"); custom.value = ""; custom.textContent = "(your own)"; els.preset.append(custom);
       resize();
@@ -872,7 +1188,7 @@
           const match = presets.findIndex((p) => p.name === g.name);
           els.preset.value = match >= 0 && JSON.stringify(writeLinkage(readLinkage(presets[match].linkage))) === JSON.stringify(writeLinkage(g)) ? String(match) : "";
           if (els.preset.value !== "") usePreset(match);
-          else { els.presetDesc.textContent = "Your last geometry."; geometryToForm(g); setGeometry(g); fit(); const mid = middleOfWorkspace(); if (mid) solveInverse(...mid); }
+          else { els.presetDesc.textContent = "Your last geometry."; geometryToForm(g); setGeometry(g); fit(); startInTheMiddle(); }
           restored = true;
         } catch (_) {}
       }

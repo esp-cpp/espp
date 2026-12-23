@@ -512,6 +512,23 @@ TEST_CASE("golden poses: the console's presets are these geometries") {
     CHECK(near(presets[i].q.x(), linkages[i].poses[0].q.x(), 1e-12));
     CHECK(near(presets[i].q.y(), linkages[i].poses[0].q.y(), 1e-12));
   }
+  const auto four = espp::linkage_console::four_presets()[0];
+  const auto corner = golden_four_bar::corner();
+  const auto &a = four.config;
+  const auto &b = corner.config;
+  CHECK(a.pivot_a == b.pivot_a);
+  CHECK(a.pivot_b == b.pivot_b);
+  CHECK(a.crank == b.crank);
+  CHECK(a.coupler == b.coupler);
+  CHECK(a.rocker == b.rocker);
+  CHECK(a.closure == b.closure);
+  CHECK(a.tool_link == b.tool_link);
+  CHECK(near(a.tool, b.tool, 1e-12));
+  CHECK(near(a.parallel_offset, b.parallel_offset, 1e-12));
+  REQUIRE(a.travel);
+  CHECK(a.travel->min == b.travel->min);
+  CHECK(a.travel->max == b.travel->max);
+  CHECK(near(four.q, corner.poses[0].q, 1e-12));
 }
 
 TEST_CASE("golden poses: the committed file is up to date") {

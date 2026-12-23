@@ -156,7 +156,7 @@ tau = stem.joint_torques(pose.q, (0.0, 9.81 * 20))  # hold 20 kg
 ## espp.linkage/1 files
 
 A geometry is saved as JSON in SI units (m, rad), the same fields as
-`FiveBar::Config`. The Linkage Console reads and writes it; the format is
+`FiveBar::Config` or `FourBar::Config`. The Linkage Console reads and writes it; the format is
 meant to carry a linkage tuned there unchanged into firmware, a simulation or
 Python, as their readers land:
 
@@ -180,22 +180,58 @@ Python, as their readers land:
 ```
 
 `tool` (default `[0, 0]`: the tool on the joint), `knee_a` and `knee_b`
-(`[min, max]`, no stop when absent) are optional. A reader keeps the keys it
-does not know (later versions add the joint maps and the workspace beside
-these).
+(`[min, max]`, no stop when absent) are optional.
+
+A four-bar's `type` is `four_bar`:
+
+```json
+{
+  "format": "espp.linkage/1",
+  "name": "Lift-drive base corner leg",
+  "type": "four_bar",
+  "pivot_a": [-0.325, 0.1607],
+  "pivot_b": [-0.235, 0.1107],
+  "crank": 0.0900394,
+  "coupler": 0.0999405,
+  "rocker": 0.1700081,
+  "closure": "left",
+  "tool_link": "rocker",
+  "tool": [-0.1010416, 0.1498783],
+  "parallel_offset": [-0.0899, -0.0504],
+  "travel": [1.041, 4.607]
+}
+```
+
+`tool_link` (`"rocker"`, the default, or `"coupler"`), `tool` and
+`parallel_offset` (default `[0, 0]`) and `travel` (`[min, max]`, the whole turn
+when absent) are optional.
+
+With opposite links equal (to about a millionth of the linkage's size, so write
+them with all their digits) `closure` is the form: `"left"` the parallelogram,
+`"right"` the crossed one.
+
+A reader keeps the keys it does not know (later versions add the joint maps and
+the workspace beside these).
 
 ## Linkage Console
 
-`web/linkage_console.html` designs and checks a five-bar with this component's
-solver compiled to WebAssembly (`console/build_wasm.sh` builds
+`web/linkage_console.html` designs and checks a five-bar or a four-bar with this
+component's solvers compiled to WebAssembly (`console/build_wasm.sh` builds
 `web/linkage_solver.js`; the published copy is on the
 [apps page](https://esp-cpp.github.io/espp/apps/linkage_console.html)): drag the
 tool for inverse kinematics (every assembly, the configured one highlighted;
 pick one to configure it), move the joints for forward kinematics, see the
 workspace shaded by the Jacobian's condition number, the singularity measures,
 the Jacobian and the joint torques for a load, and open and save
-`espp.linkage/1` files. It starts from the golden machines' geometries. The
-solver runs in double (as on a PC) or float (as on a microcontroller): the two
+`espp.linkage/1` files. It starts from the golden machines' geometries.
+
+For a four-bar it draws the tool's path, shaded by the transmission angle, with
+the part past the crank's stops greyed: drag the tool along it, or turn the
+crank. Solving for the tool's x or y lists every crank angle that puts it there,
+and says when `FourBar::inverse()` would give none because there is more than
+one.
+
+The solver runs in double (as on a PC) or float (as on a microcontroller): the two
 differ near the reach and near singularities, so pick float to see a
 microcontroller's answers. It works offline; connecting to a device comes with
 the linkage controller.
