@@ -617,8 +617,10 @@ public:
    *        and inverse()'s are; one of inverse_all()'s other assemblies, of another
    *        linkage or put together by hand may not be.
    * @param pose The pose. Its knee angles are looked at when they have a range.
-   * @return True to 1/1000 of the linkage's size, whether the knees are within
-   *         their ranges or not. False when it is not finite.
+   * @return True to 1/1000 of the linkage's size, and 0.002 rad of a knee angle,
+   *         whether the knees are within their ranges or not. False when it is not
+   *         finite. (Nearer than that to a singular pose, another assembly's is the
+   *         same one.)
    */
   bool matches(const Pose &pose) const {
     using namespace linkage::detail;
@@ -632,22 +634,27 @@ public:
     const Vector e_a = (pose.joint - pose.knee_a) / c.distal_a,
                  e_b = (pose.joint - pose.knee_b) / c.distal_b;
     const Vector tool = pose.knee_a + e_a * body_.x() + e_a.perpendicular() * body_.y();
-    const auto on = [&](T left_by, bool left) { return (left ? left_by : -left_by) >= -tolerance; };
+    const auto on = [&](T left_by, bool left, T allowed) {
+      return (left ? left_by : -left_by) >= -allowed;
+    };
+    // a knee is as good as straight for longer, the longer the link after it
+    const T bend = 2 * straight_tolerance<T>();
+    const T bend_a = std::max(tolerance, bend * reach_a_),
+            bend_b = std::max(tolerance, bend * c.distal_b);
     const auto bent = [&](const std::optional<AngleRange> &range, T angle, const Vector &u,
-                          const Vector &e, T distal) {
-      return !range ||
-             direction(angle).distance(Vector{u.dot(e), u.cross(e)}) <= 4 * tolerance / distal;
+                          const Vector &e) {
+      return !range || direction(angle).distance(Vector{u.dot(e), u.cross(e)}) <= T(0.002);
     };
     return (c.pivot_a + u_a * c.proximal_a).distance(pose.knee_a) <= tolerance &&
            (c.pivot_b + u_b * c.proximal_b).distance(pose.knee_b) <= tolerance &&
            spans(pose.knee_a, pose.joint, c.distal_a, tolerance) &&
            spans(pose.knee_b, pose.joint, c.distal_b, tolerance) &&
-           tool.distance(pose.tool) <= tolerance * (1 + reach_a_ / c.distal_a) &&
-           on(left_by(pose.knee_a, pose.knee_b, pose.joint), c.closure == Side::Left) &&
-           on(left_by(c.pivot_a, pose.knee_a, pose.tool), c.bend_a == Bend::Ccw) &&
-           on(left_by(c.pivot_b, pose.knee_b, pose.joint), c.bend_b == Bend::Ccw) &&
-           bent(c.knee_a, pose.knee_angle_a, u_a, e_a, c.distal_a) &&
-           bent(c.knee_b, pose.knee_angle_b, u_b, e_b, c.distal_b);
+           tool.distance(pose.tool) <= tolerance &&
+           on(left_by(pose.knee_a, pose.knee_b, pose.joint), c.closure == Side::Left, tolerance) &&
+           on(left_by(c.pivot_a, pose.knee_a, pose.tool), c.bend_a == Bend::Ccw, bend_a) &&
+           on(left_by(c.pivot_b, pose.knee_b, pose.joint), c.bend_b == Bend::Ccw, bend_b) &&
+           bent(c.knee_a, pose.knee_angle_a, u_a, e_a) &&
+           bent(c.knee_b, pose.knee_angle_b, u_b, e_b);
   }
 
 protected:

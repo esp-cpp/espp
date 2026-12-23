@@ -114,8 +114,9 @@ namespace espp {
  * \f]
  * which is \f$m_i \ge 0\f$ once that pose has been inside, and until then only ever
  * inward. One the links cannot close in counts as further out than any that they
- * can. Comparisons allow the solver's rounding, so a pose
- * exactly on a limit is in.
+ * can. Comparisons allow the solver's rounding, so a pose exactly on a limit is in.
+ * In float keep the linkage within about 100 times its size of the plane's origin:
+ * further out the coordinates themselves round by more than is allowed for.
  *
  * <b>What it does not cover.</b> It is geometry and statics in one plane: not the
  * distance a moving mass takes to stop, how far parts bend, anything that is not
@@ -167,8 +168,8 @@ public:
     /// @param function Takes a const Pose &, returns its margin.
     template <typename Function>
     requires(!std::is_same_v<std::remove_cvref_t<Function>, Custom> &&
-             std::is_invocable_v<std::remove_cvref_t<Function> &, const Pose &>)
-        Custom(Function &&function)
+             std::is_invocable_v<std::remove_cvref_t<Function> &,
+                                 const Pose &>) explicit Custom(Function &&function)
         : function_(std::forward<Function>(function)) {
       using Margin = std::invoke_result_t<std::remove_cvref_t<Function> &, const Pose &>;
       static_assert(!std::is_same_v<std::remove_cvref_t<Margin>, bool>,
@@ -561,12 +562,13 @@ protected:
     }
     if (config_.center && !angles_in_rad(*config_.center))
       return "center";
-    for (const auto &l : config_.limits) {
-      if (!std::isfinite(l.keep) || l.keep < 0 ||
-          !std::visit([&](const auto &rule) { return usable_rule(rule); }, l.rule))
-        return l.name.empty() ? std::string("a limit without a name") : l.name;
-    }
-    return {};
+    const auto bad = std::find_if(config_.limits.begin(), config_.limits.end(), [&](const auto &l) {
+      return !std::isfinite(l.keep) || l.keep < 0 ||
+             !std::visit([&](const auto &rule) { return usable_rule(rule); }, l.rule);
+    });
+    if (bad == config_.limits.end())
+      return {};
+    return bad->name.empty() ? std::string("a limit without a name") : bad->name;
   }
   /// Whether an angle could be in rad.
   static bool in_rad(const Scalar &angle) { return std::abs(angle) <= kLargestAngle; }
@@ -727,8 +729,8 @@ protected:
     return std::numeric_limits<Scalar>::quiet_NaN(); // not valid
   }
   Scalar margin_of(const Custom &rule, const Prepared &, const Pose &pose, const Scalar &) const {
-    const Scalar margin = rule(pose);
-    return std::isfinite(margin) ? margin : std::numeric_limits<Scalar>::quiet_NaN();
+    const Scalar inside = rule(pose);
+    return std::isfinite(inside) ? inside : std::numeric_limits<Scalar>::quiet_NaN();
   }
   Scalar margin_of(const linkage::JointRange<Scalar> &rule, const Prepared &, const Pose &pose,
                    const Scalar &) const {

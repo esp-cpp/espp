@@ -172,7 +172,8 @@ if (auto check = seat.check(pose); !check.ok())
   (two) or an outline (three or more) on a link, on the ground, or on the tool
   without turning with it; `Part::from_drawing()` takes one as drawn in a CAD
   pose, with the link's place in that pose from the `frame()` of a workspace that
-  has no limits yet. Compare only parts that share a layer: links pass each other
+  has no limits yet. In float, keep the origin of the plane within about 100 times
+  the linkage's size. Compare only parts that share a layer: links pass each other
   in different planes.
 - **Check that it limits.** A limit that cannot limit anything (no rule set,
   angles in degrees, an outline that crosses itself, points on one link) makes the

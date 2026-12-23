@@ -1088,6 +1088,51 @@ TEST_CASE("matches: the poses of the machine as it is built, and no others") {
   pose.knee_angle_b += deg(5);
   CHECK_FALSE(Five(config).matches(pose));
   CHECK_FALSE(Five(Five::Config{}).matches(*good));
+  // to 1/1000 of its size, 1.1 mm, wherever the tool is on its link
+  CHECK_FALSE(wrong([&](auto &p) { p.tool += V(0.0008, 0); }));
+  CHECK(wrong([&](auto &p) { p.tool += V(0.0014, 0); }));
+}
+
+TEST_CASE("matches: forward()'s poses where the reach ends, in float, whatever the lengths") {
+  // a straight knee matches either bend, the further off the line the longer the link
+  FiveBar<float>::Config config{.pivot_a = F(0, 0),
+                                .pivot_b = F(0.1f, 0),
+                                .proximal_a = 0.1f,
+                                .distal_a = 0.15f,
+                                .proximal_b = 0.1f,
+                                .distal_b = 0.2f,
+                                .tool = F(1, 0)};
+  int edges = 0;
+  for (const float tool : {0.0f, 0.3f, 1.0f}) {
+    config.tool = F(tool, 0);
+    const FiveBar<float> five(config);
+    REQUIRE(five.is_valid());
+    for (int i = 0; i < 360; i++) {
+      for (int j = 0; j < 36; j++) {
+        // from a pair of angles that closes to one that does not
+        const float direction = static_cast<float>(deg(i));
+        const F way(std::cos(direction), std::sin(direction));
+        const F from(static_cast<float>(deg(10 * j)), static_cast<float>(deg(10 * (j * 7 % 36))));
+        if (!five.forward(from))
+          continue;
+        float in = 0, out = 3;
+        if (five.forward(from + way * out))
+          continue;
+        for (int k = 0; k < 40; k++) {
+          const float middle = (in + out) / 2;
+          (five.forward(from + way * middle) ? in : out) = middle;
+        }
+        for (int back = 0; back < 4; back++) { // and just short of there
+          const auto pose = five.forward(from + way * (in - 5e-6f * static_cast<float>(back)));
+          if (!pose)
+            continue;
+          CHECK(five.matches(*pose));
+          edges++;
+        }
+      }
+    }
+  }
+  CHECK(edges > 10000);
 }
 
 TEST_CASE("JointMap: speeds and torques, conserving power") {

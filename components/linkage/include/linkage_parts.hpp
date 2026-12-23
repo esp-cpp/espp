@@ -123,7 +123,7 @@ template <std::floating_point T> struct Bounds {
     for (const auto &p : part.outline)
       b.radius = std::max(b.radius, p.distance(b.centre));
     b.radius += part.radius;
-    b.convex = linkage::detail::convex(part.outline);
+    b.convex = linkage::detail::is_convex(part.outline);
     return b;
   }
 };

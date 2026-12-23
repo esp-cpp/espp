@@ -560,7 +560,7 @@ public:
     const Vector along = (pose.joint - (on_rocker ? c.pivot_b : pose.crank_pin)) / length;
     const Vector tool =
         pose.joint + along * c.tool.x() + along.perpendicular() * c.tool.y() + c.parallel_offset;
-    return tool.distance(pose.tool) <= tolerance * (2 + c.tool.magnitude() / length);
+    return tool.distance(pose.tool) <= tolerance;
   }
 
 protected:
