@@ -639,3 +639,62 @@ TEST_CASE("input that is not finite, or a bad config, gives nothing") {
     CHECK(bad.inverse_all(kUp, 0.1).empty());
   }
 }
+
+TEST_CASE("matches: the poses of the machine as it is built, and no others") {
+  Random random;
+  int own = 0, others = 0;
+  const auto about = [](const V &centre, const V &point, double angle) {
+    const V d = point - centre;
+    return centre + V(d.x() * std::cos(angle) - d.y() * std::sin(angle),
+                      d.x() * std::sin(angle) + d.y() * std::cos(angle));
+  };
+  for (int i = 0; i < 400; i++) {
+    auto config = random_config(random, i % 2 ? Link::Rocker : Link::Coupler);
+    if (i % 5 == 0) { // the two ways a parallelogram goes round
+      const double base = random(0.3, 1), crank = random(0.2, 1);
+      config = Four::Config{.pivot_b = V(base, 0),
+                            .crank = crank,
+                            .coupler = base,
+                            .rocker = crank,
+                            .closure = i % 10 ? Side::Left : Side::Right,
+                            .tool_link = config.tool_link,
+                            .tool = config.tool};
+    }
+    const Four four(config);
+    REQUIRE(four.is_valid());
+    auto mirrored = config;
+    mirrored.closure = config.closure == Side::Left ? Side::Right : Side::Left;
+    const Four other(mirrored);
+    for (int k = 0; k < 20; k++) {
+      const double q = random(-kPi, kPi);
+      const auto pose = four.forward(q), beside = other.forward(q);
+      if (!pose || four.singularity(*pose).transmission < 0.02)
+        continue;
+      CAPTURE(i);
+      CHECK(four.matches(*pose));
+      const FourBar<float> small(config.cast<float>());
+      const auto rounded = small.forward(static_cast<float>(q));
+      REQUIRE(rounded);
+      CHECK(small.matches(*rounded));
+      own++;
+      if (beside && beside->joint.distance(pose->joint) > 0.05) {
+        CHECK_FALSE(four.matches(*beside));
+        others++;
+      }
+      // one thing wrong at a time
+      auto wrong = *pose;
+      wrong.q += deg(3);
+      CHECK_FALSE(four.matches(wrong));
+      wrong = *pose; // the joint about pivot B, or about the pin: a link too long or short
+      wrong.joint = about(config.pivot_b, pose->joint, deg(3));
+      const double coupler_off = std::abs(wrong.joint.distance(pose->crank_pin) - config.coupler);
+      if (coupler_off > 0.02)
+        CHECK_FALSE(four.matches(wrong));
+      wrong = *pose;
+      wrong.tool += V(0.03, 0.03);
+      CHECK_FALSE(four.matches(wrong));
+    }
+  }
+  CHECK(own > 1000);
+  CHECK(others > 500);
+}

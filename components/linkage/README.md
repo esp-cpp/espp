@@ -5,8 +5,9 @@
 The `linkage` component holds the kinematics of closed-loop planar linkages,
 so one implementation serves a robot's firmware, a simulation of it and the
 tools around it (it is part of espp's host library). It is plain,
-header-only math with no allocation, templated on the floating point type:
-float on a microcontroller, double on a PC.
+header-only math, templated on the floating point type: float on a
+microcontroller, double on a PC. Solving and checking do not allocate (making a
+`Workspace`, with its list of limits, does).
 
 Conventions: each linkage works in its own plane (u, v), angles
 counter-clockwise from +u, in SI units (m, rad, N, N m); convert a CAD
@@ -19,6 +20,7 @@ drawing's mm and degrees at the edges.
   - [FiveBar](#fivebar)
   - [FourBar](#fourbar)
   - [JointMap](#jointmap)
+  - [Workspace](#workspace)
   - [Golden poses](#golden-poses)
   - [Python](#python)
   - [espp.linkage/1 files](#espplinkage1-files)
@@ -122,6 +124,133 @@ turn away near one end. It converts speeds and torques as well (the gearbox
 taken as lossless), so `to_motor_torque()` turns `joint_torques()` into what the
 motors must give.
 
+## Workspace
+
+`FiveBar` and `FourBar` answer what the linkage can reach. A machine built on
+one may use far less of it: pins its links cannot pass, parts that hit each
+other or the frame, stops, loads its drives cannot hold everywhere, and a
+calibration that is a degree or two out. The STEM seat lift, whose limits came from
+a bench study and a collision sweep of its CAD, may use 11 % of the area its
+linkage reaches.
+
+`espp::Workspace<Linkage>` is the linkage with those as a list of named limits. A
+pose is in it when it is inside every one:
+
+| Limit (`espp::linkage::`) | Keeps | Margin |
+|---|---|---|
+| `JointRange` | one joint in its travel | rad |
+| `JointRegion` | both of a five-bar's joints in an outline, for stops that depend on each other | rad |
+| `PointRegion` | the tool, or another point, in an outline or out of one | length |
+| `PointSide` | a point on its side of a link that a pin keeps it from passing | length |
+| `Clearance` | two parts apart: links, pins, wheels, the frame | length |
+| `Conditioning` | away from the singular poses | a sine |
+| `HoldingTorque` | where the drives can hold a load | torque |
+| `Workspace::Custom` | whatever your function of the pose measures: how far inside it is, >= 0 where it is allowed and < 0 where not (a number, not a `bool`) | yours |
+
+A linkage's own stops (`knee_a`, `knee_b`, `travel`) always count. `keep` on any
+limit is how far inside to stay: the gap to leave between two parts.
+
+```cpp
+using V = espp::Vector2d<float>;
+using Seat = espp::Workspace<espp::FiveBar<float>>;
+Seat seat(lift, {.limits = {{.name = "clearance region",
+                             .rule = espp::linkage::PointRegion<float>{.outline = region}},
+                            {.name = "bar to bracket",
+                             .rule = espp::linkage::Clearance<float>{.a = bar, .b = bracket},
+                             .keep = 0.025f}},
+                 .joint_error = V(0.01f, 0.01f), // rad
+                 // the way the motors turn: each JointMap::Config::wrap_center
+                 .center = V(center_a, center_b)});
+if (!seat.is_valid())
+  logger.error("not usable: {}", seat.problem());
+if (auto check = seat.check(pose); !check.ok())
+  logger.warn("refused: {}, by {}", seat.describe(check), check.margin);
+```
+
+- **Define it.** Outlines are lists of corners, convex or not, so a region that a
+  collision sweep found goes in as it is. A `Part` is a pin (one point), a bar
+  (two) or an outline (three or more) on a link, on the ground, or on the tool
+  without turning with it; `Part::from_drawing()` takes one as drawn in a CAD
+  pose, with the link's place in that pose from the `frame()` of a workspace that
+  has no limits yet. In float, keep the origin of the plane within about 100 times
+  the linkage's size. Compare only parts that share a layer: links pass each other
+  in different planes.
+- **Check that it limits.** A limit that cannot limit anything (no rule set,
+  angles in degrees, an outline that crosses itself, points on one link) makes the
+  whole workspace not valid, which refuses everything: `is_valid()`, and
+  `problem()` names it. One that is only wrong, with a corner misplaced or a part on
+  the wrong link, cannot be told from a right one, so find a pose each limit should
+  refuse, and see that it does.
+- **It refuses, and says why.** `check()` names the first limit a pose is outside
+  and by how much, and `margin()` measures any one of them. Nothing is clamped,
+  and whatever cannot be worked out is refused.
+- **Moves.** Two allowed poses may have a refused one between them.
+  `check_move()` checks the way with the joints moving together and
+  `check_line()` with the tool on a straight line, every `max_step` of joint
+  travel (0.25 degrees; it is set in rad), and they say how far the move may go. A
+  limit that is thinner than the tool moves in a step can be missed, so leave that
+  much as `keep`.
+- **Set `center`** to each `JointMap::wrap_center`. It is what says which way
+  round a joint turns between two angles. Without it that is taken from a limit on
+  the joint, or else guessed as the shorter way, and the way that was checked may
+  not be the way the motor goes.
+- **Getting back in.** A machine found outside (pushed there, or a limit was
+  tightened) may move as long as it never gets further out of the limits it is
+  outside; the others hold as usual, and once inside it stays in. With a
+  `joint_error` that goes for every pose the machine may really be in, by itself. A
+  move that ends still outside is allowed as `Reason::Returning`. Two things to know
+  when drawing limits:
+  - Out is the *nearest* way out, because a pose does not tell which side the
+    machine came from. More than halfway through a thin wall, that is its far side.
+    Draw what must not be passed at least twice as deep as the machine can be
+    pushed into it: a `keep_out` zone over everything behind the wall.
+  - Parts that cross in the model, when one is not convex, may leave no telling
+    which way is out; then every move is refused. Give such a part as a few convex
+    ones.
+- **When it cannot get back in.** It can be that no move is allowed: with a
+  `joint_error`, one of the poses it stands for may get further out whichever way it
+  goes. Plan for it. A second `Workspace` without the `joint_error` has more ways, for
+  someone to use slowly and with their eyes on it: with the STEM's limits and 1 degree,
+  7 of 600 poses found within 20 mm of an allowed one had no way back, and without
+  the error none.
+- **Calibration.** With `joint_error` a pose has to be allowed with either or both
+  joints off by that much either way. Those are the poses it looks at (nine for a
+  five-bar, three for a four-bar), so a pin or a post smaller than the error moves
+  the tool needs that distance as `keep`.
+
+For a four-bar, `inverse(axis, value)` of the workspace gives the crank angle that
+is allowed when the linkage alone has two.
+
+It is geometry and statics in the linkage's plane. It does not know how far a
+moving mass takes to stop, how parts bend, or about people and cables unless a
+limit says so, and it runs on the controller it protects: it does not replace
+mechanical stops or a separate safety monitor. Two linkages that can hit each
+other need a check of their own (`linkage::gap()` takes parts of both).
+
+Measured in float on an ESP32-S3 at 240 MHz, built with `-O2` and with 32 KB of
+instruction cache:
+
+| | exact | with a `joint_error` |
+|---|---|---|
+| `check()` against the STEM's four limits | 21 µs | 0.22 ms |
+| `check()` against those and a `Clearance` | 37 µs | 0.37 ms |
+| `check_line()` over 210 mm of its travel (180 poses) | 15 ms | 52 ms |
+
+Solving a pose takes 12 µs. So check a move once before it starts, and poses in the
+control loop: solving and checking with a joint error and a clearance fits a 1 kHz
+loop, at 0.45 ms, while both cores check moves. Three things matter for that:
+
+- **The instruction cache.** With the S3's default 16 KB the code of a few kinds of
+  limit does not fit, and that same check in that loop takes 1.2 ms. Set
+  `CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB`.
+- **The build.** With ESP-IDF's defaults (160 MHz, `-Og`) everything takes two to
+  three times as long.
+- **The outlines.** Those with many corners cost the most, so list them last.
+
+The task that checks moves needs about 4 kB of stack for it. Checking does not
+allocate, and tasks on both cores can share a workspace, if a `Custom` function in it
+can be called from each.
+
 ## Golden poses
 
 `test/golden_poses.json` holds poses of real machines (the geometry, the
@@ -135,8 +264,11 @@ The `espp` python package binds `FiveBar`, `FourBar` and `JointMap` in double
 (`espp.FiveBar`, `espp.FourBar`, `espp.JointMap`) and in float
 (`espp.FiveBarf`, `espp.FourBarf`, `espp.JointMapf`, the arithmetic a
 microcontroller runs); the assembly labels and angle ranges are in
-`espp.linkage`. Points are `(x, y)` tuples and every
-config takes keyword arguments only:
+`espp.linkage`. The workspaces are `espp.FiveBarWorkspace` and
+`espp.FourBarWorkspace` (and the same with an `f`), with their limits and parts in
+`espp.linkage` too; a limit's rule may be a Python function of the pose that
+returns how far inside it is. Limits, rules and parts cannot be changed once
+made: assign `config.limits` a new list. Points are `(x, y)` tuples and every config takes keyword arguments only:
 
 ```python
 import espp
@@ -151,7 +283,8 @@ pose = stem.inverse((0.066, 0.2085))          # None when out of reach
 tau = stem.joint_torques(pose.q, (0.0, 9.81 * 20))  # hold 20 kg
 ```
 
-`python/linkage_test.py` checks the golden poses through these bindings.
+`python/linkage_test.py` checks the golden poses through these bindings, and
+`python/workspace_test.py` the workspaces.
 
 ## espp.linkage/1 files
 
@@ -241,4 +374,5 @@ the linkage controller.
 The [example](./example) solves a seat lift's five-bar both ways, the torques
 that hold a load on it, and every assembly that reaches a point; finds the crank
 angle that puts a four-bar's wheel at a height; then maps a geared crank's motor
-angle to its joint angle across 180 degrees.
+angle to its joint angle across 180 degrees; and checks the lift's moves against
+its workspace.

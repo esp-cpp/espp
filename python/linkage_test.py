@@ -115,6 +115,8 @@ check(configured and configured[0].bend_a == Bend.Ccw and configured[0].bend_b =
       configured[0].closure == Side.Right, "the configured one carries the configured labels")
 check(configured and configured[0].pose.q == stem.inverse(home).q,
       "inverse() is the configured one of inverse_all()")
+check(all(stem.matches(s.pose) == s.configured for s in everything),
+      "matches() the poses of the assembly it is built in")
 for s in everything:
     check(near_point(s.pose.tool, home, 1e-12), f"every assembly puts the tool at home: {s}")
     # a linkage built in that assembly reproduces it from its joint angles

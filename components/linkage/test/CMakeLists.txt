@@ -12,3 +12,8 @@ espp_add_component_test(linkage_console_host_test
 espp_add_component_test(four_bar_host_test
   DOCTEST
   SOURCES four_bar_host_test.cpp)
+# (a minute or two under the sanitizers, without optimisation)
+espp_add_component_test(workspace_host_test
+  DOCTEST
+  TIMEOUT 300
+  SOURCES workspace_host_test.cpp)

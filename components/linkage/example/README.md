@@ -15,6 +15,9 @@ This example shows the `linkage` component:
 3. **Joint map**: a geared, inverted crank whose travel crosses 180 degrees,
    mapped between its motor's angle and the crank's without a wrap at the
    travel's middle, and the motor torque for a torque on the crank.
+4. **Workspace**: what the seat lift's pins, a bracket on its frame and its
+   drives leave of its reach: whether it may move straight down and up, what
+   stops it and where, and how it gets back in when it is found outside.
 
 ## How to use example
 
@@ -57,5 +60,12 @@ I: link -170 deg -> motor -360.0 deg
 I: motor 360 deg -> link 170.0 deg
 I: link 0 deg inside the travel: false
 I: 180 N m on the link -> motor -5.0 N m
+I: === Workspace ===
+I: usable: true
+I: down to 150 mm: no, bar to bracket at 210 mm
+I: up to 500 mm: yes
+I: found at 190 mm: bar to bracket
+I:   up to 250 mm: true
+I:   down to 185 mm: false
 I: Linkage example complete!
 ```

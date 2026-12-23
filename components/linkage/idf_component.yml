@@ -1,6 +1,6 @@
 ## IDF Component Manager Manifest File
 license: "MIT"
-description: "Linkage kinematics (five-bar, four-bar) and motor-to-joint angle maps for ESP-IDF"
+description: "Linkage kinematics (five-bar, four-bar), the workspace a machine's limits leave, and motor-to-joint angle maps for ESP-IDF"
 url: "https://github.com/esp-cpp/espp/tree/main/components/linkage"
 repository: "git://github.com/esp-cpp/espp.git"
 maintainers:

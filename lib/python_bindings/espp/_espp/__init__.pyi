@@ -7,7 +7,7 @@ import typing_extensions
 from . import stream_frame
 from . import wdi
 from . import linkage
-__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'ControlLoop', 'DiffDriveKinematics', 'DiffDriveOdometry', 'DifferentialDrive', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FiveBar', 'FiveBarf', 'FourBar', 'FourBarf', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'HanAdrcFirstOrder', 'HanAdrcSecondOrder', 'HanTrackingDifferentiator', 'Hsv', 'JointMap', 'JointMapf', 'Joystick', 'JpegFrame', 'JpegHeader', 'LinearAdrcFirstOrder', 'LinearAdrcSecondOrder', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Plant', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'linkage', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
+__all__: list[str] = ['AxisAngle_double', 'AxisAngle_float', 'BaseComponent', 'Battery', 'BatteryLion', 'BatteryLipo', 'Bezier_espp_Vector2f', 'Cobs', 'CobsStreamDecoder', 'CobsStreamEncoder', 'ControlLoop', 'DiffDriveKinematics', 'DiffDriveOdometry', 'DifferentialDrive', 'Dispatcher', 'Dscp', 'Error', 'EulerAngles_double', 'EulerAngles_float', 'EventManager', 'FiveBar', 'FiveBarWorkspace', 'FiveBarWorkspacef', 'FiveBarf', 'FourBar', 'FourBarWorkspace', 'FourBarWorkspacef', 'FourBarf', 'FtpServer', 'Gaussian', 'GenericDepacketizer', 'GenericPacketizer', 'H264Depacketizer', 'H264Packetizer', 'HanAdrcFirstOrder', 'HanAdrcSecondOrder', 'HanTrackingDifferentiator', 'Hsv', 'JointMap', 'JointMapf', 'Joystick', 'JpegFrame', 'JpegHeader', 'LinearAdrcFirstOrder', 'LinearAdrcSecondOrder', 'Logger', 'LowpassFilter', 'MediaType', 'MjpegDepacketizer', 'MjpegPacketizer', 'Ndef', 'OdriveNative', 'OdriveStreamDeframer', 'OmniDriveKinematics3', 'OmniDriveKinematics4', 'Pid', 'PlanarOdometry', 'Plant', 'Pose2d', 'Pose2f', 'QosBand', 'Quaternion_double', 'Quaternion_float', 'RangeMapper_float', 'RangeMapper_int', 'Rgb', 'RtcpPacket', 'RtpDepacketizer', 'RtpJpegPacket', 'RtpPacket', 'RtpPacketizer', 'RtpPayloadChunk', 'RtpsParticipant', 'RtspClient', 'RtspServer', 'RtspSession', 'SimpleLowpassFilter', 'Socket', 'SocketReactor', 'SwingTwist_double', 'SwingTwist_float', 'Task', 'TcpSocket', 'ThreadPool', 'Timer', 'TrajectoryPlanner', 'Twist2d', 'Twist2f64', 'UdpSocket', 'Vector2d_float', 'Vector2d_int', 'Vector3d_double', 'Vector3d_float', 'angle_difference', 'cube', 'deg_to_rad', 'dscp_to_tos', 'fast_cos', 'fast_inv_sqrt', 'fast_ln', 'fast_sin', 'inv_lerp', 'lerp', 'linkage', 'odrive_crc16', 'odrive_crc8', 'odrive_stream_frame', 'piecewise_linear', 'rad_to_deg', 'round', 'sgn', 'square', 'stream_frame', 'unwrap_angle', 'wdi', 'wrap_angle', 'wrap_angle_positive']
 class Error:
     def __bool__(self) -> bool:
         ...
@@ -12787,6 +12787,10 @@ class FiveBar:
         """
         joint_torques() at a pose, without solving forward() again.
         """
+    def matches(self, pose: FiveBar.Pose) -> bool:
+        """
+        Whether a pose is one this machine can be in: its points where its joint angles and the links put them, in the configured assembly.
+        """
     @typing.overload
     def singularity(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBar.Singularity | None:
         """
@@ -13139,6 +13143,10 @@ class FiveBarf:
         """
         joint_torques() at a pose, without solving forward() again.
         """
+    def matches(self, pose: FiveBarf.Pose) -> bool:
+        """
+        Whether a pose is one this machine can be in: its points where its joint angles and the links put them, in the configured assembly.
+        """
     @typing.overload
     def singularity(self, q: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBarf.Singularity | None:
         """
@@ -13394,6 +13402,10 @@ class FourBar:
     def joint_torque(self, pose: FourBar.Pose, force: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> float | None:
         """
         joint_torque() at a pose, without solving forward() again.
+        """
+    def matches(self, pose: FourBar.Pose) -> bool:
+        """
+        Whether a pose is one this machine can be in: its points where its joint angles and the links put them, in the configured assembly.
         """
     @typing.overload
     def singularity(self, q: typing.SupportsFloat | typing.SupportsIndex) -> FourBar.Singularity | None:
@@ -13651,6 +13663,10 @@ class FourBarf:
         """
         joint_torque() at a pose, without solving forward() again.
         """
+    def matches(self, pose: FourBarf.Pose) -> bool:
+        """
+        Whether a pose is one this machine can be in: its points where its joint angles and the links put them, in the configured assembly.
+        """
     @typing.overload
     def singularity(self, q: typing.SupportsFloat | typing.SupportsIndex) -> FourBarf.Singularity | None:
         """
@@ -13857,6 +13873,782 @@ class JointMapf:
     @wrap_center.setter
     def wrap_center(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
         ...
+class FiveBarWorkspace:
+    """
+    The poses a machine built on a FiveBar may take: every one inside all of a list of named limits. It refuses and says which limit, and never clamps.
+    """
+    class Limit:
+        """
+        One limit: a rule of espp.linkage, or a function of the pose that returns how far inside it is (>= 0 is allowed, < 0 outside), a number and not a bool. It cannot be changed: make another.
+        """
+        def __copy__(self) -> FiveBarWorkspace.Limit:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBarWorkspace.Limit:
+            ...
+        def __init__(self, *, name: str, rule: linkage.JointRange | linkage.JointRegion | linkage.PointRegion | linkage.PointSide | linkage.Clearance | linkage.Conditioning | linkage.HoldingTorque | collections.abc.Callable[[FiveBar.Pose], typing.SupportsFloat | typing.SupportsIndex], keep: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def keep(self) -> float:
+            """
+            how far inside to stay, >= 0, in the rule's unit (the gap to leave)
+            """
+        @property
+        def name(self) -> str:
+            """
+            what to call it when it refuses
+            """
+        @property
+        def rule(self) -> linkage.JointRange | linkage.JointRegion | linkage.PointRegion | linkage.PointSide | linkage.Clearance | linkage.Conditioning | linkage.HoldingTorque | collections.abc.Callable[[FiveBar.Pose], float]:
+            """
+            what it checks (a copy, or the function)
+            """
+    class Config:
+        """
+        The limits, and how to apply them.
+        """
+        def __copy__(self) -> FiveBarWorkspace.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBarWorkspace.Config:
+            ...
+        def __init__(self, *, limits: collections.abc.Sequence[FiveBarWorkspace.Limit] = [], joint_error: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] | None = None, max_step: typing.SupportsFloat | typing.SupportsIndex = 0.0043633231) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def center(self) -> tuple[float, float] | None:
+            """
+            the middle of each joint's travel, rad: set it to each JointMap.wrap_center, so the way round that is checked is the one that is driven; None to take it from the limits, or else the shorter way round
+            """
+        @center.setter
+        def center(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] | None) -> None:
+            ...
+        @property
+        def joint_error(self) -> tuple[float, float]:
+            """
+            how far each joint's calibration may be out, rad: a pose has to be allowed with either or both joints off by it (what is smaller than that moves the tool can be missed)
+            """
+        @joint_error.setter
+        def joint_error(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def limits(self) -> tuple[FiveBarWorkspace.Limit, ...]:
+            """
+            all of them must hold, checked in this order; to change them, assign a new list
+            """
+        @limits.setter
+        def limits(self, arg1: collections.abc.Sequence[FiveBarWorkspace.Limit]) -> None:
+            ...
+        @property
+        def max_step(self) -> float:
+            """
+            the most a joint turns between two poses checked on a move, rad, up to MAX_STEP
+            """
+        @max_step.setter
+        def max_step(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class Check:
+        """
+        A pose's answer.
+        """
+        def __bool__(self) -> bool:
+            """
+            ok()
+            """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
+        def __repr__(self) -> str:
+            ...
+        def ok(self) -> bool:
+            """
+            Whether it is allowed.
+            """
+        @property
+        def limit(self) -> int:
+            """
+            which of the limits, for Reason.Limit
+            """
+        @property
+        def margin(self) -> float:
+            """
+            how far outside it is, < 0, in that limit's unit; 0 inside or when not known
+            """
+        @property
+        def reason(self) -> linkage.Reason:
+            """
+            what refused it
+            """
+    class Move:
+        """
+        A move's answer.
+        """
+        def __bool__(self) -> bool:
+            """
+            ok()
+            """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
+        def __repr__(self) -> str:
+            ...
+        def ok(self) -> bool:
+            """
+            Whether all of it is allowed.
+            """
+        @property
+        def check(self) -> FiveBarWorkspace.Check:
+            """
+            whether all of it is allowed, or what stops it; Reason.Returning for one that starts outside and ends outside, nearer
+            """
+        @property
+        def fraction(self) -> float:
+            """
+            how far along it is allowed, 0 to 1
+            """
+        @property
+        def inside(self) -> bool:
+            """
+            whether every pose of it is inside: False for a move that starts outside and heads back in
+            """
+        @property
+        def pose(self) -> FiveBar.Pose:
+            """
+            the pose there
+            """
+    MAX_LIMITS: typing.ClassVar[int] = 32
+    MAX_STEP: typing.ClassVar[float] = 0.09
+    def __init__(self, linkage: FiveBar, config: FiveBarWorkspace.Config) -> None:
+        """
+        The workspace of a machine; when the limits are not usable (see is_valid()) every pose is refused.
+        """
+    def __repr__(self) -> str:
+        ...
+    def check(self, pose: FiveBar.Pose) -> FiveBarWorkspace.Check:
+        """
+        Whether a pose is in the workspace: ok(), or the first limit it is outside.
+        """
+    def check_line(self, start: FiveBar.Pose, end: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBarWorkspace.Move:
+        """
+        Check the way from a pose to a tool position along a straight line. One that starts outside may end outside too, nearer (Reason.Returning).
+        """
+    def check_move(self, start: FiveBar.Pose, end: FiveBar.Pose) -> FiveBarWorkspace.Move:
+        """
+        Check the way between two poses with the joints moving together. A move that starts outside a limit may go on while it never gets further out, and may end still outside (Reason.Returning).
+        """
+    def describe(self, check: FiveBarWorkspace.Check) -> str:
+        """
+        What an answer says: the limit's name, or what else refused it.
+        """
+    def frame(self, pose: FiveBar.Pose, body: linkage.Body) -> linkage.Frame:
+        """
+        Where a body of the linkage is in a pose; not finite for one it does not have.
+        """
+    def inverse(self, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBar.Pose | None:
+        """
+        The pose that puts the tool at a position; None when the linkage cannot reach it or the workspace refuses it.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether the linkage and every limit are usable; problem says what is not.
+        """
+    def margin(self, limit: typing.SupportsInt | typing.SupportsIndex, pose: FiveBar.Pose) -> float:
+        """
+        How far inside one limit a pose is (its keep taken off, the joint error at its worst), < 0 outside; nan when there is no such limit.
+        """
+    @property
+    def config(self) -> FiveBarWorkspace.Config:
+        """
+        The limits (a copy).
+        """
+    @property
+    def problem(self) -> str:
+        """
+        What makes it not valid: the name of the first limit that is not usable, or what else is wrong; empty when it is valid.
+        """
+class FiveBarWorkspacef:
+    """
+    The workspace in float: the arithmetic a microcontroller runs.
+    """
+    class Limit:
+        """
+        One limit: a rule of espp.linkage, or a function of the pose that returns how far inside it is (>= 0 is allowed, < 0 outside), a number and not a bool. It cannot be changed: make another.
+        """
+        def __copy__(self) -> FiveBarWorkspacef.Limit:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBarWorkspacef.Limit:
+            ...
+        def __init__(self, *, name: str, rule: linkage.JointRangef | linkage.JointRegionf | linkage.PointRegionf | linkage.PointSidef | linkage.Clearancef | linkage.Conditioningf | linkage.HoldingTorquef | collections.abc.Callable[[FiveBarf.Pose], typing.SupportsFloat | typing.SupportsIndex], keep: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def keep(self) -> float:
+            """
+            how far inside to stay, >= 0, in the rule's unit (the gap to leave)
+            """
+        @property
+        def name(self) -> str:
+            """
+            what to call it when it refuses
+            """
+        @property
+        def rule(self) -> linkage.JointRangef | linkage.JointRegionf | linkage.PointRegionf | linkage.PointSidef | linkage.Clearancef | linkage.Conditioningf | linkage.HoldingTorquef | collections.abc.Callable[[FiveBarf.Pose], float]:
+            """
+            what it checks (a copy, or the function)
+            """
+    class Config:
+        """
+        The limits, and how to apply them.
+        """
+        def __copy__(self) -> FiveBarWorkspacef.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> FiveBarWorkspacef.Config:
+            ...
+        def __init__(self, *, limits: collections.abc.Sequence[FiveBarWorkspacef.Limit] = [], joint_error: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] | None = None, max_step: typing.SupportsFloat | typing.SupportsIndex = 0.004363323096185923) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def center(self) -> tuple[float, float] | None:
+            """
+            the middle of each joint's travel, rad: set it to each JointMap.wrap_center, so the way round that is checked is the one that is driven; None to take it from the limits, or else the shorter way round
+            """
+        @center.setter
+        def center(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] | None) -> None:
+            ...
+        @property
+        def joint_error(self) -> tuple[float, float]:
+            """
+            how far each joint's calibration may be out, rad: a pose has to be allowed with either or both joints off by it (what is smaller than that moves the tool can be missed)
+            """
+        @joint_error.setter
+        def joint_error(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
+            ...
+        @property
+        def limits(self) -> tuple[FiveBarWorkspacef.Limit, ...]:
+            """
+            all of them must hold, checked in this order; to change them, assign a new list
+            """
+        @limits.setter
+        def limits(self, arg1: collections.abc.Sequence[FiveBarWorkspacef.Limit]) -> None:
+            ...
+        @property
+        def max_step(self) -> float:
+            """
+            the most a joint turns between two poses checked on a move, rad, up to MAX_STEP
+            """
+        @max_step.setter
+        def max_step(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class Check:
+        """
+        A pose's answer.
+        """
+        def __bool__(self) -> bool:
+            """
+            ok()
+            """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
+        def __repr__(self) -> str:
+            ...
+        def ok(self) -> bool:
+            """
+            Whether it is allowed.
+            """
+        @property
+        def limit(self) -> int:
+            """
+            which of the limits, for Reason.Limit
+            """
+        @property
+        def margin(self) -> float:
+            """
+            how far outside it is, < 0, in that limit's unit; 0 inside or when not known
+            """
+        @property
+        def reason(self) -> linkage.Reason:
+            """
+            what refused it
+            """
+    class Move:
+        """
+        A move's answer.
+        """
+        def __bool__(self) -> bool:
+            """
+            ok()
+            """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
+        def __repr__(self) -> str:
+            ...
+        def ok(self) -> bool:
+            """
+            Whether all of it is allowed.
+            """
+        @property
+        def check(self) -> FiveBarWorkspacef.Check:
+            """
+            whether all of it is allowed, or what stops it; Reason.Returning for one that starts outside and ends outside, nearer
+            """
+        @property
+        def fraction(self) -> float:
+            """
+            how far along it is allowed, 0 to 1
+            """
+        @property
+        def inside(self) -> bool:
+            """
+            whether every pose of it is inside: False for a move that starts outside and heads back in
+            """
+        @property
+        def pose(self) -> FiveBarf.Pose:
+            """
+            the pose there
+            """
+    MAX_LIMITS: typing.ClassVar[int] = 32
+    MAX_STEP: typing.ClassVar[float] = 0.09000000357627869
+    def __init__(self, linkage: FiveBarf, config: FiveBarWorkspacef.Config) -> None:
+        """
+        The workspace of a machine; when the limits are not usable (see is_valid()) every pose is refused.
+        """
+    def __repr__(self) -> str:
+        ...
+    def check(self, pose: FiveBarf.Pose) -> FiveBarWorkspacef.Check:
+        """
+        Whether a pose is in the workspace: ok(), or the first limit it is outside.
+        """
+    def check_line(self, start: FiveBarf.Pose, end: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBarWorkspacef.Move:
+        """
+        Check the way from a pose to a tool position along a straight line. One that starts outside may end outside too, nearer (Reason.Returning).
+        """
+    def check_move(self, start: FiveBarf.Pose, end: FiveBarf.Pose) -> FiveBarWorkspacef.Move:
+        """
+        Check the way between two poses with the joints moving together. A move that starts outside a limit may go on while it never gets further out, and may end still outside (Reason.Returning).
+        """
+    def describe(self, check: FiveBarWorkspacef.Check) -> str:
+        """
+        What an answer says: the limit's name, or what else refused it.
+        """
+    def frame(self, pose: FiveBarf.Pose, body: linkage.Body) -> linkage.Framef:
+        """
+        Where a body of the linkage is in a pose; not finite for one it does not have.
+        """
+    def inverse(self, tool: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> FiveBarf.Pose | None:
+        """
+        The pose that puts the tool at a position; None when the linkage cannot reach it or the workspace refuses it.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether the linkage and every limit are usable; problem says what is not.
+        """
+    def margin(self, limit: typing.SupportsInt | typing.SupportsIndex, pose: FiveBarf.Pose) -> float:
+        """
+        How far inside one limit a pose is (its keep taken off, the joint error at its worst), < 0 outside; nan when there is no such limit.
+        """
+    @property
+    def config(self) -> FiveBarWorkspacef.Config:
+        """
+        The limits (a copy).
+        """
+    @property
+    def problem(self) -> str:
+        """
+        What makes it not valid: the name of the first limit that is not usable, or what else is wrong; empty when it is valid.
+        """
+class FourBarWorkspace:
+    """
+    The poses a machine built on a FourBar may take, as FiveBarWorkspace.
+    """
+    class Limit:
+        """
+        One limit: a rule of espp.linkage, or a function of the pose that returns how far inside it is (>= 0 is allowed, < 0 outside), a number and not a bool. It cannot be changed: make another.
+        """
+        def __copy__(self) -> FourBarWorkspace.Limit:
+            ...
+        def __deepcopy__(self, memo: dict) -> FourBarWorkspace.Limit:
+            ...
+        def __init__(self, *, name: str, rule: linkage.JointRange | linkage.JointRegion | linkage.PointRegion | linkage.PointSide | linkage.Clearance | linkage.Conditioning | linkage.HoldingTorque | collections.abc.Callable[[FourBar.Pose], typing.SupportsFloat | typing.SupportsIndex], keep: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def keep(self) -> float:
+            """
+            how far inside to stay, >= 0, in the rule's unit (the gap to leave)
+            """
+        @property
+        def name(self) -> str:
+            """
+            what to call it when it refuses
+            """
+        @property
+        def rule(self) -> linkage.JointRange | linkage.JointRegion | linkage.PointRegion | linkage.PointSide | linkage.Clearance | linkage.Conditioning | linkage.HoldingTorque | collections.abc.Callable[[FourBar.Pose], float]:
+            """
+            what it checks (a copy, or the function)
+            """
+    class Config:
+        """
+        The limits, and how to apply them.
+        """
+        def __copy__(self) -> FourBarWorkspace.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> FourBarWorkspace.Config:
+            ...
+        def __init__(self, *, limits: collections.abc.Sequence[FourBarWorkspace.Limit] = [], joint_error: typing.SupportsFloat | typing.SupportsIndex = 0.0, center: typing.SupportsFloat | typing.SupportsIndex | None = None, max_step: typing.SupportsFloat | typing.SupportsIndex = 0.0043633231) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def center(self) -> float | None:
+            """
+            the middle of each joint's travel, rad: set it to each JointMap.wrap_center, so the way round that is checked is the one that is driven; None to take it from the limits, or else the shorter way round
+            """
+        @center.setter
+        def center(self, arg1: typing.SupportsFloat | typing.SupportsIndex | None) -> None:
+            ...
+        @property
+        def joint_error(self) -> float:
+            """
+            how far each joint's calibration may be out, rad: a pose has to be allowed with either or both joints off by it (what is smaller than that moves the tool can be missed)
+            """
+        @joint_error.setter
+        def joint_error(self, arg1: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def limits(self) -> tuple[FourBarWorkspace.Limit, ...]:
+            """
+            all of them must hold, checked in this order; to change them, assign a new list
+            """
+        @limits.setter
+        def limits(self, arg1: collections.abc.Sequence[FourBarWorkspace.Limit]) -> None:
+            ...
+        @property
+        def max_step(self) -> float:
+            """
+            the most a joint turns between two poses checked on a move, rad, up to MAX_STEP
+            """
+        @max_step.setter
+        def max_step(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class Check:
+        """
+        A pose's answer.
+        """
+        def __bool__(self) -> bool:
+            """
+            ok()
+            """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
+        def __repr__(self) -> str:
+            ...
+        def ok(self) -> bool:
+            """
+            Whether it is allowed.
+            """
+        @property
+        def limit(self) -> int:
+            """
+            which of the limits, for Reason.Limit
+            """
+        @property
+        def margin(self) -> float:
+            """
+            how far outside it is, < 0, in that limit's unit; 0 inside or when not known
+            """
+        @property
+        def reason(self) -> linkage.Reason:
+            """
+            what refused it
+            """
+    class Move:
+        """
+        A move's answer.
+        """
+        def __bool__(self) -> bool:
+            """
+            ok()
+            """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
+        def __repr__(self) -> str:
+            ...
+        def ok(self) -> bool:
+            """
+            Whether all of it is allowed.
+            """
+        @property
+        def check(self) -> FourBarWorkspace.Check:
+            """
+            whether all of it is allowed, or what stops it; Reason.Returning for one that starts outside and ends outside, nearer
+            """
+        @property
+        def fraction(self) -> float:
+            """
+            how far along it is allowed, 0 to 1
+            """
+        @property
+        def inside(self) -> bool:
+            """
+            whether every pose of it is inside: False for a move that starts outside and heads back in
+            """
+        @property
+        def pose(self) -> FourBar.Pose:
+            """
+            the pose there
+            """
+    MAX_LIMITS: typing.ClassVar[int] = 32
+    MAX_STEP: typing.ClassVar[float] = 0.09
+    def __init__(self, linkage: FourBar, config: FourBarWorkspace.Config) -> None:
+        """
+        The workspace of a machine; when the limits are not usable (see is_valid()) every pose is refused.
+        """
+    def __repr__(self) -> str:
+        ...
+    def check(self, pose: FourBar.Pose) -> FourBarWorkspace.Check:
+        """
+        Whether a pose is in the workspace: ok(), or the first limit it is outside.
+        """
+    def check_move(self, start: FourBar.Pose, end: FourBar.Pose) -> FourBarWorkspace.Move:
+        """
+        Check the way between two poses with the joints moving together. A move that starts outside a limit may go on while it never gets further out, and may end still outside (Reason.Returning).
+        """
+    def describe(self, check: FourBarWorkspace.Check) -> str:
+        """
+        What an answer says: the limit's name, or what else refused it.
+        """
+    def frame(self, pose: FourBar.Pose, body: linkage.Body) -> linkage.Frame:
+        """
+        Where a body of the linkage is in a pose; not finite for one it does not have.
+        """
+    def inverse(self, axis: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], value: typing.SupportsFloat | typing.SupportsIndex) -> FourBar.Pose | None:
+        """
+        The pose in the workspace whose tool has a coordinate along an axis; None when there is none, or more than one.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether the linkage and every limit are usable; problem says what is not.
+        """
+    def margin(self, limit: typing.SupportsInt | typing.SupportsIndex, pose: FourBar.Pose) -> float:
+        """
+        How far inside one limit a pose is (its keep taken off, the joint error at its worst), < 0 outside; nan when there is no such limit.
+        """
+    @property
+    def config(self) -> FourBarWorkspace.Config:
+        """
+        The limits (a copy).
+        """
+    @property
+    def problem(self) -> str:
+        """
+        What makes it not valid: the name of the first limit that is not usable, or what else is wrong; empty when it is valid.
+        """
+class FourBarWorkspacef:
+    """
+    The workspace in float: the arithmetic a microcontroller runs.
+    """
+    class Limit:
+        """
+        One limit: a rule of espp.linkage, or a function of the pose that returns how far inside it is (>= 0 is allowed, < 0 outside), a number and not a bool. It cannot be changed: make another.
+        """
+        def __copy__(self) -> FourBarWorkspacef.Limit:
+            ...
+        def __deepcopy__(self, memo: dict) -> FourBarWorkspacef.Limit:
+            ...
+        def __init__(self, *, name: str, rule: linkage.JointRangef | linkage.JointRegionf | linkage.PointRegionf | linkage.PointSidef | linkage.Clearancef | linkage.Conditioningf | linkage.HoldingTorquef | collections.abc.Callable[[FourBarf.Pose], typing.SupportsFloat | typing.SupportsIndex], keep: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def keep(self) -> float:
+            """
+            how far inside to stay, >= 0, in the rule's unit (the gap to leave)
+            """
+        @property
+        def name(self) -> str:
+            """
+            what to call it when it refuses
+            """
+        @property
+        def rule(self) -> linkage.JointRangef | linkage.JointRegionf | linkage.PointRegionf | linkage.PointSidef | linkage.Clearancef | linkage.Conditioningf | linkage.HoldingTorquef | collections.abc.Callable[[FourBarf.Pose], float]:
+            """
+            what it checks (a copy, or the function)
+            """
+    class Config:
+        """
+        The limits, and how to apply them.
+        """
+        def __copy__(self) -> FourBarWorkspacef.Config:
+            ...
+        def __deepcopy__(self, memo: dict) -> FourBarWorkspacef.Config:
+            ...
+        def __init__(self, *, limits: collections.abc.Sequence[FourBarWorkspacef.Limit] = [], joint_error: typing.SupportsFloat | typing.SupportsIndex = 0.0, center: typing.SupportsFloat | typing.SupportsIndex | None = None, max_step: typing.SupportsFloat | typing.SupportsIndex = 0.004363323096185923) -> None:
+            ...
+        def __repr__(self) -> str:
+            ...
+        @property
+        def center(self) -> float | None:
+            """
+            the middle of each joint's travel, rad: set it to each JointMap.wrap_center, so the way round that is checked is the one that is driven; None to take it from the limits, or else the shorter way round
+            """
+        @center.setter
+        def center(self, arg1: typing.SupportsFloat | typing.SupportsIndex | None) -> None:
+            ...
+        @property
+        def joint_error(self) -> float:
+            """
+            how far each joint's calibration may be out, rad: a pose has to be allowed with either or both joints off by it (what is smaller than that moves the tool can be missed)
+            """
+        @joint_error.setter
+        def joint_error(self, arg1: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+        @property
+        def limits(self) -> tuple[FourBarWorkspacef.Limit, ...]:
+            """
+            all of them must hold, checked in this order; to change them, assign a new list
+            """
+        @limits.setter
+        def limits(self, arg1: collections.abc.Sequence[FourBarWorkspacef.Limit]) -> None:
+            ...
+        @property
+        def max_step(self) -> float:
+            """
+            the most a joint turns between two poses checked on a move, rad, up to MAX_STEP
+            """
+        @max_step.setter
+        def max_step(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+            ...
+    class Check:
+        """
+        A pose's answer.
+        """
+        def __bool__(self) -> bool:
+            """
+            ok()
+            """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
+        def __repr__(self) -> str:
+            ...
+        def ok(self) -> bool:
+            """
+            Whether it is allowed.
+            """
+        @property
+        def limit(self) -> int:
+            """
+            which of the limits, for Reason.Limit
+            """
+        @property
+        def margin(self) -> float:
+            """
+            how far outside it is, < 0, in that limit's unit; 0 inside or when not known
+            """
+        @property
+        def reason(self) -> linkage.Reason:
+            """
+            what refused it
+            """
+    class Move:
+        """
+        A move's answer.
+        """
+        def __bool__(self) -> bool:
+            """
+            ok()
+            """
+        def __init__(self) -> None:
+            """
+            A refusal (Reason.Invalid), until a workspace answers.
+            """
+        def __repr__(self) -> str:
+            ...
+        def ok(self) -> bool:
+            """
+            Whether all of it is allowed.
+            """
+        @property
+        def check(self) -> FourBarWorkspacef.Check:
+            """
+            whether all of it is allowed, or what stops it; Reason.Returning for one that starts outside and ends outside, nearer
+            """
+        @property
+        def fraction(self) -> float:
+            """
+            how far along it is allowed, 0 to 1
+            """
+        @property
+        def inside(self) -> bool:
+            """
+            whether every pose of it is inside: False for a move that starts outside and heads back in
+            """
+        @property
+        def pose(self) -> FourBarf.Pose:
+            """
+            the pose there
+            """
+    MAX_LIMITS: typing.ClassVar[int] = 32
+    MAX_STEP: typing.ClassVar[float] = 0.09000000357627869
+    def __init__(self, linkage: FourBarf, config: FourBarWorkspacef.Config) -> None:
+        """
+        The workspace of a machine; when the limits are not usable (see is_valid()) every pose is refused.
+        """
+    def __repr__(self) -> str:
+        ...
+    def check(self, pose: FourBarf.Pose) -> FourBarWorkspacef.Check:
+        """
+        Whether a pose is in the workspace: ok(), or the first limit it is outside.
+        """
+    def check_move(self, start: FourBarf.Pose, end: FourBarf.Pose) -> FourBarWorkspacef.Move:
+        """
+        Check the way between two poses with the joints moving together. A move that starts outside a limit may go on while it never gets further out, and may end still outside (Reason.Returning).
+        """
+    def describe(self, check: FourBarWorkspacef.Check) -> str:
+        """
+        What an answer says: the limit's name, or what else refused it.
+        """
+    def frame(self, pose: FourBarf.Pose, body: linkage.Body) -> linkage.Framef:
+        """
+        Where a body of the linkage is in a pose; not finite for one it does not have.
+        """
+    def inverse(self, axis: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], value: typing.SupportsFloat | typing.SupportsIndex) -> FourBarf.Pose | None:
+        """
+        The pose in the workspace whose tool has a coordinate along an axis; None when there is none, or more than one.
+        """
+    def is_valid(self) -> bool:
+        """
+        Whether the linkage and every limit are usable; problem says what is not.
+        """
+    def margin(self, limit: typing.SupportsInt | typing.SupportsIndex, pose: FourBarf.Pose) -> float:
+        """
+        How far inside one limit a pose is (its keep taken off, the joint error at its worst), < 0 outside; nan when there is no such limit.
+        """
+    @property
+    def config(self) -> FourBarWorkspacef.Config:
+        """
+        The limits (a copy).
+        """
+    @property
+    def problem(self) -> str:
+        """
+        What makes it not valid: the name of the first limit that is not usable, or what else is wrong; empty when it is valid.
+        """
 def angle_difference(from_angle: typing.SupportsFloat | typing.SupportsIndex, to_angle: typing.SupportsFloat | typing.SupportsIndex) -> float:
     """
     The shortest turn from one angle to another, in [-pi, pi].

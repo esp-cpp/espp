@@ -416,6 +416,7 @@ set(ESPP_PYTHON_SOURCES
   ${ESPP_PYTHON_BINDINGS_DIR}/control_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/dispatcher_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/linkage_bindings.cpp
+  ${ESPP_PYTHON_BINDINGS_DIR}/workspace_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/odrive_native_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/planar_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/rtps_bindings.cpp

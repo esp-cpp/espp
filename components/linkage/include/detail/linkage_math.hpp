@@ -42,6 +42,27 @@ template <std::floating_point T> bool finite(const Vector2d<T> &v) {
   return std::isfinite(v.x()) && std::isfinite(v.y());
 }
 
+/// How far a point of a pose may be from where the links put it and still be there,
+/// for a linkage whose lengths add up to `scale`. Near a singular pose the solvers
+/// round by about sqrt(epsilon) of it, which is most of this in float.
+template <std::floating_point T> constexpr T pose_tolerance(T scale) { return scale / 1000; }
+
+/// Whether two points are a link's length apart. False when not finite.
+template <std::floating_point T>
+bool spans(const Vector2d<T> &from, const Vector2d<T> &to, T length, T tolerance) {
+  // |d^2 - length^2| = |d - length| (d + length), without the square root
+  return std::abs((to - from).magnitude_squared() - length * length) <=
+         tolerance * (2 * length + tolerance);
+}
+
+/// How far a point is left of the line from -> to; 0 when that is no line.
+template <std::floating_point T>
+T left_by(const Vector2d<T> &from, const Vector2d<T> &to, const Vector2d<T> &point) {
+  const Vector2d<T> line = to - from;
+  const T length = line.magnitude();
+  return length > 0 ? line.cross(point - from) / length : T(0);
+}
+
 /// The unit vector at an angle.
 template <std::floating_point T> Vector2d<T> direction(T angle) {
   return Vector2d<T>(std::cos(angle), std::sin(angle));

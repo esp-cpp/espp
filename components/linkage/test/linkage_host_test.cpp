@@ -32,6 +32,7 @@
 
 #include "five_bar.hpp"
 #include "format.hpp"
+#include "golden_five_bar.hpp"
 #include "golden_four_bar.hpp"
 #include "joint_map.hpp"
 #include "linkage_console.hpp"
@@ -59,78 +60,10 @@ bool near_angle(double a, double b, double tol) {
 
 // --- golden poses ------------------------------------------------------------
 
-struct GoldenPose {
-  std::string name;
-  V q;                       ///< rad
-  V tool;                    ///< m
-  std::optional<V> knee_a{}; ///< m
-  std::optional<V> knee_b{}; ///< m
-  std::optional<V> joint{};  ///< m
-};
-
-struct GoldenLinkage {
-  std::string name;
-  std::string source;
-  Five::Config config;
-  double length_tolerance{0}; ///< m: the source's rounding
-  double angle_tolerance{0};  ///< rad
-  std::vector<GoldenPose> poses;
-};
-
-/// The STEM seat linkage (prototype-fw STEM_V3, Geometry.md: sections 4, 5,
-/// 7 and 11; analysis frame, origin at motor M1, +x toward M2, +y up). Arm A
-/// is the red crank M1 -> J2 and the purple bar J2 -> J3 -> M3 (the tool, 100
-/// mm past J3); arm B is the yellow crank M2 -> J1 and the green link J1 -> J3.
-GoldenLinkage stem_seat() {
-  return {.name = "stem_seat",
-          .source = "prototype-fw STEM_V3/Geometry.md section 7 (the five edge poses)",
-          .config = {.pivot_a = V(0.0, 0.0),
-                     .pivot_b = V(0.170, 0.0),
-                     .proximal_a = 0.310,
-                     .distal_a = 0.170,
-                     .proximal_b = 0.270,
-                     .distal_b = 0.270,
-                     .tool = V(0.100, 0.0),
-                     .bend_a = Bend::Ccw,
-                     .bend_b = Bend::Cw,
-                     .closure = Side::Right},
-          // the table's 0.01 mm and 0.01 deg rounding: 0.01 deg is 0.05 mm on a 310 mm crank
-          .length_tolerance = 1e-4,
-          .angle_tolerance = deg(0.02),
-          .poses = {
-              {"home", V(deg(14.03), deg(168.88)), V(0.066, 0.2085), V{0.30076, 0.07513},
-               V{-0.09493, 0.05207}, V{0.15295, 0.15910}},
-              {"full_down", V(deg(3.95), deg(178.06)), V(0.066, 0.1385), V{0.30926, 0.02136},
-               V{-0.09985, 0.00913}, V{0.15610, 0.09511}},
-              {"full_up", V(deg(74.67), deg(129.36)), V(0.066, 0.5685), V{0.08195, 0.29897},
-               V{-0.00122, 0.20877}, V{0.07191, 0.46867}},
-              {"max_forward", V(deg(-10.93), deg(118.10)), V(0.266, 0.2085), V{0.30438, -0.05876},
-               V{0.04285, 0.23818}, V{0.28021, 0.10952}},
-              {"max_rearward", V(deg(40.45), deg(-178.46)), V(-0.034, 0.2085), V{0.23590, 0.20113},
-               V{-0.09990, -0.00728}, V{0.06596, 0.20577}},
-          }};
-}
-
-/// The lift-drive base's middle 5-bar (prototype-fw base_linkage,
-/// base_geometry.hpp, December 2026 CAD Rev N; CAD xy view): arm A is the
-/// front crank, arm B the rear; the tool is the wheel axle, the shared joint.
-GoldenLinkage base_middle() {
-  return {.name = "base_middle",
-          .source = "prototype-fw base_linkage/main/base_geometry.hpp (the CAD pose)",
-          .config = {.pivot_a = V(-0.065, 0.2607),
-                     .pivot_b = V(0.065, 0.2607),
-                     .proximal_a = 0.16001,
-                     .distal_a = 0.23503,
-                     .proximal_b = 0.16001,
-                     .distal_b = 0.23503,
-                     .bend_a = Bend::Ccw,
-                     .bend_b = Bend::Cw,
-                     .closure = Side::Right},
-          // the CAD pose's axle is given to 0.1 mm
-          .length_tolerance = 1e-4,
-          .angle_tolerance = deg(0.05),
-          .poses = {{"cad", V(deg(198.55), deg(-18.55)), V(0.0, 0.1188)}}};
-}
+using golden_five_bar::base_middle;
+using golden_five_bar::GoldenLinkage;
+using golden_five_bar::GoldenPose;
+using golden_five_bar::stem_seat;
 
 std::vector<GoldenLinkage> golden() { return {stem_seat(), base_middle()}; }
 
@@ -1068,6 +1001,138 @@ TEST_CASE("JointMap: travel across +-180 deg unwraps about mid-travel") {
   CHECK(m.contains(deg(-150)));
   CHECK_FALSE(m.contains(deg(0)));
   CHECK(near(m.unwrap(deg(-100)), deg(260), 1e-12));
+}
+
+TEST_CASE("matches: the poses of the machine as it is built, and no others") {
+  auto config = stem_seat().config;
+  const Five five(config);
+  const FiveBar<float> in_float(config.cast<float>());
+  // every way it could have been put together, at the same angles
+  int own = 0, others = 0;
+  for (const Bend a : {Bend::Ccw, Bend::Cw}) {
+    for (const Bend b : {Bend::Ccw, Bend::Cw}) {
+      for (const Side side : {Side::Left, Side::Right}) {
+        auto other = config;
+        other.bend_a = a;
+        other.bend_b = b;
+        other.closure = side;
+        const bool built = a == config.bend_a && b == config.bend_b && side == config.closure;
+        const Five as_other(other);
+        for (double q_a = -180; q_a < 180; q_a += 7) {
+          for (double q_b = -180; q_b < 180; q_b += 7) {
+            const auto pose = as_other.forward(V(deg(q_a), deg(q_b)));
+            if (!pose)
+              continue;
+            const auto lined_up = as_other.singularity(*pose);
+            if (std::min({lined_up.parallel, lined_up.serial_a, lined_up.serial_b}) < 0.02)
+              continue; // on the way from one to the other
+            CHECK(five.matches(*pose) == built);
+            (built ? own : others)++;
+          }
+        }
+      }
+    }
+  }
+  CHECK(own > 100);
+  CHECK(others > 500);
+
+  // where its reach ends the solvers round more, and it is still its own
+  for (double turn = 0; turn < 360; turn += 1) {
+    const V way(std::cos(deg(turn)), std::sin(deg(turn)));
+    double in = 0, out = 1.2;
+    for (int i = 0; i < 50; i++)
+      (five.inverse(way * ((in + out) / 2)) ? in : out) = (in + out) / 2;
+    if (const auto edge = five.inverse(way * in))
+      CHECK(five.matches(*edge));
+    if (const auto edge =
+            in_float.inverse(F(static_cast<float>(way.x() * in), static_cast<float>(way.y() * in))))
+      CHECK(in_float.matches(*edge));
+  }
+
+  // one thing wrong at a time, the rest of the pose made to fit it
+  const auto good = five.inverse(V(0.12, 0.3));
+  REQUIRE(good);
+  REQUIRE(five.matches(*good));
+  const auto wrong = [&](const auto &change) {
+    auto pose = *good;
+    change(pose);
+    return !five.matches(pose);
+  };
+  const auto about = [](const V &centre, const V &point, double angle) {
+    const V d = point - centre;
+    return centre + V(d.x() * std::cos(angle) - d.y() * std::sin(angle),
+                      d.x() * std::sin(angle) + d.y() * std::cos(angle));
+  };
+  const double turn = deg(2);
+  CHECK(wrong([&](auto &p) { p.q += V(turn, 0); }));
+  CHECK(wrong([&](auto &p) { p.q += V(0, turn); }));
+  // arm A in place and turned about its knee: arm B is too long or too short
+  CHECK(wrong([&](auto &p) {
+    p.joint = about(p.knee_a, p.joint, turn);
+    p.tool = about(p.knee_a, p.tool, turn);
+  }));
+  // the joint about knee B, the tool where arm A then has it: arm A is
+  CHECK(wrong([&](auto &p) {
+    p.joint = about(p.knee_b, p.joint, turn);
+    const V along = (p.joint - p.knee_a) / config.distal_a;
+    p.tool = p.knee_a + along * (config.distal_a + config.tool.x()) +
+             along.perpendicular() * config.tool.y();
+  }));
+  CHECK(wrong([&](auto &p) { p.tool = about(p.joint, p.tool, turn); }));
+  CHECK(wrong([&](auto &p) { p.joint = V(std::numeric_limits<double>::quiet_NaN(), 0); }));
+  CHECK_FALSE(wrong([&](auto &p) { p.q += V(2 * kPi, -2 * kPi); }));
+  CHECK_FALSE(wrong([&](auto &p) { p.knee_angle_b += 1; })); // not looked at without a stop
+  config.knee_b = AngleRange<double>{-1, 1};
+  auto pose = *good;
+  CHECK(Five(config).matches(pose)); // past the stop is still where it is
+  pose.knee_angle_b += deg(5);
+  CHECK_FALSE(Five(config).matches(pose));
+  CHECK_FALSE(Five(Five::Config{}).matches(*good));
+  // to 1/1000 of its size, 1.1 mm, wherever the tool is on its link
+  CHECK_FALSE(wrong([&](auto &p) { p.tool += V(0.0008, 0); }));
+  CHECK(wrong([&](auto &p) { p.tool += V(0.0014, 0); }));
+}
+
+TEST_CASE("matches: forward()'s poses where the reach ends, in float, whatever the lengths") {
+  // a straight knee matches either bend, the further off the line the longer the link
+  FiveBar<float>::Config config{.pivot_a = F(0, 0),
+                                .pivot_b = F(0.1f, 0),
+                                .proximal_a = 0.1f,
+                                .distal_a = 0.15f,
+                                .proximal_b = 0.1f,
+                                .distal_b = 0.2f,
+                                .tool = F(1, 0)};
+  int edges = 0;
+  for (const float tool : {0.0f, 0.3f, 1.0f}) {
+    config.tool = F(tool, 0);
+    const FiveBar<float> five(config);
+    REQUIRE(five.is_valid());
+    for (int i = 0; i < 360; i++) {
+      for (int j = 0; j < 36; j++) {
+        // from a pair of angles that closes to one that does not
+        const float direction = static_cast<float>(deg(i));
+        const F way(std::cos(direction), std::sin(direction));
+        const F from(static_cast<float>(deg(10 * j)), static_cast<float>(deg(10 * (j * 7 % 36))));
+        if (!five.forward(from))
+          continue;
+        float in = 0, out = 3;
+        if (five.forward(from + way * out))
+          continue;
+        for (int k = 0; k < 40; k++) {
+          const float middle = (in + out) / 2;
+          (five.forward(from + way * middle) ? in : out) = middle;
+        }
+        for (int back = 0; back < 4; back++) { // and just short of there
+          const auto pose = five.forward(from + way * (in - 5e-6f * static_cast<float>(back)));
+          if (!pose)
+            continue;
+          CHECK(five.matches(*pose));
+          edges++;
+        }
+      }
+    }
+  }
+  CHECK(edges > 10000);
 }
 
 TEST_CASE("JointMap: speeds and torques, conserving power") {
