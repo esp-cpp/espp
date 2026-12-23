@@ -358,7 +358,7 @@ class Body:
         ...
 class Reason:
     """
-    What refused a pose.
+    What refused a pose; Returning only says that an allowed move ends outside.
     
     Members:
     
@@ -371,11 +371,14 @@ class Reason:
       Stops
     
       Limit
+    
+      Returning
     """
     Inside: typing.ClassVar[Reason]
     Invalid: typing.ClassVar[Reason]
     Limit: typing.ClassVar[Reason]
     NoPose: typing.ClassVar[Reason]
+    Returning: typing.ClassVar[Reason]
     Stops: typing.ClassVar[Reason]
     __members__: typing.ClassVar[dict[str, Reason]]
     @typing.overload
@@ -455,7 +458,7 @@ class Part:
     @staticmethod
     def from_drawing(body: Body, frame: Frame, drawn: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]], radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> Part:
         """
-        A part given as drawn in one pose of the machine: frame is where its body is in that pose (a workspace's frame()), drawn its outline in the plane.
+        A part given as drawn in one pose of the machine: frame is where its body is in that pose (the frame() of a workspace with no limits yet), drawn its outline in the plane.
         """
     def __copy__(self) -> Part:
         ...
@@ -467,32 +470,23 @@ class Part:
         ...
     def is_valid(self) -> bool:
         """
-        Finite, with at least one point; an outline of three or more encloses an area.
+        Finite, with at least one point; an outline of three or more encloses an area and its edges do not cross.
         """
     @property
     def body(self) -> Body:
         """
         what it is fixed to
         """
-    @body.setter
-    def body(self, arg0: Body) -> None:
-        ...
     @property
-    def outline(self) -> list[tuple[float, float]]:
+    def outline(self) -> tuple[tuple[float, float], ...]:
         """
         corners in its body's frame, (x, y)
         """
-    @outline.setter
-    def outline(self, arg1: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]]) -> None:
-        ...
     @property
     def radius(self) -> float:
         """
         added all round, >= 0
         """
-    @radius.setter
-    def radius(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
-        ...
 class Framef:
     """
     Where a body is in the linkage's plane.
@@ -536,7 +530,7 @@ class Partf:
     @staticmethod
     def from_drawing(body: Body, frame: Framef, drawn: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]], radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> Partf:
         """
-        A part given as drawn in one pose of the machine: frame is where its body is in that pose (a workspace's frame()), drawn its outline in the plane.
+        A part given as drawn in one pose of the machine: frame is where its body is in that pose (the frame() of a workspace with no limits yet), drawn its outline in the plane.
         """
     def __copy__(self) -> Partf:
         ...
@@ -548,32 +542,23 @@ class Partf:
         ...
     def is_valid(self) -> bool:
         """
-        Finite, with at least one point; an outline of three or more encloses an area.
+        Finite, with at least one point; an outline of three or more encloses an area and its edges do not cross.
         """
     @property
     def body(self) -> Body:
         """
         what it is fixed to
         """
-    @body.setter
-    def body(self, arg0: Body) -> None:
-        ...
     @property
-    def outline(self) -> list[tuple[float, float]]:
+    def outline(self) -> tuple[tuple[float, float], ...]:
         """
         corners in its body's frame, (x, y)
         """
-    @outline.setter
-    def outline(self, arg1: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]]) -> None:
-        ...
     @property
     def radius(self) -> float:
         """
         added all round, >= 0
         """
-    @radius.setter
-    def radius(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
-        ...
 class JointRange:
     """
     A driven joint's travel. Margin: rad.
@@ -589,17 +574,11 @@ class JointRange:
         """
         0 for q_a (or the crank), 1 for q_b
         """
-    @joint.setter
-    def joint(self, arg0: typing.SupportsInt | typing.SupportsIndex) -> None:
-        ...
     @property
     def range(self) -> AngleRange:
         """
-        modulo 2 pi
+        modulo 2 pi, less than a whole turn (a copy)
         """
-    @range.setter
-    def range(self, arg0: AngleRange) -> None:
-        ...
 class JointRegion:
     """
     The joint angles a five-bar may have together: an outline in the plane of (q_a, q_b). Margin: rad.
@@ -611,16 +590,13 @@ class JointRegion:
     def __init__(self, *, outline: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]] = []) -> None:
         ...
     @property
-    def outline(self) -> list[tuple[float, float]]:
+    def outline(self) -> tuple[tuple[float, float], ...]:
         """
         corners (q_a, q_b), rad
         """
-    @outline.setter
-    def outline(self, arg1: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]]) -> None:
-        ...
 class PointRegion:
     """
-    Where a point of the linkage (the tool) may be, or with keep_out may not: an outline in the plane. Margin: length.
+    Where a point of the linkage (the tool) may be, or with keep_out may not: an outline in the plane. Margin: length. Draw a zone to keep out of deep, over everything behind what is in the way: the way out of it is the nearest.
     """
     def __copy__(self) -> PointRegion:
         ...
@@ -633,25 +609,16 @@ class PointRegion:
         """
         keep the point outside it instead
         """
-    @keep_out.setter
-    def keep_out(self, arg0: bool) -> None:
-        ...
     @property
-    def outline(self) -> list[tuple[float, float]]:
+    def outline(self) -> tuple[tuple[float, float], ...]:
         """
         corners in the plane, (u, v)
         """
-    @outline.setter
-    def outline(self, arg1: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]]) -> None:
-        ...
     @property
     def point(self) -> Point:
         """
         the point kept in it
         """
-    @point.setter
-    def point(self, arg0: Point) -> None:
-        ...
 class PointSide:
     """
     The side of the line from one point through another that a third stays on, for links a pin keeps from passing. Margin: length.
@@ -667,33 +634,21 @@ class PointSide:
         """
         and goes through here, on past both
         """
-    @end.setter
-    def end(self, arg0: Point) -> None:
-        ...
     @property
     def point(self) -> Point:
         """
         the point kept on one side of it
         """
-    @point.setter
-    def point(self, arg0: Point) -> None:
-        ...
     @property
     def side(self) -> Side:
         """
         that side, looking from start to end
         """
-    @side.setter
-    def side(self, arg0: Side) -> None:
-        ...
     @property
     def start(self) -> Point:
         """
         the line starts here
         """
-    @start.setter
-    def start(self, arg0: Point) -> None:
-        ...
 class Clearance:
     """
     Two parts that must not touch. Margin: length, the gap between them.
@@ -709,17 +664,11 @@ class Clearance:
         """
         one part
         """
-    @a.setter
-    def a(self, arg0: Part) -> None:
-        ...
     @property
     def b(self) -> Part:
         """
         the other, on another body
         """
-    @b.setter
-    def b(self, arg0: Part) -> None:
-        ...
 class Conditioning:
     """
     How far to stay from the singular poses, as |sin| of the angle between two links (0 in line, 1 square). Margin: a sine.
@@ -735,17 +684,11 @@ class Conditioning:
         """
         at least this between the links that hold the joint: low, a load on the tool can move it against the motors
         """
-    @holding.setter
-    def holding(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
-        ...
     @property
     def moving(self) -> float:
         """
         at least this between each driven link and the next: low, a tool speed takes a fast motor
         """
-    @moving.setter
-    def moving(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
-        ...
 class HoldingTorque:
     """
     The joint torques a load may need, held still. Margin: torque.
@@ -761,17 +704,11 @@ class HoldingTorque:
         """
         the force the tool applies: to hold a weight m g pulling -v, (0, m g)
         """
-    @force.setter
-    def force(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
-        ...
     @property
     def max(self) -> tuple[float, float]:
         """
         the most each joint can hold, > 0 (the first for a four-bar's crank)
         """
-    @max.setter
-    def max(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
-        ...
 class JointRangef:
     """
     A driven joint's travel. Margin: rad.
@@ -787,17 +724,11 @@ class JointRangef:
         """
         0 for q_a (or the crank), 1 for q_b
         """
-    @joint.setter
-    def joint(self, arg0: typing.SupportsInt | typing.SupportsIndex) -> None:
-        ...
     @property
     def range(self) -> AngleRangef:
         """
-        modulo 2 pi
+        modulo 2 pi, less than a whole turn (a copy)
         """
-    @range.setter
-    def range(self, arg0: AngleRangef) -> None:
-        ...
 class JointRegionf:
     """
     The joint angles a five-bar may have together: an outline in the plane of (q_a, q_b). Margin: rad.
@@ -809,16 +740,13 @@ class JointRegionf:
     def __init__(self, *, outline: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]] = []) -> None:
         ...
     @property
-    def outline(self) -> list[tuple[float, float]]:
+    def outline(self) -> tuple[tuple[float, float], ...]:
         """
         corners (q_a, q_b), rad
         """
-    @outline.setter
-    def outline(self, arg1: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]]) -> None:
-        ...
 class PointRegionf:
     """
-    Where a point of the linkage (the tool) may be, or with keep_out may not: an outline in the plane. Margin: length.
+    Where a point of the linkage (the tool) may be, or with keep_out may not: an outline in the plane. Margin: length. Draw a zone to keep out of deep, over everything behind what is in the way: the way out of it is the nearest.
     """
     def __copy__(self) -> PointRegionf:
         ...
@@ -831,25 +759,16 @@ class PointRegionf:
         """
         keep the point outside it instead
         """
-    @keep_out.setter
-    def keep_out(self, arg0: bool) -> None:
-        ...
     @property
-    def outline(self) -> list[tuple[float, float]]:
+    def outline(self) -> tuple[tuple[float, float], ...]:
         """
         corners in the plane, (u, v)
         """
-    @outline.setter
-    def outline(self, arg1: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]]) -> None:
-        ...
     @property
     def point(self) -> Point:
         """
         the point kept in it
         """
-    @point.setter
-    def point(self, arg0: Point) -> None:
-        ...
 class PointSidef:
     """
     The side of the line from one point through another that a third stays on, for links a pin keeps from passing. Margin: length.
@@ -865,33 +784,21 @@ class PointSidef:
         """
         and goes through here, on past both
         """
-    @end.setter
-    def end(self, arg0: Point) -> None:
-        ...
     @property
     def point(self) -> Point:
         """
         the point kept on one side of it
         """
-    @point.setter
-    def point(self, arg0: Point) -> None:
-        ...
     @property
     def side(self) -> Side:
         """
         that side, looking from start to end
         """
-    @side.setter
-    def side(self, arg0: Side) -> None:
-        ...
     @property
     def start(self) -> Point:
         """
         the line starts here
         """
-    @start.setter
-    def start(self, arg0: Point) -> None:
-        ...
 class Clearancef:
     """
     Two parts that must not touch. Margin: length, the gap between them.
@@ -907,17 +814,11 @@ class Clearancef:
         """
         one part
         """
-    @a.setter
-    def a(self, arg0: Partf) -> None:
-        ...
     @property
     def b(self) -> Partf:
         """
         the other, on another body
         """
-    @b.setter
-    def b(self, arg0: Partf) -> None:
-        ...
 class Conditioningf:
     """
     How far to stay from the singular poses, as |sin| of the angle between two links (0 in line, 1 square). Margin: a sine.
@@ -933,17 +834,11 @@ class Conditioningf:
         """
         at least this between the links that hold the joint: low, a load on the tool can move it against the motors
         """
-    @holding.setter
-    def holding(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
-        ...
     @property
     def moving(self) -> float:
         """
         at least this between each driven link and the next: low, a tool speed takes a fast motor
         """
-    @moving.setter
-    def moving(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
-        ...
 class HoldingTorquef:
     """
     The joint torques a load may need, held still. Margin: torque.
@@ -959,24 +854,18 @@ class HoldingTorquef:
         """
         the force the tool applies: to hold a weight m g pulling -v, (0, m g)
         """
-    @force.setter
-    def force(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
-        ...
     @property
     def max(self) -> tuple[float, float]:
         """
         the most each joint can hold, > 0 (the first for a four-bar's crank)
         """
-    @max.setter
-    def max(self, arg1: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> None:
-        ...
 @typing.overload
 def gap(a: Part, frame_a: Frame, b: Part, frame_b: Frame) -> float:
     """
-    The gap between two parts, < 0 when they overlap: by how far, or -inf when there is no telling which way is out. The parts may belong to different linkages in one plane.
+    The gap between two parts, < 0 when they overlap: by the shortest move that takes them apart, or -inf when one is not convex and there is no telling which way is out. The parts may belong to different linkages in one plane.
     """
 @typing.overload
 def gap(a: Partf, frame_a: Framef, b: Partf, frame_b: Framef) -> float:
     """
-    The gap between two parts, < 0 when they overlap: by how far, or -inf when there is no telling which way is out. The parts may belong to different linkages in one plane.
+    The gap between two parts, < 0 when they overlap: by the shortest move that takes them apart, or -inf when one is not convex and there is no telling which way is out. The parts may belong to different linkages in one plane.
     """

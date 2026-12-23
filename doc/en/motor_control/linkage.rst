@@ -32,9 +32,12 @@ simulation of it and in host tools:
   usually far fewer than the linkage can reach. A list of named limits: joint
   travels, regions for the joints or the tool, links a pin keeps from passing,
   clearances between parts, singular poses, the torque to hold a load, or a
-  function of the pose. It checks poses and whole moves, says which limit refuses
-  and by how much, allows for calibration error, and lets a machine that is found
-  outside come back in but never go further out.
+  function that measures how far inside a limit of your own a pose is. It checks
+  poses and whole moves, says which limit refuses and by how much, allows for
+  calibration error, and lets a machine that is found outside come back in, by the
+  nearest way out, but never go further out. What it needs to know to do that
+  safely (how deep to draw a zone, which way round the motors turn) is in the
+  component's README.
 
 Its host test checks the solver against golden poses of real machines, which
 it also writes to `components/linkage/test/golden_poses.json` for other

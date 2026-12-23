@@ -74,8 +74,8 @@ This section gives a brief overview of what the scripts in this folder do.
   (`FiveBarWorkspace`, `FourBarWorkspace` and their float versions): the STEM
   seat's pin rule against the same rule in python, moves and what stops them,
   getting back in from outside, every kind of limit (a python function
-  included), the joint error, and limits that are not usable. Part of the wheel
-  test command.
+  included), the joint error, limits that are not usable, and that none can be
+  changed behind a workspace's back. Part of the wheel test command.
 - `rtsp_client.py` and `rtsp_server.py`: These scripts demonstrate how to use the
   `espp` library to create an RTSP client and server. The server streams MJPEG
   video from a webcam or display capture. The camera path captures live

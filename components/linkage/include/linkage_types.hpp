@@ -40,6 +40,8 @@ template <std::floating_point T> struct AngleRange {
 
   /// Both finite and min <= max.
   bool is_valid() const { return std::isfinite(min) && std::isfinite(max) && min <= max; }
+  /// Whether it is a whole turn or more, so contains every angle.
+  bool whole_turn() const { return max - min >= 2 * std::numbers::pi_v<T>; }
 
   /**
    * @brief Whether an angle is inside the range.
@@ -78,7 +80,7 @@ template <std::floating_point T> struct AngleRange {
     constexpr T whole = 2 * std::numbers::pi_v<T>;
     if (!std::isfinite(angle) || !is_valid())
       return std::numeric_limits<T>::quiet_NaN();
-    if (max - min >= whole)
+    if (whole_turn())
       return std::numeric_limits<T>::infinity();
     // from the middle of the range, the shorter way round
     const T from_middle = std::remainder(angle - (min + max) / 2, whole);

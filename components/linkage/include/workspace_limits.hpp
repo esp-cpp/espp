@@ -24,20 +24,26 @@ enum class Reason : uint8_t {
   NoPose = 2,  ///< the links cannot get there (or not with every joint error)
   Stops = 3,   ///< past the linkage's own stops: its knee ranges or its travel
   Limit = 4,   ///< outside one of the limits
+  /// Nothing, but only for a move: it starts outside, never gets further out and
+  /// ends still outside (Move::check; Workspace::check() of its last pose says of what).
+  Returning = 5,
 };
 
 /**
  * @brief A driven joint's travel. Margin: rad.
  *
- * For a joint whose stops do not depend on the other one. FiveBar's knee ranges
- * and FourBar's travel are checked without it.
+ * For a joint whose stops do not depend on the other one; a joint without stops
+ * needs no limit. FiveBar's knee ranges and FourBar's travel are checked without it.
  */
 template <std::floating_point T> struct JointRange {
   size_t joint{0};       ///< 0 for q_a (or the crank), 1 for q_b
-  AngleRange<T> range{}; ///< modulo 2 pi
+  AngleRange<T> range{}; ///< modulo 2 pi, less than a whole turn: set it
 
-  /// The joint exists and the range is valid.
-  bool is_valid(size_t joints) const { return joint < joints && range.is_valid(); }
+  /// The joint exists, and the range is valid and leaves something out (one of a
+  /// whole turn limits nothing: it was not set, or it is in degrees).
+  bool is_valid(size_t joints) const {
+    return joint < joints && range.is_valid() && !range.whole_turn();
+  }
   /// @brief The same limit in another floating point type.
   template <std::floating_point U> JointRange<U> cast() const {
     return {.joint = joint, .range = range.template cast<U>()};
@@ -54,8 +60,15 @@ template <std::floating_point T> struct JointRange {
 template <std::floating_point T> struct JointRegion {
   std::vector<Vector2d<T>> outline{}; ///< corners (q_a, q_b), rad
 
-  /// Two joints, and an outline that encloses an area.
-  bool is_valid(size_t joints) const { return joints == 2 && detail::usable_outline(outline, 3); }
+  /// Two joints, and an outline that goes round an area once, whose edges do not
+  /// cross and which spans less than a whole turn of either joint (more is in degrees).
+  bool is_valid(size_t joints) const {
+    if (joints != 2 || !detail::usable_outline(outline, 3))
+      return false;
+    const auto box = detail::box_of(outline);
+    return !AngleRange<T>{box.min.x(), box.max.x()}.whole_turn() &&
+           !AngleRange<T>{box.min.y(), box.max.y()}.whole_turn();
+  }
   /// @brief The same limit in another floating point type.
   template <std::floating_point U> JointRegion<U> cast() const {
     return {.outline = detail::cast_outline<U>(outline)};
@@ -67,13 +80,18 @@ template <std::floating_point T> struct JointRegion {
  *
  * For the tool, usually: the region a collision sweep of the CAD found clear, or
  * a zone to keep out of. An outline in the linkage's plane, convex or not.
+ *
+ * Draw a zone to keep out of deep: over everything behind the thing in the way,
+ * not only its thickness. The way out of a zone is taken to be the nearest, so a
+ * machine pushed more than halfway through a thin one could come out of the far
+ * side (see Workspace, "Getting back in").
  */
 template <std::floating_point T> struct PointRegion {
   Point point{Point::Tool};           ///< the point kept in it
   std::vector<Vector2d<T>> outline{}; ///< corners in the plane
   bool keep_out{false};               ///< keep the point outside it instead
 
-  /// An outline that encloses an area.
+  /// An outline that goes round an area once, whose edges do not cross.
   bool is_valid() const { return detail::usable_outline(outline, 3); }
   /// @brief The same limit in another floating point type.
   template <std::floating_point U> PointRegion<U> cast() const {
@@ -96,7 +114,8 @@ template <std::floating_point T> struct PointSide {
   Point point{Point::KneeB};  ///< the point kept on one side of it
   Side side{Side::Left};      ///< that side, looking from `start` to `end`
 
-  /// Three different points.
+  /// Three different points. (A workspace also refuses points that are always in
+  /// one place, or on one link, on its linkage: they have one side in every pose.)
   bool is_valid() const { return start != end && point != start && point != end; }
   /// @brief The same limit in another floating point type.
   template <std::floating_point U> PointSide<U> cast() const {
@@ -108,8 +127,8 @@ template <std::floating_point T> struct PointSide {
  * @brief Two parts that must not touch. Margin: length, the gap between them.
  *
  * Usually with Limit::keep, the gap to leave. Parts that overlap in the model
- * have a margin < 0 by how far, or minus infinity when there is no telling
- * which way is out (see linkage::gap()).
+ * have a margin < 0 by the shortest move that takes them apart, or minus infinity
+ * when one is not convex and the other runs right through it (see linkage::gap()).
  */
 template <std::floating_point T> struct Clearance {
   Part<T> a{}; ///< one part

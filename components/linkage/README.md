@@ -5,8 +5,9 @@
 The `linkage` component holds the kinematics of closed-loop planar linkages,
 so one implementation serves a robot's firmware, a simulation of it and the
 tools around it (it is part of espp's host library). It is plain,
-header-only math with no allocation, templated on the floating point type:
-float on a microcontroller, double on a PC.
+header-only math, templated on the floating point type: float on a
+microcontroller, double on a PC. Solving and checking do not allocate (making a
+`Workspace`, with its list of limits, does).
 
 Conventions: each linkage works in its own plane (u, v), angles
 counter-clockwise from +u, in SI units (m, rad, N, N m); convert a CAD
@@ -144,19 +145,24 @@ pose is in it when it is inside every one:
 | `Clearance` | two parts apart: links, pins, wheels, the frame | length |
 | `Conditioning` | away from the singular poses | a sine |
 | `HoldingTorque` | where the drives can hold a load | torque |
-| `Workspace::Custom` | whatever a function of the pose says | yours |
+| `Workspace::Custom` | whatever your function of the pose measures: how far inside it is, >= 0 where it is allowed and < 0 where not (a number, not a `bool`) | yours |
 
 A linkage's own stops (`knee_a`, `knee_b`, `travel`) always count. `keep` on any
 limit is how far inside to stay: the gap to leave between two parts.
 
 ```cpp
+using V = espp::Vector2d<float>;
 using Seat = espp::Workspace<espp::FiveBar<float>>;
 Seat seat(lift, {.limits = {{.name = "clearance region",
                              .rule = espp::linkage::PointRegion<float>{.outline = region}},
                             {.name = "bar to bracket",
                              .rule = espp::linkage::Clearance<float>{.a = bar, .b = bracket},
                              .keep = 0.025f}},
-                 .joint_error = {...}});
+                 .joint_error = V(0.01f, 0.01f), // rad
+                 // the way the motors turn: each JointMap::Config::wrap_center
+                 .center = V(center_a, center_b)});
+if (!seat.is_valid())
+  logger.error("not usable: {}", seat.problem());
 if (auto check = seat.check(pose); !check.ok())
   logger.warn("refused: {}, by {}", seat.describe(check), check.margin);
 ```
@@ -165,23 +171,44 @@ if (auto check = seat.check(pose); !check.ok())
   collision sweep found goes in as it is. A `Part` is a pin (one point), a bar
   (two) or an outline (three or more) on a link, on the ground, or on the tool
   without turning with it; `Part::from_drawing()` takes one as drawn in a CAD
-  pose. Compare only parts that share a layer: links pass each other in different
-  planes.
+  pose, with the link's place in that pose from the `frame()` of a workspace that
+  has no limits yet. Compare only parts that share a layer: links pass each other
+  in different planes.
+- **Check that it limits.** A limit that cannot limit anything (no rule set,
+  angles in degrees, an outline that crosses itself, points on one link) makes the
+  whole workspace not valid, which refuses everything: `is_valid()`, and
+  `problem()` names it. One that is only wrong, with a corner misplaced or a part on
+  the wrong link, cannot be told from a right one, so find a pose each limit should
+  refuse, and see that it does.
 - **It refuses, and says why.** `check()` names the first limit a pose is outside
   and by how much, and `margin()` measures any one of them. Nothing is clamped,
-  and whatever cannot be worked out is refused, limits that make no sense
-  included (`is_valid()`).
+  and whatever cannot be worked out is refused.
 - **Moves.** Two allowed poses may have a refused one between them.
   `check_move()` checks the way with the joints moving together and
   `check_line()` with the tool on a straight line, every `max_step` of joint
-  travel (0.25 degrees), and they say how far the move may go. A joint turns the
-  way its motor does (`center`, as `JointMap::wrap_center`), not the shorter way
-  through a stop.
+  travel (0.25 degrees; it is set in rad), and they say how far the move may go. A
+  limit that is thinner than the tool moves in a step can be missed, so leave that
+  much as `keep`.
+- **Set `center`** to each `JointMap::wrap_center`. It is what says which way
+  round a joint turns between two angles. Without it that is taken from a limit on
+  the joint, or else guessed as the shorter way, and the way that was checked may
+  not be the way the motor goes.
 - **Getting back in.** A machine found outside (pushed there, or a limit was
   tightened) may move as long as it never gets further out of the limits it is
-  outside; the others hold as usual, and once inside it stays in.
-- **Calibration.** With `joint_error` a pose has to be allowed with every joint
-  off by that much either way.
+  outside; the others hold as usual, and once inside it stays in. A move that ends
+  still outside is allowed as `Reason::Returning`. Two things to know when
+  drawing limits:
+  - Out is the *nearest* way out, because a pose does not tell which side the
+    machine came from. More than halfway through a thin wall, that is its far side.
+    Draw what must not be passed at least twice as deep as the machine can be
+    pushed into it: a `keep_out` zone over everything behind the wall.
+  - Parts that cross in the model, when one is not convex, may leave no telling
+    which way is out; then every move is refused, and someone has to move the
+    machine another way. Give such a part as a few convex ones.
+- **Calibration.** With `joint_error` a pose has to be allowed with either or both
+  joints off by that much either way. Those are the poses it looks at (nine for a
+  five-bar, three for a four-bar), so a pin or a post smaller than the error moves
+  the tool needs that distance as `keep`.
 
 For a four-bar, `inverse(axis, value)` of the workspace gives the crank angle that
 is allowed when the linkage alone has two.
@@ -193,10 +220,14 @@ mechanical stops or a separate safety monitor. Two linkages that can hit each
 other need a check of their own (`linkage::gap()` takes parts of both).
 
 On an ESP32, solving a pose and checking it against the STEM's limits takes about
-4,000 instructions, against 1,500 to solve it, and about 19,000 with a joint
-error, which checks five poses (counted in an emulator). Outlines with many
-corners cost the most, so list them last. Checking does not allocate, and tasks
-can share a workspace.
+3,700 instructions, against 1,500 to solve it, and about 31,000 with a joint
+error, which checks nine poses (counted in an emulator). A move is many poses:
+`check_line()` over 210 mm of the seat's travel looks at 180 and takes about 2
+million, or 7 million with a joint error, which is 8 and 28 ms at 240 MHz at best.
+So check a move once before it starts, and poses in the control loop. Outlines
+with many corners cost the most, so list them last. Checking does not allocate,
+and tasks can share a workspace, if a `Custom` function in it can be called from
+each.
 
 ## Golden poses
 
@@ -213,8 +244,9 @@ The `espp` python package binds `FiveBar`, `FourBar` and `JointMap` in double
 microcontroller runs); the assembly labels and angle ranges are in
 `espp.linkage`. The workspaces are `espp.FiveBarWorkspace` and
 `espp.FourBarWorkspace` (and the same with an `f`), with their limits and parts in
-`espp.linkage` too; a limit's rule may be a Python function of the pose. Points
-are `(x, y)` tuples and every config takes keyword arguments only:
+`espp.linkage` too; a limit's rule may be a Python function of the pose that
+returns how far inside it is. Limits, rules and parts cannot be changed once
+made: assign `config.limits` a new list. Points are `(x, y)` tuples and every config takes keyword arguments only:
 
 ```python
 import espp

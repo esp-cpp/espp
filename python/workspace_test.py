@@ -5,8 +5,9 @@ components/linkage/test/golden_poses.json: the STEM seat's pin rule against the
 same rule written here; a move stopped by a limit, and its name; getting back in
 from outside; every kind of limit, and a python function as one; the joint
 error; a four-bar whose workspace settles which crank angle is meant; float
-against double; the gap between parts; limits that are not usable. Also
-keyword-only configs, copies and reprs.
+against double; the gap between parts; limits that are not usable, and that a
+limit cannot be changed behind a workspace's back. Also keyword-only configs,
+copies and reprs.
 
 Exit code 0 on full pass, 1 on any failure.
 """
@@ -109,6 +110,14 @@ check(back.ok() and not back.inside and box.check(back.pose).ok(), f"it may come
 check(not box.check_line(outside, (0.1, 0.18)).ok(), "it may not go further out")
 hold = box.check_move(outside, outside)
 check(hold.ok() and not hold.inside, "it may hold still")
+partway = box.check_line(outside, (0.1, 0.195))
+check(partway.ok() and partway.check.reason == Reason.Returning and
+      near(partway.check.margin, -0.005, 1e-9) and
+      box.describe(partway.check) == "still outside, on its way back in",
+      f"part of the way: {partway}")
+check(back.check.reason == Reason.Inside, "all of the way")
+check(bool(back) and bool(partway) and not answer and not box.check_line(outside, (0.1, 0.18)),
+      "an answer is true when it is ok()")
 over = box.check_move(box.inverse((0.05, 0.25)), box.inverse((0.15, 0.45)))
 check(over.ok() and over.inside and over.fraction == 1, f"an ordinary move: {over}")
 
@@ -150,8 +159,20 @@ def broken(_):
     raise RuntimeError("a function that fails")
 
 
-angry = Space(stem, Space.Config(limits=[Space.Limit(name="?", rule=broken)]))
-check(raises(RuntimeError, lambda: angry.check(home)), "a function's exception comes through")
+def with_rule(rule, **kwargs):
+    return Space(stem, Space.Config(limits=[Space.Limit(name="?", rule=rule, **kwargs)]))
+
+
+check(raises(RuntimeError, lambda: with_rule(broken).check(home)),
+      "a function's exception comes through")
+check(raises(TypeError, lambda: with_rule(lambda pose: pose.tool[1] > 0.3).check(home)),
+      "whether it is inside is not how far")
+check(raises(TypeError, lambda: with_rule(lambda pose: None).check(home)), "nor is None")
+check(raises(TypeError, lambda: with_rule(lambda pose: "far").check(home)), "nor a string")
+check(with_rule(lambda pose: 1).check(home).ok(), "an int is a number")
+for value in (math.nan, math.inf, -math.inf):
+    check(not with_rule(lambda pose, value=value: value).check(home).ok(), f"{value} is refused")
+check(with_rule(broken).config.limits[0].rule is broken, "the function comes back itself")
 
 # --- the joint error -----------------------------------------------------------------------
 careful = Space(stem, Space.Config(limits=[Space.Limit(name="box", rule=region)],
@@ -214,12 +235,22 @@ for rule in (lk.JointRange(joint=2, range=lk.AngleRange()), lk.JointRegion(),
              lk.PointRegion(outline=[(0, 0), (1, 1)]),
              lk.PointRegion(point=lk.Point.CrankPin, outline=rectangle(0, 0, 1, 1)),
              lk.PointSide(start=lk.Point.Tool, end=lk.Point.Tool), lk.Clearance(a=bar, b=bar),
-             lk.Conditioning(), lk.HoldingTorque()):
-    bad = Space(stem, Space.Config(limits=[Space.Limit(name="?", rule=rule)]))
-    check(not bad.is_valid() and bad.check(home).reason == Reason.Invalid and
+             lk.Conditioning(), lk.HoldingTorque(),
+             lk.JointRange(range=lk.AngleRange()),
+             lk.JointRange(range=lk.AngleRange(min=100, max=175)),
+             lk.JointRegion(outline=rectangle(-60, 60, 30, 120)),
+             lk.PointRegion(outline=[(0, 0), (2, 0), (0, 1), (1, 1)]),
+             lk.PointSide(start=lk.Point.KneeA, end=lk.Point.Joint, point=lk.Point.Tool)):
+    bad = with_rule(rule)
+    check(bad.problem == "?" and not bad.is_valid() and bad.check(home).reason == Reason.Invalid and
           not bad.check_move(home, home).ok(), f"refused: {rule}")
 check(raises(TypeError, lambda: Space.Limit(name="?", rule=None)), "None is no rule")
 check(raises(TypeError, lambda: Space.Limit("?", region)), "keyword arguments only")
+check(with_rule(region, keep=-0.01).problem == "?", "keep is not for loosening a limit")
+check(Space(stem, Space.Config(max_step=0.25)).problem == "max_step" and Space.MAX_STEP < 0.25,
+      "a step in degrees")
+check(box.is_valid() and box.problem == "", "nothing wrong with this one")
+check(all(math.isnan(v) for v in box.frame(home, lk.Body.Crank).origin), "a five-bar has no crank")
 
 # --- values --------------------------------------------------------------------------------
 again = copy.deepcopy(limits[5])
@@ -230,8 +261,29 @@ check(len(config.limits) == len(limits) and config.center is None and
       near(config.max_step, math.radians(0.25), 1e-9), "a workspace gives its config back")
 config.center = (0.5, 2.5)
 check(config.center == (0.5, 2.5) and full.config.center is None, "as a copy")
-for text, value in (("Limit(name='box'", box.config.limits[0]), ("Check(ok=False", answer),
-                    ("Move(ok=True", back), ("Part(2 corners", bar), ("Frame(origin", ground)):
+# a limit that is changed where that would do nothing says so
+kept = config.limits
+limit, rule = kept[0], kept[5].rule
+for what, change in (("limits.append", lambda: kept.append(limit)),
+                     ("limit.keep", lambda: setattr(limit, "keep", 1.0)),
+                     ("limit.rule", lambda: setattr(limit, "rule", region)),
+                     ("rule.a", lambda: setattr(rule, "a", bracket)),
+                     ("part.radius", lambda: setattr(rule.a, "radius", 0.1)),
+                     ("outline.append", lambda: rule.a.outline.append((0, 0))),
+                     ("region.keep_out", lambda: setattr(region, "keep_out", True))):
+    check(raises(AttributeError, change), f"{what} cannot be changed")
+# and what was read stays good when the config gets other limits
+for count in range(50):
+    config.limits = [kept[count % len(kept)]] * (count % 7)
+config.limits = list(kept) + [Space.Limit(name="one more", rule=region)]
+check(len(config.limits) == len(limits) + 1 and [one.name for one in kept] == [
+    one.name for one in limits] and rule.a.outline == bar.outline and limit.keep == 0,
+      "the limits read before are what they were")
+for text, value in (("Limit(name='box'", box.config.limits[0]),
+                    ("Check(ok=False, reason=Reason.Limit", answer),
+                    ("Move(ok=True, reason=Reason.Returning", partway), ("Part(2 corners", bar),
+                    ("Frame(origin", ground), ("Config(1 limit,", box.config),
+                    ("Workspace(1 limit, valid)", box), ("not valid: ?", with_rule(lk.JointRegion()))):
     check(text in repr(value), f"repr: {value!r}")
 for cls in (Space, espp.FiveBarWorkspacef, espp.FourBarWorkspace, espp.FourBarWorkspacef):
     check(not cls.Check().ok() and cls.Check().reason == Reason.Invalid and

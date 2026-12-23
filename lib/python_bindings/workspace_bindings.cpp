@@ -12,18 +12,25 @@
 //   Conditioning, HoldingTorque                (double; the same with an f in float)
 //
 // A limit's rule is one of those, or a python function of the pose.
+//
+// Limits, rules and parts cannot be changed once made, and come back as copies:
+// changing one that a config or a workspace already holds would do nothing, which
+// is no way for a limit to behave.
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include <pybind11/functional.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <pybind11/typing.h>
 
 #include "format.hpp"
 
@@ -61,12 +68,20 @@ template <typename V, typename... Extra> void add_copy(py::class_<V, Extra...> &
           "__deepcopy__", [](const V &v, py::dict) { return v; }, py::arg("memo"));
 }
 
-// An outline member as a read / write property of (x, y) tuples.
+// Values that cannot be changed: a tuple, not a list.
+template <typename V> using TupleOf = py::typing::Tuple<V, py::ellipsis>;
+template <typename V> TupleOf<V> to_tuple(const std::vector<V> &values) {
+  py::tuple out(values.size());
+  for (size_t i = 0; i < values.size(); i++)
+    out[i] = py::cast(values[i], py::return_value_policy::copy);
+  return py::reinterpret_borrow<TupleOf<V>>(out);
+}
+
+// An outline member as a tuple of (x, y) tuples.
 template <typename V, typename T>
 void add_outline(py::class_<V> &c, std::vector<espp::Vector2d<T>> V::*member, const char *doc) {
-  c.def_property(
-      "outline", [member](const V &v) { return to_pairs(v.*member); },
-      [member](V &v, const std::vector<Pair<T>> &points) { v.*member = to_outline(points); }, doc);
+  c.def_property_readonly(
+      "outline", [member](const V &v) { return to_tuple(to_pairs(v.*member)); }, doc);
 }
 
 template <typename T> void bind_parts(py::module &lm, const std::string &suffix) {
@@ -113,10 +128,11 @@ template <typename T> void bind_parts(py::module &lm, const std::string &suffix)
            }),
            py::kw_only(), py::arg("body") = Body::Ground,
            py::arg("outline") = std::vector<Pair<T>>{}, py::arg("radius") = T{0})
-      .def_readwrite("body", &Part::body, "what it is fixed to")
-      .def_readwrite("radius", &Part::radius, "added all round, >= 0")
+      .def_readonly("body", &Part::body, "what it is fixed to")
+      .def_readonly("radius", &Part::radius, "added all round, >= 0")
       .def("is_valid", &Part::is_valid,
-           "Finite, with at least one point; an outline of three or more encloses an area.")
+           "Finite, with at least one point; an outline of three or more encloses an area and its "
+           "edges do not cross.")
       .def_static(
           "from_drawing",
           [](Body body, const Frame &at, const std::vector<Pair<T>> &drawn, T radius) {
@@ -124,7 +140,7 @@ template <typename T> void bind_parts(py::module &lm, const std::string &suffix)
           },
           py::arg("body"), py::arg("frame"), py::arg("drawn"), py::arg("radius") = T{0},
           "A part given as drawn in one pose of the machine: frame is where its body is in that "
-          "pose (a workspace's frame()), drawn its outline in the plane.")
+          "pose (the frame() of a workspace with no limits yet), drawn its outline in the plane.")
       .def("__repr__", [](const Part &p) {
         return fmt::format("linkage.{}({} corner{}, radius={})", part_name, p.outline.size(),
                            p.outline.size() == 1 ? "" : "s", p.radius);
@@ -135,12 +151,12 @@ template <typename T> void bind_parts(py::module &lm, const std::string &suffix)
       [](const Part &a, const Frame &frame_a, const Part &b, const Frame &frame_b) {
         if (!a.is_valid() || !b.is_valid())
           throw py::value_error("a part that is not valid has no gap");
-        return espp::linkage::gap(a, frame_a, espp::linkage::Bounds<T>::of(a), b, frame_b,
-                                  espp::linkage::Bounds<T>::of(b));
+        return espp::linkage::gap(a, frame_a, b, frame_b);
       },
       py::arg("a"), py::arg("frame_a"), py::arg("b"), py::arg("frame_b"),
-      "The gap between two parts, < 0 when they overlap: by how far, or -inf when there is no "
-      "telling which way is out. The parts may belong to different linkages in one plane.");
+      "The gap between two parts, < 0 when they overlap: by the shortest move that takes them "
+      "apart, or -inf when one is not convex and there is no telling which way is out. The parts "
+      "may belong to different linkages in one plane.");
 }
 
 template <typename T> void bind_rules(py::module &lm, const std::string &suffix) {
@@ -155,8 +171,10 @@ template <typename T> void bind_rules(py::module &lm, const std::string &suffix)
              return JointRange<T>{.joint = joint, .range = r};
            }),
            py::kw_only(), py::arg("joint") = 0, py::arg("range"))
-      .def_readwrite("joint", &JointRange<T>::joint, "0 for q_a (or the crank), 1 for q_b")
-      .def_readwrite("range", &JointRange<T>::range, "modulo 2 pi");
+      .def_readonly("joint", &JointRange<T>::joint, "0 for q_a (or the crank), 1 for q_b")
+      .def_property_readonly(
+          "range", [](const JointRange<T> &r) { return r.range; },
+          "modulo 2 pi, less than a whole turn (a copy)");
 
   py::class_<JointRegion<T>> joints(lm, named("JointRegion").c_str(),
                                     "The joint angles a five-bar may have together: an outline in "
@@ -170,7 +188,9 @@ template <typename T> void bind_rules(py::module &lm, const std::string &suffix)
 
   py::class_<PointRegion<T>> point(lm, named("PointRegion").c_str(),
                                    "Where a point of the linkage (the tool) may be, or with "
-                                   "keep_out may not: an outline in the plane. Margin: length.");
+                                   "keep_out may not: an outline in the plane. Margin: length. "
+                                   "Draw a zone to keep out of deep, over everything behind what "
+                                   "is in the way: the way out of it is the nearest.");
   add_copy(point);
   add_outline<PointRegion<T>, T>(point, &PointRegion<T>::outline, "corners in the plane, (u, v)");
   point
@@ -180,8 +200,8 @@ template <typename T> void bind_rules(py::module &lm, const std::string &suffix)
            }),
            py::kw_only(), py::arg("point") = Point::Tool,
            py::arg("outline") = std::vector<Pair<T>>{}, py::arg("keep_out") = false)
-      .def_readwrite("point", &PointRegion<T>::point, "the point kept in it")
-      .def_readwrite("keep_out", &PointRegion<T>::keep_out, "keep the point outside it instead");
+      .def_readonly("point", &PointRegion<T>::point, "the point kept in it")
+      .def_readonly("keep_out", &PointRegion<T>::keep_out, "keep the point outside it instead");
 
   py::class_<PointSide<T>> side(lm, named("PointSide").c_str(),
                                 "The side of the line from one point through another that a third "
@@ -193,10 +213,10 @@ template <typename T> void bind_rules(py::module &lm, const std::string &suffix)
            py::kw_only(), py::arg("start") = PointSide<T>{}.start,
            py::arg("end") = PointSide<T>{}.end, py::arg("point") = PointSide<T>{}.point,
            py::arg("side") = PointSide<T>{}.side)
-      .def_readwrite("start", &PointSide<T>::start, "the line starts here")
-      .def_readwrite("end", &PointSide<T>::end, "and goes through here, on past both")
-      .def_readwrite("point", &PointSide<T>::point, "the point kept on one side of it")
-      .def_readwrite("side", &PointSide<T>::side, "that side, looking from start to end");
+      .def_readonly("start", &PointSide<T>::start, "the line starts here")
+      .def_readonly("end", &PointSide<T>::end, "and goes through here, on past both")
+      .def_readonly("point", &PointSide<T>::point, "the point kept on one side of it")
+      .def_readonly("side", &PointSide<T>::side, "that side, looking from start to end");
 
   py::class_<Clearance<T>> clearance(lm, named("Clearance").c_str(),
                                      "Two parts that must not touch. Margin: length, the gap "
@@ -206,8 +226,8 @@ template <typename T> void bind_rules(py::module &lm, const std::string &suffix)
       .def(
           py::init([](const Part<T> &a, const Part<T> &b) { return Clearance<T>{.a = a, .b = b}; }),
           py::kw_only(), py::arg("a"), py::arg("b"))
-      .def_readwrite("a", &Clearance<T>::a, "one part")
-      .def_readwrite("b", &Clearance<T>::b, "the other, on another body");
+      .def_readonly("a", &Clearance<T>::a, "one part")
+      .def_readonly("b", &Clearance<T>::b, "the other, on another body");
 
   py::class_<Conditioning<T>> conditioning(
       lm, named("Conditioning").c_str(),
@@ -219,12 +239,12 @@ template <typename T> void bind_rules(py::module &lm, const std::string &suffix)
              return Conditioning<T>{.holding = holding, .moving = moving};
            }),
            py::kw_only(), py::arg("holding") = T{0}, py::arg("moving") = T{0})
-      .def_readwrite("holding", &Conditioning<T>::holding,
-                     "at least this between the links that hold the joint: low, a load on the tool "
-                     "can move it against the motors")
-      .def_readwrite("moving", &Conditioning<T>::moving,
-                     "at least this between each driven link and the next: low, a tool speed takes "
-                     "a fast motor");
+      .def_readonly("holding", &Conditioning<T>::holding,
+                    "at least this between the links that hold the joint: low, a load on the tool "
+                    "can move it against the motors")
+      .def_readonly("moving", &Conditioning<T>::moving,
+                    "at least this between each driven link and the next: low, a tool speed takes "
+                    "a fast motor");
 
   py::class_<HoldingTorque<T>> torque(lm, named("HoldingTorque").c_str(),
                                       "The joint torques a load may need, held still. Margin: "
@@ -235,13 +255,11 @@ template <typename T> void bind_rules(py::module &lm, const std::string &suffix)
              return HoldingTorque<T>{.force = to_vector(force), .max = to_vector(max)};
            }),
            py::kw_only(), py::arg("force") = Pair<T>{0, 0}, py::arg("max") = Pair<T>{0, 0})
-      .def_property(
+      .def_property_readonly(
           "force", [](const HoldingTorque<T> &h) { return to_pair(h.force); },
-          [](HoldingTorque<T> &h, const Pair<T> &p) { h.force = to_vector(p); },
           "the force the tool applies: to hold a weight m g pulling -v, (0, m g)")
-      .def_property(
+      .def_property_readonly(
           "max", [](const HoldingTorque<T> &h) { return to_pair(h.max); },
-          [](HoldingTorque<T> &h, const Pair<T> &p) { h.max = to_vector(p); },
           "the most each joint can hold, > 0 (the first for a four-bar's crank)");
 }
 
@@ -250,6 +268,40 @@ template <typename T> Pair<T> joints_out(const espp::Vector2d<T> &q) { return to
 template <std::floating_point T> T joints_out(T q) { return q; }
 template <typename T> espp::Vector2d<T> joints_in(const Pair<T> &q) { return to_vector(q); }
 template <std::floating_point T> T joints_in(T q) { return q; }
+
+// A python function as a limit of one's own. The function is only touched with the
+// GIL held, whichever thread copies, asks or drops the workspace.
+template <typename Pose, typename T> class PythonRule {
+public:
+  using Function = py::typing::Callable<T(Pose)>;
+  explicit PythonRule(Function function)
+      : function_(new Function(std::move(function)), [](const Function *f) {
+        py::gil_scoped_acquire gil;
+        delete f;
+      }) {}
+
+  T operator()(const Pose &pose) const {
+    py::gil_scoped_acquire gil;
+    const py::object answer = (*function_)(py::cast(pose, py::return_value_policy::copy));
+    const char *type = Py_TYPE(answer.ptr())->tp_name;
+    if (PyBool_Check(answer.ptr()) || std::strcmp(type, "numpy.bool") == 0 ||
+        std::strcmp(type, "numpy.bool_") == 0)
+      throw py::type_error("a limit's function returns how far inside it a pose is (< 0 outside), "
+                           "not whether it is");
+    py::detail::make_caster<T> margin;
+    if (!margin.load(answer, true))
+      throw py::type_error(std::string("a limit's function returns a number, not ") + type);
+    return py::detail::cast_op<T>(margin);
+  }
+  const Function &function() const { return *function_; }
+
+protected:
+  std::shared_ptr<const Function> function_;
+};
+
+std::string name_of(espp::linkage::Reason reason) {
+  return py::cast<std::string>(py::str(py::cast(reason))); // Reason.Limit
+}
 
 template <typename Linkage> void bind_workspace(py::module &m, const char *name, const char *doc) {
   using Space = espp::Workspace<Linkage>;
@@ -261,23 +313,56 @@ template <typename Linkage> void bind_workspace(py::module &m, const char *name,
   using Move = typename Space::Move;
   using Reason = espp::linkage::Reason;
   using Joints = decltype(joints_out(std::declval<typename Space::Joints>()));
+  using Custom = typename Space::Custom;
+  using Own = PythonRule<Pose, T>;
+  // the rules as python has them
+  using Rule = std::variant<espp::linkage::JointRange<T>, espp::linkage::JointRegion<T>,
+                            espp::linkage::PointRegion<T>, espp::linkage::PointSide<T>,
+                            espp::linkage::Clearance<T>, espp::linkage::Conditioning<T>,
+                            espp::linkage::HoldingTorque<T>, typename Own::Function>;
   constexpr bool kFiveBar = std::is_same_v<Joints, Pair<T>>;
 
   py::class_<Space> space(m, name, doc);
+  space.attr("MAX_LIMITS") = Space::kMaxLimits;
+  space.attr("MAX_STEP") = Space::kMaxStep;
 
   py::class_<Limit> limit(space, "Limit",
                           "One limit: a rule of espp.linkage, or a function of the pose that "
-                          "returns how far inside it is (< 0 outside).");
+                          "returns how far inside it is (>= 0 is allowed, < 0 outside), a number "
+                          "and not a bool. It cannot be changed: make another.");
   add_copy(limit);
   limit
-      .def(py::init([](std::string called, typename Space::Rule rule, T keep) {
+      .def(py::init([](std::string called, const Rule &given, T keep) {
+             auto rule = std::visit(
+                 [](const auto &r) -> typename Space::Rule {
+                   if constexpr (std::is_same_v<std::decay_t<decltype(r)>, typename Own::Function>)
+                     return Custom(Own(r));
+                   else
+                     return r;
+                 },
+                 given);
              return Limit{.name = std::move(called), .rule = std::move(rule), .keep = keep};
            }),
            py::kw_only(), py::arg("name"), py::arg("rule"), py::arg("keep") = T{0})
-      .def_readwrite("name", &Limit::name, "what to call it when it refuses")
-      .def_readwrite("rule", &Limit::rule, "what it checks")
-      .def_readwrite("keep", &Limit::keep,
-                     "how far inside to stay, in the rule's unit (the gap to leave)")
+      .def_readonly("name", &Limit::name, "what to call it when it refuses")
+      .def_property_readonly(
+          "rule",
+          [](const Limit &l) {
+            return std::visit(
+                [](const auto &r) -> Rule {
+                  using R = std::decay_t<decltype(r)>;
+                  if constexpr (std::is_same_v<R, Custom>)
+                    return r.template target<Own>()->function();
+                  else if constexpr (std::is_same_v<R, std::monostate>)
+                    throw py::value_error("a limit without a rule"); // python cannot make one
+                  else
+                    return r;
+                },
+                l.rule);
+          },
+          "what it checks (a copy, or the function)")
+      .def_readonly("keep", &Limit::keep,
+                    "how far inside to stay, >= 0, in the rule's unit (the gap to leave)")
       .def("__repr__", [name](const Limit &l) {
         return fmt::format("{}.Limit(name='{}', keep={})", name, l.name, l.keep);
       });
@@ -298,12 +383,15 @@ template <typename Linkage> void bind_workspace(py::module &m, const char *name,
            py::kw_only(), py::arg("limits") = std::vector<Limit>{},
            py::arg("joint_error") = Joints{}, py::arg("center") = std::optional<Joints>{},
            py::arg("max_step") = Config{}.max_step)
-      .def_readwrite("limits", &Config::limits,
-                     "all of them must hold, checked in this order (assign a list: this is a copy)")
+      .def_property(
+          "limits", [](const Config &c) { return to_tuple(c.limits); },
+          [](Config &c, std::vector<Limit> limits) { c.limits = std::move(limits); },
+          "all of them must hold, checked in this order; to change them, assign a new list")
       .def_property(
           "joint_error", [](const Config &c) { return joints_out(c.joint_error); },
           [](Config &c, const Joints &q) { c.joint_error = joints_in(q); },
-          "how far each joint's calibration may be out, rad")
+          "how far each joint's calibration may be out, rad: a pose has to be allowed with either "
+          "or both joints off by it (what is smaller than that moves the tool can be missed)")
       .def_property(
           "center",
           [](const Config &c) {
@@ -314,10 +402,16 @@ template <typename Linkage> void bind_workspace(py::module &m, const char *name,
             if (q)
               c.center = joints_in(*q);
           },
-          "the middle of each joint's travel, rad (as JointMap.wrap_center); None to take it "
-          "from the limits")
+          "the middle of each joint's travel, rad: set it to each JointMap.wrap_center, so the way "
+          "round that is checked is the one that is driven; None to take it from the limits, or "
+          "else the shorter way round")
       .def_readwrite("max_step", &Config::max_step,
-                     "the most a joint turns between two poses checked on a move, rad");
+                     "the most a joint turns between two poses checked on a move, rad, up to "
+                     "MAX_STEP")
+      .def("__repr__", [name](const Config &c) {
+        return fmt::format("{}.Config({} limit{}, max_step={})", name, c.limits.size(),
+                           c.limits.size() == 1 ? "" : "s", c.max_step);
+      });
 
   py::class_<Check> check(space, "Check", "A pose's answer.");
   check.def(py::init<>(), "A refusal (Reason.Invalid), until a workspace answers.")
@@ -326,24 +420,28 @@ template <typename Linkage> void bind_workspace(py::module &m, const char *name,
       .def_readonly("margin", &Check::margin,
                     "how far outside it is, < 0, in that limit's unit; 0 inside or when not known")
       .def("ok", &Check::ok, "Whether it is allowed.")
+      .def("__bool__", &Check::ok, "ok()")
       .def("__repr__", [name](const Check &c) {
         return fmt::format("{}.Check(ok={}, reason={}, limit={}, margin={})", name,
-                           c.ok() ? "True" : "False", static_cast<int>(c.reason), c.limit,
-                           c.margin);
+                           c.ok() ? "True" : "False", name_of(c.reason), c.limit, c.margin);
       });
 
   py::class_<Move> move(space, "Move", "A move's answer.");
   move.def(py::init<>(), "A refusal (Reason.Invalid), until a workspace answers.")
-      .def_readonly("check", &Move::check, "whether all of it is allowed, or what stops it")
+      .def_readonly("check", &Move::check,
+                    "whether all of it is allowed, or what stops it; Reason.Returning for one that "
+                    "starts outside and ends outside, nearer")
       .def_readonly("fraction", &Move::fraction, "how far along it is allowed, 0 to 1")
       .def_readonly("pose", &Move::pose, "the pose there")
       .def_readonly("inside", &Move::inside,
                     "whether every pose of it is inside: False for a move that starts outside and "
                     "heads back in")
       .def("ok", &Move::ok, "Whether all of it is allowed.")
+      .def("__bool__", &Move::ok, "ok()")
       .def("__repr__", [name](const Move &v) {
-        return fmt::format("{}.Move(ok={}, fraction={}, inside={})", name,
-                           v.ok() ? "True" : "False", v.fraction, v.inside ? "True" : "False");
+        return fmt::format("{}.Move(ok={}, reason={}, fraction={}, inside={})", name,
+                           v.ok() ? "True" : "False", name_of(v.check.reason), v.fraction,
+                           v.inside ? "True" : "False");
       });
 
   space
@@ -352,7 +450,11 @@ template <typename Linkage> void bind_workspace(py::module &m, const char *name,
            "pose is refused.")
       .def_property_readonly("config", &Space::config, "The limits (a copy).",
                              py::return_value_policy::copy)
-      .def("is_valid", &Space::is_valid, "Whether the linkage and every limit are usable.")
+      .def("is_valid", &Space::is_valid,
+           "Whether the linkage and every limit are usable; problem says what is not.")
+      .def_property_readonly("problem", &Space::problem,
+                             "What makes it not valid: the name of the first limit that is not "
+                             "usable, or what else is wrong; empty when it is valid.")
       .def("check", &Space::check, py::arg("pose"),
            "Whether a pose is in the workspace: ok(), or the first limit it is outside.")
       .def("margin", &Space::margin, py::arg("limit"), py::arg("pose"),
@@ -360,12 +462,18 @@ template <typename Linkage> void bind_workspace(py::module &m, const char *name,
            "< 0 outside; nan when there is no such limit.")
       .def("check_move", &Space::check_move, py::arg("start"), py::arg("end"),
            "Check the way between two poses with the joints moving together. A move that starts "
-           "outside a limit may go on while it never gets further out.")
+           "outside a limit may go on while it never gets further out, and may end still outside "
+           "(Reason.Returning).")
       .def(
           "describe", [](const Space &s, const Check &c) { return std::string(s.describe(c)); },
           py::arg("check"), "What an answer says: the limit's name, or what else refused it.")
       .def("frame", &Space::frame, py::arg("pose"), py::arg("body"),
-           "Where a body of the linkage is in a pose.");
+           "Where a body of the linkage is in a pose; not finite for one it does not have.")
+      .def("__repr__", [name](const Space &s) {
+        return fmt::format("{}({} limit{}, {})", name, s.config().limits.size(),
+                           s.config().limits.size() == 1 ? "" : "s",
+                           s.is_valid() ? "valid" : "not valid: " + s.problem());
+      });
   if constexpr (kFiveBar) {
     space
         .def(
@@ -380,7 +488,8 @@ template <typename Linkage> void bind_workspace(py::module &m, const char *name,
               return s.check_line(start, to_vector(end));
             },
             py::arg("start"), py::arg("end"),
-            "Check the way from a pose to a tool position along a straight line.");
+            "Check the way from a pose to a tool position along a straight line. One that starts "
+            "outside may end outside too, nearer (Reason.Returning).");
   } else {
     space.def(
         "inverse",
@@ -423,12 +532,14 @@ void py_init_workspace(py::module &m) {
       .value("Crank", Body::Crank)
       .value("Coupler", Body::Coupler)
       .value("Rocker", Body::Rocker);
-  py::enum_<Reason>(lm, "Reason", "What refused a pose.")
+  py::enum_<Reason>(lm, "Reason",
+                    "What refused a pose; Returning only says that an allowed move ends outside.")
       .value("Inside", Reason::Inside)
       .value("Invalid", Reason::Invalid)
       .value("NoPose", Reason::NoPose)
       .value("Stops", Reason::Stops)
-      .value("Limit", Reason::Limit);
+      .value("Limit", Reason::Limit)
+      .value("Returning", Reason::Returning);
   bind_parts<double>(lm, "");
   bind_parts<float>(lm, "f");
   bind_rules<double>(lm, "");
