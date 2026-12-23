@@ -2,6 +2,7 @@
 #include <numbers>
 
 #include "five_bar.hpp"
+#include "four_bar.hpp"
 #include "joint_map.hpp"
 #include "logger.hpp"
 
@@ -55,6 +56,39 @@ extern "C" void app_main(void) {
                   s.configured ? " (configured)" : "");
     }
     //! [five bar example]
+  }
+
+  {
+    logger.info("=== Four-bar ===");
+    //! [four bar example]
+    // A wheel on a swing arm (the rocker), lifted by a crank through a coupler;
+    // a lever parallel to the arm keeps the wheel's fork upright. Give the
+    // joints as drawn in one pose, m: the lengths and the assembly follow.
+    using FourBar = espp::FourBar<float>;
+    using V = espp::Vector2d<float>;
+    auto config = FourBar::Config::from_points({.pivot_a = V(-0.3250f, 0.1607f),
+                                                .pivot_b = V(-0.2350f, 0.1107f),
+                                                .crank_pin = V(-0.3547f, 0.2457f),
+                                                .joint = V(-0.2604f, 0.2788f),
+                                                .tool_pin = V(-0.3935f, 0.1565f), // the fork's pin
+                                                .tool = V(-0.4834f, 0.1061f)});   // the wheel
+    config.travel = {.min = 65.0f * deg, .max = 261.0f * deg}; // between the machine's stops
+    FourBar leg(config);
+
+    // how far must the crank turn to put the wheel 150 mm up?
+    if (auto pose = leg.inverse(V(0.0f, 1.0f), 0.150f)) {
+      logger.info("inverse: q {:.2f} deg, wheel ({:.4f}, {:.4f}) m", pose->q / deg, pose->tool.x(),
+                  pose->tool.y());
+      // the crank torque that holds 500 N on the wheel, and how far a small turn
+      // moves it (it rises as the crank turns clockwise)
+      logger.info("holding 500 N: {:.1f} N m", *leg.joint_torque(*pose, V(0.0f, 500.0f)));
+      logger.info("wheel height: {:.2f} mm per degree of the crank",
+                  1000.0f * deg * leg.jacobian(*pose)->y());
+      logger.info("transmission {:.2f}", leg.singularity(*pose).transmission);
+    }
+    // the leg does not reach 300 mm
+    logger.info("300 mm up reachable: {}", leg.inverse(V(0.0f, 1.0f), 0.300f).has_value());
+    //! [four bar example]
   }
 
   {

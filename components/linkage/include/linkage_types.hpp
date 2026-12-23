@@ -21,6 +21,12 @@ enum class Side : uint8_t {
   Right = 1, ///< clockwise of the line's direction
 };
 
+/// The moving links of a four-bar other than the crank.
+enum class Link : uint8_t {
+  Coupler = 0, ///< from the crank's pin to the joint
+  Rocker = 1,  ///< from its own fixed pivot to the joint
+};
+
 /**
  * @brief A range of angles taken modulo 2 pi, so a range across +-pi works.
  *

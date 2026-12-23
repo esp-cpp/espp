@@ -8,7 +8,11 @@ This example shows the `linkage` component:
    there, the crank speeds that raise the seat at 20 mm/s, how well-conditioned
    the pose is, and every assembly that reaches the position, with the
    configured one marked.
-2. **Joint map**: a geared, inverted crank whose travel crosses 180 degrees,
+2. **Four-bar**: a wheel on a swing arm lifted by a crank, from its joints as
+   drawn in one pose: the crank angle for a wheel height, the crank torque that
+   holds a load there, how far a degree of the crank moves the wheel, and its
+   transmission angle.
+3. **Joint map**: a geared, inverted crank whose travel crosses 180 degrees,
    mapped between its motor's angle and the crank's without a wrap at the
    travel's middle, and the motor torque for a torque on the crank.
 
@@ -42,6 +46,12 @@ I: assembly: knee A ccw, knee B cw, joint right (configured)
 I: assembly: knee A ccw, knee B ccw, joint left
 I: assembly: knee A cw, knee B cw, joint left
 I: assembly: knee A cw, knee B ccw, joint right
+I: === Four-bar ===
+I: inverse: q 77.77 deg, wheel (-0.4634, 0.1500) m
+I: holding 500 N: -35.3 N m
+I: wheel height: -1.23 mm per degree of the crank
+I: transmission 0.90
+I: 300 mm up reachable: false
 I: === Joint map ===
 I: link -170 deg -> motor -360.0 deg
 I: motor 360 deg -> link 170.0 deg
