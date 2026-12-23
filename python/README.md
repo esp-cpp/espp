@@ -70,6 +70,12 @@ This section gives a brief overview of what the scripts in this folder do.
   `inverse_all()` lists and their labels, the knee stops and the crank's travel,
   the Jacobians against finite differences, the joint torques by virtual work,
   and `JointMap`'s round trips and unwrapping. Part of the wheel test command.
+- `workspace_test.py`: Self-checking test of the workspace bindings
+  (`FiveBarWorkspace`, `FourBarWorkspace` and their float versions): the STEM
+  seat's pin rule against the same rule in python, moves and what stops them,
+  getting back in from outside, every kind of limit (a python function
+  included), the joint error, and limits that are not usable. Part of the wheel
+  test command.
 - `rtsp_client.py` and `rtsp_server.py`: These scripts demonstrate how to use the
   `espp` library to create an RTSP client and server. The server streams MJPEG
   video from a webcam or display capture. The camera path captures live

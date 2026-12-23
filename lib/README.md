@@ -368,6 +368,11 @@ they use types it registers, such as `Logger.Verbosity`, `UdpSocket` and
   `Bend`, `Side`, `Link`, `AngleRange` / `AngleRangef`): litgen cannot
   specialize these templates and their nested structs. Points are `(x, y)` tuples; every config takes keyword
   arguments only.
+- [workspace_bindings.cpp](./python_bindings/workspace_bindings.cpp)
+  (`py_init_workspace`): the `linkage` component's `Workspace`, over a five-bar
+  and a four-bar, in double and float (`FiveBarWorkspace`, `FourBarWorkspace`,
+  and the same with an `f`), with its limits and the parts they compare in
+  `espp.linkage`. A limit's rule may be a python function of the pose.
 
 `cdr` has no python bindings: python uses a pycdr2 dataclass with the same wire
 format (see components/cdr/README.md). Edit the hand-written files directly;

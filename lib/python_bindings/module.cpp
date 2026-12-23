@@ -42,6 +42,9 @@ void py_init_control(py::module &m);
 // linkage_bindings.cpp).
 void py_init_linkage(py::module &m);
 
+// And its Workspace (workspace_bindings.cpp), after the linkages it is built on.
+void py_init_workspace(py::module &m);
+
 // This builds the native python extension module `espp._espp`, which the
 // `espp` python package (python_bindings/espp/__init__.py) re-exports.
 PYBIND11_MODULE(_espp, m) {
@@ -60,6 +63,7 @@ PYBIND11_MODULE(_espp, m) {
   py_init_planar(m);
   py_init_control(m);
   py_init_linkage(m);
+  py_init_workspace(m);
 
   // Stop the threads of every live Task / Timer / TrajectoryPlanner / ... before the interpreter
   // finalises (see stop_registry.h): their destructors run during finalisation, when a thread

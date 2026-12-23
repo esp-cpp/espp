@@ -94,6 +94,9 @@ template <typename T> void bind_angle_range(py::module &lm, const char *name, co
       .def("contains", &Range::contains, py::arg("angle"), py::arg("margin") = T{0},
            "Whether an angle (rad, any number of turns) is inside the range; margin (rad) is how "
            "far past either end still counts. The ends are inside, to rounding.")
+      .def("depth", &Range::depth, py::arg("angle"),
+           "How far inside the range an angle is, rad: the turn to the nearer end, < 0 outside; "
+           "infinite for a range of a whole turn or more.")
       .def("__repr__", [name](const Range &r) {
         return fmt::format("linkage.{}(min={}, max={})", name, r.min, r.max);
       });
