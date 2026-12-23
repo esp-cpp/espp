@@ -809,10 +809,10 @@ protected:
 
   /// The answer for a margin that is too low.
   static Check refusal(size_t index, const Scalar &by) {
-    const Scalar margin = std::isfinite(by) ? by : Scalar(0);
+    const Scalar known = std::isfinite(by) ? by : Scalar(0);
     if (index == kStops)
-      return {.reason = Reason::Stops, .margin = margin};
-    return {.reason = Reason::Limit, .limit = index - kFirstLimit, .margin = margin};
+      return {.reason = Reason::Stops, .margin = known};
+    return {.reason = Reason::Limit, .limit = index - kFirstLimit, .margin = known};
   }
 
   /// The most a joint turns between two poses, rad.
@@ -896,8 +896,8 @@ protected:
 
   /// Whether a margin says how far outside it is: if not, nor does it say whether a
   /// move gets further out.
-  static bool says_how_far(const Scalar &margin) {
-    return margin > -std::numeric_limits<Scalar>::infinity(); // false for NaN
+  static bool says_how_far(const Scalar &inside) {
+    return inside > -std::numeric_limits<Scalar>::infinity(); // false for NaN
   }
 
   /// Go on to the next pose of a move, if it is allowed.

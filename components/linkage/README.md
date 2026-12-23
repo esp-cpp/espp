@@ -227,16 +227,29 @@ limit says so, and it runs on the controller it protects: it does not replace
 mechanical stops or a separate safety monitor. Two linkages that can hit each
 other need a check of their own (`linkage::gap()` takes parts of both).
 
-On an ESP32, solving a pose and checking it against the STEM's limits takes about
-4,700 instructions, against 1,500 to solve it, and about 36,000 with a joint
-error, which checks nine poses (counted in an emulator). A move is many poses:
-`check_line()` over 210 mm of the seat's travel looks at 180 and takes about 2
-million, or 8 million with a joint error, which is 8 and 33 ms at 240 MHz at best.
-So check a move once before it starts, and poses in the control loop. The task
-that checks moves needs about 4 kB of stack for it (in float). Outlines
-with many corners cost the most, so list them last. Checking does not allocate,
-and tasks can share a workspace, if a `Custom` function in it can be called from
-each.
+Measured in float on an ESP32-S3 at 240 MHz, built with `-O2` and with 32 KB of
+instruction cache:
+
+| | exact | with a `joint_error` |
+|---|---|---|
+| `check()` against the STEM's four limits | 21 µs | 0.22 ms |
+| `check()` against those and a `Clearance` | 37 µs | 0.37 ms |
+| `check_line()` over 210 mm of its travel (180 poses) | 15 ms | 52 ms |
+
+Solving a pose takes 12 µs. So check a move once before it starts, and poses in the
+control loop: solving and checking with a joint error and a clearance fits a 1 kHz
+loop, at 0.45 ms, while both cores check moves. Three things matter for that:
+
+- **The instruction cache.** With the S3's default 16 KB the code of a few kinds of
+  limit does not fit, and that same check in that loop takes 1.2 ms. Set
+  `CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB`.
+- **The build.** With ESP-IDF's defaults (160 MHz, `-Og`) everything takes two to
+  three times as long.
+- **The outlines.** Those with many corners cost the most, so list them last.
+
+The task that checks moves needs about 4 kB of stack for it. Checking does not
+allocate, and tasks on both cores can share a workspace, if a `Custom` function in it
+can be called from each.
 
 ## Golden poses
 

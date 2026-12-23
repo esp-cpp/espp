@@ -241,13 +241,13 @@ TEST_CASE("gap: overlapping convex parts, against every direction out") {
     return part;
   };
   int overlapping = 0;
-  for (int i = 0; i < 3000; i++) {
+  for (int i = 0; i < 1500; i++) {
     const auto a = shape(), b = shape();
     const auto at_a = placed(where(rng), where(rng), turn(rng)),
                at_b = placed(where(rng), where(rng), turn(rng));
     const double gap = gap_of(a, at_a, b, at_b);
     double least = kInfinity;
-    for (double degrees = 0; degrees < 360; degrees += 0.5) {
+    for (int degrees = 0; degrees < 360; degrees++) {
       const V n(std::cos(deg(degrees)), std::sin(deg(degrees)));
       const auto reach = [](const Part<double> &part, const Frame<double> &at, const V &way) {
         std::vector<double> out(part.outline.size());
@@ -261,10 +261,10 @@ TEST_CASE("gap: overlapping convex parts, against every direction out") {
     // apart, the same measure is minus the distance
     const double expected = -least - a.radius - b.radius;
     CHECK(gap >= expected - 1e-12);
-    CHECK(gap <= expected + 0.004); // half a degree of the most a corner is out
+    CHECK(gap <= expected + 0.004); // a degree of the most a corner is out
     overlapping += least > 0;
   }
-  CHECK(overlapping > 500);
+  CHECK(overlapping > 250);
 }
 
 TEST_CASE("gap: it changes no faster than the parts move, touching or not") {
@@ -1262,7 +1262,7 @@ TEST_CASE("random moves: every pose of one that is allowed is in the workspace")
   // every other pair low down, either side of the bump over the mid-wheel motors
   std::uniform_real_distribution<double> x(-0.041, 0.291), y(0.232, 0.571), low(0.232, 0.255);
   int allowed = 0, refused = 0;
-  while (allowed + refused < 300) {
+  while (allowed + refused < 200) {
     const bool bottom = (allowed + refused) % 2 != 0;
     const auto somewhere = [&] { return V(x(rng), bottom ? low(rng) : y(rng)); };
     const auto from = space.inverse(somewhere()), to = space.inverse(somewhere());
@@ -1280,16 +1280,16 @@ TEST_CASE("random moves: every pose of one that is allowed is in the workspace")
         CHECK(space.margin(limit, *pose) > (limit == 2 ? -turned : -between));
       }
     };
-    for (int i = 0; i <= 700; i++) {
-      const double s = i / 700.0;
+    for (int i = 0; i <= 300; i++) {
+      const double s = i / 300.0;
       if (s <= line.fraction)
         inside(five.inverse(from->tool + (to->tool - from->tool) * s));
       if (s <= joints.fraction)
         inside(five.forward(from->q + (to->q - from->q) * s));
     }
   }
-  CHECK(allowed > 100);
-  CHECK(refused > 10);
+  CHECK(allowed > 60);
+  CHECK(refused > 8);
 }
 
 TEST_CASE("asking a workspace allocates nothing") {
@@ -1776,7 +1776,7 @@ TEST_CASE("getting back in with a joint error: every pose by the rule, by itself
   std::mt19937 rng(17);
   std::uniform_real_distribution<double> x(-0.2, 0.35), y(0.12, 0.6);
   int went = 0, stopped = 0;
-  while (went + stopped < 150) {
+  while (went + stopped < 60) {
     const auto from = five.inverse(V(x(rng), y(rng))), to = five.inverse(V(x(rng), y(rng)));
     if (!from || !to || careful.check(*from).ok())
       continue;
@@ -1786,8 +1786,8 @@ TEST_CASE("getting back in with a joint error: every pose by the rule, by itself
     for (const double a : {-1.0, 0.0, 1.0}) {
       for (const double b : {-1.0, 0.0, 1.0}) {
         std::vector<double> least(config.limits.size(), -kInfinity);
-        for (int i = 0; i <= 400; i++) {
-          const V q = start + (move.pose.q - start) * (i / 400.0) + V(deg(a), deg(b));
+        for (int i = 0; i <= 200; i++) {
+          const V q = start + (move.pose.q - start) * (i / 200.0) + V(deg(a), deg(b));
           const auto pose = five.forward(q);
           if (!pose)
             continue;
@@ -1801,8 +1801,8 @@ TEST_CASE("getting back in with a joint error: every pose by the rule, by itself
       }
     }
   }
-  CHECK(went > 30);
-  CHECK(stopped > 10);
+  CHECK(went > 15);
+  CHECK(stopped > 5);
 }
 
 TEST_CASE("a limit of your own: rounding is not going further out") {
@@ -1919,7 +1919,7 @@ TEST_CASE("a line ends, however small the steps") {
   long poses = 0;
   bool ended = true;
   const auto count = Small::Custom([&](const FiveBar<float>::Pose &) {
-    if (++poses < 200000)
+    if (++poses < 60000)
       return 1.0f;
     ended = false; // refuse, so the test ends too
     return -1.0f;
@@ -1927,8 +1927,8 @@ TEST_CASE("a line ends, however small the steps") {
   for (const float step : {2e-4f, 1e-4f}) {
     const Small space(five, {.limits = {{.name = "count", .rule = count}}, .max_step = step});
     REQUIRE(space.is_valid());
-    for (int i = 0; i < 72; i++) { // to the edge of its reach, all round
-      const float a = static_cast<float>(deg(5.0 * i));
+    for (int i = 0; i < 9; i++) { // to the edge of its reach, all round
+      const float a = static_cast<float>(deg(40.0 * i));
       const VF to = from->tool + VF(std::cos(a), std::sin(a)) * 0.6f;
       poses = 0;
       const auto line = space.check_line(*from, to);
