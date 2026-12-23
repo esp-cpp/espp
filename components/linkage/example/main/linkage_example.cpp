@@ -5,6 +5,7 @@
 #include "four_bar.hpp"
 #include "joint_map.hpp"
 #include "logger.hpp"
+#include "workspace.hpp"
 
 extern "C" void app_main(void) {
   espp::Logger logger({.tag = "Linkage Example", .level = espp::Logger::Verbosity::INFO});
@@ -110,6 +111,73 @@ extern "C" void app_main(void) {
     // 180 N m on the crank takes -5 N m from the motor (geared 36:1, inverted)
     logger.info("180 N m on the link -> motor {:.1f} N m", crank.to_motor_torque(180.0f));
     //! [joint map example]
+  }
+
+  {
+    logger.info("=== Workspace ===");
+    //! [workspace example]
+    using FiveBar = espp::FiveBar<float>;
+    using V = espp::Vector2d<float>;
+    using Seat = espp::Workspace<FiveBar>;
+    using espp::linkage::Body;
+    using espp::linkage::Point;
+    using espp::linkage::Side;
+    // the seat lift from above (its default assembly is this one)
+    const FiveBar lift({.pivot_a = V(0.0f, 0.0f),
+                        .pivot_b = V(0.170f, 0.0f),
+                        .proximal_a = 0.310f,
+                        .distal_a = 0.170f,
+                        .proximal_b = 0.270f,
+                        .distal_b = 0.270f,
+                        .tool = V(0.100f, 0.0f)});
+    // What the machine's parts leave of its reach. The cranks are crossed, and a
+    // pin at the end of each keeps it on its side of the other; the seat's bar
+    // must stay 25 mm off a bracket on the frame; and the drives hold 330 N m each.
+    const Seat seat(
+        lift, {.limits = {{.name = "pin on crank A",
+                           .rule = espp::linkage::PointSide<float>{.start = Point::PivotA,
+                                                                   .end = Point::KneeA,
+                                                                   .point = Point::KneeB,
+                                                                   .side = Side::Left}},
+                          {.name = "pin on crank B",
+                           .rule = espp::linkage::PointSide<float>{.start = Point::PivotB,
+                                                                   .end = Point::KneeB,
+                                                                   .point = Point::KneeA,
+                                                                   .side = Side::Right}},
+                          {.name = "bar to bracket",
+                           .rule =
+                               espp::linkage::Clearance<float>{
+                                   .a = {.body = Body::DistalA,
+                                         .outline = {V(0.0f, 0.0f), V(0.270f, 0.0f)},
+                                         .radius = 0.015f},
+                                   .b = {.body = Body::Ground,
+                                         .outline = {V(0.02f, 0.10f), V(0.10f, 0.10f),
+                                                     V(0.10f, 0.14f), V(0.02f, 0.14f)}}},
+                           .keep = 0.025f},
+                          {.name = "too heavy to hold here",
+                           .rule = espp::linkage::HoldingTorque<float>{.force = V(0.0f, 1000.0f),
+                                                                       .max = V(330.0f, 330.0f)}}},
+               // the cranks' zeros are only good to half a degree
+               .joint_error = V(0.5f * deg, 0.5f * deg)});
+    logger.info("usable: {}", seat.is_valid());
+
+    if (const auto start = seat.inverse(V(0.066f, 0.300f))) {
+      // may the seat go straight down to 150 mm?
+      const auto down = seat.check_line(*start, V(0.066f, 0.150f));
+      logger.info("down to 150 mm: {}, {} at {:.0f} mm", down.ok() ? "yes" : "no",
+                  seat.describe(down.check), 1000.0f * down.pose.tool.y());
+      // and up to 500 mm?
+      const auto up = seat.check_line(*start, V(0.066f, 0.500f));
+      logger.info("up to 500 mm: {}", up.ok() ? "yes" : "no");
+      // found lower than it may be (pushed there with the drives off, say): it may
+      // come back up, but not go lower
+      if (const auto low = lift.inverse(V(0.066f, 0.190f))) {
+        logger.info("found at 190 mm: {}", seat.describe(seat.check(*low)));
+        logger.info("  up to 250 mm: {}", seat.check_line(*low, V(0.066f, 0.250f)).ok());
+        logger.info("  down to 185 mm: {}", seat.check_line(*low, V(0.066f, 0.185f)).ok());
+      }
+    }
+    //! [workspace example]
   }
 
   logger.info("Linkage example complete!");

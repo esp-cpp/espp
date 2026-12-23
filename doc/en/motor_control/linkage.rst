@@ -28,6 +28,13 @@ simulation of it and in host tools:
   inversion), unwrapped about the middle of the joint's travel so a travel
   across +-180 degrees cannot read a turn away. It converts speeds and torques
   too.
+* `Workspace`: the poses a machine built on one of them may take, which are
+  usually far fewer than the linkage can reach. A list of named limits: joint
+  travels, regions for the joints or the tool, links a pin keeps from passing,
+  clearances between parts, singular poses, the torque to hold a load, or a
+  function of the pose. It checks poses and whole moves, says which limit refuses
+  and by how much, allows for calibration error, and lets a machine that is found
+  outside come back in but never go further out.
 
 Its host test checks the solver against golden poses of real machines, which
 it also writes to `components/linkage/test/golden_poses.json` for other
@@ -49,7 +56,8 @@ From Python (the `espp` package) they are `espp.FiveBar`, `espp.FourBar` and
 `espp.JointMap` in double, with `espp.FiveBarf`, `espp.FourBarf` and
 `espp.JointMapf` running the float arithmetic a microcontroller does; the
 assembly labels and angle ranges are in `espp.linkage` (`Bend`, `Side`, `Link`,
-`AngleRange`). Points are `(x, y)` tuples,
+`AngleRange`). The workspaces are `espp.FiveBarWorkspace` and
+`espp.FourBarWorkspace`. Points are `(x, y)` tuples,
 and every config takes keyword arguments only.
 
 .. toctree::
@@ -65,3 +73,6 @@ API Reference
 .. include-build-file:: inc/four_bar.inc
 .. include-build-file:: inc/joint_map.inc
 .. include-build-file:: inc/linkage_types.inc
+.. include-build-file:: inc/workspace.inc
+.. include-build-file:: inc/workspace_limits.inc
+.. include-build-file:: inc/linkage_parts.inc

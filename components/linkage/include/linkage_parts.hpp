@@ -1,0 +1,164 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <utility>
+#include <vector>
+
+#include "detail/linkage_math.hpp"
+#include "detail/outline.hpp"
+#include "vector2d.hpp"
+
+namespace espp {
+namespace linkage {
+/// What a part is fixed to.
+enum class Body : uint8_t {
+  Ground = 0,    ///< the plane: its origin and axes
+  Tool = 1,      ///< moves with the tool and never turns: origin at the tool, the plane's axes
+  ProximalA = 2, ///< a five-bar's arm A: from pivot A, x toward knee A
+  DistalA = 3,   ///< from knee A, x toward the joint (it carries the tool)
+  ProximalB = 4, ///< a five-bar's arm B: from pivot B, x toward knee B
+  DistalB = 5,   ///< from knee B, x toward the joint
+  Crank = 6,     ///< a four-bar's: from pivot A, x toward the crank's pin
+  Coupler = 7,   ///< from the crank's pin, x toward the joint
+  Rocker = 8,    ///< from pivot B, x toward the joint
+};
+
+/// A point of a linkage.
+enum class Point : uint8_t {
+  Tool = 0,     ///< the tool
+  Joint = 1,    ///< a five-bar's shared joint, a four-bar's coupler to its rocker
+  PivotA = 2,   ///< the fixed pivot of arm A or of the crank
+  PivotB = 3,   ///< the fixed pivot of arm B or of the rocker
+  KneeA = 4,    ///< a five-bar's
+  KneeB = 5,    ///< a five-bar's
+  CrankPin = 6, ///< a four-bar's: the crank to its coupler
+};
+
+/// Where a body is in the linkage's plane.
+template <std::floating_point T> struct Frame {
+  Vector2d<T> origin{};                     ///< its origin
+  Vector2d<T> along{Vector2d<T>::unit_x()}; ///< its x axis, a unit vector (y is a quarter turn on)
+
+  /// A point of the body, in the plane.
+  Vector2d<T> to_plane(const Vector2d<T> &p) const {
+    return origin + along * p.x() + along.perpendicular() * p.y();
+  }
+  /// A point of the plane, in the body.
+  Vector2d<T> to_body(const Vector2d<T> &p) const {
+    const Vector2d<T> d = p - origin;
+    return Vector2d<T>{along.dot(d), along.cross(d)};
+  }
+};
+
+/**
+ * @brief The shape of something fixed to a link, or to the ground, seen in the
+ *        linkage's plane: what the solvers do not know about.
+ *
+ * One point is a pin (or a wheel), two a bar with round ends, three or more a
+ * closed outline, convex or not. `radius` is added all round: a pin's radius,
+ * half a bar's width, a fillet, or a cable's bulk.
+ *
+ * Give one part for each layer that matters: two parts that pass each other in
+ * different planes should not be compared.
+ */
+template <std::floating_point T> struct Part {
+  Body body{Body::Ground};            ///< what it is fixed to
+  std::vector<Vector2d<T>> outline{}; ///< in that body's frame
+  T radius{0};                        ///< added all round, >= 0
+
+  /// Finite, with at least one point; an outline of three or more encloses an area.
+  bool is_valid() const {
+    return std::isfinite(radius) && radius >= 0 && linkage::detail::usable_outline(outline, 1);
+  }
+
+  /**
+   * @brief A part given as drawn in one pose of the machine, as in its CAD.
+   * @param body What it is fixed to.
+   * @param frame Where that body is in the drawing (Workspace::frame()).
+   * @param drawn The outline in the plane, in that pose.
+   * @param radius Added all round.
+   */
+  static Part from_drawing(Body body, const Frame<T> &frame, std::vector<Vector2d<T>> drawn,
+                           T radius = T(0)) {
+    std::transform(drawn.begin(), drawn.end(), drawn.begin(),
+                   [&](const auto &p) { return frame.to_body(p); });
+    return {.body = body, .outline = std::move(drawn), .radius = radius};
+  }
+
+  /// @brief The same part in another floating point type.
+  template <std::floating_point U> Part<U> cast() const {
+    return {.body = body,
+            .outline = linkage::detail::cast_outline<U>(outline),
+            .radius = static_cast<U>(radius)};
+  }
+};
+
+/// A circle round a part, in its body's frame: what lets gap() skip far apart parts.
+template <std::floating_point T> struct Bounds {
+  Vector2d<T> centre{}; ///< in the body's frame
+  T radius{0};          ///< reaches every point of the part, its own radius included
+
+  /// Round a part.
+  static Bounds of(const Part<T> &part) {
+    if (part.outline.empty())
+      return {};
+    const auto [x_min, x_max] =
+        std::minmax_element(part.outline.begin(), part.outline.end(),
+                            [](const auto &a, const auto &b) { return a.x() < b.x(); });
+    const auto [y_min, y_max] =
+        std::minmax_element(part.outline.begin(), part.outline.end(),
+                            [](const auto &a, const auto &b) { return a.y() < b.y(); });
+    Bounds b{.centre = Vector2d<T>{(x_min->x() + x_max->x()) / 2, (y_min->y() + y_max->y()) / 2}};
+    for (const auto &p : part.outline)
+      b.radius = std::max(b.radius, p.distance(b.centre));
+    b.radius += part.radius;
+    return b;
+  }
+};
+
+/**
+ * @brief The gap between two parts.
+ * @param a A part, and where its body is.
+ * @param frame_a Where a's body is.
+ * @param bounds_a Bounds::of(a).
+ * @param b The other part.
+ * @param frame_b Where b's body is.
+ * @param bounds_b Bounds::of(b).
+ * @param enough A gap of this or more need not be exact: some value from `enough`
+ *        up to the gap comes back, sooner. Infinite for the exact gap.
+ * @return The distance between them, < 0 when they overlap: by how far, as the
+ *         deepest corner or edge's middle of one inside the other. Minus
+ *         infinity when they cross with none inside, so there is no telling
+ *         which way is out, and when the edges of two closed outlines touch. NaN
+ *         when a frame is not finite.
+ *
+ * The parts may belong to different linkages, if their frames are in one plane.
+ */
+template <std::floating_point T>
+T gap(const Part<T> &a, const Frame<T> &frame_a, const Bounds<T> &bounds_a, const Part<T> &b,
+      const Frame<T> &frame_b, const Bounds<T> &bounds_b,
+      T enough = std::numeric_limits<T>::infinity()) {
+  const T far = frame_a.to_plane(bounds_a.centre).distance(frame_b.to_plane(bounds_b.centre)) -
+                bounds_a.radius - bounds_b.radius;
+  if (!std::isfinite(far))
+    return std::numeric_limits<T>::quiet_NaN();
+  if (far >= enough)
+    return far;
+  // everything in a's frame: only b's points need moving
+  const Frame<T> b_in_a{
+      .origin = frame_a.to_body(frame_b.origin),
+      .along = Vector2d<T>{frame_a.along.dot(frame_b.along), frame_a.along.cross(frame_b.along)}};
+  const T touching =
+      detail::length_tolerance(b_in_a.origin.magnitude() + bounds_a.radius + bounds_b.radius);
+  return detail::outline_gap(
+             a.outline, b.outline, [&](const Vector2d<T> &p) { return b_in_a.to_plane(p); },
+             [&](const Vector2d<T> &p) { return b_in_a.to_body(p); }, touching) -
+         a.radius - b.radius;
+}
+} // namespace linkage
+} // namespace espp

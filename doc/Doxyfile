@@ -426,7 +426,10 @@ INPUT = \
   $(PROJECT_PATH)/components/linkage/include/five_bar.hpp \
   $(PROJECT_PATH)/components/linkage/include/four_bar.hpp \
   $(PROJECT_PATH)/components/linkage/include/joint_map.hpp \
+  $(PROJECT_PATH)/components/linkage/include/linkage_parts.hpp \
   $(PROJECT_PATH)/components/linkage/include/linkage_types.hpp \
+  $(PROJECT_PATH)/components/linkage/include/workspace.hpp \
+  $(PROJECT_PATH)/components/linkage/include/workspace_limits.hpp \
   $(PROJECT_PATH)/components/logger/include/logger.hpp \
   $(PROJECT_PATH)/components/lp5817/include/lp5817.hpp \
   $(PROJECT_PATH)/components/lsm6dso/include/lsm6dso.hpp \
