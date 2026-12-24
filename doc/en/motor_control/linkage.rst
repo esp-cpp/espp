@@ -43,16 +43,19 @@ Its host test checks the solver against golden poses of real machines, which
 it also writes to `components/linkage/test/golden_poses.json` for other
 implementations to check against. A geometry is saved as an `espp.linkage/1`
 JSON file (SI units, the same fields as `FiveBar::Config` or
-`FourBar::Config`; see the component's README).
+`FourBar::Config`), with the limits of its workspace; see the component's README.
 
 The **Linkage Console** web app (`linkage_console.html`, see
 :doc:`../web_apps`) runs this solver, compiled to WebAssembly, in the browser:
 drag the tool for inverse kinematics (every assembly, the configured one
-highlighted), move the joints for forward kinematics, see the workspace shaded
+highlighted), move the joints for forward kinematics, see the reach shaded
 by how well-conditioned it is, the singularities and the joint torques for a
-load, and edit, open and save `espp.linkage/1` geometries. For a four-bar it
+load. For a four-bar it
 draws the tool's path, shaded by the transmission angle, and lists every crank
-angle that puts the tool at a height. The solver runs in
+angle that puts the tool at a height. With the limits of a machine it shows the
+`Workspace` they leave: draw and edit them, see how far inside each the pose
+is and which refuses it, and check moves from one pose to another. It opens and
+saves `espp.linkage/1` files. The solver runs in
 double or in float, as a microcontroller runs it.
 
 From Python (the `espp` package) they are `espp.FiveBar`, `espp.FourBar` and

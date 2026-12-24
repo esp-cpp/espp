@@ -188,4 +188,6 @@ jobs:
         env:
           REQUIRE_VIRTUAL_DEVICES: "1"
           CHROME: google-chrome
-        run: node components/linkage/web/test/linkage_console_ui_test.js
+        run: |
+          node components/linkage/web/test/linkage_console_ui_test.js
+          node components/linkage/web/test/linkage_workspace_ui_test.js

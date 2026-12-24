@@ -1,20 +1,33 @@
 // The linkage console's C++ side (console/linkage_console.hpp), which the
 // linkage_console web app runs in WebAssembly: its JSON answers for the
-// checks, forward and inverse kinematics, the workspace grid and a four-bar's
-// tool path. (The web app's own test, web/test/linkage_console_ui_test.js, parses
+// checks, forward and inverse kinematics, the reach and a four-bar's tool path;
+// and for the workspace of an espp.linkage/1 file (console/workspace_console.hpp):
+// reading and writing it, what is wrong with a limit, and what espp::Workspace says of
+// poses and moves. (The web app's own test, web/test/linkage_console_ui_test.js, parses
 // every string and checks the page against the golden poses.)
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <initializer_list>
 #include <numbers>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include <doctest/doctest.h>
 
+#include "golden_five_bar.hpp"
 #include "linkage_console.hpp"
 
 using namespace espp::linkage_console;
 using espp::linkage::AngleRange;
+using espp::linkage::Body;
+using espp::linkage::Point;
+using espp::linkage::Side;
 
 namespace {
 constexpr double deg = std::numbers::pi / 180.0;
@@ -107,15 +120,15 @@ TEST_CASE("inverse_json: every assembly, labelled, the configured one chosen") {
   CHECK(far == "{\"solutions\":[],\"reachable\":false,\"chosen\":null}");
 }
 
-TEST_CASE("workspace_json: condition numbers, other assemblies, knee stops, unreachable") {
+TEST_CASE("reach_json: condition numbers, other assemblies, knee stops, unreachable") {
   const Five five(stem());
   // a 3 x 1 strip: home (configured), below the pivots (another assembly only), far away
-  const std::string json = workspace_json(five, V(-0.1, -0.2), V(2.0, 0.6), 3, 1);
+  const std::string json = reach_json(five, V(-0.1, -0.2), V(2.0, 0.6), 3, 1);
   check_numbers(json);
   CHECK(contains(json, "\"nx\":3,\"ny\":1"));
   // single cells, centred where we want them
   auto cell = [&](const Five &f, double x, double y) {
-    const std::string j = workspace_json(f, V(x - 1e-3, y - 1e-3), V(x + 1e-3, y + 1e-3), 1, 1);
+    const std::string j = reach_json(f, V(x - 1e-3, y - 1e-3), V(x + 1e-3, y + 1e-3), 1, 1);
     const auto at = j.find("\"cells\":[") + 9;
     return j.substr(at, j.find(']', at) - at);
   };
@@ -126,7 +139,7 @@ TEST_CASE("workspace_json: condition numbers, other assemblies, knee stops, unre
   stops.knee_a = AngleRange<double>{-10 * deg, 100 * deg};
   CHECK(cell(Five(stops), 0.066, 0.2085) == "-1");
   // the grid is bounded
-  const std::string big = workspace_json(five, V(-1, -1), V(1, 1), 100000, -5);
+  const std::string big = reach_json(five, V(-1, -1), V(1, 1), 100000, -5);
   CHECK(contains(big, "\"nx\":400,\"ny\":1"));
 }
 
@@ -150,14 +163,14 @@ TEST_CASE("float: the solver a microcontroller runs, from the same geometry") {
   auto stops = stem();
   stops.knee_a = AngleRange<double>{-10 * deg, 100 * deg};
   const std::string cell =
-      workspace_json(Float(stops.cast<float>()), V(0.065, 0.2075), V(0.067, 0.2095), 1, 1);
+      reach_json(Float(stops.cast<float>()), V(0.065, 0.2075), V(0.067, 0.2095), 1, 1);
   CHECK(contains(cell, "\"cells\":[-1]"));
 }
 
 // --- four-bars ---------------------------------------------------------------
 
 namespace {
-Four::Config corner() { return four_presets()[0].config; }
+Four::Config corner_leg() { return four_presets()[0].config; }
 /// How many times a part comes in a string.
 int count(const std::string &s, const std::string &part) {
   int n = 0;
@@ -185,30 +198,31 @@ TEST_CASE("four-bar presets: valid, in espp.linkage/1 fields, starting at a pose
 }
 
 TEST_CASE("four-bar check_json: usable, or the reason") {
-  CHECK(check_json(corner()) == "{\"valid\":true,\"reason\":\"\",\"opposite_links_equal\":false}");
+  CHECK(check_json(corner_leg()) ==
+        "{\"valid\":true,\"reason\":\"\",\"opposite_links_equal\":false}");
   CHECK(contains(check_json(four_presets()[3].config), "\"opposite_links_equal\":true"));
-  auto c = corner();
+  auto c = corner_leg();
   c.rocker = 0;
   CHECK(contains(check_json(c), "every link must be longer than 0"));
-  c = corner();
+  c = corner_leg();
   c.pivot_b = c.pivot_a;
   CHECK(contains(check_json(c), "the two pivots must be apart"));
-  c = corner();
+  c = corner_leg();
   c.pivot_b = V(5, 0);
   CHECK(contains(check_json(c), "too short to join the crank to pivot B"));
-  c = corner();
+  c = corner_leg();
   c.rocker = 2;
   CHECK(contains(check_json(c), "differ too much to meet"));
-  c = corner();
+  c = corner_leg();
   c.parallel_offset = V(std::nan(""), 0);
   CHECK(contains(check_json(c), "must be numbers"));
-  c = corner();
+  c = corner_leg();
   c.travel = AngleRange<double>{2, 1};
   CHECK(contains(check_json(c), "the crank's stops"));
 }
 
 TEST_CASE("four-bar forward_json: both assemblies and the analysis, or why there is none") {
-  const Four four(corner());
+  const Four four(corner_leg());
   const std::string ok = forward_json(four, 109.26 * deg, V(0, 500));
   check_numbers(ok);
   CHECK(contains(ok, "\"ok\":true"));
@@ -224,12 +238,12 @@ TEST_CASE("four-bar forward_json: both assemblies and the analysis, or why there
 }
 
 TEST_CASE("four-bar inverse_json: every crank angle, and whether there is one") {
-  const Four four(corner());
+  const Four four(corner_leg());
   const std::string one = inverse_json(four, V(0, 1), 0.15);
   check_numbers(one);
   CHECK(count(one, "\"q\":") == 1);
   CHECK(contains(one, "\"unique\":true"));
-  auto free = corner();
+  auto free = corner_leg();
   free.travel.reset();
   const std::string two = inverse_json(Four(free), V(0, 1), 0.15);
   CHECK(count(two, "\"q\":") == 2);
@@ -255,12 +269,12 @@ TEST_CASE("nearest: dragging the tool follows its path, inside the stops") {
     CHECK(four.forward(*f)->tool.distance(next->tool) < 1e-6);
   }
   // pulled far above the leg, it stops at the crank's stop
-  const Four leg(corner());
+  const Four leg(corner_leg());
   const auto top = nearest(leg, V(-0.4, 1.0), 109.26 * deg, std::numbers::pi);
   REQUIRE(top);
-  CHECK(*top == doctest::Approx(corner().travel->min).epsilon(1e-6));
+  CHECK(*top == doctest::Approx(corner_leg().travel->min).epsilon(1e-6));
   // and there the inverse still finds it, in float too
-  const espp::FourBar<float> small(corner().cast<float>());
+  const espp::FourBar<float> small(corner_leg().cast<float>());
   for (const double y : {1.0, -1.0}) {
     CAPTURE(y);
     const auto q = nearest(leg, V(-0.4, y), 109.26 * deg, std::numbers::pi);
@@ -311,7 +325,7 @@ TEST_CASE("nearest: where the tool passes a point twice, the crank stays on its 
 }
 
 TEST_CASE("path_json: the tool's curve in both assemblies, null where the links cannot close") {
-  const std::string json = path_json(Four(corner()), 72);
+  const std::string json = path_json(Four(corner_leg()), 72);
   check_numbers(json);
   CHECK(contains(json, "{\"middle\":2.824,\"points\":["));
   CHECK(contains(json, "\"other\":["));
@@ -320,4 +334,638 @@ TEST_CASE("path_json: the tool's curve in both assemblies, null where the links 
   CHECK(contains(json, ",0]")); // past one
   // a crank that turns all the way round
   CHECK_FALSE(contains(path_json(Four(four_presets()[1].config), 72), "null"));
+}
+
+// --- the workspace of a file -------------------------------------------------
+
+namespace {
+using JsonValue = detail::JsonValue;
+using SeatSpace = espp::Workspace<Five>;
+using LegSpace = espp::Workspace<Four>;
+
+/// An answer, parsed.
+JsonValue parsed(const std::string &json) {
+  check_numbers(json);
+  const auto value = detail::JsonReader::parse(json);
+  REQUIRE_MESSAGE(value.has_value(), json);
+  return *value;
+}
+/// A value of an object, or of the objects in it.
+const JsonValue &member(const JsonValue &object, std::initializer_list<const char *> keys) {
+  const JsonValue *value = &object;
+  for (const char *key : keys) {
+    value = value->find(key);
+    REQUIRE_MESSAGE(value != nullptr, key);
+  }
+  return *value;
+}
+template <typename Linkage> std::string written(const Limits<Linkage> &config) {
+  detail::Json j;
+  workspace_object<Linkage>(j, config);
+  return j.str();
+}
+/// One of each type of limit a file may have, for a five-bar.
+Limits<Five> one_of_each() {
+  using namespace espp::linkage;
+  return {.limits = {{.name = "range", .rule = JointRange<double>{1, {-0.1, 1.0 / 3}}},
+                     {.name = "joints",
+                      .rule = JointRegion<double>{{V(0, 2), V(1, 2), V(0.5, 3)}},
+                      .keep = 0.01},
+                     {.name = "zone",
+                      .rule = PointRegion<double>{.point = Point::KneeB,
+                                                  .outline = {V(0.1, 0.2), V(1, 0.2), V(1, 1)},
+                                                  .keep_out = true}},
+                     {.name = "side",
+                      .rule = PointSide<double>{.start = Point::PivotB,
+                                                .end = Point::KneeB,
+                                                .point = Point::Tool,
+                                                .side = Side::Right}},
+                     {.name = "gap \"a\" \\ b",
+                      .rule = Clearance<double>{.a = {.body = Body::DistalB,
+                                                      .outline = {V(0, 0), V(0.27, 0)},
+                                                      .radius = 0.0123456789012345},
+                                                .b = {.body = Body::Tool, .outline = {V(0, 0.1)}}},
+                      .keep = 0.005},
+                     {.name = "sines", .rule = Conditioning<double>{.holding = 0.3, .moving = 0.1}},
+                     {.name = "load",
+                      .rule = HoldingTorque<double>{.force = V(-3, 100), .max = V(30, 40)}}},
+          .joint_error = V(0.01, 0.02),
+          .center = V(0.5, 2.5),
+          .max_step = 0.01};
+}
+} // namespace
+
+TEST_CASE("the JSON reader: values, and what is not JSON") {
+  using Kind = JsonValue::Kind;
+  const auto value =
+      detail::JsonReader::parse(" {\"a\" : [1, -2.5e-1, 0, true ,false, null], \"b\":{}, "
+                                "\"c\":\"x\\n\\\"\\u00e9\\ud83d\\ude00/\"} ");
+  REQUIRE(value.has_value());
+  REQUIRE(value->is(Kind::Object));
+  const auto &a = member(*value, {"a"});
+  REQUIRE(a.items.size() == 6);
+  CHECK(a.items[0].number == 1);
+  CHECK(a.items[1].number == -0.25);
+  CHECK(a.items[2].number == 0);
+  CHECK((a.items[3].is(Kind::Boolean) && a.items[3].boolean));
+  CHECK((a.items[4].is(Kind::Boolean) && !a.items[4].boolean));
+  CHECK(a.items[5].is(Kind::Null));
+  CHECK(member(*value, {"b"}).is(Kind::Object));
+  CHECK(member(*value, {"c"}).text == "x\n\"\xc3\xa9\xf0\x9f\x98\x80/");
+  CHECK(value->find("d") == nullptr);
+  for (const char *text : {"",
+                           "{",
+                           "}",
+                           "[1,]",
+                           "[1 2]",
+                           "{\"a\"}",
+                           "{\"a\":1,}",
+                           "{a:1}",
+                           "01",
+                           "1.",
+                           ".5",
+                           "+1",
+                           "-",
+                           "1e",
+                           "nan",
+                           "Infinity",
+                           "1e999",
+                           "tru",
+                           "\"x",
+                           "\"\\q\"",
+                           "\"\\u12\"",
+                           "\"\\ud800\"",
+                           "\"\\udc00\"",
+                           "\"\n\"",
+                           "1 1",
+                           "{\"a\":1,\"a\":2}"}) {
+    CAPTURE(text);
+    CHECK_FALSE(detail::JsonReader::parse(text).has_value());
+  }
+  // not so deep that it runs out of stack
+  CHECK(detail::JsonReader::parse(std::string(30, '[') + std::string(30, ']')).has_value());
+  CHECK_FALSE(detail::JsonReader::parse(std::string(100000, '[')).has_value());
+}
+
+TEST_CASE("workspace: what is written is read back the same, to the last digit") {
+  const auto each = one_of_each();
+  const std::string text = written<Five>(each);
+  const auto read = read_workspace<Five>(text);
+  CHECK(read.problem == "");
+  CHECK(written<Five>(read.config) == text);
+  REQUIRE(read.config.limits.size() == each.limits.size());
+  // the values themselves, not only what they are written as
+  using namespace espp::linkage;
+  const auto &limits = read.config.limits;
+  CHECK(std::get<JointRange<double>>(limits[0].rule).joint == 1);
+  CHECK(std::get<JointRange<double>>(limits[0].rule).range.max == 1.0 / 3);
+  CHECK(std::get<JointRegion<double>>(limits[1].rule).outline[2].y() == 3);
+  CHECK(limits[1].keep == 0.01);
+  const auto &zone = std::get<PointRegion<double>>(limits[2].rule);
+  CHECK((zone.keep_out && zone.point == Point::KneeB && zone.outline[0].y() == 0.2));
+  const auto &side = std::get<PointSide<double>>(limits[3].rule);
+  CHECK((side.start == Point::PivotB && side.end == Point::KneeB));
+  CHECK((side.point == Point::Tool && side.side == Side::Right));
+  const auto &gap = std::get<Clearance<double>>(limits[4].rule);
+  CHECK(limits[4].name == "gap \"a\" \\ b");
+  CHECK((gap.a.body == Body::DistalB && gap.b.body == Body::Tool));
+  CHECK((gap.a.radius == 0.0123456789012345 && gap.a.outline[1].x() == 0.27));
+  CHECK(std::get<Conditioning<double>>(limits[5].rule).holding == 0.3);
+  CHECK(std::get<Conditioning<double>>(limits[5].rule).moving == 0.1);
+  const auto &load = std::get<HoldingTorque<double>>(limits[6].rule);
+  CHECK((load.force.x() == -3 && load.force.y() == 100));
+  CHECK((load.max.x() == 30 && load.max.y() == 40));
+  CHECK(read.config.joint_error.y() == 0.02);
+  REQUIRE(read.config.center.has_value());
+  CHECK(read.config.center->x() == 0.5);
+  CHECK(read.config.max_step == 0.01);
+
+  // a four-bar's: one number for its one joint
+  const Limits<Four> leg{
+      .limits = {{.name = "travel", .rule = JointRange<double>{0, {1, 4}}},
+                 {.name = "load", .rule = HoldingTorque<double>{V(0, 500), V(60, 0)}},
+                 {.name = "gap",
+                  .rule = Clearance<double>{{Body::Rocker, {V(0, 0)}, 0.01},
+                                            {Body::Ground, {V(1, 1), V(2, 1), V(2, 2)}}}}},
+      .joint_error = 0.01,
+      .center = 2.5};
+  const std::string four = written<Four>(leg);
+  CHECK(contains(four, "\"joint_error\":[0.01],\"center\":[2.5]"));
+  CHECK(contains(four, "\"max\":[60]"));
+  const auto back = read_workspace<Four>(four);
+  CHECK(back.problem == "");
+  CHECK(written<Four>(back.config) == four);
+  CHECK(back.config.joint_error == 0.01);
+  CHECK(std::get<HoldingTorque<double>>(back.config.limits[1].rule).max.x() == 60);
+}
+
+TEST_CASE("workspace: what a file leaves out has its default, and read_json() fills it in") {
+  const auto read = read_workspace<Five>(
+      "{\"limits\":[{\"type\":\"point_region\",\"outline\":[[0,0],[1,0],[1,1]]},"
+      "{\"type\":\"clearance\",\"a\":{\"body\":\"tool\",\"outline\":[[0,0]]},"
+      "\"b\":{\"body\":\"ground\",\"outline\":[[0,0]]}}]}");
+  CHECK(read.problem == "");
+  const SeatSpace::Config none;
+  CHECK(read.config.max_step == none.max_step);
+  CHECK((read.config.joint_error.x() == 0 && read.config.joint_error.y() == 0));
+  CHECK_FALSE(read.config.center.has_value());
+  const auto &region = std::get<espp::linkage::PointRegion<double>>(read.config.limits.at(0).rule);
+  CHECK((region.point == Point::Tool && !region.keep_out));
+  CHECK(std::get<espp::linkage::Clearance<double>>(read.config.limits.at(1).rule).a.radius == 0);
+  CHECK(read_workspace<Five>("{}").config.limits.empty());
+  CHECK(read_json<Five>("{}") == "{\"ok\":true,\"reason\":\"\",\"workspace\":{\"limits\":[],"
+                                 "\"joint_error\":[0,0],\"max_step\":0.0043633231}}");
+}
+
+TEST_CASE("workspace: what cannot be read is refused, with where and why") {
+  const auto problem = [](const std::string &text) { return read_workspace<Five>(text).problem; };
+  const auto limit = [&](const std::string &fields) {
+    return problem("{\"limits\":[{\"name\":\"x\"," + fields + "}]}");
+  };
+  CHECK(problem("{") == "it is not JSON");
+  CHECK(problem("[]") == "it must be an object");
+  CHECK(problem("{\"limits\":{}}") == "limits must be a list");
+  CHECK(problem("{\"limit\":[]}") == "\"limit\" is not something this version knows");
+  CHECK(problem("{\"joint_error\":0.1}") == "joint_error must be a list of 2 numbers");
+  CHECK(problem("{\"joint_error\":[0.1]}") == "joint_error must be a list of 2 numbers");
+  CHECK(problem("{\"center\":[0,\"1\"]}") == "center must be a list of 2 numbers");
+  CHECK(problem("{\"max_step\":null}") == "max_step must be a number");
+  CHECK(problem("{\"limits\":[7]}") == "limit 1: it must be an object");
+  CHECK(problem("{\"limits\":[{}]}") == "limit 1: type is missing");
+  CHECK(limit("\"type\":\"wall\"") ==
+        "limit 1 (x): \"wall\" is not a type of limit this version knows");
+  // a limit half understood could allow what it is there to refuse
+  CHECK(limit("\"type\":\"conditioning\",\"holding\":0.5,\"parallel\":1") ==
+        "limit 1 (x): \"parallel\" is not something this version knows");
+  CHECK(limit("\"type\":\"point_region\",\"outline\":[[0,0],[1,0],[1,1]],\"keepout\":true") ==
+        "limit 1 (x): \"keepout\" is not something this version knows");
+  CHECK(limit("\"type\":\"point_region\",\"outline\":[[0,0],[1,0],[1,1]],\"keep_out\":1") ==
+        "limit 1 (x): keep_out must be true or false");
+  CHECK(limit("\"type\":\"point_region\"") == "limit 1 (x): outline is missing");
+  CHECK(limit("\"type\":\"point_region\",\"outline\":[[0,0],[1]]") ==
+        "limit 1 (x): outline must be a list of points, each [x, y]");
+  CHECK(limit("\"type\":\"point_region\",\"outline\":[],\"point\":\"elbow\"") ==
+        "limit 1 (x): point must be one of tool, joint, pivot_a, pivot_b, knee_a, knee_b, "
+        "crank_pin");
+  CHECK(limit("\"type\":\"point_side\",\"start\":\"pivot_a\",\"end\":\"knee_a\",\"point\":"
+              "\"knee_b\"") == "limit 1 (x): side is missing");
+  CHECK(limit("\"type\":\"joint_range\",\"range\":[0,1]") == "limit 1 (x): joint is missing");
+  CHECK(limit("\"type\":\"joint_range\",\"joint\":0.5,\"range\":[0,1]") ==
+        "limit 1 (x): joint must be 0 or 1");
+  CHECK(limit("\"type\":\"joint_range\",\"joint\":1,\"range\":[0]") ==
+        "limit 1 (x): range must be a list of 2 numbers");
+  CHECK(limit("\"type\":\"clearance\",\"a\":{\"body\":\"tool\",\"outline\":[[0,0]]}") ==
+        "limit 1 (x): b is missing");
+  CHECK(limit("\"type\":\"clearance\",\"a\":{\"body\":\"tool\",\"outline\":[[0,0]]},\"b\":"
+              "{\"body\":\"ground\",\"outline\":[[0,0]],\"width\":1}") ==
+        "limit 1 (x): b: \"width\" is not something this version knows");
+  CHECK(limit("\"type\":\"holding_torque\",\"force\":[0,1],\"max\":[1]") ==
+        "limit 1 (x): max must be a list of 2 numbers");
+  CHECK(limit("\"type\":\"conditioning\",\"keep\":\"0.1\"") ==
+        "limit 1 (x): keep must be a number");
+  // it says which one
+  CHECK(problem("{\"limits\":[{\"type\":\"conditioning\"},{\"type\":3}]}") ==
+        "limit 2: type must be a string");
+  CHECK(read_json<Five>("{\"limits\":1}") ==
+        "{\"ok\":false,\"reason\":\"limits must be a list\",\"workspace\":null}");
+}
+
+TEST_CASE("workspace: every preset's is usable and has its first pose in it, in float too") {
+  int with_limits = 0;
+  for (const auto &p : presets()) {
+    CAPTURE(p.name);
+    with_limits += p.limits.limits.empty() ? 0 : 1;
+    const Five five(p.config);
+    CHECK(contains(limits_json(five, p.limits), "{\"valid\":true,\"reason\":\"\""));
+    CHECK(SeatSpace(five, p.limits).check(*five.forward(p.q)).ok());
+    const espp::FiveBar<float> single(p.config.cast<float>());
+    const espp::Workspace<espp::FiveBar<float>> space(single,
+                                                      p.limits.cast<espp::FiveBar<float>>());
+    CHECK(space.is_valid());
+    CHECK(space.check(*single.forward(detail::to<float>(p.q))).ok());
+  }
+  CHECK(with_limits == 2);
+  // the page reads them from the presets' JSON
+  const auto all = parsed(presets_json());
+  CHECK(member(all.items.at(0), {"linkage", "workspace", "limits"}).items.size() == 4);
+  CHECK(member(all.items.at(1), {"linkage"}).find("workspace") == nullptr);
+}
+
+TEST_CASE("workspace: the STEM's preset has the limits its golden workspace has") {
+  namespace range = golden_five_bar::stem_range;
+  const auto limits = stem_limits().limits;
+  REQUIRE(limits.size() == 4);
+  const auto same = [](const std::vector<V> &a, const std::vector<V> &b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](auto &p, auto &q) {
+             return p.distance(q) < 1e-12;
+           });
+  };
+  CHECK(same(std::get<espp::linkage::JointRegion<double>>(limits[2].rule).outline,
+             range::joint_outline()));
+  CHECK(same(std::get<espp::linkage::PointRegion<double>>(limits[3].rule).outline,
+             range::tool_outline()));
+  // the pins: each knee stays on its side of the other crank in all of the golden poses
+  const Five five(stem());
+  const SeatSpace pins(five, {.limits = {limits[0], limits[1]}});
+  const auto golden = golden_five_bar::stem_seat();
+  for (const auto &pose : golden.poses) {
+    CAPTURE(pose.name);
+    CHECK(pins.check(*five.forward(pose.q)).ok());
+  }
+}
+
+TEST_CASE("limits_json: what is wrong with each limit, exactly when Workspace refuses it") {
+  using namespace espp::linkage;
+  const Five five(stem());
+  const Four four(corner_leg());
+  const auto why = [](const auto &machine, const auto &limit) {
+    using Linkage = std::decay_t<decltype(machine)>;
+    const auto json = parsed(limits_json<Linkage>(machine, {.limits = {limit}}));
+    const std::string reason = member(json, {"limits"}).items.at(0).text;
+    CHECK(member(json, {"valid"}).boolean == reason.empty());
+    CHECK(espp::Workspace<Linkage>(machine, {.limits = {limit}}).is_valid() == reason.empty());
+    return reason;
+  };
+  const auto of_five = [&](SeatSpace::Rule rule, double keep = 0) {
+    return why(five, SeatSpace::Limit{.name = "x", .rule = std::move(rule), .keep = keep});
+  };
+  const auto of_four = [&](LegSpace::Rule rule) {
+    return why(four, LegSpace::Limit{.name = "x", .rule = std::move(rule)});
+  };
+  const std::vector<V> square{V(0, 0), V(1, 0), V(1, 1), V(0, 1)};
+  const std::vector<V> bow{V(0, 0), V(1, 1), V(1, 0), V(0, 1)};
+  CHECK(of_five(JointRange<double>{0, {0, 1}}) == "");
+  CHECK(of_five(JointRange<double>{0, {0, 1}}, -1) == "what to keep must be 0 or more");
+  CHECK(of_five(JointRange<double>{0, {1, 0}}) ==
+        "it must run from its lowest angle to its highest");
+  CHECK(of_five(JointRange<double>{0, {0, 7}}) == "a whole turn or more limits nothing");
+  CHECK(of_four(JointRange<double>{1, {0, 1}}) == "this linkage has one joint");
+  CHECK(of_five(JointRegion<double>{square}) == "");
+  CHECK(of_five(JointRegion<double>{bow}) == "its outline crosses itself, or encloses no area");
+  CHECK(of_five(JointRegion<double>{{V(0, 0), V(9, 0), V(9, 1)}}) ==
+        "it spans a whole turn or more of a joint");
+  CHECK(of_four(JointRegion<double>{square}) == "this linkage has one joint: give it a range");
+  CHECK(of_five(PointRegion<double>{.outline = square}) == "");
+  CHECK(of_five(PointRegion<double>{.outline = {V(0, 0), V(1, 0)}}) ==
+        "its outline needs three corners or more");
+  CHECK(of_five(PointRegion<double>{.point = Point::PivotA, .outline = square}) ==
+        "its point never moves");
+  CHECK(of_five(PointRegion<double>{.point = Point::CrankPin, .outline = square}) ==
+        "this linkage has no crank_pin");
+  CHECK(of_five(PointRegion<double>{.outline = {V(0, 0), V(1000, 0), V(0, 1000)}}) ==
+        "a corner is over 100 times the linkage's size away");
+  CHECK(of_five(PointSide<double>{Point::PivotA, Point::KneeA, Point::KneeB, Side::Left}) == "");
+  CHECK(of_five(PointSide<double>{Point::PivotA, Point::KneeA, Point::KneeA, Side::Left}) ==
+        "it needs three different points");
+  CHECK(of_five(PointSide<double>{Point::KneeA, Point::Joint, Point::Tool, Side::Left}) ==
+        "its three points are always on one link, or two in one place");
+  CHECK(of_four(PointSide<double>{Point::PivotB, Point::Joint, Point::KneeB, Side::Left}) ==
+        "this linkage has no knee_b");
+  const Part<double> bar{Body::DistalA, {V(0, 0), V(0.2, 0)}, 0.01}, post{Body::Ground, square};
+  CHECK(of_five(Clearance<double>{bar, post}) == "");
+  CHECK(of_five(Clearance<double>{bar, bar}) ==
+        "both parts are on one body, so the gap never changes");
+  CHECK(of_five(Clearance<double>{bar, {Body::Ground, {}}}) == "part B: it has no corners");
+  CHECK(of_five(Clearance<double>{{Body::Tool, bow}, post}) ==
+        "part A: its outline crosses itself, or encloses no area");
+  CHECK(of_five(Clearance<double>{{Body::Tool, {V(0, 0)}, -1}, post}) ==
+        "a radius must be 0 or more");
+  CHECK(of_five(Clearance<double>{{Body::Tool, {V(1e4, 0)}}, post}) ==
+        "a corner is over 100 times the linkage's size away");
+  CHECK(of_four(Clearance<double>{bar, post}) == "this linkage has no distal_a");
+  CHECK(of_five(Conditioning<double>{0.5, 0}) == "");
+  CHECK(of_five(Conditioning<double>{}) ==
+        "both must be from 0 to less than 1, and one of them more than 0");
+  CHECK(of_five(HoldingTorque<double>{V(0, 1), V(1, 1)}) == "");
+  CHECK(of_five(HoldingTorque<double>{V(0, 0), V(1, 1)}) == "the force must be more than 0");
+  CHECK(of_five(HoldingTorque<double>{V(0, 1), V(1, 0)}) ==
+        "what each joint can hold must be more than 0");
+  CHECK(of_five(std::monostate{}) == "it checks nothing");
+
+  // what is wrong with the rest of it
+  const auto rest = [&](SeatSpace::Config config, const Five &machine) {
+    const auto json = parsed(limits_json(machine, config));
+    CHECK_FALSE(member(json, {"valid"}).boolean);
+    CHECK_FALSE(SeatSpace(machine, config).is_valid());
+    return member(json, {"reason"}).text;
+  };
+  CHECK(rest({.joint_error = V(-1, 0)}, five) == "the joint error must be 0 or more");
+  CHECK(rest({.center = V(90, 0)}, five) == "the middle of the travel must be within 8 turns");
+  CHECK(rest({.max_step = 1}, five) ==
+        "the step to check moves in must be from 0.0006 to 5 degrees");
+  const SeatSpace::Limit fine{.name = "x", .rule = Conditioning<double>{0.1, 0}};
+  CHECK(rest({.limits = std::vector<SeatSpace::Limit>(33, fine)}, five) ==
+        "there are more than 32 limits");
+  auto bad = stem();
+  bad.distal_a = -1;
+  CHECK(rest({.limits = {fine}}, Five(bad)) == "the geometry is not usable");
+}
+
+TEST_CASE("pose_json: what refuses a pose, by how much, each limit's margin and every body") {
+  const Five five(stem());
+  const auto config = stem_limits();
+  const SeatSpace space(five, config);
+  const auto in = parsed(pose_json(space, {42 * deg, 147 * deg}));
+  CHECK(member(in, {"pose"}).boolean);
+  CHECK(member(in, {"ok"}).boolean);
+  CHECK(member(in, {"reason"}).text == "inside");
+  CHECK(member(in, {"limit"}).is(JsonValue::Kind::Null));
+  // home is lower than the clearance region
+  const V home(14.03 * deg, 168.88 * deg);
+  const auto pose = five.forward(home);
+  const auto out = parsed(pose_json(space, {home.x(), home.y()}));
+  const auto check = space.check(*pose);
+  CHECK_FALSE(member(out, {"ok"}).boolean);
+  CHECK(member(out, {"reason"}).text == "limit");
+  CHECK(member(out, {"limit"}).number == 3);
+  CHECK(member(out, {"text"}).text == "clearance region");
+  CHECK(member(out, {"margin"}).number == doctest::Approx(check.margin));
+  CHECK(check.margin < -0.03);
+  const auto &margins = member(out, {"margins"}).items;
+  REQUIRE(margins.size() == 4);
+  const auto &refused = member(out, {"refused"}).items;
+  REQUIRE(refused.size() == 4);
+  for (size_t i = 0; i < margins.size(); i++) {
+    CHECK(margins[i].number == doctest::Approx(space.margin(i, *pose)));
+    CHECK(refused[i].boolean == (space.margin(i, *pose) < 0));
+  }
+  // where a link is: from knee A towards the joint
+  const auto &link = member(out, {"bodies", "distal_a"}).items;
+  REQUIRE(link.size() == 4);
+  CHECK(link[0].number == doctest::Approx(pose->knee_a.x()));
+  CHECK(link[0].number + 0.170 * link[2].number == doctest::Approx(pose->joint.x()));
+  CHECK(link[1].number + 0.170 * link[3].number == doctest::Approx(pose->joint.y()));
+  CHECK(member(out, {"bodies"}).keys.size() == 6);
+  CHECK(member(out, {"bodies"}).find("rocker") == nullptr);
+  // no pose at all
+  CHECK(pose_json(space, {-150 * deg, -10 * deg}) == "{\"pose\":false}");
+
+  // two parts that overlap when one is not convex: no telling how far
+  const std::vector<V> corner_piece{V(-1, -1), V(1, -1),     V(1, 1),
+                                    V(0.9, 1), V(0.9, -0.9), V(-1, -0.9)};
+  const SeatSpace overlap(five,
+                          {.limits = {{.name = "bracket",
+                                       .rule = espp::linkage::Clearance<double>{
+                                           {Body::Tool, {pose->tool * -1.0 + V(0, -0.95)}, 0.01},
+                                           {Body::Ground, corner_piece}}}}});
+  REQUIRE(overlap.is_valid());
+  const auto stuck = parsed(pose_json(overlap, {home.x(), home.y()}));
+  CHECK_FALSE(member(stuck, {"ok"}).boolean);
+  CHECK(member(stuck, {"margins"}).items.at(0).is(JsonValue::Kind::Null));
+
+  // a four-bar: its bodies, and past its stop
+  const Four four(corner_leg());
+  const LegSpace leg(four, {});
+  const auto low = parsed(pose_json(leg, {109.26 * deg}));
+  CHECK(member(low, {"ok"}).boolean);
+  CHECK(member(low, {"bodies"}).keys.size() == 5);
+  const auto past = parsed(pose_json(leg, {1.0}));
+  CHECK(member(past, {"reason"}).text == "stops");
+  CHECK(member(past, {"margin"}).number == doctest::Approx(1.0 - 1.041));
+}
+
+TEST_CASE("the grids: each cell is what the workspace says of the pose at its centre") {
+  auto config = stem();
+  config.knee_a = AngleRange<double>{10 * deg, 150 * deg};
+  const Five five(config);
+  auto limits = stem_limits();
+  limits.joint_error = V(1 * deg, 1 * deg);
+  const SeatSpace space(five, limits);
+  const V min(-0.45, -0.6), max(0.6, 0.6);
+  constexpr int nx = 91, ny = 83;
+  const auto expected = [&](const std::optional<Five::Pose> &pose, const SeatSpace &by) {
+    if (!pose)
+      return std::optional<int>();
+    const auto check = by.check(*pose);
+    return std::optional<int>(check.ok()                                      ? -1
+                              : check.reason == espp::linkage::Reason::Stops  ? -2
+                              : check.reason == espp::linkage::Reason::NoPose ? -3
+                                                                              : int(check.limit));
+  };
+  // every kind of answer has to come up, or this shows little
+  std::array<int, 8> seen{};
+  const auto compare = [&](const std::string &text, const V &low, const V &high, auto &&pose_at,
+                           const SeatSpace &by) {
+    const auto grid = parsed(text);
+    CHECK((member(grid, {"nx"}).number == nx && member(grid, {"ny"}).number == ny));
+    const auto &cells = member(grid, {"cells"}).items;
+    REQUIRE(cells.size() == nx * ny);
+    int wrong = 0;
+    for (int i = 0; i < nx * ny; i++) {
+      const V centre(low.x() + (high.x() - low.x()) * (i % nx + 0.5) / nx,
+                     low.y() + (high.y() - low.y()) * (i / nx + 0.5) / ny);
+      const auto want = expected(pose_at(centre), by);
+      const auto &cell = cells[static_cast<size_t>(i)];
+      seen[static_cast<size_t>(want.value_or(-4) + 4)]++;
+      wrong +=
+          want.has_value() != cell.is(JsonValue::Kind::Number) || (want && *want != cell.number);
+    }
+    CHECK(wrong == 0);
+  };
+  const auto by_tool = [&](const V &p) { return five.inverse(p); };
+  const auto by_joints = [&](const V &p) { return five.forward(p); };
+  compare(tool_grid_json(space, min, max, nx, ny), min, max, by_tool, space);
+  const V low(-3.1, -3.1), high(3.1, 3.1);
+  compare(joint_grid_json(space, low, high, nx, ny), low, high, by_joints, space);
+  // one of the limits by itself, which is then the first
+  for (int only : {0, 2, 3}) {
+    CAPTURE(only);
+    auto one = limits;
+    one.limits = {limits.limits[static_cast<size_t>(only)]};
+    const SeatSpace alone(five, one);
+    compare(tool_grid_json(space, min, max, nx, ny, only), min, max, by_tool, alone);
+    compare(joint_grid_json(space, low, high, nx, ny, only), low, high, by_joints, alone);
+  }
+  for (size_t which = 0; which < seen.size(); which++) {
+    CAPTURE(which);
+    CHECK(seen[which] > 0);
+  }
+  // limits that are not usable refuse everything
+  auto broken = limits;
+  broken.limits.push_back({.name = "nothing yet"});
+  const std::string none = tool_grid_json(SeatSpace(five, broken), min, max, nx, ny);
+  CHECK_FALSE(contains(none, "-1,"));
+  CHECK(contains(none, "-3,"));
+}
+
+TEST_CASE("crank_json: what refuses each point of a four-bar's path") {
+  const Four four(corner_leg());
+  const LegSpace space(
+      four,
+      {.limits = {
+           {.name = "not all the way up", .rule = espp::linkage::JointRange<double>{0, {1.5, 4.0}}},
+           {.name = "toggle",
+            .rule = espp::linkage::Conditioning<double>{.holding = 0, .moving = 0.9}}}});
+  REQUIRE(space.is_valid());
+  constexpr int steps = 360;
+  // a whole turn, about the middle of the crank's travel
+  CHECK(path_angle(four, 0, steps) == doctest::Approx((1.041 + 4.607) / 2 - std::numbers::pi));
+  CHECK(path_angle(four, steps, steps) == doctest::Approx((1.041 + 4.607) / 2 + std::numbers::pi));
+  const auto said = parsed(crank_json(space, steps)).items;
+  const auto path = member(parsed(path_json(four, steps)), {"points"}).items;
+  const auto only = parsed(crank_json(space, steps, 1)).items;
+  REQUIRE(said.size() == steps + 1);
+  REQUIRE(path.size() == said.size());
+  REQUIRE(only.size() == said.size());
+  std::array<int, 5> seen{};
+  for (int i = 0; i <= steps; i++) {
+    const auto n = static_cast<size_t>(i);
+    const auto pose = four.forward(path_angle(four, i, steps));
+    REQUIRE(pose.has_value() == path[n].is(JsonValue::Kind::Array));
+    REQUIRE(pose.has_value() == said[n].is(JsonValue::Kind::Number));
+    if (!pose)
+      continue;
+    CHECK(path[n].items[0].number == doctest::Approx(pose->tool.x()));
+    const auto check = space.check(*pose);
+    CHECK(said[n].number == (check.ok()                                     ? -1
+                             : check.reason == espp::linkage::Reason::Stops ? -2
+                                                                            : int(check.limit)));
+    seen[static_cast<size_t>(said[n].number + 2)]++;
+    const bool in_travel = four.within_travel(*pose);
+    CHECK((only[n].number == 0) == (in_travel && space.margin(1, *pose) < -1e-9));
+  }
+  CHECK((seen[0] > 0 && seen[1] > 0 && seen[2] > 0 && seen[3] > 0));
+}
+
+TEST_CASE("moves_json: whether a machine may go there, how far, and the way") {
+  const Five five(stem());
+  const SeatSpace space(five, stem_limits());
+  // up and down the middle, and from corner to corner over a dent in the region
+  const auto from = five.inverse(V(0.0, 0.24)), to = five.inverse(V(0.068, 0.45));
+  REQUIRE((from && to));
+  const auto fine = parsed(moves_json(space, {from->q.x(), from->q.y()}, {to->q.x(), to->q.y()}));
+  CHECK(member(fine, {"pose"}).boolean);
+  CHECK(member(fine, {"start"}).items.at(1).number == doctest::Approx(0.24));
+  for (const char *way : {"joints", "line"}) {
+    CAPTURE(way);
+    CHECK(member(fine, {way, "ok"}).boolean);
+    CHECK(member(fine, {way, "inside"}).boolean);
+    CHECK(member(fine, {way, "fraction"}).number == 1);
+    const auto &path = member(fine, {way, "path"}).items;
+    REQUIRE(path.size() >= 2);
+    CHECK(path.front().items[1].number == doctest::Approx(0.24));
+    CHECK(path.back().items[1].number == doctest::Approx(0.45));
+  }
+  // the other way it is told where it stops, and the path still goes all the way there
+  const auto dip = five.inverse(V(0.27, 0.29)), low = five.inverse(V(0.14, 0.235));
+  REQUIRE((dip && low));
+  REQUIRE((space.check(*dip).ok() && space.check(*low).ok()));
+  const auto line = space.check_line(*dip, low->tool);
+  const auto turn = space.check_move(*dip, *low);
+  const auto stopped =
+      parsed(moves_json(space, {dip->q.x(), dip->q.y()}, {low->q.x(), low->q.y()}));
+  REQUIRE_FALSE(line.ok());
+  CHECK_FALSE(member(stopped, {"line", "ok"}).boolean);
+  CHECK(member(stopped, {"line", "text"}).text == "clearance region");
+  CHECK(member(stopped, {"line", "limit"}).number == 3);
+  CHECK(member(stopped, {"line", "fraction"}).number == doctest::Approx(line.fraction));
+  CHECK(member(stopped, {"line", "tool"}).items.at(0).number ==
+        doctest::Approx(line.pose.tool.x()));
+  CHECK(member(stopped, {"joints", "ok"}).boolean == turn.ok());
+  CHECK(member(stopped, {"joints", "fraction"}).number == doctest::Approx(turn.fraction));
+  const auto &way = member(stopped, {"joints", "path"}).items;
+  REQUIRE(way.size() == 61);
+  CHECK(way.back().items[0].number == doctest::Approx(0.14));
+  CHECK(way.back().items[1].number == doctest::Approx(0.235));
+  // from below the region: only further in
+  const V home(14.03 * deg, 168.88 * deg);
+  const auto up = five.inverse(V(0.066, 0.22));
+  const auto back = parsed(moves_json(space, {home.x(), home.y()}, {up->q.x(), up->q.y()}));
+  CHECK(member(back, {"line", "ok"}).boolean);
+  CHECK(member(back, {"line", "reason"}).text == "returning");
+  CHECK_FALSE(member(back, {"line", "inside"}).boolean);
+  const auto down = parsed(moves_json(space, {up->q.x(), up->q.y()}, {home.x(), home.y()}));
+  CHECK_FALSE(member(down, {"line", "ok"}).boolean);
+  // one that cannot begin has no way to show, but still says where it is
+  CHECK(member(down, {"line", "fraction"}).number < 0.05);
+  // the joint angles as the motors turn them: about the bench study's middle, so not over 180
+  const auto over = five.inverse(V(-0.03, 0.30));
+  REQUIRE(over.has_value());
+  const auto turned = parsed(
+      moves_json(space, {over->q.x(), over->q.y() - 2 * std::numbers::pi}, {to->q.x(), to->q.y()}));
+  CHECK(std::abs(member(turned, {"joints", "from"}).items.at(1).number - 150 * deg) < 1);
+  // no pose at one of the ends
+  CHECK(moves_json(space, {home.x(), home.y()}, {-150 * deg, -10 * deg}) == "{\"pose\":false}");
+
+  // joints that are stopped on their way: how far they got, and all of the way they had to go
+  const auto all_presets = presets();
+  const auto &post = all_presets.at(3);
+  const Five around(post.config);
+  const SeatSpace bench(around, post.limits);
+  const auto left = around.inverse(V(-0.13, -0.18));
+  REQUIRE(left.has_value());
+  const auto hit = parsed(moves_json(bench, {post.q.x(), post.q.y()}, {left->q.x(), left->q.y()}));
+  const auto &swing = member(hit, {"joints"});
+  CHECK(member(swing, {"text"}).text == "link A to post");
+  CHECK((member(swing, {"fraction"}).number > 0.3 && member(swing, {"fraction"}).number < 0.7));
+  const auto &whole = member(swing, {"path"}).items;
+  CHECK(whole.back().items[0].number == doctest::Approx(-0.13));
+  CHECK(whole.back().items[1].number == doctest::Approx(-0.18));
+  // the tool was stopped where the way is at that share of it
+  const auto near_stop = static_cast<size_t>(member(swing, {"fraction"}).number * 60);
+  const auto &before = whole[near_stop].items, &after = whole[near_stop + 1].items;
+  const double stopped_at = member(swing, {"tool"}).items[0].number;
+  CHECK((stopped_at <= before[0].number && stopped_at >= after[0].number));
+
+  // a four-bar's tool has one way: no line
+  const Four four(corner_leg());
+  const LegSpace leg(four, {});
+  const auto lift = parsed(moves_json(leg, {109.26 * deg}, {4.0}));
+  CHECK(member(lift, {"joints", "ok"}).boolean);
+  CHECK(member(lift, {"line"}).is(JsonValue::Kind::Null));
+  CHECK(member(lift, {"joints", "path"}).items.back().items[1].number ==
+        doctest::Approx(four.forward(4.0)->tool.y()));
+}
+
+TEST_CASE("workspace: the same questions in float") {
+  using FiveF = espp::FiveBar<float>;
+  const FiveF five(stem().cast<float>());
+  const espp::Workspace<FiveF> space(five, stem_limits().cast<FiveF>());
+  CHECK(contains(limits_json(five, space.config()), "{\"valid\":true"));
+  CHECK(contains(pose_json(space, {42 * deg, 147 * deg}), "\"reason\":\"inside\""));
+  CHECK(contains(pose_json(space, {14.03 * deg, 168.88 * deg}), "\"text\":\"clearance region\""));
+  CHECK(contains(tool_grid_json(space, V(0.06, 0.3), V(0.07, 0.31), 1, 1), "\"cells\":[-1]"));
+  CHECK(contains(joint_grid_json(space, V(42, 147) * deg, V(42.1, 147.1) * deg, 1, 1),
+                 "\"cells\":[-1]"));
+  check_numbers(moves_json(space, {42 * deg, 147 * deg}, {14.03 * deg, 168.88 * deg}));
 }

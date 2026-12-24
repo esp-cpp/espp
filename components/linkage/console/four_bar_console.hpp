@@ -298,6 +298,14 @@ std::string nearest_json(const FourBar<T> &four, const V &point, double from, do
   return j.str();
 }
 
+/// How many steps path_json() takes.
+inline int path_steps(int steps) { return std::clamp(steps, 8, 2000); }
+/// The crank angle of a point of path_json().
+template <std::floating_point T> T path_angle(const FourBar<T> &four, int point, int steps) {
+  return detail::middle(four) +
+         std::numbers::pi_v<T> * (2 * static_cast<T>(point) / static_cast<T>(steps) - 1);
+}
+
 /**
  * The curve the tool draws over a turn of the crank, about the middle of its
  * travel: {middle, points, other}. Each point is [x, y, transmission, within]
@@ -305,16 +313,13 @@ std::string nearest_json(const FourBar<T> &four, const V &point, double from, do
  * close; `other` is the other assembly's.
  */
 template <std::floating_point T> std::string path_json(const FourBar<T> &four, int steps) {
-  steps = std::clamp(steps, 8, 2000);
-  const T middle = detail::middle(four);
+  steps = path_steps(steps);
   detail::Json j;
-  j.begin_object().field("middle", middle);
+  j.begin_object().field("middle", detail::middle(four));
   const auto curve = [&](const char *key, const FourBar<T> &f) {
     j.key(key).begin_array();
     for (int i = 0; i <= steps; i++) {
-      const T q =
-          middle + std::numbers::pi_v<T> * (2 * static_cast<T>(i) / static_cast<T>(steps) - 1);
-      const auto p = f.forward(q);
+      const auto p = f.forward(path_angle(four, i, steps));
       if (!p) {
         j.null();
         continue;

@@ -104,11 +104,14 @@ device may serve a protocol on any dispatcher module id.
   :doc:`five-bar or four-bar linkage <motor_control/linkage>` with the solver
   the firmware runs: drag the tool to solve for the joints (every assembly that reaches it,
   the configured one highlighted, and pick one to configure it), move the
-  joints for the pose, see the reachable workspace shaded by how
+  joints for the pose, see the reach shaded by how
   well-conditioned it is, the singularity measures, the Jacobian and the joint
-  torques for a load at the tool, and edit, open and save the geometry as an
-  ``espp.linkage/1`` file. A four-bar shows the path of its tool instead of a
-  workspace, and every crank angle that puts the tool at a height. The kinematics are espp's C++ compiled to
+  torques for a load at the tool. A four-bar shows the path of its tool instead,
+  and every crank angle that puts the tool at a height. Add the limits of the
+  machine built on it (joint travels, regions, clearances between parts, loads)
+  to see the workspace they leave, which of them refuses a pose and by how much,
+  and whether a move from one pose to another is allowed. Edit, open and save it all as an
+  ``espp.linkage/1`` file. The kinematics and the checks are espp's C++ compiled to
   WebAssembly, in double or in float (as a microcontroller runs them); it
   works offline, with no device.
 

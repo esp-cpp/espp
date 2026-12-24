@@ -352,8 +352,58 @@ With opposite links equal (to about a millionth of the linkage's size, so write
 them with all their digits) `closure` is the form: `"left"` the parallelogram,
 `"right"` the crossed one.
 
-A reader keeps the keys it does not know (later versions add the joint maps and
-the workspace beside these).
+Either may have a `workspace` beside its geometry, the limits of a [`Workspace`](#workspace)
+on it with the same names as in C++:
+
+```json
+{
+  "format": "espp.linkage/1",
+  "name": "Seat lift with a bracket",
+  "type": "five_bar",
+  "pivot_a": [0, 0],
+  "pivot_b": [0.17, 0],
+  "proximal_a": 0.31,
+  "distal_a": 0.17,
+  "proximal_b": 0.27,
+  "distal_b": 0.27,
+  "tool": [0.1, 0],
+  "workspace": {
+    "limits": [
+      { "name": "pin on crank A", "type": "point_side",
+        "start": "pivot_a", "end": "knee_a", "point": "knee_b", "side": "left" },
+      { "name": "bar to bracket", "type": "clearance", "keep": 0.025,
+        "a": { "body": "distal_a", "outline": [[0, 0], [0.27, 0]], "radius": 0.015 },
+        "b": { "body": "ground",
+               "outline": [[0.02, 0.1], [0.1, 0.1], [0.1, 0.14], [0.02, 0.14]] } },
+      { "name": "too heavy to hold here", "type": "holding_torque",
+        "force": [0, 1000], "max": [330, 330] }
+    ],
+    "joint_error": [0.0087, 0.0087]
+  }
+}
+```
+
+| `type` | Its fields |
+|---|---|
+| `joint_range` | `joint` (0 for q_a or the crank, 1 for q_b), `range` (`[min, max]`) |
+| `joint_region` | `outline` (corners `[q_a, q_b]`) |
+| `point_region` | `outline`; `point` (default `"tool"`), `keep_out` (default `false`) |
+| `point_side` | `start`, `end`, `point`, `side` (`"left"` or `"right"`) |
+| `clearance` | `a` and `b`, each a `body`, an `outline` in its frame and a `radius` (default 0) |
+| `conditioning` | `holding`, `moving` (default 0) |
+| `holding_torque` | `force` (`[x, y]`), `max` (one number for each joint) |
+
+Every limit may have a `name` and a `keep` (default 0). Points are `tool`, `joint`,
+`pivot_a`, `pivot_b`, `knee_a`, `knee_b` and `crank_pin`; bodies `ground`, `tool`,
+`proximal_a`, `distal_a`, `proximal_b`, `distal_b`, `crank`, `coupler` and `rocker`.
+`joint_error` (default 0) and `center` (default none) are lists with one number for each
+joint, so of one for a four-bar, and `max_step` is a number. A function
+(`Workspace::Custom`) cannot be saved.
+
+A reader keeps the keys it does not know (later versions add the joint maps beside
+these), but not inside `workspace`: a limit that is only half understood could allow
+what it was written to refuse, so a reader that meets a type or a key it does not know
+there refuses the file.
 
 ## Linkage Console
 
@@ -363,7 +413,7 @@ component's solvers compiled to WebAssembly (`console/build_wasm.sh` builds
 [apps page](https://esp-cpp.github.io/espp/apps/linkage_console.html)): drag the
 tool for inverse kinematics (every assembly, the configured one highlighted;
 pick one to configure it), move the joints for forward kinematics, see the
-workspace shaded by the Jacobian's condition number, the singularity measures,
+reach shaded by the Jacobian's condition number, the singularity measures,
 the Jacobian and the joint torques for a load, and open and save
 `espp.linkage/1` files. It starts from the golden machines' geometries.
 
@@ -372,6 +422,27 @@ the part past the crank's stops greyed: drag the tool along it, or turn the
 crank. Solving for the tool's x or y lists every crank angle that puts it there,
 and says when `FourBar::inverse()` would give none because there is more than
 one.
+
+Give either the limits of the machine built on it, and it shows the workspace they
+leave (`console/workspace_console.hpp` runs `Workspace` itself):
+
+- **What is left.** The reach is outlined where every limit allows it and faded where
+  one does not, in the plane and, for a five-bar, in joint angles. Pick a limit to see
+  what it refuses by itself; switch some off to look at the others. The STEM seat lift comes
+  with its firmware's limits, and "Symmetric five-bar with limits" has one of most of the
+  other kinds.
+- **What refuses a pose.** For the pose shown it lists how far inside each limit it is and
+  names the first that refuses it, so you can see for each limit that it refuses
+  the poses it should.
+- **Editing.** Add, change and remove limits. Type or paste corners, one a line, or drag them
+  in the drawing. A part drawn in the CAD's pose can be entered on the frame and then
+  put on its link, where it stays in place.
+- **Moves.** Start from one pose and go to another: whether the machine may go there in a
+  straight line and with its joints moving together, and what stops it where.
+
+What it draws is a grid of poses, so a limit thinner than a cell (under a hundredth of the
+reach) can be missed between two of them; the answers for the pose shown and for moves are
+`Workspace`'s own.
 
 The solver runs in double (as on a PC) or float (as on a microcontroller): the two
 differ near the reach and near singularities, so pick float to see a

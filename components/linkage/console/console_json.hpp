@@ -6,6 +6,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -60,6 +61,24 @@ public:
     return *this;
   }
   Json &value(float f) { return value(static_cast<double>(f)); }
+  /// A number with as many digits as it takes to read the same one back: for a file.
+  Json &exact(double d) {
+    comma();
+    if (!std::isfinite(d)) {
+      out_ += "null";
+      return *this;
+    }
+    char buf[32];
+    for (int digits = 10; digits <= 17; digits++) {
+      std::snprintf(buf, sizeof(buf), "%.*g", digits, d);
+      if (std::strtod(buf, nullptr) == d)
+        break;
+    }
+    out_ += buf;
+    return *this;
+  }
+  /// A point as [x, y], exactly.
+  Json &exact(const V &v) { return begin_array().exact(v.x()).exact(v.y()).end_array(); }
   /// A point as [x, y].
   template <std::floating_point T> Json &value(const Vector2d<T> &v) {
     begin_array();

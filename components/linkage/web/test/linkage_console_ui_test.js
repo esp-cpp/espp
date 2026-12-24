@@ -6,12 +6,13 @@
 // angles and lists all four assemblies, picking another assembly reconfigures the
 // geometry, a target out of reach is reported (and why), a bad geometry is
 // refused with its reason, an espp.linkage/1 file round-trips through save and
-// open, the workspace is drawn, the solver switches to float (as a
+// open, the reach is drawn, the solver switches to float (as a
 // microcontroller runs it). Then a four-bar, the base's corner leg: its golden
 // poses both ways, dragging the tool along its path and past the crank's stop, a
 // height the tool passes twice, the other assembly, a dead point, a coupler tool,
 // its file, a parallelogram, a tool that goes to and fro on an arc, and changing
-// between the two types. And the page has no script errors.
+// between the two types. And the page has no script errors. (The limits of a machine are
+// linkage_workspace_ui_test.js's.)
 //
 // Needs the built module (components/linkage/web/linkage_solver.js, from
 // components/linkage/console/build_wasm.sh) and Google Chrome (or $CHROME);
@@ -190,7 +191,7 @@ const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#
       assert.strictEqual(await page.eval(() => document.getElementById("distal_b").value), "300");
       assert.strictEqual(await page.eval(() => document.getElementById("name").value), "edited");
       assert.match(await page.text("#presetDesc"), /linkage\.json/);
-      // a pose was found in the new geometry's workspace
+      // a pose was found in the new geometry's reach
       assert.ok((await row(page, "poseTable", "tool")).length === 2);
       await open("{\"format\": \"espp.plant/1\"}");
       assert.match(await page.text("#geomStatus"), /Could not open linkage\.json: not an espp\.linkage\/1 file/);
@@ -199,7 +200,7 @@ const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#
       await open({ format: "espp.linkage/1", type: "five_bar", pivot_a: [0, 0], pivot_b: [1, 0], proximal_a: "x" });
       assert.match(await page.text("#geomStatus"), /proximal_a must be a number/);
     });
-    await test("the workspace is drawn: reachable cells, and the toggle hides them", async () => {
+    await test("the reach is drawn: its cells, and the toggle hides them", async () => {
       await page.set("#preset", "1");
       const coloured = () => page.eval(() => {
         const c = document.getElementById("view");
@@ -210,10 +211,10 @@ const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#
       });
       const shown = await coloured();
       assert.ok(shown > 10000, shown + " coloured pixels");
-      await page.set("#showWorkspace", false);
+      await page.set("#showReach", false);
       const hidden = await coloured();
-      assert.ok(hidden < shown / 5, hidden + " coloured pixels with the workspace hidden, " + shown + " shown");
-      await page.set("#showWorkspace", true);
+      assert.ok(hidden < shown / 5, hidden + " coloured pixels with the reach hidden, " + shown + " shown");
+      await page.set("#showReach", true);
     });
     await test("dragging the tool solves for the joints", async () => {
       const before = await page.eval(() => [Number(document.getElementById("qaNum").value), Number(document.getElementById("qbNum").value)]);
@@ -483,7 +484,7 @@ const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#
       await page.set("#fy", "1000");
       near((await row(page, "torqueTable", "joint A"))[0], 10 * joint, 0.06, "five-bar torque");
     });
-    await test("back to a five-bar: its form, workspace and file again", async () => {
+    await test("back to a five-bar: its form, reach and file again", async () => {
       await page.set("#preset", "0");
       assert.strictEqual(await visible(page, "#proximal_a"), true);
       assert.strictEqual(await visible(page, "#crank"), false);

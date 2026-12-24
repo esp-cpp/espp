@@ -443,6 +443,9 @@ TEST_CASE("golden poses: the console's presets are these geometries") {
     CHECK(a.bend_a == b.bend_a);
     CHECK(a.bend_b == b.bend_b);
     CHECK(a.closure == b.closure);
+    // one with the machine's limits starts inside them, where not every golden pose is
+    if (!presets[i].limits.limits.empty())
+      continue;
     CHECK(near(presets[i].q.x(), linkages[i].poses[0].q.x(), 1e-12));
     CHECK(near(presets[i].q.y(), linkages[i].poses[0].q.y(), 1e-12));
   }
