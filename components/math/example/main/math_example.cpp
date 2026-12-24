@@ -387,6 +387,10 @@ extern "C" void app_main(void) {
     fmt::print("arm:                  {} mm, {} deg, {} lbf\n", arm.length / 1_mm,
                arm.limit / 1_deg, arm.load / 1_lbf);
     const int frequency_mhz = 5.8_GHz / 1_MHz;
+    // a reading, from a sensor that gives degrees
+    float angle = 95.0f;
+    angle *= 1_deg;
+    fmt::print("reading:              {} rad\n", angle);
     fmt::print("5.8 GHz:              {} MHz\n", frequency_mhz);
     //! [units example]
   }

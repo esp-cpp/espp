@@ -60,8 +60,16 @@ static_assert(!Adds<units::AngularSpeed, Frequency>);
 static_assert(Adds<float, Length> && Adds<Length, double> && Compares<Length, float>);
 static_assert(!Adds<int, Length> && !Adds<Length, int> && !Compares<Length, int>);
 // a quantity becomes a number, not a truth, a string or another quantity
-static_assert(Becomes<float, Length> && Becomes<double, Length> && Becomes<int, Length>);
+static_assert(Becomes<float, Length> && Becomes<double, Length>);
 static_assert(!Becomes<bool, Length> && !Becomes<Angle, Length> && !Becomes<Length, float>);
+// an integer only of what could not be in another unit without anyone noticing
+static_assert(Becomes<int, Frequency> && Becomes<int, units::Ratio>);
+static_assert(!Becomes<int, Length> && !Becomes<int, units::Voltage> && !Becomes<int, Angle>);
+static_assert(!Becomes<bool, units::Ratio> && !Becomes<int, decltype(5_A / 1_mV)>);
+// nor one kind of another, however it is written
+static_assert(!std::constructible_from<Torque, Force> && !std::constructible_from<Angle, Length>);
+static_assert(!std::constructible_from<Length, units::Ratio>);
+static_assert(std::constructible_from<Length, double> && std::constructible_from<Length, Length>);
 
 // what comes of calculating with them
 static_assert(std::same_as<decltype(450_lbf * 6_in), Torque>);
@@ -73,14 +81,24 @@ static_assert(std::same_as<decltype(80_kg * units::kGravity), Force>);
 static_assert(std::same_as<decltype(1_lbf / (1_in * 1_in)), units::Pressure>);
 static_assert(std::same_as<decltype(5_cm / 1_mm), units::Ratio>);
 static_assert(std::same_as<decltype(2 * 310_mm), Length>);
-static_assert(std::same_as<decltype(310_mm / 2.5), Length>);
-// a float stays one, for a microcontroller's sake
+static_assert(std::same_as<decltype(310_mm / 2u), Length>);
+static_assert(std::same_as<decltype(100_rpm * 3_in / 1_rad), units::Speed>);
+// a duration is a time, whichever comes first, and a float's stays a float
+static_assert(std::same_as<decltype(10s * 2_mph), Length>);
+static_assert(std::same_as<decltype(1.5s * 2_mph), Length>);
+static_assert(std::same_as<decltype(1s / 1_rev * 1_rev), decltype(1 / 50_Hz)>);
+static_assert(std::same_as<decltype(300_mm / std::chrono::duration<float>(1)), float>);
+static_assert(std::same_as<decltype(std::chrono::duration<float>(1) * 300_mm), float>);
+// a float or a double may be a number of any kind, so what comes of it is a plain one
 static_assert(std::same_as<decltype(2.0f * 1_deg), float>);
 static_assert(std::same_as<decltype(1_deg * 2.0f), float>);
 static_assert(std::same_as<decltype(1_deg / 2.0f), float>);
 static_assert(std::same_as<decltype(2.0f / 1_deg), float>);
 static_assert(std::same_as<decltype(2.0f + 1_mm), float>);
 static_assert(std::same_as<decltype(1_mm - 2.0), double>);
+static_assert(std::same_as<decltype(2.0 * 1_deg), double>);
+static_assert(std::same_as<decltype(450_lbf * 0.15), double>);
+static_assert(std::same_as<decltype(310_mm / 2.5), double>);
 
 /// As a component's.
 struct Config {
@@ -89,6 +107,8 @@ struct Config {
   uint32_t clock_speed_hz{0};
   int frequency_mhz{0};
   std::size_t bins{0};
+  uint32_t default_hz{20_MHz};
+  float reach{1_ft};
 };
 } // namespace
 
@@ -163,6 +183,13 @@ TEST_CASE("a quantity goes where a plain number in SI units does") {
   CHECK(config.clock_speed_hz == 20'000'000);
   CHECK(config.frequency_mhz == 5800);
   CHECK(config.bins == 20);
+  CHECK(config.default_hz == 20'000'000);
+  CHECK(config.reach == 0.3048f);
+  const int voltage_mv = 3300_mV / 1_mV, back = -(4_m) / 1_mm;
+  CHECK(voltage_mv == 3300);
+  CHECK(back == -4000);
+  const uint64_t fast = 4503_GHz;
+  CHECK(fast == 4'503'000'000'000);
   const espp::Vector2f at(310_mm, -1_in);
   CHECK(at.x() == 0.31f);
   CHECK(at.y() == -0.0254f);
@@ -187,6 +214,16 @@ TEST_CASE("calculating with quantities") {
   CHECK(double(1_rev / 1min) == approx(double(1_rpm)));
   CHECK(double(36_kph * 500ms) == approx(5));
   CHECK(double(12_V / 3_ohm) == approx(4));
+  CHECK(double(1 / 50_Hz) == approx(0.02));
+  CHECK(double(10s / 5_rev) == approx(1 / kPi));
+  CHECK(double(10s * 36_kph) == approx(100));
+  CHECK(double(100_rpm * 3_in / 1_rad) == approx(0.0762 * 10 * kPi / 3));
+  CHECK(units::format_as(5.8_GHz / 1_MHz) == approx(5800));
+  Length sum = 1_ft;
+  sum += 2_in;
+  sum -= 1_in;
+  CHECK(double(sum) == approx(13 * 0.0254));
+  CHECK(double(+sum) == double(sum));
   CHECK(1_yd > 3_in);
   CHECK(2_in >= 1_in);
   CHECK(1_in != 1_cm);
@@ -204,6 +241,20 @@ TEST_CASE("beside plain numbers in SI units") {
   CHECK(degrees * 1_deg == doctest::Approx(kPi / 6));
   CHECK(1_deg * degrees == doctest::Approx(kPi / 6));
   CHECK(double(3000_rpm / 9.0f) == doctest::Approx(34.906585));
+  CHECK(std::chrono::duration<float>(0.5f) * 300_mm == doctest::Approx(0.15));
+  CHECK(300_mm / std::chrono::duration<float, std::milli>(500) == doctest::Approx(0.6));
+  float reading = 90;
+  reading *= 1_deg;
+  CHECK(reading == doctest::Approx(kPi / 2));
+  reading += 90_deg;
+  CHECK(reading == doctest::Approx(kPi));
+  reading -= 1_rev;
+  CHECK(reading == doctest::Approx(-kPi));
+  reading /= 1_deg;
+  CHECK(reading == doctest::Approx(-180));
+  double wide = 25.4;
+  wide *= 1_mm;
+  CHECK(wide / 1_in == approx(1));
   // every comparison, both ways round, on either side and at the edge
   const std::array<float, 3> around{0.299f, 0.3f, 0.301f};
   for (size_t i = 0; i < around.size(); i++) {

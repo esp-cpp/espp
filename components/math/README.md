@@ -105,7 +105,8 @@ the microcontroller. Quantities of different kinds do not mix (`300_mm + 5_deg` 
 not compile), and multiply and divide into others (`450_lbf * 6_in` is a torque).
 
 For a number that is not in SI units, divide by the unit: `5.8_GHz / 1_MHz` for a field
-in MHz, `x / 1_mm` to print millimetres. Do not give such a field the quantity itself.
+in MHz, `x / 1_mm` to print millimetres. Do not give such a field the quantity itself;
+its name or its comment says what it is in, so look at both.
 
 ## Vector2d (2 Dimensional Vector)
 
