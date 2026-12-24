@@ -148,7 +148,7 @@
       or use the <a href="https://esp-cpp.github.io/espp/apps/linkage_console.html">published copy</a>.
     </div>
 
-    <div id="fileError" class="panel notice" role="alert" hidden><b class="error"></b> <span></span> <button type="button">OK</button></div>
+    <div id="fileError" class="panel notice" role="alert" style="overflow-wrap:anywhere;" hidden><b class="error"></b> <span></span> <button type="button">OK</button></div>
 
     <div class="layout">
       <!-- geometry -->
@@ -161,7 +161,7 @@
           <div id="presetDesc" class="muted" style="margin-top:6px;"></div>
           <div id="geomStatus" class="status" role="status"></div>
           <div id="fileNote" role="status" style="margin-top:6px; font-size:12.5px; color:var(--warn-text);" hidden></div>
-          <div id="keepNote" role="status" style="margin-top:6px; font-size:12.5px; color:var(--warn-text);" hidden>This browser does not keep what you do here for the next time: save it to a file.</div>
+          <div id="keepNote" role="status" style="margin-top:6px; font-size:12.5px; color:var(--warn-text);" hidden></div>
           <div class="row files">
             <button id="loadBtn" title="Open an espp.linkage/1 file">Open…</button>
             <button id="saveBtn" title="Save this geometry and its workspace as an espp.linkage/1 file">Save…</button>
@@ -270,6 +270,7 @@
             <span><i class="swatch" style="background:var(--ghost); opacity:.45"></i>another assembly only</span>
             <span><i class="swatch" style="background:var(--danger); opacity:.35"></i>past a knee stop</span>
             <span data-limits hidden><i class="swatch" style="border:1.5px solid var(--ok)"></i>what the limits leave</span>
+            <span data-limits hidden>faded: refused</span>
             <span data-picked hidden><i class="swatch" style="background:var(--accent); opacity:.4"></i>refused by the limit picked</span>
           </div>
           <div id="fault" class="status notice error" role="alert" hidden></div>
@@ -648,19 +649,20 @@
       const middle = path ? path.middle / DEG : 0;
       els.qa.min = middle - 180; els.qa.max = middle + 180;
     }
-    // What there is comes back when the page is opened again. A geometry that is not usable may
-    // have an empty field, which could not be read then: the last one that was is saved in
-    // its place, with the limits and the name there are now.
-    let usable = null; // of this machine: another's links would not go with these limits
+    // What there is comes back when the page is opened again. With an empty field it could not be
+    // read then: the last geometry that could is saved in its place, with the limits and the name
+    // there are now.
+    let readable = null; // of this machine: another's links would not go with these limits
     function save() {
-      if (valid) usable = structuredClone(geometry);
       const asText = (g) => { const text = JSON.stringify(writeLinkage(g)); try { readLinkage(text); return text; } catch (_) { return null; } };
-      const text = asText(geometry) || (usable && asText(Object.assign({}, geometry, usable, { name: geometry.name, workspace: geometry.workspace })));
+      const now = asText(geometry);
+      if (now) readable = structuredClone(geometry);
+      const text = now || (readable && asText(Object.assign({}, geometry, readable, { name: geometry.name, workspace: geometry.workspace })));
       if (!text) return; // nothing that could not be opened again
       // for this tab, and for the next one that is opened: two do not write over each other's
-      let kept = false;
-      for (const store of ["sessionStorage", "localStorage"]) try { window[store].setItem(STORAGE_KEY, text); kept = true; } catch (_) {}
-      els.keepNote.hidden = kept;
+      const kept = ["sessionStorage", "localStorage"].map((store) => { try { window[store].setItem(STORAGE_KEY, text); return true; } catch (_) { return false; } });
+      els.keepNote.hidden = kept[1];
+      els.keepNote.textContent = (kept[0] ? "This browser keeps what you do here only for as long as this tab is open" : "This browser does not keep what you do here for the next time") + ": save it to a file.";
     }
 
     // ---- taking changes back ----
@@ -694,7 +696,7 @@
       }
       if (!state || state.text !== text) recorded = action;
       state = { text, geometry: structuredClone(geometry), machine, ids: list.map(idOf), off: list.filter((l) => off.has(l)).map(idOf), selected: list.indexOf(selected),
-                preset: els.preset.value, about: els.presetDesc.textContent, usable };
+                preset: els.preset.value, about: els.presetDesc.textContent, readable };
       els.undoBtn.disabled = !before.length; els.redoBtn.disabled = !after.length;
       save();
     }
@@ -712,8 +714,9 @@
       selected = (g.workspace && g.workspace.limits[was.selected]) || null;
       els.preset.value = was.preset; els.presetDesc.textContent = was.about;
       els.limitNote.textContent = "";
+      els.fileError.hidden = true;
       state = asLoaded = null;
-      machine = was.machine; usable = was.usable;
+      machine = was.machine; readable = was.readable;
       geometryToForm(g);
       setGeometry(g);
       if (was.preset !== "") asLoaded = state.text;
@@ -722,7 +725,9 @@
       newAction(); // what comes next is a step of its own
     }
     // solve again after a change: for the tool position asked for, or at the same joint angles
+    let unplaced = false; // whether it was not usable when it came, so that no pose was found for it
     function resolve() {
+      if (valid && unplaced) { startInTheMiddle(); fit(); return; }
       if (isFour()) { if (target) fourInverse(...target); else fourForward(q[0]); }
       else if (target) solveInverse(...target);
       else solveForward(...q);
@@ -898,7 +903,7 @@
     const UNITS = { deg: [DEGREES, "°", 2], mm: [MM, " mm", 1], sine: [1, "", 3], Nm: [1, " N·m", 1] };
     // (one that would be rounded to 0 keeps two digits: it is not on the limit)
     const inUnit = (type, v) => {
-      const [per, unit, digits] = UNITS[TYPES[type][1]], n = v * per;
+      const [per, unit, digits] = UNITS[TYPES[type][1]], n = Math.abs(v * per) < 1e-7 ? 0 : v * per; // (rounding)
       return (n !== 0 && Math.abs(n) < 0.5 * Math.pow(10, -digits) ? String(+n.toPrecision(2)) : fmt(n, digits)) + unit;
     };
     const POINTS = { tool: "tool", joint: "joint", pivot_a: "pivot A", pivot_b: "pivot B", knee_a: "knee A", knee_b: "knee B", crank_pin: "crank's pin" };
@@ -914,7 +919,7 @@
     const toBody = (f, p) => { const x = p[0] - f[0], y = p[1] - f[1]; return [f[2] * x + f[3] * y, f[2] * y - f[3] * x]; };
 
     // a geometry of its own: nothing is left of what was looked at before
-    function newMachine() { newAction(); machine++; usable = null; off.clear(); selected = moveFrom = null; els.limitNote.textContent = ""; els.fileNote.hidden = els.fileError.hidden = true; }
+    function newMachine() { newAction(); machine++; readable = null; off.clear(); selected = moveFrom = null; els.limitNote.textContent = ""; els.fileNote.hidden = els.fileError.hidden = true; }
     // the limits changed, or what they are limits of
     function applyLimits() {
       const w = geometry.workspace;
@@ -932,8 +937,15 @@
       changed();
       render();
     }
-    // the middle of each joint's travel, or where it is now when that is not known
-    const jointCentre = () => q.map((a, i) => (space && Number.isFinite(space.middle[i]) ? space.middle[i] : Number.isFinite(a) ? a : 0));
+    // the middle of a joint's travel that its motor turns about, or null when nothing gives it:
+    // the C++ says so, and without a workspace it is a four-bar's stops'
+    function middleOf(i) {
+      if (space) return Number.isFinite(space.middle[i]) ? space.middle[i] : null;
+      const t = isFour() ? geometry.travel : null;
+      return t && t[1] - t[0] < 2 * Math.PI ? (t[0] + t[1]) / 2 : null;
+    }
+    // that, or where the joint is now
+    const jointCentre = () => q.map((a, i) => middleOf(i) ?? (Number.isFinite(a) ? a : 0));
     // Look at the joint angles that can be reached from the pose shown (or from the nearest
     // that is allowed, or at least closes): both joints go round, so it is followed from
     // there, over the ends of the turn.
@@ -1222,6 +1234,13 @@
       el.append(...children);
       return el;
     }
+    // a part, and whether a bar along its link is not as long as that: it does not grow with it
+    const LENGTHS = { proximal_a: "proximal_a", distal_a: "distal_a", proximal_b: "proximal_b", distal_b: "distal_b", crank: "crank", coupler: "coupler", rocker: "rocker" };
+    function partOf(part) {
+      const [a, b] = part.outline, long = geometry[LENGTHS[part.body]];
+      const along = part.outline.length === 2 && a[0] === 0 && a[1] === 0 && b[1] === 0 && b[0] > 0;
+      return BODIES[part.body] + (along && Math.abs(b[0] - long) > 5e-5 ? " (its bar is " + some(mm(b[0])) + " mm long, the link " + some(mm(long)) + ")" : "");
+    }
     // what a limit checks, in a few words
     const summary = (l) => whatOf(l) + (l.keep ? ", keeping " + inUnit(l.type, l.keep) : "");
     const some = (v) => String(+v.toPrecision(5)); // not rounded away when it is small
@@ -1232,7 +1251,7 @@
         case "joint_region": return "q_A and q_B in " + l.outline.length + " corners";
         case "point_region": return POINTS[l.point] + (l.keep_out ? " out of " : " in ") + l.outline.length + " corners";
         case "point_side": return POINTS[l.point] + " " + l.side + " of " + POINTS[l.start] + " → " + POINTS[l.end];
-        case "clearance": return BODIES[l.a.body] + " to " + BODIES[l.b.body];
+        case "clearance": return partOf(l.a) + " to " + partOf(l.b);
         case "conditioning": return [l.holding > 0 && "holding ≥ " + l.holding, l.moving > 0 && "moving ≥ " + l.moving].filter(Boolean).join(", ") || "nothing";
         default: return some(Math.hypot(...l.force)) + " N with " + l.max.map(some).join(", ") + " N·m";
       }
@@ -1241,12 +1260,13 @@
     function freshLimit(type, angles = q) {
       const q = angles.map((a) => (isFinite(a) ? a : 0));
       const base = { name: "", type }, near = pose || { tool: geometry.pivot_a }, part = size() / 12, round = (v, per) => Math.round(v * per) / per;
+      const fine = Math.pow(10, 3 - Math.floor(Math.log10(size()))); // 1 mm for links of 1 m in all
       const box = (c, w, h, per) => [[-w, -h], [w, -h], [w, h], [-w, h]].map((d) => [round(c[0] + d[0], per), round(c[1] + d[1], per)]);
       const rad = (v) => Math.round(v * DEGREES) * DEG;
       switch (type) {
         case "joint_range": Object.assign(base, { name: jointName(0) + "'s travel", joint: 0, range: [rad(q[0] - 0.7), rad(q[0] + 0.7)] }); break;
         case "joint_region": Object.assign(base, { name: "joints together", outline: [[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [-0.6, 0.6]].map((d) => [rad(q[0] + d[0]), rad(q[1] + d[1])]) }); break;
-        case "point_region": Object.assign(base, { name: "tool's region", point: "tool", outline: box(near.tool, 2 * part, 1.5 * part, 1000), keep_out: false }); break;
+        case "point_region": Object.assign(base, { name: "tool's region", point: "tool", outline: box(near.tool, 2 * part, 1.5 * part, fine), keep_out: false }); break;
         case "point_side": {
           const l = isFour() ? { start: "pivot_b", end: "joint", point: "crank_pin" } : { start: "pivot_a", end: "knee_a", point: "knee_b" };
           let left = true;
@@ -1256,8 +1276,8 @@
         }
         case "clearance": {
           const [body, long] = isFour() ? ["rocker", geometry.rocker] : ["distal_a", geometry.distal_a];
-          Object.assign(base, { name: (isFour() ? "rocker" : "arm A") + " to a part", a: { body, outline: [[0, 0], [long, 0]], radius: round(part / 8, 1000) },
-            b: { body: "ground", outline: box([near.tool[0] + 2 * part, near.tool[1] + 2 * part], part / 2, part / 2, 1000), radius: 0 } });
+          Object.assign(base, { name: (isFour() ? "rocker" : "arm A") + " to a part", a: { body, outline: [[0, 0], [long, 0]], radius: round(part / 8, fine) },
+            b: { body: "ground", outline: box([near.tool[0] + 2 * part, near.tool[1] + 2 * part], part / 2, part / 2, fine), radius: 0 } });
           break;
         }
         case "conditioning": Object.assign(base, { name: "too near singular", holding: 0.5, moving: 0 }); break;
@@ -1404,7 +1424,7 @@
       const grid = make("div", { className: "grid" }, label("Name"), name);
       const hint = [];
       if (l.type === "joint_range") {
-        if (!isFour()) grid.append(label("Joint"), choice([["0", "q_A"], ["1", "q_B"]], String(l.joint), (v) => {
+        if (!isFour() || l.joint !== 0) grid.append(label("Joint"), choice(isFour() ? [["0", "q"]] : [["0", "q_A"], ["1", "q_B"]], String(l.joint), (v) => {
           const usual = () => jointName(l.joint) + "'s travel";
           if (l.name === usual()) { l.joint = Number(v); l.name = name.value = usual(); } else l.joint = Number(v);
         }, "Joint"));
@@ -1431,7 +1451,7 @@
         hint.push("Each is |sin| of the angle, as under Singularity: holding between " + holds + ", moving between " + moves + ".");
       } else if (l.type === "holding_torque") {
         grid.append(label("Force (N)", "x, y"), ...[0, 1].map((i) => number(() => l.force[i], (v) => { l.force[i] = v; }, 1, i ? "Force, y (N)" : "Force, x (N)", 10)));
-        grid.append(label("Hold (N·m)", "the most each joint can hold"), ...l.max.map((_, i) => number(() => l.max[i], (v) => { l.max[i] = v; }, 1, "The most " + jointName(i) + " can hold (N m)")));
+        grid.append(label("Hold (N·m)", "the most each joint can hold"), ...l.max.map((_, i) => number(() => l.max[i], (v) => { l.max[i] = v; }, 1, "The most " + jointName(i) + " can hold (N m)")), ...(isFour() ? [make("span")] : []));
         hint.push("The force the tool pushes with: to hold a weight, enter it upward.");
       }
       grid.append(label("Keep" + (unit ? " (" + unit.trim() + ")" : ""), "How far inside to stay"), wide(number(() => l.keep, (v) => { l.keep = v; }, unitPer, "Keep", TYPES[l.type][1] === "sine" ? 0.05 : 1)));
@@ -1441,11 +1461,19 @@
         for (const key of ["a", "b"]) {
           const part = l[key], side = key.toUpperCase();
           const column = make("div", { className: "grid" });
+          const old = part.body;
           column.append(label("Part " + side), choice(bodyNames().map((b) => [b, BODIES[b]]), part.body, (v) => {
             // it stays where it is drawn, now fixed to the other body
             const [was, is] = verdict ? [verdict.bodies[part.body], verdict.bodies[v]] : [];
+            if (verdict && verdict.pose && !was) { // it was on none of this linkage's
+              part.body = v;
+              els.limitNote.textContent = "Its corners are taken as they are, now on " + BODIES[v] + ": this linkage has no " + BODIES[old] + ".";
+              limitsEdited(); buildEditor();
+              return;
+            }
             if (!was || !is) { // nor can it be moved to another link then
               els.limitNote.textContent = "Go to a pose first: where the part is on the other link depends on it.";
+              els.limitNote.dataset.until = "pose";
               buildEditor();
               return;
             }
@@ -1458,7 +1486,7 @@
           parts.append(column);
         }
         box.append(make("h3", { textContent: "The two parts (mm)" }), parts);
-        hint.push("One corner is a pin or a wheel, two a bar, more an outline. The radius is added all round, so a bar's is half its width. On a link, x is along it from its first joint (a pivot, a knee or the crank's pin) to the next, and y across it, to the left. On the tool, they are from the tool, along the plane's axes. " +
+        hint.push("One corner is a pin or a wheel, two a bar, more an outline. The radius is added all round, so a bar's is half its width. A part stays as it is when the link's length is changed. On a link, x is along it from its first joint (a pivot, a knee or the crank's pin) to the next, and y across it, to the left. On the tool, they are from the tool, along the plane's axes. " +
           "To take a part from a CAD drawing, go to the pose it is drawn in, enter it on the frame, then put it on its link. In the drawing");
       }
       if (["joint_region", "point_region", "clearance"].includes(l.type)) hint.push("drag a corner to move it, or an edge to add one; double-click a corner to remove it.");
@@ -1483,6 +1511,7 @@
     // the answers for the pose shown
     function renderWorkspace() {
       const some = hasLimits();
+      if (els.limitNote.dataset.until === "pose" && verdict && verdict.pose) { els.limitNote.textContent = ""; delete els.limitNote.dataset.until; }
       els.addBtn.disabled = !valid;
       els.addBtn.title = valid ? "" : "The geometry is not usable";
       for (const el of document.querySelectorAll("[data-limits]")) el.hidden = !limitsShown();
@@ -1493,10 +1522,10 @@
         const i = active.indexOf(l), wrong = i >= 0 && space ? space.limits[i] : "", bad = i >= 0 && !!verdict && !wrong && space.valid && verdict.refused[i];
         name.textContent = l.name || "(no name)";
         use.setAttribute("aria-label", "Use " + name.textContent);
-        const thin = l.type === "clearance" && !l.keep && [l.a, l.b].every((part) => !part.radius && part.outline.length < 3);
-        checks.textContent = (thin ? "Refuses nothing as it is: both parts are thin lines or points. Give one a radius, or a distance to keep. " : "") + (wrong ? "Not usable: " + wrong + "." : summary(l)) + (outlinesOf(l).some((o) => drafts.has(o)) ? " The corners typed for it cannot be read yet: these are the ones from before." : "");
+        const thin = l.type === "clearance" && !l.keep && [l.a, l.b].every((part) => !part.radius && part.outline.length < 3) && [l.a, l.b].some((part) => part.outline.length === 1);
+        checks.textContent = (thin ? "Refuses nothing as it is: a point without a radius is never in a thin line or another point. Give one a radius, or a distance to keep. " : "") + (wrong ? "Not usable: " + wrong + "." : summary(l)) + (outlinesOf(l).some((o) => drafts.has(o)) ? " The corners typed for it cannot be read yet: these are the ones from before." : "");
         margin.textContent = i < 0 ? "off" : wrong || !verdict || !space.valid ? "—"
-          : verdict.margins[i] === null ? (l.type === "clearance" ? "overlap" : "—") : inUnit(l.type, verdict.margins[i]);
+          : verdict.margins[i] === null ? (l.type === "clearance" && verdict.pose ? "overlap" : "—") : inUnit(l.type, verdict.margins[i]);
         row.className = [l === selected && "picked", i < 0 && "off", wrong && "unusable", bad && "refuses"].filter(Boolean).join(" ");
       }
       // how much of the reach is left, by the poses that were looked at
@@ -1521,38 +1550,45 @@
       } else if (some && verdict) {
         const l = verdict.limit === null ? null : active[verdict.limit];
         // green only for the machine's whole workspace, and for the pose that was asked for
-        els.limitStatus.append(!verdict.ok ? badge("bad", "refused") : hidden ? badge("warn", "inside " + limitsOn()) : unreached ? badge("", "in the workspace") : badge("ok", "in the workspace"));
+        els.limitStatus.append(!verdict.ok ? badge("bad", "refused") : hidden ? badge("warn", "inside " + limitsOn()) : unreached || notSolved() ? badge("", "in the workspace") : badge("ok", "in the workspace"));
         if (!verdict.ok) els.limitStatus.append(" " + (l ? l.name || "a limit without a name" : !verdict.pose ? "Right at the edge of the reach: rounded, these angles have no pose" : verdict.reason === "no_pose" ? "The links cannot close with every calibration error" : "Past the linkage's stops") +
           (verdict.margin ? ", by " + inUnit(l ? l.type : "joint_range", -verdict.margin) : l && l.type === "clearance" ? ": the parts overlap" : "") + ".");
         if (unreached) els.limitStatus.append(" That is the last pose, which is still shown.");
+        else if (notSolved()) els.limitStatus.append(" That is the pose shown: the tool position typed is not solved for yet.");
         if (!total) els.limitStatus.append(" No limits are entered: only the linkage's stops and the calibration error count.");
       }
       if (hidden) els.limitStatus.append(make("span", { className: "muted", textContent: " " + (hidden === 1 ? "One limit is" : hidden + " limits are") + " switched off here." }));
       renderMove();
     }
     // the limits that count while some are switched off
+    // whether the tool's fields have something else than the pose shown
+    const notSolved = () => !!pose && !unreached && [[els.tx, 0], [els.ty, 1]].some(([el, i]) => !(Math.abs(num(el) - mm(pose.tool[i])) < 0.006));
     const limitsOn = () => (active.length === 0 ? "the linkage's stops alone" : active.length === 1 ? "the one limit that is on" : "the " + active.length + " limits that are on");
     function renderMove() {
       els.clearBtn.hidden = !moveFrom;
-      els.startBtn.disabled = !pose;
+      els.startBtn.disabled = !pose || (!!verdict && !verdict.pose);
       if (!moveFrom) { els.moveStatus.textContent = "Set a start, then go to another pose: whether the machine may go there, and what stops it."; return; }
-      if (!moves || !moves.pose) { els.moveStatus.textContent = moves && !moves.start ? "The start is not a pose of this linkage any more." : "No pose to go to."; return; }
+      if (!moves || !moves.pose) { els.moveStatus.textContent = moves && !moves.start ? "The start has no pose in this linkage as it is now." : "No pose to go to."; return; }
       const at = (p) => "(" + fmt(mm(p[0]), 1) + ", " + fmt(mm(p[1]), 1) + ")";
       const total = geometry.workspace ? geometry.workspace.limits.length : 0;
+      const deg = (a) => fmt(a * DEGREES, 1) + "°";
       const say = (what, m) => {
         const l = m.limit === null ? null : active[m.limit];
         const by = !total ? " by the linkage alone: no limits are entered" : active.length < total ? " by " + limitsOn() : "";
-        const text = m.ok ? "allowed" + by + (m.reason === "returning" ? ": back towards the workspace, and still outside at the end" : m.inside ? "" : ": it comes back in")
-          : "stops after " + Math.floor(100 * m.fraction) + " %, at " + at(m.tool) + ": " + (l ? l.name || "a limit without a name" : m.text);
+        // (the angles of each by itself: along a line a joint may go the other way round)
+        const turning = !m.ok && m === moves.line ? "" : ", turning " + moves.joints.from.map((a, i) => jointName(i) + " " + deg(a) + " → " + deg(m.to[i])).join(", ");
+        const text = m.ok ? "allowed" + by + (m.reason === "returning" ? ": back towards the workspace, and still outside at the end" : m.inside ? "" : ": it comes back in") + turning
+          : "stops after " + Math.floor(100 * m.fraction) + " %, at " + at(m.tool) + ": " + (l ? l.name || "a limit without a name" : m.text) + turning;
         return make("div", { className: m.ok ? "" : "error" }, make("b", { textContent: what + ": " }), text + ".");
       };
-      const deg = (a) => fmt(a * DEGREES, 1) + "°";
-      const guessed = moves.joints.from.some((a, i) => Math.abs(a - moves.joints.to[i]) > 1e-9 && !(space && Number.isFinite(space.middle[i])) && !(isFour() && geometry.travel && geometry.travel[1] - geometry.travel[0] < 2 * Math.PI));
-      const turned = moves.joints.from.map((a, i) => jointName(i) + " " + deg(a) + " → " + deg(moves.joints.to[i])).join(", ");
+      // a joint whose middle nothing gives turns the shorter way, for all that is known
+      const guessed = moves.joints.from.map((a, i) => (Math.abs(a - moves.joints.to[i]) > 1e-9 && middleOf(i) === null ? jointName(i) : null)).filter(Boolean);
+      const step = space && Number.isFinite(space.step) ? space.step : null;
       els.moveStatus.replaceChildren(make("div", { textContent: "From " + at(moves.start) + " to " + at(pose.tool) + " mm" + (unreached ? ", the last pose: what was asked for is out of reach." : ":") }),
         ...(moves.line ? [say("Straight line", moves.line)] : []), say(isFour() ? "The crank turning" : "Joints together", moves.joints),
-        make("div", { textContent: "The motors turn " + turned + "." + (guessed ? " That is the shorter way round, which is a guess: if they go the other way, set the middle of the travel under “How moves are checked”." : "") }),
-        make("div", { textContent: "Poses in which a point is up to " + fmt(mm(size() * (geometry.workspace ? geometry.workspace.max_step : MAX_STEP)), 1) + " mm further on are checked: a limit thinner than that needs as much to keep. " + (moves.line ? "Drawn solid: the line; dotted: the joints together." : "") }));
+        ...(guessed.length ? [make("div", { textContent: "With the joints together " + guessed.join(" and ") + (guessed.length > 1 ? " go" : " goes") + " the shorter way round, which is a guess: if the motor goes the other way, set the middle of its travel under “How moves are checked”." })] : []),
+        ...(step !== null && total ? [make("div", { textContent: "What is limited can move up to " + fmt(mm(step), 1) + " mm between two poses that are checked: anything thinner than that can be passed unseen, so give it as much to keep." })] : []),
+        ...(moves.line ? [make("div", { textContent: "In the drawing the line is solid and the joints' way dotted, green as far as each is allowed and red after." })] : []));
     }
 
     // ---- drawing ----
@@ -1730,12 +1766,16 @@
     function transmissionColour(s) { return "hsl(" + 140 * Math.min(1, s / 0.64) + ", 70%, 45%)"; }
     function drawPath(points, plain) {
       const said = !plain && limitsShown() ? allowed : null;
-      for (let i = 1; i < points.length; i++) {
+      let since = 0, at = 0;
+      for (const last of said ? [false, true] : [false]) for (let i = 1; i < points.length; i++) {
         const a = points[i - 1], b = points[i];
         if (!a || !b) continue;
         const inside = !plain && a[3] && b[3], refused = inside && said && (said[i - 1] !== ALLOWED || said[i] !== ALLOWED);
+        if (refused !== last && said) continue;
+        since = refused && i - 1 === at ? since + 1 : refused ? 1 : 0; // each stretch starts with a dash
+        at = i;
         ctx.globalAlpha = refused ? 0.55 : inside ? 0.85 : plain ? 0.35 : 0.6;
-        line(a, b, refused ? css("--danger") : inside ? transmissionColour((a[2] + b[2]) / 2) : css("--ghost"), refused ? 2 : inside ? 4 : 1.5, refused && i % 6 > 2 ? [0, 9] : null);
+        line(a, b, refused ? css("--danger") : inside ? transmissionColour((a[2] + b[2]) / 2) : css("--ghost"), refused ? 2 : inside ? 4 : 1.5, refused && (since - 1) % 6 > 2 ? [0, 9] : null);
         if (inside && said && picked && picked[i] === 0) { ctx.globalAlpha = 0.35; line(a, b, css("--accent"), 9); }
       }
       ctx.globalAlpha = 1;
@@ -1784,9 +1824,13 @@
     // The answers are written before anything is drawn. Should any of it fail, what is on the
     // page may be of another pose: then it says nothing of this one, and that it has failed.
     function render() {
-      try { on(planeView, draw); }
-      catch (e) { failed(e); setTimeout(() => { throw e; }); }
+      try {
+        if (!els.fault.hidden && geometry) setGeometry(geometry); // the solver may have been left half told
+        on(planeView, draw);
+        els.fault.hidden = true;
+      } catch (e) { failed(e); told = e; setTimeout(() => { throw e; }); } // (which is for the browser's console)
     }
+    let told = null; // the error that was said last
     function failed(e) {
       els.limitStatus.hidden = true; els.moveStatus.textContent = els.spaceShare.textContent = els.poseStatus.textContent = "";
       for (const { row, margin } of limitRows.values()) { row.className = ""; margin.textContent = "—"; }
@@ -1794,14 +1838,13 @@
       els.fault.textContent = "This page has failed (" + (e && e.message ? e.message : e) + "): nothing it shows now can be relied on. Undo, or save your work and open the page again.";
     }
     // (a browser reports a layout that takes another frame to settle as an error too)
-    window.addEventListener("error", (e) => { if (!/^ResizeObserver loop/.test(e.message)) failed(e.error || e.message); });
+    window.addEventListener("error", (e) => { if (!/^ResizeObserver loop/.test(e.message) && !(told && e.error === told)) failed(e.error || e.message); });
     window.addEventListener("unhandledrejection", (e) => failed(e.reason));
     function draw() {
       if (!M) return;
       askWorkspace();
       renderPanels();
       renderWorkspace();
-      els.fault.hidden = true;
       ctx.clearRect(0, 0, W(), H());
       drawGrid();
       if (isFour()) {
@@ -2088,7 +2131,7 @@
     els.redoBtn.addEventListener("click", () => travel(after, before));
     document.addEventListener("keydown", (e) => {
       // (in a field the browser takes back what was typed there)
-      if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.altKey || e.target.closest("input:not([type=range]):not([type=checkbox]), textarea")) return;
+      if ((e.key || "").toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.altKey || !e.target.closest || e.target.closest("input:not([type=range]):not([type=checkbox]), textarea")) return;
       e.preventDefault();
       if (e.shiftKey) travel(after, before); else travel(before, after);
     });
@@ -2107,6 +2150,7 @@
     els.solveBtn.addEventListener("click", withNumbers([els.tx, els.ty], () => solveInverse(num(els.tx) / 1000, num(els.ty) / 1000)));
     els.solveXBtn.addEventListener("click", withNumbers([els.tx], () => fourInverse("x", num(els.tx) / 1000)));
     els.solveYBtn.addEventListener("click", withNumbers([els.ty], () => fourInverse("y", num(els.ty) / 1000)));
+    for (const el of [els.tx, els.ty]) el.addEventListener("input", renderWorkspace);
     // scrolling the page over the field that was typed in last would change its number
     document.addEventListener("wheel", (e) => { if (e.target === document.activeElement && e.target.type === "number") e.target.blur(); }, { capture: true, passive: true });
     for (const [id, button] of [["tx", els.solveXBtn], ["ty", els.solveYBtn]])
@@ -2215,18 +2259,20 @@
       if (f) await openFile(f);
     });
     els.fileError.lastElementChild.addEventListener("click", () => { els.fileError.hidden = true; });
-    document.addEventListener("dragover", (e) => e.preventDefault());
+    document.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) e.preventDefault(); }); // (text goes into fields)
     document.addEventListener("drop", (e) => {
       if (!e.dataTransfer || !e.dataTransfer.files.length) return;
       e.preventDefault(); // or the browser shows the file in the page's place
-      openFile(e.dataTransfer.files[0]);
+      const { files } = e.dataTransfer, n = files.length;
+      openFile(files[0]).then(() => { if (n > 1) { els.fileNote.hidden = false; els.fileNote.textContent = "Of the " + n + " files dropped only the first was opened."; } });
     });
     async function openFile(f) {
+      if (!M) return; // (the page says what is missing)
       try { loadText(await f.text(), f.name); }
       catch (e) { // said at the top, until something is opened or it was read: what is on the page is not that file
         const [what, then] = els.fileError.children;
         what.textContent = "Could not open " + f.name + ": " + e.message + ".";
-        then.textContent = "What this page shows is still what was open before: “" + (geometry.name || "without a name") + "”.";
+        then.textContent = "What this page shows is not that file, but what was open before.";
         els.fileError.hidden = false;
         els.fileError.scrollIntoView({ block: "nearest" });
       }
@@ -2245,6 +2291,7 @@
     }
     // a pose in the middle of the reach (a four-bar's: of the crank's travel)
     function startInTheMiddle() {
+      unplaced = !valid;
       if (isFour()) {
         if (!path) { fourForward(0); return; }
         // the closing angle nearest the middle, inside the stops
@@ -2280,7 +2327,10 @@
     els.saveBtn.addEventListener("click", () => {
       const g = formToGeometry();
       const text = JSON.stringify(writeLinkage(g), null, 2) + "\n";
-      try { readLinkage(text); } catch (e) { els.fileNote.hidden = false; els.fileNote.textContent = "Not saved: it could not be opened again (" + e.message + ")."; return; }
+      try { readLinkage(text); } catch (e) { // (but when it is this page that has failed, what there is goes out as it is)
+        if (els.fault.hidden) { els.fileNote.hidden = false; els.fileNote.textContent = "Not saved: it could not be opened again (" + e.message + ")."; return; }
+      }
+      sayUnused(g);
       const unread = theLimits().filter((l) => outlinesOf(l).some((o) => drafts.has(o))).map((l) => "“" + (l.name || "a limit without a name") + "”");
       if (unread.length) { els.fileNote.hidden = false; els.fileNote.textContent = "Saved with the corners from before for " + unread.join(", ") + ": the ones typed cannot be read yet."; }
       const a = document.createElement("a");

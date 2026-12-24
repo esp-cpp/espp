@@ -283,7 +283,7 @@ template <typename Config> std::string invalid_reason(const Config &c) {
   if (c.knee_b && !c.knee_b->is_valid())
     return "knee B's range must run from its lowest angle to its highest";
   if ((c.knee_a && detail::in_degrees(*c.knee_a)) || (c.knee_b && detail::in_degrees(*c.knee_b)))
-    return "a knee's range is more than a whole turn: is it in degrees?";
+    return "a knee's range is wider than a whole turn, or over 8 turns away (a file has it in rad)";
   const T base = c.pivot_a.distance(c.pivot_b);
   if (!(base > 0))
     return "the two pivots must be apart";

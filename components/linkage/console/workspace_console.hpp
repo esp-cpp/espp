@@ -28,6 +28,7 @@
 #include <concepts>
 #include <cstddef>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -595,13 +596,88 @@ std::array<std::optional<double>, kJoints<Linkage>> middles(const Linkage &machi
   }
   return known;
 }
+
+/// How far the ends of a link may move between two poses of a move that are checked: from its
+/// first joint (0 for a pivot) to the next, and the length between them.
+struct LinkStep {
+  double first{0}, next{0}, length{0};
+  /// How far a corner of a part on it may: its place is a mean of the ends', weighed by where it
+  /// is along the link and across, so one that is further out moves as much further.
+  double of(const V &corner) const {
+    const V at = corner / length;
+    return at.distance(V(1, 0)) * first + at.magnitude() * next;
+  }
+};
+/// Workspace::check_move() looks at poses in which the joints turn up to 1.5 max_step, and the
+/// tool and the joint move up to max_step of the linkage's size.
+template <std::floating_point T>
+LinkStep link_step(const FiveBar<T> &five, const linkage::Body &body, double turn, double step) {
+  const auto &c = five.config();
+  switch (body) {
+  case linkage::Body::ProximalA:
+    return {0, turn * c.proximal_a, static_cast<double>(c.proximal_a)};
+  case linkage::Body::ProximalB:
+    return {0, turn * c.proximal_b, static_cast<double>(c.proximal_b)};
+  case linkage::Body::DistalA:
+    return {turn * c.proximal_a, step, static_cast<double>(c.distal_a)};
+  default:
+    return {turn * c.proximal_b, step, static_cast<double>(c.distal_b)};
+  }
+}
+template <std::floating_point T>
+LinkStep link_step(const FourBar<T> &four, const linkage::Body &body, double turn, double step) {
+  const auto &c = four.config();
+  switch (body) {
+  case linkage::Body::Crank:
+    return {0, turn * c.crank, static_cast<double>(c.crank)};
+  case linkage::Body::Coupler:
+    return {turn * c.crank, step, static_cast<double>(c.coupler)};
+  default:
+    return {0, step, static_cast<double>(c.rocker)};
+  }
+}
+
+/// The furthest that what the limits are about may move between two poses of a move that are
+/// checked, m: what is thinner than that can be passed unseen. Two parts that both move may
+/// come as much nearer to each other as they move together.
+template <typename Linkage>
+double farthest_between(const Linkage &machine, const Limits<Linkage> &config) {
+  using Traits = linkage::detail::Traits<Linkage>;
+  const double turn = 1.5 * static_cast<double>(config.max_step);
+  const double step =
+      static_cast<double>(config.max_step) * static_cast<double>(Traits::size(machine));
+  double most = step;
+  for (const auto &limit : config.limits) {
+    const auto *clearance = std::get_if<linkage::Clearance<typename Traits::Scalar>>(&limit.rule);
+    if (clearance == nullptr)
+      continue;
+    double both = 0;
+    for (const auto *part : {&clearance->a, &clearance->b}) {
+      if (part->body == linkage::Body::Ground)
+        continue;
+      if (part->body == linkage::Body::Tool) { // which does not turn
+        both += step;
+        continue;
+      }
+      const auto link = link_step(machine, part->body, turn, step);
+      both += std::accumulate(part->outline.begin(), part->outline.end(), 0.0,
+                              [&](double most_yet, const auto &corner) {
+                                const V at(corner.x(), corner.y());
+                                return std::max(most_yet, link.of(at));
+                              });
+    }
+    most = std::max(most, both);
+  }
+  return most;
+}
 } // namespace detail
 
 /**
- * Whether limits are usable on a linkage, in its precision: {valid, reason, limits, middle},
+ * Whether limits are usable on a linkage, in its precision: {valid, reason, limits, middle, step},
  * `reason` what is wrong that is not a limit's, `limits` for each what is wrong with it (an
- * empty string when nothing is), and `middle` the middle of each joint's travel (null where
- * it is not known, or the limits are not usable).
+ * empty string when nothing is), `middle` the middle of each joint's travel (null where it is
+ * not known), and `step` how far what is limited may move between two poses of a move that are
+ * checked, m. With limits that are not usable the last two are null.
  */
 template <typename Linkage>
 std::string limits_json(const Linkage &machine, const Limits<Linkage> &config) {
@@ -636,7 +712,12 @@ std::string limits_json(const Linkage &machine, const Limits<Linkage> &config) {
     else
       j.null();
   }
-  j.end_array().end_object();
+  j.end_array().key("step");
+  if (space.is_valid())
+    j.value(detail::farthest_between(machine, config));
+  else
+    j.null();
+  j.end_object();
   return j.str();
 }
 
@@ -838,7 +919,8 @@ std::string crank_json(const Workspace<FourBar<T>> &space, int steps, int limit 
  * has one way) are each {ok, reason, limit, margin, text, inside, fraction, tool, path}: how
  * far it may go (`fraction`, and the `tool` there), whether all of that is inside the
  * workspace, and the way the tool would go to the end, `path`. `joints` also has the joint
- * angles it goes between as the motors turn them, `from` and `to`. {pose: false, start} when one
+ * angles it goes between as the motors turn them, `from` and `to`; `line` has the ones it comes
+ * to, `to`, which can be a turn away from those. {pose: false, start} when one
  * of the poses is none, with `start` null if it is the first.
  */
 template <typename Linkage>
@@ -896,7 +978,9 @@ std::string moves_json(const Workspace<Linkage> &space, const detail::Angles<Lin
   j.end_array().end_object();
   j.key("line");
   if constexpr (Traits::kJoints == 2) {
-    fields(space.check_line(*start, Vector2d<T>(end->tool)));
+    const auto line = space.check_line(*start, Vector2d<T>(end->tool));
+    fields(line);
+    angles("to", detail::joint_numbers<Linkage>(line.pose.q));
     j.key("path").begin_array().value(start->tool).value(end->tool).end_array().end_object();
   } else {
     j.null();

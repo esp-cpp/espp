@@ -455,7 +455,8 @@ leave (`console/workspace_console.hpp` runs `Workspace` itself):
   the poses it should.
 - **Editing.** Add, change and remove limits. Type or paste corners, one a line, or drag them
   in the drawing. A part drawn in the CAD's pose can be entered on the frame and then
-  put on its link, where it stays in place. Undo takes back any change, another preset or
+  put on its link, where it stays in place. It does not grow with the link: change a
+  length, and the parts on that link with it. Undo takes back any change, another preset or
   file as well.
 - **Moves.** Start from one pose and go to another: whether the machine may go there in a
   straight line and with its joints moving together, what stops it where, and which way
@@ -463,7 +464,7 @@ leave (`console/workspace_console.hpp` runs `Workspace` itself):
   their travel).
 
 What it draws is a grid of poses, so a limit thinner than a cell (under a hundredth of the
-reach) can be missed between two of them. Zoom in for a finer one. The answers for the pose
+reach) can be missed between two of them. Zoom in on a five-bar's for a finer one. The answers for the pose
 shown and for moves are `Workspace`'s own.
 
 The solver runs in double (as on a PC) or float (as on a microcontroller): the two

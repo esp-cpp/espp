@@ -146,7 +146,8 @@ inline std::string invalid_reason(const Four::Config &c) {
   if (c.travel && !c.travel->is_valid())
     return "the crank's stops must run from its lowest angle to its highest";
   if (c.travel && detail::in_degrees(*c.travel))
-    return "the crank's stops are more than a whole turn apart: are they in degrees?";
+    return "the crank's stops are more than a whole turn apart, or over 8 turns away (a file has "
+           "them in rad)";
   const double base = c.pivot_a.distance(c.pivot_b);
   if (!(base > 0))
     return "the two pivots must be apart";

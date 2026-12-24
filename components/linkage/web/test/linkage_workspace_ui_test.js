@@ -106,6 +106,20 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await goTo(70, 248.5);
       assert.match(await status(), /^refused clearance region, by 0\.5 mm/);
     });
+    await test("a tool position that is typed is not what the badge is about until it is solved for", async () => {
+      await usePreset("STEM seat lift");
+      await page.eval(() => { els.tx.value = "-150"; els.tx.dispatchEvent(new Event("input", { bubbles: true })); });
+      assert.strictEqual(await status(), "in the workspace That is the pose shown: the tool position typed is not solved for yet.");
+      assert.strictEqual(await page.eval(() => els.limitStatus.firstElementChild.className.trim()), "badge");
+      await goTo(-150, 300);
+      assert.match(await status(), /^refused bench study, by 20\.5\d°\.$/);
+      await goTo(66.123, 300); // (shown to a hundredth, and that is no other position)
+      assert.strictEqual(await status(), "in the workspace");
+      // exactly on an edge it is on it, by nothing
+      await pickLimit(3);
+      await page.set(labelled("Corners, x and y (mm)"), "0, 250\n300, 250\n300, 500\n0, 500");
+      for (const x of [31, 57.3, 112.7]) { await goTo(x, 250); assert.strictEqual((await limits())[3].margin, "0.0 mm"); assert.strictEqual(await status(), "in the workspace"); }
+    });
     await test("a pose that is none is refused, and nothing is left of the one before", async () => {
       // right at the edge of the reach inverse() has a pose whose angles, rounded, have none in float
       await page.set("#precision", "float");
@@ -115,6 +129,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.strictEqual(await status(), "refused Right at the edge of the reach: rounded, these angles have no pose.");
       assert.strictEqual(await page.eval(() => els.limitStatus.firstElementChild.className), "badge bad");
       assert.deepStrictEqual((await limits()).map((l) => l.margin), ["—", "—", "—", "—"]);
+      assert.strictEqual(await page.eval(() => els.startBtn.disabled), true); // nor can a move start there
       await page.set("#precision", "double");
       await goTo(66, 208.5);
       assert.match(await status(), /^refused clearance region/);
@@ -274,6 +289,13 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       all = await drawn();
       const arc = all.find((d) => d.canvas === "view" && d.how === "stroke" && d.arcs.length && d.arcs[0].r > 0.05).arcs[0];
       nearPoint(arc.at, [0.065, 0.2607], 1e-9, "pivot B");
+      // the grid: a line at each of its steps, over all of the drawing
+      const grid = await page.eval((shapes) => {
+        const [x0] = toWorld(0, 0), [x1] = toWorld(W(), 0), step = niceStep(60 / view.scale);
+        const at = shapes.map((x) => x / step).sort((a, b) => a - b);
+        return [at.length, Math.floor(x1 / step) - Math.ceil(x0 / step) + 1, Math.max(...at.map((v) => Math.abs(v - Math.round(v)))) * step * view.scale];
+      }, all.filter((d) => d.canvas === "view" && d.how === "stroke" && d.width === 1 && !d.dashed && d.points.length === 2 && d.points[0][0] === d.points[1][0]).map((d) => d.points[0][0]));
+      assert.strictEqual(grid[0], grid[1]); assert.ok(grid[2] < 1.01, "a line " + grid[2] + " pixels off");
       near(arc.from, 40 * Math.PI / 180, 1e-9, "from"); near(arc.to, -10 * Math.PI / 180, 1e-9, "to"); assert.strictEqual(arc.back, true);
       // none of it with the limits not shown
       await page.set("#showLimits", false);
@@ -316,6 +338,17 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       const red = (await drawn()).filter((d) => d.canvas === "view" && d.how === "stroke" && d.style === danger && d.width === 2);
       near(red.length, 720 * (1 - 0.6 / (2 * Math.PI)), 3, "pieces of the turn that are refused");
       assert.ok(red.some((d) => d.dashed));
+      // also a stretch of a degree has a dash, wherever it is
+      for (let k = 0; k < 6; k++) {
+        const short = Object.assign({}, file, { workspace: { limits: [{ name: "r", type: "joint_range", joint: 0, range: [(33 + k / 2) * Math.PI / 180, (391.9 + k / 2) * Math.PI / 180] }] } });
+        await page.eval((t) => loadText(t, "a test"), JSON.stringify(short));
+        const stretch = (await drawn()).filter((d) => d.canvas === "view" && d.how === "stroke" && d.style === danger && d.width === 2);
+        assert.ok(stretch.length >= 2 && stretch.length <= 6 && !stretch[0].dashed, JSON.stringify(stretch.map((d) => d.dashed)));
+      }
+      // and where the tool passes twice, what is refused is drawn over what is not
+      const pieces = (await drawn()).filter((d) => d.canvas === "view" && d.how === "stroke" && d.points.length === 2 && [2, 4].includes(d.width) && d.arcs.length === 0);
+      const first = pieces.findIndex((d) => d.style === danger);
+      assert.ok(first > 600 && pieces.slice(first).filter((d) => d.width === 4).length === 0, first + " of " + pieces.length);
     });
     await test("parts that overlap when one is not convex: that, as there is no telling how far", async () => {
       await usePreset("Symmetric five-bar");
@@ -364,16 +397,16 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await usePreset("STEM seat lift");
       await page.click("#startBtn");
       await goTo(70, 260);
-      assert.match(await page.text("#moveStatus"), /Straight line: allowed\.Joints together: allowed\.The motors turn q_A 42\.0° → 19\.9°, q_B 147\.0° → 162\.9°\./);
+      assert.match(await page.text("#moveStatus"), /Straight line: allowed, turning q_A 42\.0° → 19\.9°, q_B 147\.0° → 162\.9°\.Joints together: allowed, turning q_A 42\.0° → 19\.9°, q_B 147\.0° → 162\.9°\.What is limited can move up to 4\.9 mm between two poses that are checked/);
       await page.eval(() => document.querySelectorAll("#limitTable input")[3].click());
       await goTo(66, 208.5); // out of the one that is off
-      assert.match(await page.text("#moveStatus"), /Straight line: allowed by the 3 limits that are on\./);
+      assert.match(await page.text("#moveStatus"), /Straight line: allowed by the 3 limits that are on, turning/);
       await page.eval(() => { for (const i of [0, 1, 2]) document.querySelectorAll("#limitTable input")[i].click(); });
-      assert.match(await page.text("#moveStatus"), /allowed by the linkage's stops alone\./);
+      assert.match(await page.text("#moveStatus"), /allowed by the linkage's stops alone, turning/);
       await usePreset("Symmetric five-bar");
       await page.click("#startBtn");
       await goTo(110, -300);
-      assert.match(await page.text("#moveStatus"), /Straight line: allowed by the linkage alone: no limits are entered\./);
+      assert.match(await page.text("#moveStatus"), /Straight line: allowed by the linkage alone: no limits are entered, turning/);
     });
     await test("the calibration error counts without any limits, on the linkage's stops", async () => {
       await usePreset("Lift-drive base middle leg");
@@ -484,6 +517,9 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.eval((t, v, tool) => { loadText(t, "a test"); solveInverse(...tool); Object.assign(planeView, v); render(); }, JSON.stringify(file), view, same);
       const spots = await places();
       for (let i = 0; i < 2; i++) assert.notDeepStrictEqual(await at(spots[i]), empty[i], "part " + "AB"[i]);
+      const discs = (await drawn()).filter((d) => d.canvas === "layer" && d.how === "fill").map((d) => d.arcs[0]);
+      assert.deepStrictEqual(discs.map((a) => +a.r.toFixed(6)), [0.03, 0.04]);
+      nearPoint(discs[1].at, [-0.2, 0.2], 1e-9, "the post");
       await page.set("#showReach", true);
       await usePreset("STEM seat lift");
     });
@@ -762,20 +798,62 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set("#qaNum", "120");
       await page.click("#startBtn");
       await page.set("#qaNum", "-110");
-      assert.match(await page.text("#moveStatus"), /The crank turning: allowed\.The motors turn q 120\.0° → 250\.0°\.Poses/);
+      assert.match(await page.text("#moveStatus"), /The crank turning: allowed, turning q 120\.0° → 250\.0°\.What is limited/);
       await page.set("#center_on", true);
       assert.strictEqual(await page.eval(() => els.center_a.value), "180");
-      assert.match(await page.text("#moveStatus"), /The crank turning: allowed\./);
+      assert.match(await page.text("#moveStatus"), /The crank turning: allowed, turning q 120\.0° → 250\.0°\./);
       await page.click("#clearBtn");
       // with nothing that says so the way round is a guess, and it says that
       await usePreset("Parallelogram leg");
       await page.set("#qaNum", "170");
       await page.click("#startBtn");
       await page.set("#qaNum", "-150");
-      assert.match(await page.text("#moveStatus"), /allowed by the linkage alone: no limits are entered\.The motors turn q 170\.0° → 210\.0°\. That is the shorter way round, which is a guess/);
+      assert.match(await page.text("#moveStatus"), /allowed by the linkage alone: no limits are entered, turning q 170\.0° → 210\.0°\.With the joints together q goes the shorter way round, which is a guess/);
       await page.set("#center_on", true); await page.set("#center_a", "0");
-      assert.match(await page.text("#moveStatus"), /The motors turn q 170\.0° → -150\.0°\.Poses in which a point is up to \d\.\d mm further on are checked/);
+      assert.match(await page.text("#moveStatus"), /turning q 170\.0° → -150\.0°\.$/);
       await page.click("#clearBtn");
+    });
+    await test("a straight line has the angles it turns itself, which can be the other way round", async () => {
+      await page.eval((t) => loadText(t, "a test"), JSON.stringify({ format: "espp.linkage/1", name: "x", type: "five_bar",
+        pivot_a: [-0.015487835090607416, 0.2837360034696758], pivot_b: [0.033261197619140204, 0.24106415114365515],
+        proximal_a: 0.2978416766505689, distal_a: 0.3871609860099853, proximal_b: 0.3568078273441643, distal_b: 0.4734935605898499,
+        bend_a: "cw", bend_b: "ccw", closure: "left" }));
+      const go = async (a, b) => { await page.set("#qaNum", String(a)); await page.set("#qbNum", String(b)); };
+      await go(0.5819634, -55.5023214);
+      await page.click("#startBtn");
+      await go(-178.4393505, 71.9849804);
+      const said = await page.text("#moveStatus");
+      assert.match(said, /Straight line: allowed by the linkage alone: no limits are entered, turning q_A 0\.6° → 181\.6°, q_B/);
+      assert.match(said, /Joints together: .*turning q_A 0\.6° → -178\.4°, q_B/);
+      await page.click("#clearBtn");
+    });
+    await test("how thin a limit a move could miss: more for a part that is further out than its link", async () => {
+      await usePreset("STEM seat lift");
+      const file = await saved();
+      const plate = [[1.26, 0.308], [1.26, 0.314], [1.36, 0.314], [1.36, 0.308]];
+      file.workspace = { limits: [{ name: "plate", type: "clearance", a: { body: "distal_a", outline: [[1.2, 0]] }, b: { body: "ground", outline: plate } }] };
+      await page.eval((t) => loadText(t, "a test"), JSON.stringify(file));
+      await page.set("#qaNum", "-39"); await page.set("#qbNum", "24");
+      await page.click("#startBtn");
+      await page.set("#qaNum", "-47"); await page.set("#qbNum", "34");
+      const said = await page.text("#moveStatus");
+      assert.match(said, /Joints together: allowed/); // though the pin goes through 6 mm of it
+      assert.ok(Number(/move up to ([\d.]+) mm between/.exec(said)[1]) > 6, said);
+      await page.click("#clearBtn");
+    });
+    await test("a bar on a link that has another length says so, and new limits suit a small machine", async () => {
+      await usePreset("Symmetric five-bar with limits");
+      const checks = async () => (await limits())[2].checks;
+      assert.strictEqual(await checks(), "arm A, distal to the frame, keeping 5.0 mm");
+      await page.set("#distal_a", "330");
+      assert.strictEqual(await checks(), "arm A, distal (its bar is 250 mm long, the link 330) to the frame, keeping 5.0 mm");
+      await usePreset("Symmetric five-bar");
+      const small = await saved();
+      for (const k of ["proximal_a", "distal_a", "proximal_b", "distal_b"]) small[k] /= 100;
+      small.pivot_b[0] /= 100;
+      await page.eval((t) => loadText(t, "a test"), JSON.stringify(small));
+      for (const type of ["point_region", "clearance"]) { await page.set("#addType", type); await page.click("#addBtn"); }
+      assert.ok((await limits()).every((l) => !l.how.includes("unusable")), JSON.stringify(await limits()));
     });
     await test("a clearance that can refuse nothing says so", async () => {
       await usePreset("Symmetric five-bar");
@@ -785,6 +863,10 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.doesNotMatch(await checks(), /Refuses nothing/);
       await page.set(labelled("Part B's corners (mm)"), "0, -300\n200, -300");
       assert.match(await checks(), /^Refuses nothing as it is/);
+      // (two thin bars do refuse, where they cross)
+      await page.set(labelled("Part A's corners (mm)"), "0, 0\n250, 0");
+      assert.doesNotMatch(await checks(), /Refuses nothing/);
+      await page.set(labelled("Part A's corners (mm)"), "250, 0");
       await page.set(labelled("Keep"), "2");
       assert.doesNotMatch(await checks(), /Refuses nothing/);
     });
@@ -799,6 +881,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       const text = await page.eval(() => JSON.stringify(writeLinkage(Object.assign({}, geometry, { workspace: { limits: [{ type: "joint_region", name: "x", outline: [[0, 0], [1e17, 0], [1e17, 1]], keep: 0 }], joint_error: [0, 0], max_step: 0.004 } }))));
       await page.eval((t) => loadText(t, "a test"), text);
       assert.match(await status(), /^limits not usable .*x: an angle is over 8 turns/);
+      assert.ok(await page.eval(() => Math.abs(jointView.cx) < 10), "the view is not of the limit that cannot be meant");
       await usePreset("STEM seat lift");
     });
     await test("a limit on what the linkage does not have is said, and leaves nothing of the machine before", async () => {
@@ -806,6 +889,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
         ["Crank-rocker", { type: "point_region", point: "knee_b", outline: [[0, 0], [1, 0], [1, 1]] }, "this linkage has no knee_b"],
         ["Crank-rocker", { type: "point_side", start: "pivot_a", end: "knee_a", point: "joint", side: "left" }, "this linkage has no knee_a"],
         ["Crank-rocker", { type: "clearance", a: { body: "distal_a", outline: [[0, 0]] }, b: { body: "ground", outline: [[0, 0]] } }, "this linkage has no distal_a"],
+        ["Crank-rocker", { type: "joint_range", joint: 1, range: [1, 4] }, "this linkage has one joint"],
         ["Symmetric five-bar", { type: "point_region", point: "crank_pin", outline: [[0, 0], [1, 0], [1, 1]] }, "this linkage has no crank_pin"]]) {
         await usePreset(preset);
         const file = Object.assign(await saved(), { name: "another", workspace: { limits: [Object.assign({ name: "odd" }, limit)] } });
@@ -815,8 +899,20 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
         assert.strictEqual(await page.eval(() => els.fileError.hidden), true);
         assert.strictEqual(await status(), "limits not usable Every pose is refused until this is right: odd: " + why + ".");
         await pickLimit(0); // and it can be put right
+        if (limit.type === "joint_range") {
+          await page.set(labelled("Joint"), "0");
+          assert.ok(!(await limits())[0].how.includes("unusable"));
+          continue;
+        }
         const select = limit.point === "joint" ? "The line goes through" : limit.point ? "Point" : "Part A is on";
         assert.match(await page.eval((sel) => document.querySelector(sel).selectedOptions[0].textContent, labelled(select)), /\(not on this linkage\)$/);
+        if (select === "Part A is on") {
+          await page.set(labelled(select), "rocker");
+          assert.strictEqual(await page.text("#limitNote"), "Its corners are taken as they are, now on rocker: this linkage has no arm A, distal.");
+          const part = (await saved()).workspace.limits[0].a;
+          assert.deepStrictEqual([part.body, part.outline], ["rocker", [[0, 0]]]);
+          assert.ok(!(await limits())[0].how.includes("unusable"));
+        }
       }
       assert.strictEqual(await page.eval(() => els.fault.hidden), true);
     });
@@ -835,6 +931,60 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.strictEqual(await page.eval(() => els.fault.hidden), true);
       assert.ok(page.errors.length > 0 && page.errors.every((e) => e.includes("a test")), page.errors.join("\n"));
       page.errors.length = 0; // those were meant
+      // one that comes from elsewhere is said too, but not those that do not matter
+      await page.eval(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true })); const e = new Event("keydown", { bubbles: true }); document.body.dispatchEvent(e); window.dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." })); });
+      assert.strictEqual(await page.eval(() => els.fault.hidden), true);
+      await page.eval(() => { setTimeout(() => { throw new Error("from elsewhere"); }); return new Promise((done) => setTimeout(done, 50)); });
+      assert.match(await page.text("#fault"), /from elsewhere/);
+      assert.strictEqual(await status(), "");
+      // a solver that failed half way through the limits is told them again before anything is said
+      await usePreset("STEM seat lift");
+      await pickLimit(3);
+      await page.eval(() => { const was = M._lk_limits; M._lk_limits = () => { M._lk_limits = was; throw new Error("once"); }; });
+      try { await page.set(labelled("Keep"), "9"); } catch (_) { /* as it should */ }
+      await new Promise((done) => setTimeout(done, 50));
+      assert.strictEqual(await page.eval(() => els.fault.hidden), false);
+      await goTo(68.8, 423.75);
+      assert.strictEqual(await page.eval(() => els.fault.hidden), true);
+      assert.strictEqual((await limits())[3].margin, "98.8 mm");
+      page.errors.length = 0;
+    });
+    await test("real files, keys and mice: a dropped file, rows by the keyboard, a drag that ends unseen", async () => {
+      await usePreset("STEM seat lift");
+      const name = await page.eval(async () => {
+        const text = JSON.stringify(Object.assign({}, presets[1].linkage, { name: "dropped" })), files = new DataTransfer(), words = new DataTransfer();
+        files.items.add(new File([text], "a.json")); files.items.add(new File(["{"], "b.json")); words.setData("text/plain", "1, 2");
+        const over = (data) => { const e = new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; };
+        const taken = [over(files), over(words)];
+        document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: files, bubbles: true, cancelable: true }));
+        await new Promise((done) => setTimeout(done, 100));
+        return [taken, geometry.name, els.fileNote.textContent];
+      });
+      assert.deepStrictEqual(name, [[true, false], "dropped", "Of the 2 files dropped only the first was opened."]);
+      const bends = () => page.eval(() => [els.bend_a.value, els.bend_b.value, els.closure.value].join());
+      const was = await bends();
+      await page.eval(() => { const tr = [...document.querySelectorAll("#asmTable tr")].find((row) => !row.classList.contains("configured")); tr.focus(); tr.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      assert.notStrictEqual(await bends(), was);
+      await usePreset("STEM seat lift");
+      const [x, y] = await page.eval(() => { els.view.scrollIntoView(); const r = els.view.getBoundingClientRect(), [a, b] = toScreen(pose.tool); return [r.left + a, r.top + b]; });
+      const mouse = (type, px, py, buttons) => page.send("Input.dispatchMouseEvent", { type, x: px, y: py, button: type === "mouseMoved" ? "none" : "left", buttons, clickCount: 1 });
+      await mouse("mouseMoved", x, y, 0); await mouse("mousePressed", x, y, 1); await mouse("mouseMoved", x + 20, y, 1);
+      const dragged = await page.eval(() => pose.tool[0]);
+      assert.ok(dragged > 0.08, "dragged to " + dragged);
+      await mouse("mouseMoved", x + 60, y, 0); // let go where the page did not see it
+      assert.strictEqual(await page.eval(() => pose.tool[0]), dragged);
+      await mouse("mouseReleased", x + 60, y, 0);
+    });
+    await test("a geometry that comes back not usable has a pose, in view, once it is put right", async () => {
+      await usePreset("Lift-drive base middle leg");
+      const file = Object.assign(await saved(), { proximal_a: 0 });
+      await usePreset("STEM seat lift");
+      await page.eval((t) => loadText(t, "a test"), JSON.stringify(file));
+      await page.eval(() => { delete document.body.dataset.ready; location.reload(); });
+      await ready();
+      await page.set("#proximal_a", "160.01");
+      assert.strictEqual(await page.text("#poseStatus"), "");
+      assert.ok(await page.eval(() => { const [x, y] = toScreen(pose.tool); return x > 0 && y > 0 && x < W() && y < H(); }));
     });
     await test("a pose just past a limit is not said to be refused by nothing", async () => {
       await usePreset("STEM seat lift");
@@ -937,7 +1087,11 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.strictEqual(await page.eval(() => els.keepNote.hidden), true);
       await page.eval(() => { Storage.prototype.setItem = () => { throw new Error("full"); }; });
       await page.set("#name", "x");
-      assert.strictEqual(await page.eval(() => els.keepNote.hidden), false);
+      assert.match(await page.eval(() => (els.keepNote.hidden ? "" : els.keepNote.textContent)), /^This browser does not keep what you do here for the next time: save it to a file\.$/);
+      await again();
+      await page.eval(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (this === localStorage) throw new Error("full"); set.call(this, k, v); }; });
+      await page.set("#name", "y");
+      assert.match(await page.eval(() => (els.keepNote.hidden ? "" : els.keepNote.textContent)), /^This browser keeps what you do here only for as long as this tab is open/);
       await again();
     });
     await test("a reload with an empty field brings back the last geometry that could be used", async () => {
@@ -947,7 +1101,8 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set("#pivot_bx", "");
       assert.match(await page.text("#poseStatus"), /^The geometry is not usable: .*must be numbers\.$/); // in view, under the drawing
       await pickLimit(3);
-      await page.set(labelled("Keep"), "25"); // which is kept all the same
+      await page.set("#name", "mine all the same");
+      await page.set(labelled("Keep"), "25"); // both of which are kept
       const mine = await saved();
       mine.pivot_b = [0.171, 0];
       assert.match(await page.text("#geomStatus"), /not usable/);
@@ -1006,8 +1161,9 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await goTo(-130, -180);
       const said = await page.text("#moveStatus");
       assert.match(said, /From \(100\.0, -308\.4\) to \(-130\.0, -180\.0\) mm/);
-      assert.match(said, /Straight line: allowed\./);
-      assert.match(said, /Joints together: stops after \d\d %, at \(-?\d+\.\d, -?\d+\.\d\): link A to post\./);
+      assert.match(said, /Straight line: allowed, turning q_A -120\.0° → -207\.8°, q_B -60\.0° → -125\.3°\./);
+      assert.match(said, /Joints together: stops after \d\d %, at \(-?\d+\.\d, -?\d+\.\d\): link A to post, turning q_A -120\.0° → -207\.8°, q_B -60\.0° → -125\.3°\./);
+      assert.match(said, /With the joints together q_A and q_B go the shorter way round, which is a guess/);
       assert.strictEqual(await page.eval(() => moves.joints.fraction > 0.3 && moves.joints.fraction < 0.7), true);
       await page.click("#clearBtn");
       assert.match(await page.text("#moveStatus"), /Set a start/);
@@ -1017,9 +1173,9 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await goTo(66, 208.5);
       await page.click("#startBtn");
       await goTo(66, 300);
-      assert.match(await page.text("#moveStatus"), /Straight line: allowed: it comes back in\./);
+      assert.match(await page.text("#moveStatus"), /Straight line: allowed: it comes back in, turning/);
       await goTo(66, 230);
-      assert.match(await page.text("#moveStatus"), /Straight line: allowed: back towards the workspace, and still outside at the end\./);
+      assert.match(await page.text("#moveStatus"), /Straight line: allowed: back towards the workspace, and still outside at the end, turning/);
       await goTo(66, 190);
       assert.match(await page.text("#moveStatus"), /Straight line: stops after 0 %.*clearance region/);
       // stopped where it starts, it still ends at the pose shown
@@ -1074,8 +1230,11 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.strictEqual(note, "");
       assert.deepStrictEqual(JSON.parse(text), await saved());
       await pickLimit(3);
+      const corners = await page.eval((sel) => document.querySelector(sel).value, labelled("Corners, x and y (mm)"));
       await page.set(labelled("Corners, x and y (mm)"), "1, 2\n3");
       assert.strictEqual((await save())[2], "Saved with the corners from before for “clearance region”: the ones typed cannot be read yet.");
+      await page.set(labelled("Corners, x and y (mm)"), corners);
+      assert.strictEqual((await save())[2], "");
       await page.eval(() => { selected.keep = NaN; });
       const [none, , why] = await save();
       assert.strictEqual(none, null);
@@ -1099,7 +1258,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       // a file that cannot be opened says so at the top, and that what is shown is not it
       await page.eval((t) => openFile(new File([t], "seat.json")), text.replace("conditioning", "conditoning"));
       const failure = () => page.eval(() => (els.fileError.hidden ? "" : els.fileError.textContent.replace(/ OK$/, "")));
-      const why = 'Could not open seat.json: its workspace cannot be read: limit 1: "conditoning" is not a type of limit this version knows. What this page shows is still what was open before: “Crank-rocker”.';
+      const why = 'Could not open seat.json: its workspace cannot be read: limit 1: "conditoning" is not a type of limit this version knows. What this page shows is not that file, but what was open before.';
       assert.strictEqual(await failure(), why);
       assert.ok(await page.eval(() => { const b = els.fileError.getBoundingClientRect(); return b.top >= 0 && b.bottom < innerHeight; }), "it is in view");
       await page.set("#name", "Crank-rocker "); // and stays there
@@ -1108,11 +1267,15 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.strictEqual(await failure(), "");
       await page.eval((t) => openFile(new File([t], "seat.json")), "{");
       assert.match(await failure(), /^Could not open seat\.json: not JSON/);
+      await page.click("#undoBtn"); // which shows something else again
+      assert.strictEqual(await failure(), "");
+      await page.eval((t) => openFile(new File([t], "seat.json")), "{");
+      assert.match(await failure(), /^Could not open seat\.json: not JSON/);
       await usePreset("Crank-rocker");
       assert.strictEqual(await failure(), "");
       // stops in degrees would stop nothing
       const degrees = await page.eval(() => { loadText(JSON.stringify(Object.assign({}, presets[1].linkage, { knee_a: [-60, 60] })), "a test"); return els.geomStatus.textContent; });
-      assert.strictEqual(degrees, "not usable a knee's range is more than a whole turn: is it in degrees?");
+      assert.strictEqual(degrees, "not usable a knee's range is wider than a whole turn, or over 8 turns away (a file has it in rad)");
       await usePreset("Crank-rocker");
       assert.strictEqual(await open(null), null); // none at all is fine
       assert.strictEqual(await page.eval(() => els.fileNote.hidden), true);

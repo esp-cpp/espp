@@ -11,6 +11,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -38,6 +39,7 @@ const char *lk_four_set(double, double, double, double, double, double, double, 
 const char *lk_precision(int);
 const char *lk_forward(double, double, double, double);
 const char *lk_inverse(double, double, double, double);
+const char *lk_reach(double, double, double, double, int, int);
 const char *lk_read_file(const char *);
 const char *lk_limits(int, const char *);
 const char *lk_check(double, double);
@@ -101,9 +103,9 @@ TEST_CASE("check_json: usable, or the reason") {
   for (const auto &range : {AngleRange<double>{-60, 60}, {60, 62}, {-30, 40}}) {
     c = stem();
     c.knee_b = range;
-    CHECK(contains(check_json(c), "more than a whole turn: is it in degrees?"));
+    CHECK(contains(check_json(c), "wider than a whole turn, or over 8 turns away"));
     c.knee_a = std::exchange(c.knee_b, std::nullopt);
-    CHECK(contains(check_json(c), "more than a whole turn: is it in degrees?"));
+    CHECK(contains(check_json(c), "wider than a whole turn, or over 8 turns away"));
   }
   c.knee_a = AngleRange<double>{-std::numbers::pi, std::numbers::pi}; // all of it is none
   CHECK(contains(check_json(c), "\"valid\":true"));
@@ -251,7 +253,7 @@ TEST_CASE("four-bar check_json: usable, or the reason") {
   CHECK(contains(check_json(c), "the crank's stops"));
   c = corner_leg();
   c.travel = AngleRange<double>{60, 264};
-  CHECK(contains(check_json(c), "are they in degrees?"));
+  CHECK(contains(check_json(c), "or over 8 turns away (a file has them in rad)"));
 }
 
 TEST_CASE("four-bar forward_json: both assemblies and the analysis, or why there is none") {
@@ -804,7 +806,7 @@ TEST_CASE("limits_json: what is wrong with each limit, exactly when Workspace re
   CHECK(limits_json(FiveF(large),
                     {.limits = {{.name = "x", .rule = Conditioning<float>{0.1F, 0}}}}) ==
         "{\"valid\":false,\"reason\":\"the linkage's size, in its unit of length\",\"limits\":["
-        "\"\"],\"middle\":[null,null]}");
+        "\"\"],\"middle\":[null,null],\"step\":null}");
 }
 
 TEST_CASE("limits_json: the middle of each joint's travel is the one a move turns about") {
@@ -850,6 +852,70 @@ TEST_CASE("limits_json: the middle of each joint's travel is the one a move turn
   leg.travel.reset();
   CHECK(middle(LegSpace(Four(leg), range)).at(0).number == doctest::Approx(2));
   CHECK(middle(LegSpace(Four(leg), {})).at(0).is(JsonValue::Kind::Null));
+}
+
+TEST_CASE("limits_json: no more than the step can what is limited move between two poses checked") {
+  using namespace espp::linkage;
+  // Two poses that Workspace takes as next to each other have their joints up to 1.5 max_step
+  // and the tool and the joint up to max_step of the size apart. A linkage goes through many
+  // such pairs, with a part a long way out on each link.
+  const auto compare = [](const auto &machine, const auto &bodies, auto &&near_pose) {
+    using Linkage = std::decay_t<decltype(machine)>;
+    const espp::Workspace<Linkage> frames(machine, {});
+    for (const auto body : bodies) {
+      CAPTURE(static_cast<int>(body));
+      const std::vector<V> corners{V(-0.3, 0.1), V(0.9, 0), V(0.05, -0.4)};
+      Limits<Linkage> config{.limits = {{.name = "far",
+                                         .rule = Clearance<double>{{body, corners, 0.01},
+                                                                   {Body::Ground, {V(0, 0)}}}}}};
+      const auto json = parsed(limits_json(machine, config));
+      REQUIRE(member(json, {"valid"}).boolean);
+      const double step = member(json, {"step"}).number;
+      const double angle = 1.5 * config.max_step;
+      const double length = config.max_step * espp::linkage::detail::Traits<Linkage>::size(
+                                                  machine); // Workspace::jumps()
+      double most = 0;
+      for (int i = 0; i < 4000; i++) {
+        const auto [a, b] = near_pose(i, angle);
+        if (!a || !b || a->tool.distance(b->tool) > length || a->joint.distance(b->joint) > length)
+          continue;
+        const auto from = frames.frame(*a, body), to_there = frames.frame(*b, body);
+        most = std::accumulate(
+            corners.begin(), corners.end(), most, [&](double yet, const auto &corner) {
+              return std::max(yet, from.to_plane(corner).distance(to_there.to_plane(corner)));
+            });
+      }
+      CHECK(most <= step * (1 + 1e-9));
+      CHECK(most > step / 25); // nor is it far too careful
+    }
+  };
+  const Five five(stem());
+  const auto five_pose = [&](int i, double by) {
+    const V q((i % 80) * 4.5 * deg, (i / 80) * 7.2 * deg);
+    const V on(i % 3 == 0 ? by : i % 3 == 1 ? -by : 0, i % 2 == 0 ? by : -by);
+    return std::pair{five.forward(q), five.forward(q + on)};
+  };
+  compare(five, std::array{Body::ProximalA, Body::DistalA, Body::ProximalB, Body::DistalB},
+          five_pose);
+  const Four four(corner_leg());
+  const auto four_pose = [&](int i, double by) {
+    return std::pair{four.forward(i * 0.09 * deg), four.forward(i * 0.09 * deg + by)};
+  };
+  compare(four, std::array{Body::Crank, Body::Coupler, Body::Rocker}, four_pose);
+
+  // without parts it is what the tool and the joint may move; two that both move add up
+  const auto step_of = [&](const Limits<Five> &config) {
+    return member(parsed(limits_json(five, config)), {"step"}).number;
+  };
+  const double tool = step_of({});
+  CHECK(tool == doctest::Approx(Limits<Five>{}.max_step * 1.12));
+  const Part<double> pin{Body::Tool, {V(0.5, 0)}}, on_crank{Body::ProximalB, {V(0.27, 0)}},
+      frame{Body::Ground, {V(0, 0), V(1, 0)}};
+  CHECK(step_of({.limits = {{.name = "a", .rule = Clearance<double>{pin, frame}}}}) ==
+        doctest::Approx(tool));
+  CHECK(step_of({.limits = {{.name = "a", .rule = Clearance<double>{pin, on_crank}}}}) ==
+        doctest::Approx(tool + 1.5 * Limits<Five>{}.max_step * 0.27));
+  CHECK(step_of({.max_step = 0.01}) == doctest::Approx(0.0112));
 }
 
 TEST_CASE("pose_json: what refuses a pose, by how much, each limit's margin and every body") {
@@ -1010,6 +1076,16 @@ TEST_CASE("the grids: each cell is what the workspace says of the pose at its ce
   const auto many = parsed(tool_grid_json(space, V(0, 0.3), V(0.1, 0.4), 100000, -5));
   CHECK((member(many, {"nx"}).number == 400 && member(many, {"ny"}).number == 1));
   CHECK(member(many, {"cells"}).items.size() == 400);
+  // limits that are not usable have no middle, and each says it refuses
+  auto odd = limits;
+  odd.joint_error = V(-1, 0);
+  const auto no_use = parsed(limits_json(five, odd));
+  CHECK_FALSE(member(no_use, {"valid"}).boolean);
+  CHECK(member(no_use, {"middle"}).items.at(0).is(JsonValue::Kind::Null));
+  CHECK(member(no_use, {"step"}).is(JsonValue::Kind::Null));
+  const auto each = parsed(pose_json(SeatSpace(five, odd), {42 * deg, 147 * deg}));
+  for (const auto &one : member(each, {"refused"}).items)
+    CHECK(one.boolean);
   // limits that are not usable refuse everything
   auto broken = limits;
   broken.limits.push_back({.name = "nothing yet"});
@@ -1134,6 +1210,11 @@ TEST_CASE("moves_json: whether a machine may go there, how far, and the way") {
   const auto over_half =
       parsed(moves_json(unlimited, {-120 * deg, -60 * deg}, {170 * deg, -60 * deg}));
   CHECK(member(over_half, {"joints", "to"}).items.at(0).number == doctest::Approx(-190 * deg));
+  // the end is taken from where the start is, some turns on
+  const auto on_and_on =
+      parsed(moves_json(unlimited, {(600) * deg, -60 * deg}, {250 * deg, -60 * deg}));
+  CHECK(member(on_and_on, {"joints", "from"}).items.at(0).number == doctest::Approx(600 * deg));
+  CHECK(member(on_and_on, {"joints", "to"}).items.at(0).number == doctest::Approx(610 * deg));
   // a middle that the angles are a turn away from
   const SeatSpace centred(open, {.center = V(-120 * deg, -60 * deg)});
   const auto brought = parsed(moves_json(centred, {240 * deg, 300 * deg}, {250 * deg, 290 * deg}));
@@ -1193,6 +1274,27 @@ TEST_CASE("moves_json: whether a machine may go there, how far, and the way") {
   const auto none = parsed(moves_json(LegSpace(turning, outward), {20 * deg}, {-20 * deg}));
   CHECK(member(none, {"joints", "fraction"}).number == 0);
   CHECK(member(none, {"joints", "to"}).items.at(0).number == doctest::Approx(340 * deg));
+  // and with no middle the shorter way from where it is
+  const LegSpace no_middle(turning, {.limits = {outward.limits.back()}});
+  const auto shorter = parsed(moves_json(no_middle, {170 * deg}, {-150 * deg}));
+  CHECK(member(shorter, {"joints", "fraction"}).number == 0);
+  CHECK(member(shorter, {"joints", "to"}).items.at(0).number == doctest::Approx(210 * deg));
+  // along a line a joint may go the other way round than with the joints together
+  const Five round_about({.pivot_a = V(-0.015487835090607416, 0.2837360034696758),
+                          .pivot_b = V(0.033261197619140204, 0.24106415114365515),
+                          .proximal_a = 0.2978416766505689,
+                          .distal_a = 0.3871609860099853,
+                          .proximal_b = 0.3568078273441643,
+                          .distal_b = 0.4734935605898499,
+                          .bend_a = espp::linkage::Bend::Cw,
+                          .bend_b = espp::linkage::Bend::Ccw,
+                          .closure = Side::Left});
+  const auto apart =
+      parsed(moves_json(SeatSpace(round_about, {}), {0.5819634 * deg, -55.5023214 * deg},
+                        {-178.4393505 * deg, 71.9849804 * deg}));
+  CHECK(member(apart, {"line", "ok"}).boolean);
+  CHECK(member(apart, {"line", "to"}).items.at(0).number == doctest::Approx(181.5606495 * deg));
+  CHECK(member(apart, {"joints", "to"}).items.at(0).number == doctest::Approx(-178.4393505 * deg));
 
   // a four-bar's tool has one way: no line
   const Four four(corner_leg());
@@ -1250,6 +1352,8 @@ TEST_CASE("what the page calls: each function asks what it says, of what was set
   CHECK(lk_check(0.3, 3.3) == pose_json(SeatSpace(Five(stopped), {}), {0.3, 3.3}));
   set_stem();
   lk_limits(0, limits.c_str());
+  CHECK(lk_reach(-0.5, -0.4, 0.6, 0.7, 30, 20) ==
+        reach_json(five_bar, V(-0.5, -0.4), V(0.6, 0.7), 30, 20));
   // the other precision has the same limits, and answers in its own
   using FiveF = espp::FiveBar<float>;
   const espp::Workspace<FiveF> single(FiveF(stem().cast<float>()), stem_limits().cast<FiveF>());
@@ -1263,7 +1367,7 @@ TEST_CASE("what the page calls: each function asks what it says, of what was set
   CHECK(contains(lk_check(0.7, 2.5), "\"reason\":\"invalid\""));
   CHECK(lk_limits(0, "{\"limits\":[{\"type\":\"conditioning\",\"holding\":0.1},{}]}") ==
         std::string("{\"valid\":false,\"reason\":\"limit 2: type is missing\",\"limits\":[],"
-                    "\"middle\":[null,null]}"));
+                    "\"middle\":[null,null],\"step\":null}"));
   for (int precision : {0, 1}) {
     lk_precision(precision);
     CHECK(contains(lk_check(0.7, 2.5), "\"ok\":false,\"reason\":\"invalid\""));
