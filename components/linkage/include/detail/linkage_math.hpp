@@ -156,9 +156,10 @@ public:
   }
 
   /// Where it is for ends this far apart; nothing when the links do not reach (to
-  /// the tolerance), and for ends in one place or not finite.
+  /// the tolerance), and for ends in one place (or as good as: there is no telling
+  /// which way the pin is) or not finite.
   std::optional<Place> place(T distance_squared) const {
-    if (!(distance_squared > 0) || distance_squared > furthest_squared_ ||
+    if (!(distance_squared > tiny<T>()) || distance_squared > furthest_squared_ ||
         distance_squared < nearest_squared_)
       return std::nullopt;
     const T inverse = 1 / distance_squared;

@@ -175,7 +175,7 @@ TEST_CASE("gap: overlapping parts give how deep, or that it cannot be told") {
   // way is out?
   const Part<double> ell{.outline = {V(-0.2, 0), V(0.2, 0), V(0.2, 0.02), V(-0.18, 0.02),
                                      V(-0.18, 0.2), V(-0.2, 0.2)}};
-  CHECK(gap_of(ell, placed(0, 0), block, placed(0.05, 0.03)) < 0);
+  CHECK(gap_of(ell, placed(0, 0), block, placed(0.05, 0.03)) == -kInfinity);
   CHECK(gap_of(ell, placed(0, 0), bar, placed(0.05, 0.1, 80)) == -kInfinity);
   // the far side of nothing: one inside the other
   const Part<double> ring{.outline = rectangle(-1, -1, 1, 1)};
@@ -203,20 +203,20 @@ TEST_CASE("gap: a block as wide as the one it sinks into") {
     CHECK(gap_of(a, placed(0, 0), b, placed(0.03, 0.1)) == doctest::Approx(0));
   }
   // the same with a notch in its far side, so not convex: the sides that run along
-  // each other still have no corner inside
+  // each other still have no corner inside, and how far in it is cannot be told
   const Part<double> block{.outline = wide};
   const Part<double> notched{.outline = {V(-0.1, -0.05), V(0.1, -0.05), V(0.1, 0.05), V(0.02, 0.05),
                                          V(0, 0.03), V(-0.02, 0.05), V(-0.1, 0.05)}};
   CHECK(gap_of(block, placed(0, 0), notched, placed(0, 0.101)) == doctest::Approx(0.001));
   CHECK(gap_of(block, placed(0, 0), notched, placed(0, 0.1)) == doctest::Approx(0));
   for (const double depth : {0.0005, 0.002, 0.01})
-    CHECK(gap_of(block, placed(0, 0), notched, placed(0, 0.1 - depth)) == doctest::Approx(-depth));
+    CHECK(gap_of(block, placed(0, 0), notched, placed(0, 0.1 - depth)) == -kInfinity);
   // a shape that is not convex in its own place, and resting in its own notch
   CHECK(gap_of(notched, placed(0, 0), notched, placed(0, 0)) == -kInfinity);
   const Part<double> wedge{.outline = {V(0, 0), V(0.02, 0.02), V(0, 0.2), V(-0.02, 0.02)}};
   CHECK(gap_of(notched, placed(0, 0), wedge, placed(0, 0.03)) == doctest::Approx(0));
   CHECK(gap_of(notched, placed(0, 0), wedge, placed(0, 0.031)) > 0);
-  CHECK(gap_of(notched, placed(0, 0), wedge, placed(0, 0.028)) < -0.001);
+  CHECK(gap_of(notched, placed(0, 0), wedge, placed(0, 0.028)) == -kInfinity);
   // with something round both, resting is just another depth
   const Part<double> padded{.outline = wide, .radius = 0.01};
   for (double y = 0.09; y <= 0.13; y += 0.001)
@@ -1439,6 +1439,15 @@ TEST_CASE("every body and point of both linkages is where it should be") {
     CHECK(u.margin(0, pose) - 2 == doctest::Approx(expected.x()).epsilon(1e-9));
     CHECK(v.margin(0, pose) - 2 == doctest::Approx(expected.y()).epsilon(1e-9));
   };
+  // a fixed one, which no region is for, by how far from a line through it another is
+  const auto line_from = [&](const auto &linkage, const auto &pose, const PointSide<double> &rule,
+                             const V &from, const V &to, const V &other) {
+    using Space = Workspace<std::decay_t<decltype(linkage)>>;
+    const Space side(linkage, {.limits = {{.name = "side", .rule = rule}}});
+    REQUIRE(side.is_valid());
+    CHECK(side.margin(0, pose) ==
+          doctest::Approx((to - from).cross(other - from) / to.distance(from)).epsilon(1e-9));
+  };
   int poses = 0;
   while (poses < 50) {
     const auto pose = five.inverse(V(x(rng), y(rng)));
@@ -1456,8 +1465,10 @@ TEST_CASE("every body and point of both linkages is where it should be") {
       CHECK(std::isnan(space.frame(*pose, body).origin.x()));
     measured(five, *pose, Point::Tool, pose->tool);
     measured(five, *pose, Point::Joint, pose->joint);
-    measured(five, *pose, Point::PivotA, c.pivot_a);
-    measured(five, *pose, Point::PivotB, c.pivot_b);
+    line_from(five, *pose, {Point::PivotA, Point::KneeB, Point::KneeA}, c.pivot_a, pose->knee_b,
+              pose->knee_a);
+    line_from(five, *pose, {Point::PivotB, Point::KneeA, Point::KneeB}, c.pivot_b, pose->knee_a,
+              pose->knee_b);
     measured(five, *pose, Point::KneeA, pose->knee_a);
     measured(five, *pose, Point::KneeB, pose->knee_b);
   }
@@ -1483,8 +1494,10 @@ TEST_CASE("every body and point of both linkages is where it should be") {
         CHECK(std::isnan(leg.frame(*pose, body).along.x()));
       measured(four, *pose, Point::Tool, pose->tool);
       measured(four, *pose, Point::Joint, pose->joint);
-      measured(four, *pose, Point::PivotA, config.pivot_a);
-      measured(four, *pose, Point::PivotB, config.pivot_b);
+      line_from(four, *pose, {Point::PivotA, Point::Joint, Point::CrankPin}, config.pivot_a,
+                pose->joint, pose->crank_pin);
+      line_from(four, *pose, {Point::PivotB, Point::CrankPin, Point::Joint}, config.pivot_b,
+                pose->crank_pin, pose->joint);
       measured(four, *pose, Point::CrankPin, pose->crank_pin);
     }
   }
@@ -1506,9 +1519,13 @@ TEST_CASE("a linkage takes only its own bodies and points, and points whose side
         {.body = body, .outline = {V(0, 0)}},
         {.body = body == Body::Ground ? Body::Tool : Body::Ground, .outline = {V(1, 1)}}};
   };
-  for (const Point p : {Point::Tool, Point::Joint, Point::PivotA, Point::PivotB}) {
+  for (const Point p : {Point::Tool, Point::Joint}) {
     CHECK(wants(five, zone(p)));
     CHECK(wants(four, zone(p)));
+  }
+  for (const Point p : {Point::PivotA, Point::PivotB}) { // they stay where they are
+    CHECK_FALSE(wants(five, zone(p)));
+    CHECK_FALSE(wants(four, zone(p)));
   }
   for (const Point p : {Point::KneeA, Point::KneeB}) {
     CHECK(wants(five, zone(p)));
@@ -2526,6 +2543,25 @@ TEST_CASE("the linkage's stops: the quick look and the angle agree") {
   CHECK(close > 300);
 }
 
+TEST_CASE("the linkage's stops are at the angles its points make, not what a pose says") {
+  auto config = golden_five_bar::stem_seat().config;
+  const auto pose = Five(config).inverse(V(0.12, 0.35));
+  REQUIRE(pose);
+  for (const double inside : {0.0004, -0.0004}) {
+    config.knee_a = AngleRange<double>{pose->knee_angle_a - inside, pose->knee_angle_a + 1};
+    const Five five(config);
+    for (const double says : {-0.001, 0.0, 0.001}) { // near enough to be the same pose
+      auto stated = *pose;
+      stated.knee_angle_a += says;
+      REQUIRE(five.matches(stated));
+      const auto check = SeatSpace(five, {}).check(stated);
+      CHECK(check.ok() == (inside > 0));
+      if (!check.ok())
+        CHECK(check.margin == doctest::Approx(inside));
+    }
+  }
+}
+
 TEST_CASE("any unit of length gives the same answers, in float") {
   // metres, millimetres, and up to where a float can still multiply four of them
   std::vector<int> answers;
@@ -2572,33 +2608,323 @@ TEST_CASE("any unit of length gives the same answers, in float") {
   CHECK(refused > 1000);
   // and further than that it is refused, not worked out wrong
   for (const double unit : {1e-6, 1e7}) {
-    const SeatSpace space(Five({.pivot_b = V(unit, 0),
-                                .proximal_a = unit,
-                                .distal_a = unit,
-                                .proximal_b = unit,
-                                .distal_b = unit}),
-                          {});
+    const Five five({.pivot_b = V(unit, 0),
+                     .proximal_a = unit,
+                     .distal_a = unit,
+                     .proximal_b = unit,
+                     .distal_b = unit});
+    const Workspace<FiveBar<float>> space(FiveBar<float>(five.config().cast<float>()), {});
     CHECK_FALSE(space.is_valid());
-    CHECK(space.problem() == "the linkage");
+    CHECK(space.problem() == "the linkage's size, in its unit of length");
+    CHECK(SeatSpace(five, {}).is_valid()); // a double goes a lot further
   }
 }
 
 TEST_CASE("a line to where the tool is already holds it there") {
   const auto five = stem();
-  const SeatSpace space(five, stem_config());
+  auto careful = stem_config();
+  careful.joint_error = V(deg(1), deg(1));
   int held = 0;
-  for (double x = -0.05; x < 0.3; x += 0.0217) {
-    for (double y = 0.2; y < 0.58; y += 0.0217) {
-      const auto pose = five.inverse(V(x, y));
-      if (!pose || five.singularity(*pose).parallel < 0.05)
-        continue;
-      const auto stay = space.check_line(*pose, pose->tool);
-      CHECK(stay.ok());
-      CHECK(stay.inside == space.check(*pose).ok());
-      held += !stay.inside;
+  for (const auto &space : {SeatSpace(five, stem_config()), SeatSpace(five, careful)}) {
+    for (double x = -0.15; x < 0.4; x += 0.0117) {
+      for (double y = 0.05; y < 0.62; y += 0.0117) {
+        const auto pose = five.inverse(V(x, y));
+        if (!pose)
+          continue;
+        // beside a singular pose as well, where solving for it again would turn the joints
+        const auto stay = space.check_line(*pose, pose->tool);
+        CHECK(stay.ok());
+        CHECK(stay.inside == space.check(*pose).ok());
+        CHECK(stay.pose.tool == pose->tool);
+        CHECK(std::abs(std::remainder(stay.pose.q.x() - pose->q.x(), deg(360))) < 1e-12);
+        CHECK(std::abs(std::remainder(stay.pose.q.y() - pose->q.y(), deg(360))) < 1e-12);
+        held += !stay.inside;
+      }
     }
   }
-  CHECK(held > 20);
+  CHECK(held > 1000);
+}
+
+// --- found by a review: what it takes to keep a promise ----------------------
+
+TEST_CASE("a move with a joint error: none of the poses goes further than a step at once") {
+  // one of them can be much nearer to a singular pose than the one commanded, and cross
+  // a zone while that hardly moves
+  const auto five = stem();
+  const auto from = five.forward(V(-1.48, -0.471)), to = five.forward(V(-1.481, -0.445));
+  REQUIRE(from);
+  REQUIRE(to);
+  const SeatSpace zone(
+      five, {.limits = {{.name = "post",
+                         .rule = PointRegion<double>{.outline = {V(.2762, -.2018), V(.2715, -.1913),
+                                                                 V(.261, -.196), V(.2657, -.2065)},
+                                                     .keep_out = true},
+                         .keep = 0.0049}},
+             .joint_error = V(0.0175, 0.0175)});
+  REQUIRE(zone.is_valid());
+  REQUIRE(zone.check(*from).ok());
+  REQUIRE(zone.check(*to).ok());
+  CHECK_FALSE(zone.check(*five.forward(V(-1.48096, -0.446125))).ok()); // on the way
+  const auto across = zone.check_move(*from, *to);
+  CHECK_FALSE(across.ok());
+  CHECK(across.check.reason == SeatReason::Limit);
+
+  // so for any linkage: watch every pose that is looked at
+  std::mt19937 random(21);
+  std::uniform_real_distribution<double> u(0, 1);
+  int moves = 0, singular = 0;
+  for (int n = 0; n < 8000; n++) {
+    const Five any({.pivot_b = V(0.1 + 0.3 * u(random), 0),
+                    .proximal_a = 0.1 + 0.3 * u(random),
+                    .distal_a = 0.1 + 0.4 * u(random),
+                    .proximal_b = 0.1 + 0.3 * u(random),
+                    .distal_b = 0.1 + 0.4 * u(random),
+                    .tool = V(0.2 * u(random), 0.1 * u(random)),
+                    .closure = n % 2 ? Side::Left : Side::Right});
+    const auto start = any.forward(V(6 * u(random) - 3, 6 * u(random) - 3));
+    if (!start)
+      continue;
+    const auto end = any.forward(start->q + V(0.06 * u(random) - 0.03, 0.06 * u(random) - 0.03));
+    if (!end)
+      continue;
+    std::vector<Five::Pose> last, now;
+    double furthest = 0;
+    const size_t each = n % 3 == 0 ? 3 : 9;
+    const SeatSpace watched(
+        any, {.limits = {{.name = "watch", .rule = SeatSpace::Custom([&](const Five::Pose &p) {
+                                             now.push_back(p);
+                                             if (now.size() == each) {
+                                               for (size_t i = 0; i < last.size(); i++) {
+                                                 furthest = std::max(
+                                                     {furthest, now[i].tool.distance(last[i].tool),
+                                                      now[i].joint.distance(last[i].joint)});
+                                               }
+                                               last.swap(now);
+                                               now.clear();
+                                             }
+                                             return 1.0;
+                                           })}},
+              .joint_error = V(0.02, each == 3 ? 0 : 0.02)});
+    const auto &c = any.config();
+    const double size = c.proximal_a + c.distal_a + c.proximal_b + c.distal_b + c.tool.magnitude();
+    for (const bool line : {false, true}) {
+      last.clear();
+      now.clear();
+      furthest = 0;
+      // (where some of them do not close there is no telling which is which)
+      const auto move =
+          line ? watched.check_line(*start, end->tool) : watched.check_move(*start, *end);
+      if (move.check.reason == SeatReason::NoPose || !move.inside)
+        continue;
+      moves++;
+      singular += any.singularity(*start).parallel < 0.3;
+      CHECK(furthest <= watched.config().max_step * size * (1 + 1e-9));
+    }
+  }
+  CHECK(moves > 2000);
+  CHECK(singular > 50);
+}
+
+TEST_CASE("found in a part that is not convex: no move, but as convex pieces a way out") {
+  // how deep it was measured to be got less while the two went further into each other
+  const Four four({.pivot_b = V(0.5, 0), .crank = 0.2, .coupler = 0.5, .rocker = 0.4});
+  const auto from = four.forward(1.03), further_in = four.forward(0.95);
+  REQUIRE(from);
+  REQUIRE(further_in);
+  const Part<double> ground{.outline = {V(-.24, .2), V(.11, .16), V(-.42, .06)}};
+  const auto on_crank = [](std::vector<V> outline) {
+    return Part<double>{.body = Body::Crank, .outline = std::move(outline)};
+  };
+  const CornerSpace whole(
+      four,
+      {.limits = {{.name = "whole",
+                   .rule = Clearance<double>{
+                       on_crank({V(-.57, .05), V(-.08, .08), V(.4, 0), V(-.06, .51)}), ground}}}});
+  REQUIRE(whole.is_valid());
+  CHECK(whole.margin(0, *from) == -kInfinity);
+  for (double q = 0; q < 2; q += 0.05) {
+    if (const auto to = four.forward(q))
+      CHECK_FALSE(whole.check_move(*from, *to).ok());
+  }
+  CHECK_FALSE(whole.check_move(*from, *further_in).ok());
+
+  // a hook on the crank whose tip is 5 mm in a block ahead of it, whole and in two pieces
+  const auto block = Part<double>::from_drawing(Body::Ground, {}, [&] {
+    auto corners = rectangle(0.1, 0.075, 0.25, 0.2); // seen from the crank
+    for (auto &corner : corners)
+      corner = whole.frame(*from, Body::Crank).to_plane(corner);
+    return corners;
+  }());
+  const CornerSpace hook(
+      four, {.limits = {{.name = "hook",
+                         .rule = Clearance<double>{on_crank({V(0, -.01), V(.2, -.01), V(.2, .08),
+                                                             V(.18, .08), V(.18, .01), V(0, .01)}),
+                                                   block}}}});
+  const CornerSpace pieces(
+      four,
+      {.limits = {{.name = "shank",
+                   .rule = Clearance<double>{on_crank(rectangle(0, -.01, .2, .01)), block}},
+                  {.name = "tip",
+                   .rule = Clearance<double>{on_crank(rectangle(.18, -.01, .2, .08)), block}}}});
+  REQUIRE(hook.is_valid());
+  REQUIRE(pieces.is_valid());
+  CHECK(hook.margin(0, *from) == -kInfinity);
+  CHECK(pieces.margin(1, *from) == doctest::Approx(-0.005));
+  const auto back = four.forward(0.8), on = four.forward(1.05);
+  REQUIRE(back);
+  REQUIRE(on);
+  CHECK_FALSE(hook.check_move(*from, *back).ok());
+  const auto out = pieces.check_move(*from, *back);
+  CHECK(out.ok());
+  CHECK_FALSE(out.inside);
+  CHECK(pieces.check(out.pose).ok());
+  CHECK_FALSE(pieces.check_move(*from, *on).ok());
+}
+
+TEST_CASE("float: how far in counts as touching does not grow with the parts, or the distance") {
+  using FiveF = FiveBar<float>;
+  using F = espp::Vector2d<float>;
+  for (const double origin : {0.0, 20.0, 100.0}) {
+    auto config = golden_five_bar::stem_seat().config;
+    config.pivot_a = config.pivot_a + V(origin, 0);
+    config.pivot_b = config.pivot_b + V(origin, 0);
+    const FiveF five(config.cast<float>());
+    const auto &c = five.config();
+    const float size = c.proximal_a + c.distal_a + c.proximal_b + c.distal_b + c.tool.magnitude();
+    const float documented = 256 * std::numeric_limits<float>::epsilon() * size;
+    const auto pose = five.inverse(F(float(origin + 0.12), 0.35f));
+    REQUIRE(pose);
+    for (const float wall : {0.2f, 20.0f}) {
+      for (const float in : {-3.0f, -2.0f, -0.25f, 0.25f, 2.0f, 3.0f}) {
+        // a pin on the tool, this far in a wall (< 0: off it)
+        const float side = pose->tool.x() + in * documented, up = pose->tool.y();
+        const Workspace<FiveF> space(
+            five,
+            {.limits = {{.name = "wall",
+                         .rule = Clearance<float>{
+                             {.body = Body::Tool, .outline = {F(0, 0)}},
+                             {.outline = {F(side - wall, up - wall), F(side, up - wall),
+                                          F(side, up + wall), F(side - wall, up + wall)}}}}}});
+        REQUIRE(space.is_valid());
+        CAPTURE(origin);
+        CAPTURE(wall);
+        CAPTURE(in);
+        CHECK(space.check(*pose).ok() == (in < 1));
+        CHECK(std::abs(space.margin(0, *pose) + in * documented) < 0.5f * documented);
+      }
+    }
+  }
+}
+
+TEST_CASE("Part::from_drawing: a corner along a straight side does not make it hollow") {
+  // a plate with a corner halfway along each side, drawn a long way from the origin
+  std::mt19937 random(22);
+  std::uniform_real_distribution<double> u(0, 1);
+  const auto plates = [&]<typename T>(T) {
+    using Vec = espp::Vector2d<T>;
+    for (int n = 0; n < 2000; n++) {
+      const double far = std::pow(10, 2 * u(random)), turn = n % 4 ? 6.3 * u(random) : 0;
+      const V at(far, -far * u(random)), x = V(std::cos(turn), std::sin(turn)) * 0.02;
+      std::vector<Vec> drawn;
+      for (const V &c :
+           {V(0, 0), V(.5, 0), V(1, 0), V(1, .5), V(1, 1), V(.5, 1), V(0, 1), V(0, .5)}) {
+        const V p = at + x * c.x() + x.perpendicular() * c.y();
+        drawn.push_back(Vec(T(p.x()), T(p.y())));
+      }
+      const double a = 6.3 * u(random);
+      const Frame<T> frame{.origin = Vec(T(at.x() + 0.1), T(at.y())),
+                           .along = Vec(T(std::cos(a)), T(std::sin(a)))};
+      const auto part = Part<T>::from_drawing(Body::DistalA, frame, drawn);
+      CHECK(part.is_valid());
+      CHECK(part.outline.size() == 4);
+      CHECK(Bounds<T>::of(part).convex);
+    }
+  };
+  plates(0.0);
+  plates(0.0f);
+  // nor does one in a file with 6 decimals, a side of any slope
+  for (int n = 0; n < 2000; n++) {
+    const double turn = 6.3 * u(random);
+    const V x = V(std::cos(turn), std::sin(turn)) * 0.1;
+    std::vector<V> outline;
+    for (const V &c :
+         {V(0, 0), V(.5, 0), V(1, 0), V(1, .3), V(1, 1), V(.7, 1), V(0, 1), V(0, .9)}) {
+      const V p = x * c.x() + x.perpendicular() * c.y();
+      outline.push_back(V(std::round(p.x() * 1e6) / 1e6, std::round(p.y() * 1e6) / 1e6));
+    }
+    auto dented = outline;
+    dented[1] = dented[1] * 0.999 + dented[5] * 0.001; // but a dent of 0.1 mm does
+    if (n % 2) {
+      std::reverse(outline.begin(), outline.end());
+      std::reverse(dented.begin(), dented.end());
+    }
+    CHECK(Bounds<double>::of(Part<double>{.outline = outline}).convex);
+    CHECK_FALSE(Bounds<double>::of(Part<double>{.outline = dented}).convex);
+  }
+  // a hollow side in many short steps is hollow, though each is all but straight
+  std::vector<V> bowl{V(1, 1), V(-1, 1)};
+  for (int i = 0; i <= 2000; i++) {
+    const double at = -1 + i / 1000.0;
+    bowl.push_back(V(at, 0.02 * (1 - at * at)));
+  }
+  CHECK(Part<double>{.outline = bowl}.is_valid());
+  CHECK_FALSE(Bounds<double>::of(Part<double>{.outline = bowl}).convex);
+  // and so is one with a slit too narrow to be much of an area
+  const Part<double> slit{
+      .outline = {V(0, 0), V(1, 0), V(1, 1), V(0.500001, 1), V(0.5, 0.4), V(0.499999, 1), V(0, 1)}};
+  CHECK(slit.is_valid());
+  CHECK_FALSE(Bounds<double>::of(slit).convex);
+  // the others stay, and so does one that is hollow on purpose
+  const std::vector<V> hollow{V(0, 0), V(1, 0), V(1, 1), V(0.5, 0.999), V(0, 1)};
+  CHECK(Part<double>::from_drawing(Body::Ground, {}, hollow).outline.size() == 5);
+  CHECK_FALSE(Bounds<double>::of(Part<double>::from_drawing(Body::Ground, {}, hollow)).convex);
+}
+
+TEST_CASE("a line to the edge of the reach gets there, however fine the steps") {
+  // the crank turns with the root of the way that is left, so the last steps are short
+  const Five five({.pivot_b = V(0.2, 0),
+                   .proximal_a = 0.3,
+                   .distal_a = 0.3,
+                   .proximal_b = 0.35,
+                   .distal_b = 0.35,
+                   .tool = V(0.05, 0)});
+  for (const double max_step : {0.0043633231, 3e-4, 1e-4, 3e-5}) {
+    CAPTURE(max_step);
+    const SeatSpace space(five, {.max_step = max_step});
+    int there = 0;
+    for (double angle = 50; angle < 130; angle += 9) {
+      CAPTURE(angle);
+      const V way(std::cos(deg(angle)), std::sin(deg(angle)));
+      const auto from = five.inverse(way * 0.62), to = five.inverse(way * 0.65); // arm A straight
+      if (!from || !to)
+        continue;
+      there++;
+      const auto move = space.check_line(*from, way * 0.65);
+      CHECK(move.ok());
+      CHECK(move.fraction == 1);
+      CHECK(move.pose.tool.distance(way * 0.65) < 1e-9);
+      // and past it is still past it
+      CHECK_FALSE(space.check_line(*from, way * 0.651).ok());
+    }
+    CHECK(there > 3);
+  }
+}
+
+TEST_CASE("holding torque: a strong joint does not loosen the limit of a weak one") {
+  const auto five = stem();
+  const auto pose = five.inverse(V(0.12, 0.35));
+  REQUIRE(pose);
+  const V load(0, 2000);
+  const auto torque = five.joint_torques(*pose, load);
+  REQUIRE(torque);
+  for (const double spare : {-1e-9, 1e-9}) {
+    const SeatSpace space(five,
+                          {.limits = {{.name = "weak",
+                                       .rule = HoldingTorque<double>{
+                                           load, V(1e9, std::abs(torque->y()) * (1 + spare))}}}});
+    REQUIRE(space.is_valid());
+    CHECK(space.check(*pose).ok() == (spare > 0));
+  }
 }
 
 TEST_CASE("a side of a line that has shrunk to a point is refused") {

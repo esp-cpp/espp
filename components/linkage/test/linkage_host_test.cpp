@@ -867,6 +867,67 @@ TEST_CASE("float: with the distal links in line, inverse() finds what forward() 
   CHECK(found > 200);
 }
 
+TEST_CASE_TEMPLATE("with the tool on knee A, arm A cannot move it: singular everywhere", T, float,
+                   double) {
+  // back along distal A by its length, or all but
+  for (const T short_of : {T(0), T(20) * std::numeric_limits<T>::epsilon()}) {
+    const FiveBar<T> five({.pivot_b = espp::Vector2d<T>(T(0.3), 0),
+                           .proximal_a = T(0.2),
+                           .distal_a = T(0.3),
+                           .proximal_b = T(0.2),
+                           .distal_b = T(0.25),
+                           .tool = espp::Vector2d<T>(short_of - T(0.3), 0)});
+    REQUIRE(five.is_valid());
+    int poses = 0;
+    for (T a = -3; a < 3; a += T(0.21)) {
+      for (T b = -3; b < 3; b += T(0.21)) {
+        const auto pose = five.forward(espp::Vector2d<T>(a, b));
+        if (!pose)
+          continue;
+        poses++;
+        CHECK(pose->tool.distance(pose->knee_a) < T(100) * std::numeric_limits<T>::epsilon());
+        CHECK(five.singularity(*pose).serial_a == 0);
+        CHECK(five.singularity(*pose).is_singular(0));
+        CHECK_FALSE(five.inverse_jacobian(*pose));
+        CHECK(five.inverse_all(pose->tool).empty()); // it leaves arm B free
+      }
+    }
+    CHECK(poses > 100);
+  }
+}
+
+TEST_CASE("float: a knee's angle is as good with a short crank a long way from the origin") {
+  const FiveBar<double> exact(FiveBar<double>({.pivot_a = V(3, -2),
+                                               .pivot_b = V(3.2, -2),
+                                               .proximal_a = 0.03,
+                                               .distal_a = 0.3,
+                                               .proximal_b = 0.03,
+                                               .distal_b = 0.3})
+                                  .config()
+                                  .cast<float>()
+                                  .cast<double>());
+  const FiveBar<float> five(exact.config().cast<float>());
+  double most = 0;
+  int poses = 0;
+  for (float a = -3; a < 3; a += 0.037f) {
+    for (float b = -3; b < 3; b += 0.041f) {
+      const auto pose = five.forward(espp::Vector2d<float>(a, b));
+      const auto truth = exact.forward(V(a, b));
+      if (!pose || !truth)
+        continue;
+      poses++;
+      const auto off = [](double x, double y) {
+        return std::abs(std::remainder(x - y, 2 * std::numbers::pi));
+      };
+      most = std::max({most, off(pose->knee_angle_a, truth->knee_angle_a),
+                       off(pose->knee_angle_b, truth->knee_angle_b)});
+    }
+  }
+  CHECK(poses > 3000);
+  // (6e-6 if the cranks' directions come from their ends, which round there)
+  CHECK(most < 3e-6);
+}
+
 TEST_CASE_TEMPLATE("an arm folded right back over itself, at the inner end of its reach", T, float,
                    double) {
   using Linkage = FiveBar<T>;

@@ -65,8 +65,10 @@ template <std::floating_point T> struct Frame {
  * One point is a pin (or a wheel), two a bar with round ends, three or more a
  * closed outline, convex or not, its corners in order either way round. `radius`
  * is added all round: a pin's radius, half a bar's width, a fillet, or a cable's
- * bulk. Give a shape that is not convex as a few that are, where a machine may
- * have to get out of touching it: gap() then always tells how far that is.
+ * bulk. Give a shape that is not convex (dents of up to 1/100000 of its size do not
+ * count: they are a file's rounding) as a few that are, each in a limit of its
+ * own: gap() then tells how far in a machine is that is found touching it, and so
+ * whether a move takes it out. For one that is not convex it cannot.
  *
  * Give one part for each layer that matters: two parts that pass each other in
  * different planes should not be compared.
@@ -89,9 +91,16 @@ template <std::floating_point T> struct Part {
    *        workspace with no limits yet).
    * @param drawn The outline in the plane, in that pose.
    * @param radius Added all round.
+   * @return The part. Corners along a straight side are left out: a long way from the
+   *         drawing's origin they round off it, and the outline is not convex any more.
    */
   static Part from_drawing(Body body, const Frame<T> &frame, std::vector<Vector2d<T>> drawn,
                            T radius = T(0)) {
+    if (linkage::detail::usable_outline(drawn, 3)) {
+      const T rounding = T(8) * std::numeric_limits<T>::epsilon() *
+                         (linkage::detail::reach_of(drawn) + frame.origin.magnitude());
+      drawn = linkage::detail::without_corners_in_line(std::move(drawn), rounding);
+    }
     std::transform(drawn.begin(), drawn.end(), drawn.begin(),
                    [&](const auto &p) { return frame.to_body(p); });
     return {.body = body, .outline = std::move(drawn), .radius = radius};
@@ -110,7 +119,7 @@ template <std::floating_point T> struct Part {
 template <std::floating_point T> struct Bounds {
   Vector2d<T> centre{}; ///< in the body's frame
   T radius{0};          ///< reaches every point of the part, its own radius included
-  bool convex{false};   ///< whether its outline is, but for rounding
+  bool convex{false};   ///< whether its outline is, but for dents of 1/100000 of its size
 
   /// Round a part.
   static Bounds of(const Part<T> &part) {
@@ -212,11 +221,9 @@ protected:
  * @param rounding How far apart, or in each other, still counts as touching: at
  *        least what the parts themselves round by.
  * @return The distance between them, 0 when they touch, < 0 when they overlap: by
- *         how far, as the shortest move that takes them apart. When one is not
- *         convex it is how deep the edges of one end in the other instead, or
- *         minus infinity when one runs right through the other, so there is no
- *         telling which way is out. NaN when a frame is not finite or
- *         a part has no corners.
+ *         how far, as the shortest move that takes them apart. Minus infinity when
+ *         they overlap and one is not convex: there is no telling how far that is, or
+ *         which way is out. NaN when a frame is not finite or a part has no corners.
  *
  * The parts may belong to different linkages, if their frames are in one plane.
  */

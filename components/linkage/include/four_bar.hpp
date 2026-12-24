@@ -564,7 +564,7 @@ protected:
       // the parallelogram's joint, exact where the links line up as well
       p.joint = p.crank_pin + base_;
       if (!parallel()) {
-        if (!((p.crank_pin - c.pivot_b).magnitude_squared() > 0))
+        if (!((p.crank_pin - c.pivot_b).magnitude_squared() > linkage::detail::tiny<T>()))
           return false; // a crossed rhombus folded on itself: any joint would do
         p.joint = mirrored(p.joint, p.crank_pin, c.pivot_b);
       }
@@ -633,13 +633,16 @@ protected:
             sine};
   }
 
-  /// Add the pose at a crank angle, if it is in the travel and not one already
-  /// there.
-  void add(T q, Solutions &out) const {
+  /// Add the pose at a crank angle, if its tool is at the value, it is in the travel
+  /// and not one already there. The tool is somewhere else where the joint flips over,
+  /// as a kite's does (crank and base of one length, coupler and rocker of another)
+  /// when the crank's pin passes pivot B.
+  void add(T q, const Vector &n, T value, Solutions &out) const {
     if (config_.travel)
       q = unwrap_angle(q, (config_.travel->min + config_.travel->max) / 2);
     const auto pose = forward(q);
-    if (!pose || !within_travel(*pose) || out.count == out.poses.size())
+    if (!pose || !within_travel(*pose) || out.count == out.poses.size() ||
+        std::abs(n.dot(pose->tool) - value) > linkage::detail::straight_tolerance<T>() * size_)
       return;
     if (std::any_of(out.begin(), out.end(), [&](const Pose &p) {
           return std::abs(angle_difference(p.q, q)) <= merge_tolerance();
@@ -667,7 +670,7 @@ protected:
   /// turn, and the rocker's direction is the crank's.
   void solve_parallel(const Vector &n, T value, Solutions &out) const {
     const auto &c = config_;
-    const auto visit = [&](T q) { add(wrap_angle(q), out); };
+    const auto visit = [&](T q) { add(wrap_angle(q), n, value, out); };
     if (c.tool_link == Link::Rocker) {
       turns_to(n, value, c.pivot_b + c.parallel_offset, Vector{c.rocker + c.tool.x(), c.tool.y()},
                visit);
@@ -690,7 +693,7 @@ protected:
                  // the crank reaches that joint in either assembly: keep the machine's
                  const Vector pin = c.pivot_a + cranks[i] * c.crank;
                  if (linkage::detail::on_side(pin, c.pivot_b, joint, joint_left(pin)))
-                   add(linkage::detail::angle_of(cranks[i]), out);
+                   add(linkage::detail::angle_of(cranks[i]), n, value, out);
                }
              });
   }
@@ -744,12 +747,12 @@ protected:
     const auto cross = [&](const Sample &a, const Sample &b) {
       if (a.past() == b.past())
         return false;
-      add(bisect(a, b, [&](const Sample &s) { return s.past() == a.past(); }).q, out);
+      add(bisect(a, b, [&](const Sample &s) { return s.past() == a.past(); }).q, n, value, out);
       return true;
     };
     const auto touch = [&](const Sample &s) {
       if (std::abs(s.above) <= length_tolerance_ / 32)
-        add(s.q, out);
+        add(s.q, n, value, out);
       else if (!near_miss || std::abs(s.above) < std::abs(near_miss->above))
         near_miss = s;
     };
@@ -789,7 +792,7 @@ protected:
       last = next;
     }
     if (out.empty() && near_miss && std::abs(near_miss->above) <= length_tolerance_)
-      add(near_miss->q, out);
+      add(near_miss->q, n, value, out);
   }
 
   /// Whether a configuration is usable: is_valid().

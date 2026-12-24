@@ -130,7 +130,9 @@ template <std::floating_point T> struct PointSide {
  *
  * Usually with Limit::keep, the gap to leave. Parts that overlap in the model
  * have a margin < 0 by the shortest move that takes them apart, or minus infinity
- * when one is not convex and the other runs right through it (see linkage::gap()).
+ * when one is not convex (see linkage::gap()): then no move is allowed, not even out.
+ * Where a machine may be found like that, give such a part as convex pieces, each in
+ * a limit of its own.
  */
 template <std::floating_point T> struct Clearance {
   Part<T> a{}; ///< one part
@@ -149,7 +151,8 @@ template <std::floating_point T> struct Clearance {
  *        or their speeds run away. Margin: a sine.
  *
  * Both are |sin| of an angle between two links, 0 where they line up and 1 where
- * they are square (see FiveBar::Singularity, FourBar::Singularity).
+ * they are square (see FiveBar::Singularity, FourBar::Singularity). Limit::keep adds to
+ * both of them, also to one left at 0.
  */
 template <std::floating_point T> struct Conditioning {
   /// At least this between the links that hold the joint: a five-bar's distal

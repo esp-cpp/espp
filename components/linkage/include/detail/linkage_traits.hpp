@@ -159,8 +159,8 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
       if (range)
         margin = std::min(margin, stop.well_inside(bend) ? T(0) : range->depth(angle_of(bend)));
     };
-    knee(c.knee_a, stops.knee_a, five.knee_a_bend(pose));
-    knee(c.knee_b, stops.knee_b, five.knee_b_bend(pose));
+    knee(c.knee_a, stops.knee_a, five.bend(pose.knee_a - c.pivot_a, pose.joint - pose.knee_a));
+    knee(c.knee_b, stops.knee_b, five.bend(pose.knee_b - c.pivot_b, pose.joint - pose.knee_b));
     return margin;
   }
   /// The middle of a joint's travel, where the linkage's own configuration gives it.
@@ -199,7 +199,9 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return five.close(q, arms[0], arms[1], pose);
   }
   /// Fill in the other angles.
-  static void set_angles(const Linkage &five, Pose &pose) { five.set_knee_angles(pose); }
+  static void set_angles(const Linkage &, Pose &pose, const Arms &arms) {
+    Linkage::set_knee_angles(pose, arms[0], arms[1]);
+  }
   /// The configured assembly with the tool here, its knees where they may be, without
   /// its other angles.
   static std::optional<Pose> solve(const Linkage &five, const Vector &tool) {
@@ -319,7 +321,9 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
   static bool close(const Linkage &four, const Joints &q, const Arms &arms, Pose &pose) {
     return four.close(q, arms[0], pose);
   }
-  static void set_angles(const Linkage &four, Pose &pose) { four.set_link_angles(pose); }
+  static void set_angles(const Linkage &four, Pose &pose, const Arms &) {
+    four.set_link_angles(pose);
+  }
 };
 } // namespace detail
 } // namespace linkage

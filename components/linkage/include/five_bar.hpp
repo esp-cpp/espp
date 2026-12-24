@@ -347,12 +347,15 @@ public:
     if (!valid_)
       return;
     const T tolerance = linkage::detail::length_tolerance(size_);
+    // with the tool on knee A, but for rounding, arm A has no direction from there and
+    // no bend: 0 stands for that, and either bend is as good
+    const bool on_knee = !(reach_a_ > tolerance);
     inverse_ = {.proximal_a = 1 / config.proximal_a,
                 .distal_a = 1 / config.distal_a,
                 .proximal_b = 1 / config.proximal_b,
                 .distal_b = 1 / config.distal_b,
-                .reach_a = 1 / reach_a_};
-    lengths_a_ = config.proximal_a * reach_a_;
+                .reach_a = on_knee ? T(0) : 1 / reach_a_};
+    lengths_a_ = config.proximal_a * (on_knee ? size_ : reach_a_);
     lengths_b_ = config.proximal_b * config.distal_b;
     distals_ = {config.distal_a, config.distal_b, tolerance};
     arm_a_ = {config.proximal_a, reach_a_, tolerance};
@@ -380,10 +383,11 @@ public:
   std::optional<Pose> forward(const Vector &q) const {
     if (!valid_ || !linkage::detail::finite(q))
       return std::nullopt;
+    const Vector arm_a = arm_a_at(q.x()), arm_b = arm_b_at(q.y());
     Pose pose;
-    if (!close(q, arm_a_at(q.x()), arm_b_at(q.y()), pose))
+    if (!close(q, arm_a, arm_b, pose))
       return std::nullopt;
-    set_knee_angles(pose);
+    set_knee_angles(pose, arm_a, arm_b);
     return pose;
   }
 
@@ -404,7 +408,7 @@ public:
       if (!branch_matches(p))
         return false;
       set_joint_angles(p, u_a, u_b);
-      set_knee_angles(p);
+      set_knee_angles(p, u_a, u_b);
       if (within_knee_ranges(p))
         found = p;
       return found.has_value();
@@ -430,7 +434,7 @@ public:
     const bool left = config_.closure == Side::Left;
     assemblies(tool, [&](Pose &p, const Vector &u_a, const Vector &u_b) {
       set_joint_angles(p, u_a, u_b);
-      set_knee_angles(p);
+      set_knee_angles(p, u_a, u_b);
       // labels by the same tests as branch_matches(): within its tolerance a
       // knee or the joint takes the configured label
       const bool a = bends_a(p, ccw_a), b = bends_b(p, ccw_b), side = closes(p, left);
@@ -535,8 +539,8 @@ public:
     // proximal_a reach_a sin and proximal_b distal_b sin of each arm's bend
     const T sin_a = (p.knee_a - c.pivot_a).cross(to_tool);
     const T sin_b = (p.knee_b - c.pivot_b).cross(to_joint);
-    if (!(std::abs(sin_a) > linkage::detail::straight_tolerance<T>() * c.proximal_a * reach_a_) ||
-        !(std::abs(sin_b) > linkage::detail::straight_tolerance<T>() * c.proximal_b * c.distal_b))
+    if (!(std::abs(sin_a) > linkage::detail::straight_tolerance<T>() * lengths_a_) ||
+        !(std::abs(sin_b) > linkage::detail::straight_tolerance<T>() * lengths_b_))
       return std::nullopt;
     const T inverse_a = 1 / sin_a, inverse_b = 1 / sin_b;
     const Vector dk_a = (p.knee_a - c.pivot_a).perpendicular(); // d(knee A) / dq_a
@@ -726,18 +730,14 @@ protected:
   static void set_joint_angles(Pose &p, const Vector &u_a, const Vector &u_b) {
     p.q = Vector{linkage::detail::angle_of(u_a), linkage::detail::angle_of(u_b)};
   }
-  /// Fill in a pose's knee angles, from its points.
-  void set_knee_angles(Pose &p) const {
-    p.knee_angle_a = linkage::detail::angle_of(knee_a_bend(p));
-    p.knee_angle_b = linkage::detail::angle_of(knee_b_bend(p));
+  /// Fill in a pose's knee angles, from its points and its proximal links, or their
+  /// directions (of any length: less rounded than the difference of two points).
+  static void set_knee_angles(Pose &p, const Vector &arm_a, const Vector &arm_b) {
+    p.knee_angle_a = linkage::detail::angle_of(bend(arm_a, p.joint - p.knee_a));
+    p.knee_angle_b = linkage::detail::angle_of(bend(arm_b, p.joint - p.knee_b));
   }
-  /// A vector at a knee's angle, as long as its two links' lengths multiplied.
-  Vector knee_a_bend(const Pose &p) const {
-    const Vector before = p.knee_a - config_.pivot_a, after = p.joint - p.knee_a;
-    return Vector{before.dot(after), before.cross(after)};
-  }
-  Vector knee_b_bend(const Pose &p) const {
-    const Vector before = p.knee_b - config_.pivot_b, after = p.joint - p.knee_b;
+  /// A vector at the angle between two links, as long as their lengths multiplied.
+  static Vector bend(const Vector &before, const Vector &after) {
     return Vector{before.dot(after), before.cross(after)};
   }
 
@@ -776,7 +776,7 @@ protected:
     // Arm A is a two-link arm from pivot A to the tool: proximal A, then the
     // rigid distal body from knee A to the tool. With the tool on knee A, q_b
     // cannot be found from it.
-    if (!valid_ || !linkage::detail::finite(tool) || reach_a_ < linkage::detail::tiny<T>())
+    if (!valid_ || !linkage::detail::finite(tool) || !(inverse_.reach_a > 0))
       return;
     std::array<Vector, 2> u_a{}, u_b{};
     const size_t n_a = arm_a_.first_links(c.pivot_a, tool, c.bend_a == Bend::Ccw, u_a);
