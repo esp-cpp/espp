@@ -204,8 +204,8 @@ if (auto check = seat.check(pose); !check.ok())
     machine came from. More than halfway through a thin wall, that is its far side.
     Draw what must not be passed at least twice as deep as the machine can be
     pushed into it: a `keep_out` zone over everything behind the wall.
-  - When one of two parts that overlap is not convex there is no telling how far in
-    it is, so every move is refused, out as well. Give such a part as a few convex
+  - When one of two parts that overlap is not convex, by its `radius` or without, there
+    is no telling how far in it is, so every move is refused, out as well. Give such a part as a few convex
     pieces, each in a limit of its own.
 - **When it cannot get back in.** It can be that no move is allowed: with a
   `joint_error`, one of the poses it stands for may get further out whichever way it
@@ -234,9 +234,9 @@ instruction cache:
 
 | | exact | with a `joint_error` |
 |---|---|---|
-| `check()` against the STEM's four limits | 17 µs | 42 µs |
-| `check()` against those and a `Clearance` | 19 µs | 56 µs |
-| `check_line()` over 210 mm of its travel (180 poses) | 3.8 ms | 9.8 ms |
+| `check()` against the STEM's four limits | 18 µs | 43 µs |
+| `check()` against those and a `Clearance` | 20 µs | 57 µs |
+| `check_line()` over 210 mm of its travel (180 poses) | 4 ms | 10 ms |
 | the same line, and a `Clearance` | | 12 ms |
 | `check()` of a four-bar against a `Clearance` | 9 µs | 15 µs |
 

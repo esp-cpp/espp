@@ -152,7 +152,9 @@ template <std::floating_point T> struct Clearance {
  *
  * Both are |sin| of an angle between two links, 0 where they line up and 1 where
  * they are square (see FiveBar::Singularity, FourBar::Singularity). Limit::keep adds to
- * both of them, also to one left at 0.
+ * both of them, also to one left at 0. The margin is the lower of the two: a machine
+ * found too low in one may get as low in the other on its way back. Give them as two
+ * limits for each to hold by itself.
  */
 template <std::floating_point T> struct Conditioning {
   /// At least this between the links that hold the joint: a five-bar's distal
@@ -178,7 +180,8 @@ template <std::floating_point T> struct Conditioning {
  * @brief The joint torques a load may need, held still. Margin: torque.
  *
  * Near a singular pose the torque for a load grows without bound, or the drives'
- * brakes stop holding it: this keeps to the poses where they do.
+ * brakes stop holding it: this keeps to the poses where they do. The margin is what the
+ * joint that is nearer to its limit has to spare.
  */
 template <std::floating_point T> struct HoldingTorque {
   /// The force the tool applies, in the plane: to hold a weight m g pulling -v,

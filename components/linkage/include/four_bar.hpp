@@ -402,7 +402,8 @@ public:
    * @return The poses, by crank angle; none when there are none. Two that meet,
    *         as the tool turns back (closer than about sqrt(epsilon) rad), are
    *         listed once. For a tool on the coupler, two that lie within a step of
-   *         the search (5 degrees of the crank) may be missed.
+   *         the search (5 degrees of the crank) may be missed, or one that close to
+   *         where the links stop closing or the joint of a kite flips over.
    */
   Solutions inverse_all(const Vector &axis, T value) const {
     Solutions out;

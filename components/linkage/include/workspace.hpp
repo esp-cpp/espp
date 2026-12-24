@@ -83,7 +83,8 @@ namespace espp {
  * tells such a move from an ordinary one, and Reason::Returning one that ends still
  * outside. Where a limit cannot say how far out it is, every move is refused: two parts
  * that overlap when one is not convex. Give that one as convex pieces, each in a limit
- * of its own.
+ * of its own. One of the poses that the links could not close in at first is looked at
+ * from the first sample on that they can: the machine was not in it.
  *
  * Out is the nearest way out, because a pose does not tell which side the machine
  * came from. More than halfway through a thin wall, that is the far side of it. So
@@ -350,9 +351,11 @@ public:
    * @param limit Which of Config::limits.
    * @param pose A pose of this machine, as check().
    * @return The margin in the limit's unit, less its keep, with the joint error at
-   *         its worst; < 0 outside. NaN when the workspace is not valid, the pose
-   *         is not one it can be in or there is no such limit. An error that
-   *         leaves the links unable to close has no margin: check() refuses it.
+   *         its worst; < 0 outside, minus infinity for a Clearance that cannot tell how
+   *         far (it, or one of the poses with a joint error, is in a part that is not
+   *         convex: then no move is allowed from there). NaN when the workspace is not valid, the
+   * pose is not one it can be in or there is no such limit. An error that leaves the links unable
+   * to close has no margin: check() refuses it.
    */
   [[nodiscard]] Scalar margin(size_t limit, const Pose &pose) const {
     constexpr Scalar infinity = std::numeric_limits<Scalar>::infinity();
@@ -540,7 +543,7 @@ public:
 
 protected:
   /// Where each margin sits: the linkage's stops, then the limits.
-  static constexpr size_t kStops = 0, kFirstLimit = 1;
+  static constexpr size_t kFirstLimit = Traits::kStops;
 
   /// A pose with each joint as it is, off by its error or off by it the other way:
   /// a digit of 0, 1 or 2 for each joint, and a bit of a set for each such pose.
@@ -649,8 +652,9 @@ protected:
                        [](const Vector &q) { return in_rad(q.x()) && in_rad(q.y()); });
   }
   bool usable_rule(const linkage::PointRegion<Scalar> &rule) const {
-    return rule.is_valid() && Traits::has(rule.point) &&
-           Traits::follow(linkage_, rule.point).moving != nullptr &&
+    const linkage::Point place = Traits::place(linkage_, rule.point);
+    return rule.is_valid() && Traits::has(rule.point) && place != linkage::Point::PivotA &&
+           place != linkage::Point::PivotB && // which stay where they are
            in_unit(rule.outline, linkage_.config().pivot_a);
   }
   bool usable_rule(const linkage::PointSide<Scalar> &rule) const {
@@ -773,14 +777,14 @@ protected:
       for (size_t n = 0; n < poses.count; n++)
         all = all && margins[n] >= least;
       if (!all)
-        return refusal(i, worst(margins, poses, keep(i)));
+        return refusal(i, outside_by(i, margins, poses));
     }
     return {.reason = poses.missing != 0 ? Reason::NoPose : Reason::Inside};
   }
 
   /// How far inside a limit to stay.
   Scalar keep(size_t index) const {
-    return index == kStops ? Scalar(0) : config_.limits[index - kFirstLimit].keep;
+    return index < kFirstLimit ? Scalar(0) : config_.limits[index - kFirstLimit].keep;
   }
 
   /// The least of the margins less what to keep; NaN if any is.
@@ -789,14 +793,27 @@ protected:
     return std::accumulate(first + 1, first + poses.count, *first, lower) - keep;
   }
 
-  /// One limit's margin, or the stops', in each of the poses, whatever there is to
+  /// What to answer for a limit whose margins these are: the least, and for a stop the
+  /// least of all the stops, which are told apart nowhere else.
+  Scalar outside_by(size_t index, const Margins &margins, const Poses &poses) const {
+    Scalar least = worst(margins, poses, keep(index));
+    for (size_t stop = index + 1; stop < kFirstLimit; stop++) {
+      Margins others{};
+      Vector axis;
+      measure(stop, poses, Scalar(0), axis, others);
+      least = lower(worst(others, poses, Scalar(0)), least);
+    }
+    return least;
+  }
+
+  /// One limit's margin, or one of the stops', in each of the poses, whatever there is to
   /// keep. One of that and `enough` or more need not be exact. All the poses one limit
   /// at a time, since they are near each other: most of what tells for one tells for
   /// all, and it is the same code again.
   void measure(size_t index, const Poses &poses, const Scalar &enough, Vector &axis,
                Margins &margins) const {
-    if (index == kStops) {
-      each(poses, margins, [&](const Pose &p) { return Traits::stops(linkage_, stops_, p); });
+    if (index < kFirstLimit) {
+      each(poses, margins, [&](const Pose &p) { return Traits::stop(linkage_, stops_, index, p); });
       return;
     }
     const auto &l = config_.limits[index - kFirstLimit];
@@ -905,7 +922,7 @@ protected:
   }
   /// How far a margin can round past its limit in a pose.
   Scalar rounding(size_t index, const Pose &pose) const {
-    if (index != kStops) {
+    if (index >= kFirstLimit) {
       if (const auto &fixed = prepared_[index - kFirstLimit].rounding)
         return *fixed;
     }
@@ -918,7 +935,7 @@ protected:
   /// The answer for a margin that is too low.
   static Check refusal(size_t index, const Scalar &by) {
     const Scalar known = std::isfinite(by) ? by : Scalar(0);
-    if (index == kStops)
+    if (index < kFirstLimit)
       return {.reason = Reason::Stops, .margin = known};
     return {.reason = Reason::Limit, .limit = index - kFirstLimit, .margin = known};
   }
@@ -1066,7 +1083,7 @@ protected:
         inside = inside && m >= -allowance;
       }
       if (!allowed) {
-        move.check = refusal(i, worst(margins, poses, kept));
+        move.check = refusal(i, outside_by(i, margins, poses));
         return false;
       }
     }

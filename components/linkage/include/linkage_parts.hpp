@@ -91,15 +91,17 @@ template <std::floating_point T> struct Part {
    *        workspace with no limits yet).
    * @param drawn The outline in the plane, in that pose.
    * @param radius Added all round.
-   * @return The part. Corners along a straight side are left out: a long way from the
-   *         drawing's origin they round off it, and the outline is not convex any more.
+   * @return The part. One that is convex but for the drawing's rounding, which is more
+   *         a long way from its origin, is given its convex hull: nothing that was drawn
+   *         is left out.
    */
   static Part from_drawing(Body body, const Frame<T> &frame, std::vector<Vector2d<T>> drawn,
                            T radius = T(0)) {
     if (linkage::detail::usable_outline(drawn, 3)) {
-      const T rounding = T(8) * std::numeric_limits<T>::epsilon() *
-                         (linkage::detail::reach_of(drawn) + frame.origin.magnitude());
-      drawn = linkage::detail::without_corners_in_line(std::move(drawn), rounding);
+      const T rounding =
+          T(8) * std::numeric_limits<T>::epsilon() * linkage::detail::reach_of(drawn);
+      if (linkage::detail::is_convex(drawn, rounding))
+        drawn = linkage::detail::hull_of(std::move(drawn));
     }
     std::transform(drawn.begin(), drawn.end(), drawn.begin(),
                    [&](const auto &p) { return frame.to_body(p); });
@@ -196,7 +198,11 @@ protected:
         [&](const Vector2d<T> &p) { return b_in_a.to_body(p); }, touching,
         bounds_a_.convex && bounds_b_.convex, way);
     axis_ = frame_a.turn_to_plane(way);
-    return gap - a_.radius - b_.radius;
+    const T parts = gap - a_.radius - b_.radius;
+    // what is added all round overlaps as the rest does: how far in, only for convex ones
+    if (parts < -touching && !(bounds_a_.convex && bounds_b_.convex))
+      return -std::numeric_limits<T>::infinity();
+    return parts;
   }
 
   const Part<T> &a_, &b_;
@@ -238,6 +244,7 @@ T gap(const Part<T> &a, const Frame<T> &frame_a, const Bounds<T> &bounds_a, cons
 }
 
 /// @brief The gap between two parts, asked once: what Bounds::of() finds is not kept.
+///        It allocates to find that, so in a loop keep the bounds and use the other one.
 template <std::floating_point T>
 T gap(const Part<T> &a, const Frame<T> &frame_a, const Part<T> &b, const Frame<T> &frame_b) {
   return gap(a, frame_a, Bounds<T>::of(a), b, frame_b, Bounds<T>::of(b));

@@ -92,16 +92,22 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return b != Body::Crank && b != Body::Coupler && b != Body::Rocker && b <= Body::Rocker;
   }
 
+  /// The point itself, or for a tool that is always in the place of another point, that.
+  static Point place(const Linkage &five, Point p) {
+    if (p != Point::Tool)
+      return p;
+    if (five.config().tool.magnitude() <= length_tolerance(size(five)))
+      return Point::Joint;
+    return five.inverse_.reach_a > 0 ? p : Point::KneeA;
+  }
+
   /// Whether which side of a line a point is on can change: no two of the three are
   /// always in one place, and they are not all on one link.
   static bool can_change_side(const Linkage &five, Point start, Point end, Point point) {
-    const auto &c = five.config();
-    const bool on_joint = c.tool.magnitude() <= length_tolerance(size(five));
-    const auto place = [&](Point p) { return p == Point::Tool && on_joint ? Point::Joint : p; };
     const auto on_distal_a = [](Point p) {
       return p == Point::KneeA || p == Point::Joint || p == Point::Tool;
     };
-    const Point a = place(start), b = place(end), p = place(point);
+    const Point a = place(five, start), b = place(five, end), p = place(five, point);
     return a != b && a != p && b != p && !(on_distal_a(a) && on_distal_a(b) && on_distal_a(p));
   }
 
@@ -151,17 +157,19 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     const auto &c = five.config();
     return {.knee_a = Stop<T>::of(c.knee_a), .knee_b = Stop<T>::of(c.knee_b)};
   }
-  /// The knee ranges: how far inside the nearer stop, or 0 well inside both.
-  static T stops(const Linkage &five, const Stops &stops, const Pose &pose) {
+  /// How many of them there are at most: each knee's, which holds by itself.
+  static constexpr size_t kStops = 2;
+  /// How far inside one of them a pose is, or 0 well inside; infinite when there is none.
+  static T stop(const Linkage &five, const Stops &stops, size_t which, const Pose &pose) {
     const auto &c = five.config();
-    T margin = std::numeric_limits<T>::infinity();
-    const auto knee = [&](const auto &range, const Stop<T> &stop, const Vector &bend) {
-      if (range)
-        margin = std::min(margin, stop.well_inside(bend) ? T(0) : range->depth(angle_of(bend)));
-    };
-    knee(c.knee_a, stops.knee_a, five.bend(pose.knee_a - c.pivot_a, pose.joint - pose.knee_a));
-    knee(c.knee_b, stops.knee_b, five.bend(pose.knee_b - c.pivot_b, pose.joint - pose.knee_b));
-    return margin;
+    const auto &range = which == 0 ? c.knee_a : c.knee_b;
+    if (!range)
+      return std::numeric_limits<T>::infinity();
+    const Vector bend = which == 0 ? five.bend(pose.knee_a - c.pivot_a, pose.joint - pose.knee_a)
+                                   : five.bend(pose.knee_b - c.pivot_b, pose.joint - pose.knee_b);
+    return (which == 0 ? stops.knee_a : stops.knee_b).well_inside(bend)
+               ? T(0)
+               : range->depth(angle_of(bend));
   }
   /// The middle of a joint's travel, where the linkage's own configuration gives it.
   static std::optional<T> middle(const Linkage &, size_t) { return std::nullopt; }
@@ -234,18 +242,28 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
            b == Body::Rocker;
   }
 
-  static bool can_change_side(const Linkage &four, Point start, Point end, Point point) {
+  static Point place(const Linkage &four, Point p) {
     const auto &c = four.config();
     const T same = length_tolerance(size(four));
-    const bool on_link = c.parallel_offset.magnitude() <= same; // else a parallel link holds it
-    const auto place = [&](Point p) {
-      return p == Point::Tool && on_link && c.tool.magnitude() <= same ? Point::Joint : p;
-    };
+    if (p != Point::Tool || c.parallel_offset.magnitude() > same) // (a parallel link holds it)
+      return p;
+    if (c.tool.magnitude() <= same)
+      return Point::Joint;
+    const bool on_rocker = c.tool_link == Link::Rocker;
+    const Vector from_start = c.tool + Vector{on_rocker ? c.rocker : c.coupler, 0};
+    if (from_start.magnitude() > same)
+      return p;
+    return on_rocker ? Point::PivotB : Point::CrankPin;
+  }
+
+  static bool can_change_side(const Linkage &four, Point start, Point end, Point point) {
+    const auto &c = four.config();
+    const bool on_link = c.parallel_offset.magnitude() <= length_tolerance(size(four));
     const auto on_tool_link = [&](Point p) {
       return p == Point::Joint || (p == Point::Tool && on_link) ||
              p == (c.tool_link == Link::Rocker ? Point::PivotB : Point::CrankPin);
     };
-    const Point a = place(start), b = place(end), p = place(point);
+    const Point a = place(four, start), b = place(four, end), p = place(four, point);
     return a != b && a != p && b != p && !(on_tool_link(a) && on_tool_link(b) && on_tool_link(p));
   }
 
@@ -287,7 +305,8 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
 
   static Stops stops_of(const Linkage &) { return {}; }
   /// The crank's travel.
-  static T stops(const Linkage &four, const Stops &, const Pose &pose) {
+  static constexpr size_t kStops = 1;
+  static T stop(const Linkage &four, const Stops &, size_t, const Pose &pose) {
     const auto &travel = four.config().travel;
     return travel ? travel->depth(pose.q) : std::numeric_limits<T>::infinity();
   }
