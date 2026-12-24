@@ -30,7 +30,8 @@ namespace espp {
  * `3.3_V / 1_mV`, and `pose.tool.x() / 1_mm` is the tool's position in millimetres.
  * Never give such a field the quantity itself. (An integer only takes a frequency or
  * the result of such a division, so `int voltage_mv = 3_V` does not compile, but a
- * float takes anything, and `int frequency_khz = 20_MHz` is 20 million.) A number that
+ * float takes anything, and `int frequency_khz = 20_MHz` is 20 million. What is measured
+ * is hardly ever whole and gets cut off, as any float: `std::lround(x / 1_mm)`.) A number that
  * already is in the field's unit is best left as it is: a motor's `kv_rating`, in rpm/V.
  *
  * <b>Quantities that do not measure the same thing do not mix:</b>
@@ -53,9 +54,11 @@ namespace espp {
  * - Pounds are two units: `_lb` is a mass, `_lbf` the force it weighs, about 4.45 N.
  * - `_g` is a gram. An acceleration in g is `2 * units::kGravity`.
  * - Time is std::chrono's: quantities multiply and divide with a duration.
+ *   A quantity of time gives one in seconds: `std::chrono::duration<float>(1 / 50_Hz)`.
  * - Temperatures have no literals, since 0 degrees C or F is not 0.
  * - A radian counts as a dimension, so that rad/s is not Hz. A wheel's speed at its rim
- *   is `100_rpm * 3_in / 1_rad`, where it has to be a units::Speed and not just a number.
+ *   is `100_rpm * 3_in / 1_rad`, where it has to be a units::Speed and not just a number,
+ *   and how often a second a shaft turns `3000_rpm / 1_rev`, not `3000_rpm / 1_Hz`.
  *
  * <b>Calculating.</b> An integer or a double counts, so `3 * 90_deg` and `0.5 * 90_deg`
  * are angles. (Multiply by a length or a time as a quantity, `450_lbf * 6_in`: as a
@@ -165,6 +168,12 @@ public:
   constexpr Quantity &operator*=(double n) { return *this = Quantity(si_ * n); }
   /// Share it out.
   constexpr Quantity &operator/=(double n) { return *this = Quantity(si_ / n); }
+  /// Not by a quantity, which would do as a double: that makes one of another kind.
+  template <Dimension Other>
+  requires(Other != Dimension{}) Quantity &operator*=(Quantity<Other>) = delete;
+  /// Not by a quantity, which would do as a double: that makes one of another kind.
+  template <Dimension Other>
+  requires(Other != Dimension{}) Quantity &operator/=(Quantity<Other>) = delete;
   /// Two of the same.
   constexpr auto operator<=>(const Quantity &) const = default;
 

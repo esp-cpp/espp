@@ -47,6 +47,11 @@ template <typename A, typename B>
 concept Equals = requires(A a, B b) {
   a == b;
 };
+template <typename A, typename B>
+concept Scales = requires(A a, B b) {
+  a *= b;
+}
+&&requires(A a, B b) { a /= b; };
 template <typename To, typename From>
 concept Becomes = std::convertible_to<From, To>;
 
@@ -62,6 +67,10 @@ static_assert(!Adds<int, Length> && !Adds<Length, int> && !Compares<Length, int>
 // a quantity becomes a number, not a truth, a string or another quantity
 static_assert(Becomes<float, Length> && Becomes<double, Length>);
 static_assert(!Becomes<bool, Length> && !Becomes<Angle, Length> && !Becomes<Length, float>);
+// and what is scaled stays what it was, so not by another quantity
+static_assert(Scales<Length, int> && Scales<Length, double> && Scales<Length, float>);
+static_assert(Scales<Length, units::Ratio> && Scales<float, Length>);
+static_assert(!Scales<Force, Length> && !Scales<Length, Length> && !Scales<Length, Frequency>);
 // an integer only of what could not be in another unit without anyone noticing
 static_assert(Becomes<int, Frequency> && Becomes<int, units::Ratio>);
 static_assert(!Becomes<int, Length> && !Becomes<int, units::Voltage> && !Becomes<int, Angle>);
