@@ -194,11 +194,11 @@ const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#
       // a pose was found in the new geometry's reach
       assert.ok((await row(page, "poseTable", "tool")).length === 2);
       await open("{\"format\": \"espp.plant/1\"}");
-      assert.match(await page.text("#geomStatus"), /Could not open linkage\.json: not an espp\.linkage\/1 file/);
+      assert.match(await page.text("#fileError"), /Could not open linkage\.json: not an espp\.linkage\/1 file/);
       await open("{nope");
-      assert.match(await page.text("#geomStatus"), /not JSON/);
+      assert.match(await page.text("#fileError"), /not JSON/);
       await open({ format: "espp.linkage/1", type: "five_bar", pivot_a: [0, 0], pivot_b: [1, 0], proximal_a: "x" });
-      assert.match(await page.text("#geomStatus"), /proximal_a must be a number/);
+      assert.match(await page.text("#fileError"), /proximal_a must be a number/);
     });
     await test("the reach is drawn: its cells, and the toggle hides them", async () => {
       await page.set("#preset", "1");
@@ -361,7 +361,7 @@ const cells = (page, tbody) => page.eval((t) => [...document.querySelectorAll("#
       assert.match(await page.text("#presetDesc"), /leg\.json/);
       near(await page.eval(() => q[0]), (corner.config.travel[0] + corner.config.travel[1]) / 2, 0.02, "starts mid-travel"); // eslint-disable-line no-undef
       await open({ format: "espp.linkage/1", type: "six_bar" });
-      assert.match(await page.text("#geomStatus"), /handles five_bar and four_bar linkages/);
+      assert.match(await page.text("#fileError"), /handles five_bar and four_bar linkages/);
     });
     await test("four-bar: Hoeken's coupler point runs level, and its file says so", async () => {
       const i = await page.eval(() => [...document.getElementById("preset").options].find((o) => o.textContent.startsWith("Hoeken")).value);

@@ -565,10 +565,43 @@ std::string limit_reason(const Linkage &machine, const typename Workspace<Linkag
 }
 } // namespace detail
 
+namespace detail {
+/// The middle of each joint's travel, which its motor turns about, as espp::Workspace takes it
+/// (see its Config::center): nothing where it is not known.
+template <typename Linkage>
+std::array<std::optional<double>, kJoints<Linkage>> middles(const Linkage &machine,
+                                                            const Limits<Linkage> &config) {
+  using Traits = linkage::detail::Traits<Linkage>;
+  using T = typename Traits::Scalar;
+  std::array<std::optional<double>, kJoints<Linkage>> known{};
+  const auto found = [&](size_t joint, const T &angle) {
+    if (joint < known.size() && !known[joint])
+      known[joint] = static_cast<double>(angle);
+  };
+  for (size_t i = 0; i < known.size(); i++) {
+    if (config.center)
+      found(i, Traits::joint(*config.center, i));
+    else if (const auto travel = Traits::middle(machine, i))
+      found(i, *travel);
+  }
+  for (const auto &limit : config.limits) {
+    if (const auto *range = std::get_if<linkage::JointRange<T>>(&limit.rule)) {
+      found(range->joint, (range->range.min + range->range.max) / 2);
+    } else if (const auto *region = std::get_if<linkage::JointRegion<T>>(&limit.rule)) {
+      const auto box = linkage::detail::box_of(region->outline);
+      found(0, (box.min.x() + box.max.x()) / 2);
+      found(1, (box.min.y() + box.max.y()) / 2);
+    }
+  }
+  return known;
+}
+} // namespace detail
+
 /**
- * Whether limits are usable on a linkage, in its precision: {valid, reason, limits},
- * `reason` what is wrong that is not a limit's, and `limits` for each what is wrong with
- * it (an empty string when nothing is).
+ * Whether limits are usable on a linkage, in its precision: {valid, reason, limits, middle},
+ * `reason` what is wrong that is not a limit's, `limits` for each what is wrong with it (an
+ * empty string when nothing is), and `middle` the middle of each joint's travel (null where
+ * it is not known, or the limits are not usable).
  */
 template <typename Linkage>
 std::string limits_json(const Linkage &machine, const Limits<Linkage> &config) {
@@ -594,6 +627,15 @@ std::string limits_json(const Linkage &machine, const Limits<Linkage> &config) {
   const bool usable = Workspace<Linkage>(machine, {}).is_valid(); // if not, it is not the limits
   for (const auto &limit : config.limits)
     j.value(usable ? detail::limit_reason(machine, limit) : std::string());
+  j.end_array().key("middle").begin_array();
+  const auto turned_about = space.is_valid() ? detail::middles(machine, config)
+                                             : decltype(detail::middles(machine, config)){};
+  for (const auto &angle : turned_about) {
+    if (angle)
+      j.exact(*angle);
+    else
+      j.null();
+  }
   j.end_array().end_object();
   return j.str();
 }
@@ -699,14 +741,25 @@ template <typename Linkage> Workspace<Linkage> only(const Workspace<Linkage> &sp
  * `margins` how far inside each limit it is, in the limit's unit less what it keeps
  * (null where there is no telling: two parts overlap and one is not convex) and `refused`
  * whether it would refuse the pose by itself; and `bodies` where each body is, [x, y] and
- * its x axis. {pose: false} with no pose there.
+ * its x axis. With no pose there (`pose` false) it is refused, as "no_pose", nothing is
+ * known of the margins and there are no bodies. That can happen right at the edge of the reach
+ * to a pose that inverse() gave, in float: its angles are rounded.
  */
 template <typename Linkage>
 std::string pose_json(const Workspace<Linkage> &space, const detail::Angles<Linkage> &q) {
   detail::Json j;
   const auto pose = space.linkage().forward(detail::joints_from<Linkage>(q));
   j.begin_object().field("pose", pose.has_value());
-  if (pose) {
+  if (!pose) {
+    detail::answer_fields(j, space, {.reason = linkage::Reason::NoPose});
+    j.key("margins").begin_array();
+    for (size_t i = 0; i < space.config().limits.size(); i++)
+      j.null();
+    j.end_array().key("refused").begin_array();
+    for (size_t i = 0; i < space.config().limits.size(); i++)
+      j.value(false);
+    j.end_array().key("bodies").begin_object().end_object();
+  } else {
     detail::answer_fields(j, space, space.check(*pose));
     j.key("margins").begin_array();
     for (size_t i = 0; i < space.config().limits.size(); i++)
@@ -785,8 +838,8 @@ std::string crank_json(const Workspace<FourBar<T>> &space, int steps, int limit 
  * has one way) are each {ok, reason, limit, margin, text, inside, fraction, tool, path}: how
  * far it may go (`fraction`, and the `tool` there), whether all of that is inside the
  * workspace, and the way the tool would go to the end, `path`. `joints` also has the joint
- * angles it goes between as the motors turn them, `from` and `to`. {pose: false} when one of
- * the poses is none.
+ * angles it goes between as the motors turn them, `from` and `to`. {pose: false, start} when one
+ * of the poses is none, with `start` null if it is the first.
  */
 template <typename Linkage>
 std::string moves_json(const Workspace<Linkage> &space, const detail::Angles<Linkage> &from,
@@ -798,17 +851,18 @@ std::string moves_json(const Workspace<Linkage> &space, const detail::Angles<Lin
   const auto start = machine.forward(detail::joints_from<Linkage>(from));
   const auto end = machine.forward(detail::joints_from<Linkage>(to));
   detail::Json j;
-  j.begin_object().field("pose", start.has_value() && end.has_value());
-  if (!start || !end) {
-    j.end_object();
-    return j.str();
-  }
+  j.begin_object().field("pose", start.has_value() && end.has_value()).key("start");
+  if (start)
+    j.value(start->tool);
+  else
+    j.null();
+  if (!start || !end)
+    return j.end_object().str();
   const auto fields = [&](const typename Workspace<Linkage>::Move &move) {
     j.begin_object();
     detail::answer_fields(j, space, move.check);
     j.field("inside", move.inside).field("fraction", move.fraction).field("tool", move.pose.tool);
   };
-  j.field("start", start->tool);
   const auto move = space.check_move(*start, *end);
   const auto first = detail::joint_numbers<Linkage>(space.check_move(*start, *start).pose.q);
   auto last = detail::turned_to(space, *end, first);

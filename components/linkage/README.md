@@ -58,7 +58,8 @@ there, so the assembly is configuration: `Config` names which way each knee
 bends and on which side the joint closes, and `forward()` and `inverse()`
 apply the same checks. Nothing is chosen by closeness to a previous pose, so
 neither solver can wander into another assembly, and `forward(inverse(p))` is
-`p`. Optional knee ranges model passive knee stops: `inverse()` refuses a pose
+`p` (but for a hair's breadth at the very edge of the reach, where the angles `inverse()`
+gives, rounded in float, may have no pose). Optional knee ranges model passive knee stops: `inverse()` refuses a pose
 outside them, `forward()` still returns it (a reading pressed past a stop is
 still where the linkage is) and `within_knee_ranges()` tells. A pose exactly on
 a stop is inside it; for a measured one, pass the settling error allowed there
@@ -396,21 +397,22 @@ on it with the same names as in C++:
 
 Every limit may have a `name` and a `keep` (default 0): how far inside to stay, in the
 limit's own unit, so in rad for a joint limit and in m for a clearance. Points are `tool`,
-`joint`, `pivot_a`, `pivot_b`, `knee_a`, `knee_b` and `crank_pin`. An outline has its corners
-in order, either way round; of a `clearance`, one corner is a pin and two a bar.
+`joint`, `pivot_a` and `pivot_b`, on a five-bar `knee_a` and `knee_b` as well, and on a
+four-bar `crank_pin`. An outline has its corners in order, either way round; of a `clearance`,
+one corner is a pin or a wheel and two a bar, whose `radius` is half its width.
 
 The corners of a part are in the frame of the body it is on, so that it moves with it. On a
 link, x is along the link from its first joint towards the next, and y across it, to the left:
 
-| `body` | Its origin | Its x axis |
-|---|---|---|
-| `ground` | the plane's | the plane's |
-| `tool` | the tool | the plane's (it does not turn) |
-| `proximal_a`, `proximal_b` | pivot A, pivot B | towards its knee |
-| `distal_a`, `distal_b` | knee A, knee B | towards the joint |
-| `crank` | pivot A | towards its pin |
-| `coupler` | the crank's pin | towards the joint |
-| `rocker` | pivot B | towards the joint |
+| `body` | On a | Its origin | Its x axis |
+|---|---|---|---|
+| `ground` | both | the plane's | the plane's |
+| `tool` | both | the tool | the plane's (it does not turn) |
+| `proximal_a`, `proximal_b` | five-bar | pivot A, pivot B | towards its knee |
+| `distal_a`, `distal_b` | five-bar | knee A, knee B | towards the joint |
+| `crank` | four-bar | pivot A | towards its pin |
+| `coupler` | four-bar | the crank's pin | towards the joint |
+| `rocker` | four-bar | pivot B | towards the joint |
 
 `joint_error` (rad, default 0) and `center` (rad, default none) are lists with one number for
 each joint, so of one for a four-bar. `max_step` is a number, in rad: from 1e-5 to 0.09, by
@@ -446,7 +448,7 @@ leave (`console/workspace_console.hpp` runs `Workspace` itself):
 - **What is left.** The reach is outlined where every limit allows it and faded where
   one does not, in the plane and, for a five-bar, in joint angles. Pick a limit to see
   what it refuses by itself; switch some off to look at the others. The STEM seat lift comes
-  with its firmware's limits, and "Symmetric five-bar with limits" has one of most of the
+  with its firmware's limits (not its tilt limits), and "Symmetric five-bar with limits" has one of most of the
   other kinds.
 - **What refuses a pose.** For the pose shown it lists how far inside each limit it is and
   names the first that refuses it, so you can see for each limit that it refuses
@@ -456,7 +458,9 @@ leave (`console/workspace_console.hpp` runs `Workspace` itself):
   put on its link, where it stays in place. Undo takes back any change, another preset or
   file as well.
 - **Moves.** Start from one pose and go to another: whether the machine may go there in a
-  straight line and with its joints moving together, and what stops it where.
+  straight line and with its joints moving together, what stops it where, and which way
+  round the motors turn (it says when that is a guess, because nothing gives the middle of
+  their travel).
 
 What it draws is a grid of poses, so a limit thinner than a cell (under a hundredth of the
 reach) can be missed between two of them. Zoom in for a finer one. The answers for the pose

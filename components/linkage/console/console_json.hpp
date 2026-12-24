@@ -7,6 +7,7 @@
 #include <concepts>
 #include <cstdio>
 #include <cstdlib>
+#include <numbers>
 #include <string>
 #include <string_view>
 
@@ -145,6 +146,14 @@ private:
 // (by reference: CI's cppcheck asks for an enum parameter to be one)
 inline const char *side_name(const linkage::Side &s) {
   return s == linkage::Side::Left ? "left" : "right";
+}
+
+/// Whether an angle range of a file cannot be meant: over 8 turns, or over a whole turn, which
+/// leaves nothing out. It is in degrees then, most likely.
+template <typename Range> bool in_degrees(const Range &range) {
+  constexpr double whole = 2 * std::numbers::pi;
+  return std::abs(range.min) > 50 || std::abs(range.max) > 50 ||
+         range.max - range.min > whole * (1 + 1e-6);
 }
 
 /// A point the page gave (in double), for a solver of another precision.

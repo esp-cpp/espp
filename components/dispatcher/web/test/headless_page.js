@@ -78,6 +78,7 @@ async function openPage(url, opts = {}) {
 
   const page = {
     errors, console: console_,
+    send, // a DevTools protocol command, for what the page cannot do to itself (a dark theme, real input)
     // evaluate fn (a function, called with args, or an expression string); awaits promises
     async eval(fn, ...args) {
       const expression = typeof fn === "function" ? "(" + fn.toString() + ")(..." + JSON.stringify(args) + ")" : fn;

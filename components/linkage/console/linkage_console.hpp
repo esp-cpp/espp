@@ -199,8 +199,8 @@ inline std::vector<Preset> presets() {
   return {
       {"STEM seat lift",
        "prototype-fw STEM_V3 (Geometry.md): two crossed cranks, the seat 100 mm past the joint "
-       "on the purple bar. Its limits are the firmware's: the pins the cranks cannot pass, a bench "
-       "study of the joints and a collision sweep of the chair's CAD.",
+       "on the purple bar. Its limits are the firmware's, without its tilt limits: the pins the "
+       "cranks cannot pass, a bench study of the joints and a collision sweep of the chair's CAD.",
        {.pivot_a = V(0.0, 0.0),
         .pivot_b = V(0.170, 0.0),
         .proximal_a = 0.310,
@@ -282,6 +282,8 @@ template <typename Config> std::string invalid_reason(const Config &c) {
     return "knee A's range must run from its lowest angle to its highest";
   if (c.knee_b && !c.knee_b->is_valid())
     return "knee B's range must run from its lowest angle to its highest";
+  if ((c.knee_a && detail::in_degrees(*c.knee_a)) || (c.knee_b && detail::in_degrees(*c.knee_b)))
+    return "a knee's range is more than a whole turn: is it in degrees?";
   const T base = c.pivot_a.distance(c.pivot_b);
   if (!(base > 0))
     return "the two pivots must be apart";
