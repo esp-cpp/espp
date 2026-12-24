@@ -190,6 +190,10 @@ if (auto check = seat.check(pose); !check.ok())
   travel (0.25 degrees; it is set in rad), and they say how far the move may go. A
   limit that is thinner than the tool moves in a step can be missed, so leave that
   much as `keep`, and more for a part that reaches further out than the links.
+- **Give a `Conditioning` limit**, at least 0.05 for both of its angles. Beside a
+  singular pose, where a five-bar's distal links fold over each other, the joint can
+  swing out and back between two poses that `check_move()` looks at, and following it
+  can take a hundred times as long. The motors lose the tool there as well.
 - **Set `center`** to each `JointMap::wrap_center`. It is what says which way
   round a joint turns between two angles. Without it that is taken from a limit on
   the joint, or else guessed as the shorter way, and the way that was checked may
@@ -205,8 +209,8 @@ if (auto check = seat.check(pose); !check.ok())
     Draw what must not be passed at least twice as deep as the machine can be
     pushed into it: a `keep_out` zone over everything behind the wall.
   - When one of two parts that overlap is not convex, by its `radius` or without, there
-    is no telling how far in it is, so every move is refused, out as well. Give such a part as a few convex
-    pieces, each in a limit of its own.
+    is no telling how far in it is, so every move is refused, out as well. Give such a
+    part as a few convex pieces, each in a limit of its own.
 - **When it cannot get back in.** It can be that no move is allowed: with a
   `joint_error`, one of the poses it stands for may get further out whichever way it
   goes. Plan for it. A second `Workspace` without the `joint_error` has more ways, for

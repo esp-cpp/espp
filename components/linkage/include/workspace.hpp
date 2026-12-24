@@ -70,6 +70,14 @@ namespace espp {
  * much as Limit::keep. A part that reaches out past the links' ends moves further, by
  * as many times as it is further out: leave that much more.
  *
+ * Beside a singular pose the joint can go further than that between two of them and
+ * come back, by several times as much: where a five-bar's distal links fold over each
+ * other, or on a line with the tool all but on knee A. The largest of those swings are
+ * followed, in steps so short that the check can take a hundred times as long, but not
+ * all. So give a Conditioning limit, which keeps a machine from where its motors lose
+ * the tool as well: with 0.05 (3 degrees) for both of its angles, the joint went no
+ * further than 1.2 times the distance above in 34000 moves and lines past such poses.
+ *
  * Which way round a joint turns is its motor's business: set Config::center to each
  * JointMap::wrap_center, or the way that is checked may not be the way that is
  * driven.

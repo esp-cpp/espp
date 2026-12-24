@@ -164,7 +164,12 @@ public:
       return std::nullopt;
     const T inverse = 1 / distance_squared;
     const T along = (1 + difference_ * inverse) / 2;
-    return Place{along, std::sqrt(std::max(first_squared_ * inverse - along * along, T(0)))};
+    const T first = first_squared_ * inverse, beside = first - along * along;
+    if (beside > 0)
+      return Place{along, std::sqrt(beside)};
+    // folded over each other for ends that are nearer still than the links differ: the
+    // shares would put the pin as far out as those are close, and a link is no longer
+    return Place{along > 1 ? std::sqrt(first) : along < 0 ? -std::sqrt(first) : along, T(0)};
   }
 
   /// The pin on the left (or right) of the line from the start to the end, if there is one.

@@ -3341,6 +3341,84 @@ TEST_CASE("nor is a five-bar's joint, where its knees come together and part") {
   }
 }
 
+TEST_CASE("Conditioning keeps a move from where the distal links fold over each other") {
+  // the knees come as close as the distal links differ, and part again
+  for (const double longer : {-0.02, -0.002, -1e-4, -1e-6, 0.0, 1e-6, 1e-4, 0.002, 0.02}) {
+    const double gap = std::abs(longer) * (1 + 1e-9);
+    const Five five({.pivot_a = V(0, 0),
+                     .pivot_b = V(0.2 + gap, 0),
+                     .proximal_a = 0.1,
+                     .distal_a = 0.15,
+                     .proximal_b = 0.1,
+                     .distal_b = 0.15 + longer,
+                     .bend_a = espp::linkage::Bend::Ccw,
+                     .bend_b = espp::linkage::Bend::Cw,
+                     .closure = Side::Left});
+    // far enough from it to be allowed where the move starts and ends
+    const auto from = five.forward(V(-0.5, std::numbers::pi + 0.5));
+    const auto to = five.forward(V(0.5, std::numbers::pi - 0.5));
+    REQUIRE(from);
+    REQUIRE(to);
+    for (const double max_step : {0.001, 0.0043633231, 0.0277, 0.09}) {
+      const SeatSpace space(
+          five, {.limits = {{.name = "singular",
+                             .rule = Conditioning<double>{.holding = 0.05, .moving = 0.05}}},
+                 .max_step = max_step});
+      CAPTURE(longer);
+      CAPTURE(max_step);
+      REQUIRE(space.check(*from).ok());
+      REQUIRE(space.check(*to).ok());
+      const auto move = space.check_move(*from, *to);
+      CHECK(move.check.reason == SeatReason::Limit);
+      CHECK(space.describe(move.check) == "singular");
+      CHECK_FALSE(space.check_move(*to, *from).ok());
+    }
+  }
+}
+
+TEST_CASE("joint error: a pose that closes only by the tolerance is where it is") {
+  // a kite whose pin passes pivot B, where in float it closes though the ends are nearer
+  // than its links differ: the joint is a link's length from the pin there as well
+  using F = espp::Vector2d<float>;
+  using FourF = FourBar<float>;
+  const FourF four({.pivot_a = F(0, 0),
+                    .pivot_b = F(0.2f, 0),
+                    .crank = 0.2f,
+                    .coupler = 0.15f,
+                    .rocker = 0.15001f,
+                    .closure = Side::Left});
+  // all round pivot B but for where the joint is on either side of that
+  std::vector<F> ring;
+  for (int i = 0; i <= 32; i++)
+    ring.push_back(F(0.2f, 0) +
+                   espp::linkage::detail::direction(static_cast<float>(0.35 + i * (5.58 / 32))) *
+                       0.2f);
+  for (int i = 32; i >= 0; i--)
+    ring.push_back(F(0.2f, 0) +
+                   espp::linkage::detail::direction(static_cast<float>(0.35 + i * (5.58 / 32))) *
+                       0.1f);
+  const Workspace<FourF> space(four, {.limits = {{.name = "ring",
+                                                  .rule = PointRegion<float>{.point = Point::Joint,
+                                                                             .outline = ring,
+                                                                             .keep_out = true}}},
+                                      .joint_error = 0.01f});
+  REQUIRE(space.is_valid());
+  int closes = 0;
+  for (int i = -40; i <= 40; i++) {
+    const float off = 5e-7f * static_cast<float>(i);
+    const auto beside = four.forward(off); // the pose the error stands for
+    const auto pose = four.forward(0.01f + off);
+    REQUIRE(pose);
+    CAPTURE(off);
+    if (beside) {
+      closes++;
+      CHECK(beside->joint.distance(beside->crank_pin) == doctest::Approx(0.15).epsilon(0.001));
+    }
+    CHECK_FALSE(space.check(*pose).ok());
+  }
+  CHECK(closes > 40);
+}
+
 TEST_CASE("a thin line across a part that is not convex is as far in as it is") {
   using F = espp::Vector2d<float>;
   using FiveF = FiveBar<float>;

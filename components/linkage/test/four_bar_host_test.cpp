@@ -9,6 +9,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -700,6 +701,36 @@ TEST_CASE("matches: the poses of the machine as it is built, and no others") {
   }
   CHECK(own > 1000);
   CHECK(others > 500);
+}
+
+TEST_CASE_TEMPLATE(
+    "with a pin nearer pivot B than the links differ they are no longer than they are", T, float,
+    double) {
+  using Vec = espp::Vector2d<T>;
+  std::mt19937 random(5);
+  std::uniform_real_distribution<double> u(0, 1);
+  const double epsilon = std::numeric_limits<T>::epsilon();
+  int inside = 0;
+  for (int n = 0; n < 20000; n++) {
+    // a kite, or all but, about as far from one as the tolerance allows for
+    const T base = T(0.1 + 0.4 * u(random)), coupler = T(0.05 + 0.4 * u(random));
+    const T rocker = T(coupler + (2 * u(random) - 1) * 300 * epsilon);
+    const FourBar<T> four({.pivot_a = Vec(0, 0),
+                           .pivot_b = Vec(base, 0),
+                           .crank = base,
+                           .coupler = coupler,
+                           .rocker = rocker,
+                           .closure = n % 2 == 0 ? Side::Left : Side::Right});
+    const auto pose = four.forward(T((2 * u(random) - 1) * 1000 * epsilon));
+    if (!pose)
+      continue;
+    inside += pose->crank_pin.distance(Vec(base, 0)) < std::abs(coupler - rocker);
+    CAPTURE(n);
+    CHECK(pose->joint.distance(pose->crank_pin) == doctest::Approx(coupler).epsilon(1e4 * epsilon));
+    CHECK(pose->joint.distance(Vec(base, 0)) == doctest::Approx(rocker).epsilon(1e4 * epsilon));
+    CHECK(four.matches(*pose));
+  }
+  CHECK(inside > 1000);
 }
 
 TEST_CASE("float: a crank's pin all but on pivot B gives a pose or none, never NaN") {
