@@ -101,6 +101,10 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return five.inverse_.reach_a > 0 ? p : Point::KneeA;
   }
 
+  /// Whether the joint can have been all the way round between two poses near each
+  /// other. Not a five-bar's: where its knees pass each other it ends up across them.
+  static bool may_go_round(const Linkage &, const Pose &, const Pose &) { return false; }
+
   /// Whether a point is in one place whatever the joints do.
   static bool stays(const Linkage &, Point p) { return p == Point::PivotA || p == Point::PivotB; }
 
@@ -259,6 +263,13 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
     return on_rocker ? Point::PivotB : Point::CrankPin;
   }
 
+  /// The joint of a crossed parallelogram with a crank about as long as its base goes
+  /// once round pivot B while the crank's pin passes it, and is back where it was.
+  static bool may_go_round(const Linkage &four, const Pose &pose, const Pose &last) {
+    const Vector &pivot = four.config().pivot_b;
+    return (pose.crank_pin - pivot).dot(last.crank_pin - pivot) < 0;
+  }
+
   static bool stays(const Linkage &four, Point p) {
     const auto &c = four.config();
     // a tool on pivot B stays with an offset as well
@@ -269,13 +280,15 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
 
   static bool can_change_side(const Linkage &four, Point start, Point end, Point point) {
     const auto &c = four.config();
-    // the coupler of a parallelogram does not turn, so with an offset its tool is as fixed
-    // to it as without
-    const bool on_link = c.parallel_offset.magnitude() <= length_tolerance(size(four)) ||
-                         (four.parallel() && c.tool_link == Link::Coupler);
+    const T same = length_tolerance(size(four));
+    // the coupler of a parallelogram does not turn, so a tool on it, or on its end, is as
+    // fixed to it with an offset as without
+    const bool on_coupler =
+        c.tool_link == Link::Coupler || (four.parallel() && c.tool.magnitude() <= same);
+    const bool on_link = c.parallel_offset.magnitude() <= same || (four.parallel() && on_coupler);
     const auto on_tool_link = [&](Point p) {
       return p == Point::Joint || (p == Point::Tool && on_link) ||
-             p == (c.tool_link == Link::Rocker ? Point::PivotB : Point::CrankPin);
+             p == (on_coupler ? Point::CrankPin : Point::PivotB);
     };
     const Point a = place(four, start), b = place(four, end), p = place(four, point);
     return a != b && a != p && b != p && !(on_tool_link(a) && on_tool_link(b) && on_tool_link(p)) &&

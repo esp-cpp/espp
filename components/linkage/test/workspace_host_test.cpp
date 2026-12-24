@@ -2946,15 +2946,24 @@ TEST_CASE("Part::from_drawing: a corner along a straight side does not make it h
       }
     }
   }
-  // nor does a small round one on a long link, whose frame rounds it once more
+  // nor does a small one on a long link, whose frame rounds once more the corners along
+  // its sides
   for (int n = 0; n < 4000; n++) {
     using F = espp::Vector2d<float>;
-    const double size = 0.003 + 0.01 * u(random), a = 6.3 * u(random), turn = 6.3 * u(random);
+    const double size = 0.003 + 0.002 * u(random), a = 6.3 * u(random), turn = 6.3 * u(random);
     std::vector<F> drawn;
-    for (int i = 0; i < 40; i++) {
-      const double at = 2 * std::numbers::pi * i / 40 + turn;
-      drawn.push_back(F(float(0.8 + size * std::cos(at)), float(0.6 + size * std::sin(at) / 3)));
-    }
+    const auto corner = [&](double x, double y) {
+      drawn.push_back(F(float(0.8 + size * (x * std::cos(turn) - y * std::sin(turn))),
+                        float(0.6 + size * (x * std::sin(turn) + y * std::cos(turn)))));
+    };
+    for (int k = 0; k < 6; k++)
+      corner(k / 6.0, 0);
+    for (int k = 0; k < 6; k++)
+      corner(1, k / 6.0);
+    for (int k = 6; k > 0; k--)
+      corner(k / 6.0, 1);
+    for (int k = 6; k > 0; k--)
+      corner(0, k / 6.0);
     const Frame<float> frame{.origin = F(0.2f, 0.3f),
                              .along = F(float(std::cos(a)), float(std::sin(a)))};
     const auto part = Part<float>::from_drawing(Body::DistalA, frame, drawn);
@@ -3127,6 +3136,123 @@ TEST_CASE("a tool on a pin is that pin: a limit it cannot leave is none") {
       {.limits = {{.name = "side",
                    .rule = PointSide<double>{Point::CrankPin, Point::Joint, Point::Tool}}}});
   CHECK_FALSE(on_coupler.is_valid());
+  // but any other coupler does turn, and an offset does not
+  auto turning = parallel;
+  turning.rocker = 0.25;
+  CHECK(CornerSpace(
+            Four(turning),
+            {.limits = {{.name = "side",
+                         .rule = PointSide<double>{Point::CrankPin, Point::Joint, Point::Tool}}}})
+            .is_valid());
+  // nor on the rocker's end, which is the coupler's as well
+  parallel.tool_link = espp::linkage::Link::Rocker;
+  parallel.tool = V(0, 0);
+  const auto side = [&](Point start, Point end, Point point) {
+    return CornerSpace(Four(parallel),
+                       {.limits = {{.name = "side", .rule = PointSide<double>{start, end, point}}}})
+        .is_valid();
+  };
+  CHECK_FALSE(side(Point::CrankPin, Point::Joint, Point::Tool));
+  CHECK_FALSE(side(Point::Tool, Point::CrankPin, Point::Joint));
+  CHECK(side(Point::PivotB, Point::Joint, Point::Tool)); // the rocker does turn
+}
+
+TEST_CASE("a joint that goes all the way round between two poses is not missed") {
+  // crossed, with a crank all but as long as its base: while the pin passes pivot B the
+  // rocker goes once round it, and is then where it was
+  for (const double shorter : {1e-6, 1e-5, 1e-4, -1e-4, 1e-3}) {
+    auto config = Four::Config::parallelogram(V(0, 0), V(0.35, 0), 0.35 - shorter);
+    config.closure = Side::Right;
+    const Four four(config);
+    const auto from = four.forward(-0.02), to = four.forward(0.021);
+    REQUIRE(from);
+    REQUIRE(to);
+    CAPTURE(shorter);
+    CHECK(from->joint.distance(V(0, 0)) < 0.12); // both beside pivot A
+    CHECK(to->joint.distance(V(0, 0)) < 0.12);
+    double furthest = 0;
+    for (int i = -20000; i <= 20000; i++) {
+      if (const auto pose = four.forward(shorter / 2000 * i / 0.35))
+        furthest = std::max(furthest, pose->joint.x());
+    }
+    CHECK(furthest > 0.6); // and past pivot B on the way
+    for (const double max_step : {0.0043633231, 0.0277, 0.09}) {
+      CAPTURE(max_step);
+      for (const double error : {0.0, 0.002}) {
+        const CornerSpace space(
+            four,
+            {.limits = {{.name = "post",
+                         .rule = PointRegion<double>{.point = Point::Joint,
+                                                     .outline = rectangle(0.6, -0.2, 0.8, 0.2),
+                                                     .keep_out = true}}},
+             .joint_error = error,
+             .max_step = max_step});
+        REQUIRE(space.is_valid());
+        REQUIRE(space.check(*from).ok());
+        REQUIRE(space.check(*to).ok());
+        CHECK_FALSE(space.check_move(*from, *to).ok());
+        CHECK_FALSE(space.check_move(*to, *from).ok());
+      }
+      // where nothing is in its way it may, unless that is too fast to follow
+      const CornerSpace open(
+          four, {.limits = {{.name = "far off",
+                             .rule = PointRegion<double>{.point = Point::Joint,
+                                                         .outline = rectangle(2, 2, 3, 3),
+                                                         .keep_out = true}}},
+                 .max_step = max_step});
+      if (std::abs(shorter) >= 1e-4)
+        CHECK(open.check_move(*from, *to).ok());
+    }
+  }
+}
+
+TEST_CASE("a thin line across a part that is not convex is as far in as it is") {
+  using F = espp::Vector2d<float>;
+  using FiveF = FiveBar<float>;
+  const FiveF five(stem().config().cast<float>());
+  const auto refuses = [&](const Part<float> &on_tool, const Part<float> &ground, float x,
+                           float y) {
+    const Workspace<FiveF> space(
+        five, {.limits = {{.name = "line", .rule = Clearance<float>{on_tool, ground}}}});
+    REQUIRE(space.is_valid());
+    const auto pose = five.inverse(F(x, y));
+    REQUIRE(pose);
+    CHECK_FALSE(space.check(*pose).ok());
+    CHECK(space.margin(0, *pose) < 0);
+    // nor is there a way there
+    const auto above = five.inverse(F(x, y + 0.002f));
+    REQUIRE(above);
+    CHECK(space.check(*above).ok());
+    CHECK_FALSE(space.check_line(*above, F(x, y)).ok());
+  };
+  // both its ends stick out of a ridge on a frame many times the linkage's size
+  for (const float half : {0.5f, 2.0f, 5.0f, 10.0f, 50.0f}) {
+    for (const float width : {0.01f, 0.02f, 0.05f}) {
+      for (float in : {0.06e-3f, 0.1e-3f, 0.15e-3f, 0.19e-3f, 0.25e-3f}) {
+        const Part<float> bar{.body = Body::Tool, .outline = {F(-width, 0), F(width, 0)}};
+        const Part<float> frame{.outline = {F(0.066f - half, 0.1997f), F(0.066f - half, -half),
+                                            F(0.066f + half, -half), F(0.066f + half, 0.1997f),
+                                            F(0.096f, 0.1997f), F(0.066f, 0.2f),
+                                            F(0.036f, 0.1997f)}};
+        CAPTURE(half);
+        CAPTURE(width);
+        CAPTURE(in);
+        refuses(bar, frame, 0.066f, 0.2f - in);
+      }
+    }
+  }
+  // and the floor as a line, out of both sides of a foot
+  for (const float half : {3.0f, 10.0f, 30.0f, 100.0f}) {
+    for (const float in : {0.06e-3f, 0.1e-3f, 0.2e-3f, 0.3e-3f}) {
+      const Part<float> foot{.body = Body::Tool,
+                             .outline = {F(-0.02f, 0), F(0.04f, 0), F(0.04f, 0.02f), F(0, 0.02f),
+                                         F(0, 0.06f), F(-0.02f, 0.06f)}};
+      const Part<float> floor{.outline = {F(-half, 0.2f), F(half, 0.2f)}};
+      CAPTURE(half);
+      CAPTURE(in);
+      refuses(foot, floor, 0.066f, 0.2f - in);
+    }
+  }
 }
 
 TEST_CASE("what is added all round a part overlaps as the part does") {

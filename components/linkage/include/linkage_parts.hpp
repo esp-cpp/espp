@@ -66,9 +66,10 @@ template <std::floating_point T> struct Frame {
  * closed outline, convex or not, its corners in order either way round. `radius`
  * is added all round: a pin's radius, half a bar's width, a fillet, or a cable's
  * bulk. Give a shape that is not convex (dents of up to 1/100000 of its size do not
- * count: they are a file's rounding) as a few that are, each in a limit of its
- * own: gap() then tells how far in a machine is that is found touching it, and so
- * whether a move takes it out. For one that is not convex it cannot.
+ * count: they are a file's rounding; nor do those its coordinates round by, in float
+ * about 1 um for each metre from its body's origin) as a few that are, each in a limit
+ * of its own: gap() then tells how far in a machine is that is found touching it, and
+ * so whether a move takes it out. For one that is not convex it cannot.
  *
  * Give one part for each layer that matters: two parts that pass each other in
  * different planes should not be compared.
@@ -121,7 +122,7 @@ template <std::floating_point T> struct Part {
 template <std::floating_point T> struct Bounds {
   Vector2d<T> centre{}; ///< in the body's frame
   T radius{0};          ///< reaches every point of the part, its own radius included
-  bool convex{false};   ///< whether its outline is, but for dents of 1/100000 of its size
+  bool convex{false};   ///< whether its outline is, but for the dents Part does not count
 
   /// Round a part.
   static Bounds of(const Part<T> &part) {
@@ -230,8 +231,9 @@ protected:
  * @param bounds_b Bounds::of(b).
  * @param enough A gap of this or more need not be exact: some value from `enough`
  *        up to the gap comes back, sooner. Infinite for the exact gap.
- * @param rounding How far apart, or in each other, still counts as touching: at
- *        least what the parts themselves round by.
+ * @param rounding How far apart, or in each other, still counts as touching. 0 for
+ *        what the parts themselves round by; with less than that, one that rests on
+ *        another can come out as overlapping when one of them is not convex.
  * @return The distance between them, 0 when they touch, < 0 when they overlap: by
  *         how far, as the shortest move that takes them apart. Minus infinity when
  *         they overlap and one is not convex: there is no telling how far that is, or

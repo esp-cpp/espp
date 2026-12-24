@@ -550,9 +550,11 @@ T outline_gap(const Outline<T> &a, const Outline<T> &b, const ToA &to_a, const T
   const bool one_place = closed && std::min(b_in_a.outside, a_in_b.outside) <= touching;
   // and an edge may run right through one that is too thin for a point of it to be in it
   const bool crossed = overlap && ending < 0;
-  if (std::max(ending, through) > touching || crossed || one_place)
+  // how far in, also of a line whose ends both stick out
+  const T in = std::max(ending, through);
+  if (in > touching || crossed || one_place)
     return -std::numeric_limits<T>::infinity();
-  return ending > 0 ? -ending : distance;
+  return in > 0 ? -in : distance;
 }
 } // namespace detail
 } // namespace linkage
