@@ -101,6 +101,9 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return five.inverse_.reach_a > 0 ? p : Point::KneeA;
   }
 
+  /// Whether a point is in one place whatever the joints do.
+  static bool stays(const Linkage &, Point p) { return p == Point::PivotA || p == Point::PivotB; }
+
   /// Whether which side of a line a point is on can change: no two of the three are
   /// always in one place, and they are not all on one link.
   static bool can_change_side(const Linkage &five, Point start, Point end, Point point) {
@@ -256,15 +259,27 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
     return on_rocker ? Point::PivotB : Point::CrankPin;
   }
 
+  static bool stays(const Linkage &four, Point p) {
+    const auto &c = four.config();
+    // a tool on pivot B stays with an offset as well
+    return p == Point::PivotA || p == Point::PivotB ||
+           (p == Point::Tool && c.tool_link == Link::Rocker &&
+            (c.tool + Vector{c.rocker, 0}).magnitude() <= length_tolerance(size(four)));
+  }
+
   static bool can_change_side(const Linkage &four, Point start, Point end, Point point) {
     const auto &c = four.config();
-    const bool on_link = c.parallel_offset.magnitude() <= length_tolerance(size(four));
+    // the coupler of a parallelogram does not turn, so with an offset its tool is as fixed
+    // to it as without
+    const bool on_link = c.parallel_offset.magnitude() <= length_tolerance(size(four)) ||
+                         (four.parallel() && c.tool_link == Link::Coupler);
     const auto on_tool_link = [&](Point p) {
       return p == Point::Joint || (p == Point::Tool && on_link) ||
              p == (c.tool_link == Link::Rocker ? Point::PivotB : Point::CrankPin);
     };
     const Point a = place(four, start), b = place(four, end), p = place(four, point);
-    return a != b && a != p && b != p && !(on_tool_link(a) && on_tool_link(b) && on_tool_link(p));
+    return a != b && a != p && b != p && !(on_tool_link(a) && on_tool_link(b) && on_tool_link(p)) &&
+           !(stays(four, a) && stays(four, b) && stays(four, p));
   }
 
   static Follow<Pose, T> follow(const Linkage &four, Point p) {

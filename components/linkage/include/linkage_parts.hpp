@@ -137,7 +137,10 @@ template <std::floating_point T> struct Bounds {
     for (const auto &p : part.outline)
       b.radius = std::max(b.radius, p.distance(b.centre));
     b.radius += part.radius;
-    b.convex = linkage::detail::is_convex(part.outline);
+    // (turning a part into its body's frame rounds its corners, also a small one's)
+    b.convex =
+        linkage::detail::is_convex(part.outline, T(8) * std::numeric_limits<T>::epsilon() *
+                                                     linkage::detail::reach_of(part.outline));
     return b;
   }
 };
@@ -199,8 +202,11 @@ protected:
         bounds_a_.convex && bounds_b_.convex, way);
     axis_ = frame_a.turn_to_plane(way);
     const T parts = gap - a_.radius - b_.radius;
-    // what is added all round overlaps as the rest does: how far in, only for convex ones
-    if (parts < -touching && !(bounds_a_.convex && bounds_b_.convex))
+    // what is added all round overlaps as the rest does: how far in, only for convex
+    // ones. What counts as overlapping is what the caller says, if it does: a limit that
+    // refuses a pose has to refuse the moves from it by the same measure.
+    const T allowed = rounding_ > 0 ? rounding_ : touching;
+    if (parts < -allowed && !(bounds_a_.convex && bounds_b_.convex))
       return -std::numeric_limits<T>::infinity();
     return parts;
   }

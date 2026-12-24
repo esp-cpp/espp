@@ -422,7 +422,8 @@ template <std::floating_point T> struct Depth {
 /// every piece of an edge between two crossings, since a block may sink into one
 /// just as wide with every corner on an edge. A corner of the outline that is on the
 /// edge, to `touching`, ends a piece as well: along a side it is hardly in, and may be
-/// deep in from there on. `into` takes the other's points into the outline's frame.
+/// deep in from there on. It stops at the first place deeper than `touching`. `into`
+/// takes the other's points into the outline's frame.
 template <std::floating_point T, typename Into>
 Depth<T> depth_of(const Outline<T> &outline, const Outline<T> &other, const Into &into,
                   T touching) {
@@ -456,6 +457,8 @@ Depth<T> depth_of(const Outline<T> &outline, const Outline<T> &other, const Into
       for (const T share : {T(0.25), T(0.5), T(0.75)})
         probe(from + along * (start + (end - start) * share),
               start > 0 && end < 1 ? depth.through : depth.ending);
+      if (std::max(depth.ending, depth.through) > touching)
+        return depth; // more than touching, which is all there is to know
       start = end;
     }
   }

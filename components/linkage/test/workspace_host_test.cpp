@@ -2946,6 +2946,21 @@ TEST_CASE("Part::from_drawing: a corner along a straight side does not make it h
       }
     }
   }
+  // nor does a small round one on a long link, whose frame rounds it once more
+  for (int n = 0; n < 4000; n++) {
+    using F = espp::Vector2d<float>;
+    const double size = 0.003 + 0.01 * u(random), a = 6.3 * u(random), turn = 6.3 * u(random);
+    std::vector<F> drawn;
+    for (int i = 0; i < 40; i++) {
+      const double at = 2 * std::numbers::pi * i / 40 + turn;
+      drawn.push_back(F(float(0.8 + size * std::cos(at)), float(0.6 + size * std::sin(at) / 3)));
+    }
+    const Frame<float> frame{.origin = F(0.2f, 0.3f),
+                             .along = F(float(std::cos(a)), float(std::sin(a)))};
+    const auto part = Part<float>::from_drawing(Body::DistalA, frame, drawn);
+    REQUIRE(part.is_valid());
+    CHECK(Bounds<float>::of(part).convex);
+  }
   // nor does one in a file with 6 decimals, a side of any slope
   for (int n = 0; n < 2000; n++) {
     const double turn = 6.3 * u(random);
@@ -3096,6 +3111,22 @@ TEST_CASE("a tool on a pin is that pin: a limit it cannot leave is none") {
                                .rule = PointRegion<double>{.outline = rectangle(0, 0, 1, 1)}}}})
           .is_valid());
   CHECK(wants(Point::PivotA, Point::CrankPin, Point::Tool));
+  config.parallel_offset = V(0.1, 0.1); // and there with an offset, all the way round
+  CHECK_FALSE(wants(Point::PivotA, Point::PivotB, Point::Tool));
+  CHECK(wants(Point::PivotA, Point::CrankPin, Point::Tool));
+  CHECK_FALSE(
+      CornerSpace(Four(config),
+                  {.limits = {{.name = "region",
+                               .rule = PointRegion<double>{.outline = rectangle(0, 0, 1, 1)}}}})
+          .is_valid());
+  // a parallelogram's coupler does not turn, so neither does its tool about its ends
+  auto parallel = Four::Config::parallelogram(V(0, 0), V(0.5, 0), 0.2, V(0.1, 0.1));
+  parallel.parallel_offset = V(0.05, 0);
+  const CornerSpace on_coupler(
+      Four(parallel),
+      {.limits = {{.name = "side",
+                   .rule = PointSide<double>{Point::CrankPin, Point::Joint, Point::Tool}}}});
+  CHECK_FALSE(on_coupler.is_valid());
 }
 
 TEST_CASE("what is added all round a part overlaps as the part does") {
@@ -3120,6 +3151,35 @@ TEST_CASE("what is added all round a part overlaps as the part does") {
   const auto in = five.inverse(V(0.066, 0.29));
   REQUIRE(in);
   CHECK_FALSE(space.check_line(*in, V(0.066, 0.20)).ok());
+  // nor with a part so large that its own corners round by more than the limit allows for:
+  // what check() refuses is an overlap for the moves as well
+  using FiveF = FiveBar<float>;
+  const FiveF fivef(five.config().cast<float>());
+  const auto start = fivef.inverse(espp::Vector2d<float>(0.066f, 0.29f));
+  REQUIRE(start);
+  int refused = 0;
+  for (const float half : {0.6f, 1.0f, 2.0f, 5.0f, 10.0f}) {
+    using F = espp::Vector2d<float>;
+    const Part<float> large{.outline = {F(-half, 0.17f - half), F(half, 0.17f - half),
+                                        F(half, 0.31f), F(0.086f, 0.31f), F(0.086f, 0.17f),
+                                        F(0.046f, 0.17f), F(0.046f, 0.31f), F(-half, 0.31f)}};
+    for (int n = 0; n < 100; n++) {
+      const float too_wide = 1e-5f * static_cast<float>(n);
+      const Workspace<FiveF> tight(
+          fivef, {.limits = {{.name = "slot",
+                              .rule = Clearance<float>{{.body = Body::Tool,
+                                                        .outline = {F(0, 0)},
+                                                        .radius = 0.020f + too_wide / 2},
+                                                       large}}}});
+      REQUIRE(tight.is_valid());
+      if (tight.check(*start).ok())
+        continue;
+      refused++;
+      CHECK_FALSE(tight.check_line(*start, F(0.066f, 0.20f)).ok());
+      CHECK(tight.margin(0, *start) == -std::numeric_limits<float>::infinity());
+    }
+  }
+  CHECK(refused > 300);
   // round corners of convex parts say how far, as before
   const Part<double> block{.outline = rectangle(0, 0, 0.1, 0.1), .radius = 0.01};
   CHECK(gap_of(block, placed(0, 0), thick, placed(0.05, 0.13)) == doctest::Approx(-0.002));
@@ -3144,6 +3204,7 @@ TEST_CASE("outside one knee's stop, the other's holds as usual") {
   CHECK_FALSE(move.ok());
   CHECK(move.check.reason == SeatReason::Stops);
   CHECK(config.knee_b->depth(move.pose.knee_angle_b) > -1e-9);
+  CHECK(move.check.margin <= config.knee_a->depth(move.pose.knee_angle_a) + 0.01); // knee A's
   CHECK_FALSE(space.check_line(*from, to->tool).ok());
   // by how much is the worse of the two
   for (const auto &pose : {*from, *to}) {

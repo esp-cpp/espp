@@ -181,7 +181,9 @@ template <std::floating_point T> struct Conditioning {
  *
  * Near a singular pose the torque for a load grows without bound, or the drives'
  * brakes stop holding it: this keeps to the poses where they do. The margin is what the
- * joint that is nearer to its limit has to spare.
+ * joint that is nearer to its limit has to spare: a machine found with one joint over
+ * may get the other as far over on its way back. Give them as two limits, the other
+ * joint's `max` a large number in each, for both to hold by themselves.
  */
 template <std::floating_point T> struct HoldingTorque {
   /// The force the tool applies, in the plane: to hold a weight m g pulling -v,

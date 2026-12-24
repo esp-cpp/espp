@@ -351,11 +351,11 @@ public:
    * @param limit Which of Config::limits.
    * @param pose A pose of this machine, as check().
    * @return The margin in the limit's unit, less its keep, with the joint error at
-   *         its worst; < 0 outside, minus infinity for a Clearance that cannot tell how
-   *         far (it, or one of the poses with a joint error, is in a part that is not
-   *         convex: then no move is allowed from there). NaN when the workspace is not valid, the
-   * pose is not one it can be in or there is no such limit. An error that leaves the links unable
-   * to close has no margin: check() refuses it.
+   *         its worst; < 0 outside. Minus infinity for a Clearance that cannot tell how
+   *         far: the parts overlap in this pose, or in one with a joint error, and one
+   *         is not convex; no move is allowed from there. NaN when the workspace is not
+   *         valid, the pose is not one it can be in or there is no such limit. An error
+   *         that leaves the links unable to close has no margin: check() refuses it.
    */
   [[nodiscard]] Scalar margin(size_t limit, const Pose &pose) const {
     constexpr Scalar infinity = std::numeric_limits<Scalar>::infinity();
@@ -652,9 +652,7 @@ protected:
                        [](const Vector &q) { return in_rad(q.x()) && in_rad(q.y()); });
   }
   bool usable_rule(const linkage::PointRegion<Scalar> &rule) const {
-    const linkage::Point place = Traits::place(linkage_, rule.point);
-    return rule.is_valid() && Traits::has(rule.point) && place != linkage::Point::PivotA &&
-           place != linkage::Point::PivotB && // which stay where they are
+    return rule.is_valid() && Traits::has(rule.point) && !Traits::stays(linkage_, rule.point) &&
            in_unit(rule.outline, linkage_.config().pivot_a);
   }
   bool usable_rule(const linkage::PointSide<Scalar> &rule) const {
@@ -797,7 +795,9 @@ protected:
   /// least of all the stops, which are told apart nowhere else.
   Scalar outside_by(size_t index, const Margins &margins, const Poses &poses) const {
     Scalar least = worst(margins, poses, keep(index));
-    for (size_t stop = index + 1; stop < kFirstLimit; stop++) {
+    for (size_t stop = 0; index < kFirstLimit && stop < kFirstLimit; stop++) {
+      if (stop == index)
+        continue;
       Margins others{};
       Vector axis;
       measure(stop, poses, Scalar(0), axis, others);
