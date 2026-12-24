@@ -1109,6 +1109,15 @@ TEST_CASE("moves_json: whether a machine may go there, how far, and the way") {
     CHECK(at_stop->tool.y() == doctest::Approx(member(there, {"tool"}).items.at(1).number));
   }
 
+  // One that cannot begin (it only gets further out) would still go round by the middle, the
+  // longer way from 20 to 340 degrees.
+  auto outward = half.config();
+  outward.limits.push_back(
+      {.name = "out", .rule = LegSpace::Custom([](const Four::Pose &pose) { return -pose.q; })});
+  const auto none = parsed(moves_json(LegSpace(turning, outward), {20 * deg}, {-20 * deg}));
+  CHECK(member(none, {"joints", "fraction"}).number == 0);
+  CHECK(member(none, {"joints", "to"}).items.at(0).number == doctest::Approx(340 * deg));
+
   // a four-bar's tool has one way: no line
   const Four four(corner_leg());
   const LegSpace leg(four, {});
