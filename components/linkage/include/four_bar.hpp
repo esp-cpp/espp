@@ -813,12 +813,14 @@ protected:
            std::abs(c.coupler - c.rocker) <= base + c.crank;
   }
 
-  /// The most that the joint or the tool goes out and back as the crank turns, for each rad
+  /// About the most the joint or the tool goes out and back as the crank turns, for each rad
   /// of it and with its pin 1 away from pivot B: less in proportion as that is further. The
   /// line between the two turns by crank / distance. And their distance d itself goes out
   /// and back by up to base * crank * turn^2 / (8 d), which turns the rocker by up to the
   /// root of 2 * coupler / (rocker * d) times that, where it is in line with the coupler;
-  /// and the coupler the same with the two lengths swapped.
+  /// and the coupler the same with the two lengths swapped. (A tool about as far from the
+  /// joint as that is from pivot B can go up to twice as far, since both add up, but that was
+  /// less than a step wherever it was tried.)
   T swing() const {
     const auto &c = config_;
     const auto turn = [&](T link, T other) {
