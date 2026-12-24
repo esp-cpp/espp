@@ -89,16 +89,19 @@ static_assert(std::same_as<decltype(1.5s * 2_mph), Length>);
 static_assert(std::same_as<decltype(1s / 1_rev * 1_rev), decltype(1 / 50_Hz)>);
 static_assert(std::same_as<decltype(300_mm / std::chrono::duration<float>(1)), float>);
 static_assert(std::same_as<decltype(std::chrono::duration<float>(1) * 300_mm), float>);
-// a float or a double may be a number of any kind, so what comes of it is a plain one
+// a float is a plain number, and what comes of it too, for a microcontroller's sake
 static_assert(std::same_as<decltype(2.0f * 1_deg), float>);
 static_assert(std::same_as<decltype(1_deg * 2.0f), float>);
 static_assert(std::same_as<decltype(1_deg / 2.0f), float>);
 static_assert(std::same_as<decltype(2.0f / 1_deg), float>);
 static_assert(std::same_as<decltype(2.0f + 1_mm), float>);
 static_assert(std::same_as<decltype(1_mm - 2.0), double>);
-static_assert(std::same_as<decltype(2.0 * 1_deg), double>);
-static_assert(std::same_as<decltype(450_lbf * 0.15), double>);
-static_assert(std::same_as<decltype(310_mm / 2.5), double>);
+// a double counts, as an integer does: 0.5 is one, and hardly ever a length
+static_assert(std::same_as<decltype(2.5 * 310_mm), Length>);
+static_assert(std::same_as<decltype(310_mm * 0.5), Length>);
+static_assert(std::same_as<decltype(3000_rpm / 9.5), units::AngularSpeed>);
+static_assert(std::same_as<decltype(1.0 / 1_mm), double>);
+static_assert(!Becomes<int, decltype(3.3 * 1_V)> && !Adds<decltype(0.5 * 300_mm), Angle>);
 
 /// As a component's.
 struct Config {
@@ -187,6 +190,13 @@ TEST_CASE("a quantity goes where a plain number in SI units does") {
   CHECK(config.reach == 0.3048f);
   const int voltage_mv = 3300_mV / 1_mV, back = -(4_m) / 1_mm;
   CHECK(voltage_mv == 3300);
+  // a constant with a decimal point does not get cut off
+  const int a = 4.1 * 1_GHz / 1_MHz, b = 2.01 * 1_V / 1_mV, c = 0.29 * 1_m / 1_cm;
+  CHECK(a == 4100);
+  CHECK(b == 2010);
+  CHECK(c == 29);
+  const uint32_t half_hz = 0.5 * 80_MHz;
+  CHECK(half_hz == 40'000'000);
   CHECK(back == -4000);
   const uint64_t fast = 4503_GHz;
   CHECK(fast == 4'503'000'000'000);
@@ -224,6 +234,9 @@ TEST_CASE("calculating with quantities") {
   sum -= 1_in;
   CHECK(double(sum) == approx(13 * 0.0254));
   CHECK(double(+sum) == double(sum));
+  sum *= 2;
+  sum /= 0.5;
+  CHECK(double(sum) == approx(4 * 13 * 0.0254));
   CHECK(1_yd > 3_in);
   CHECK(2_in >= 1_in);
   CHECK(1_in != 1_cm);

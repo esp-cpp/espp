@@ -57,18 +57,23 @@ namespace espp {
  * - A radian counts as a dimension, so that rad/s is not Hz. A wheel's speed at its rim
  *   is `100_rpm * 3_in / 1_rad`, where it has to be a units::Speed and not just a number.
  *
- * <b>Calculating.</b> An integer counts, so `3 * 90_deg` is an angle. A float or a
- * double is a plain number in SI units, maybe a length or a time itself, so what comes
- * of one and a quantity is a plain number of its type: `degrees * 1_deg` is the
- * reading in radians, `x + 5_mm` a length in metres, and `x += 5_mm` does as well.
- * The standard functions want to be told which type to use: `std::sin(float(30_deg))`,
- * `std::clamp<float>(x, 0_mm, 95_mm)`.
+ * <b>Calculating.</b> An integer or a double counts, so `3 * 90_deg` and `0.5 * 90_deg`
+ * are angles. (Multiply by a length or a time as a quantity, `450_lbf * 6_in`: as a
+ * double it would count as well, and leave a force.) A float is a plain number in SI
+ * units, so what comes of one and a quantity is a float: `degrees * 1_deg` is the
+ * reading in radians. Added to either, a quantity gives a plain number of its type:
+ * `x + 5_mm` is a length in metres, and `x += 5_mm` does as well.
+ *
+ * Where C++ has to guess a type, name it: `std::sin(float(30_deg))`,
+ * `std::clamp<float>(x, 0_mm, 95_mm)`, `std::max<float>(x, 5_mm)`. An integer needs its
+ * quantity to be a constant, so convert each side of a choice:
+ * `fast ? uint32_t(40_MHz) : uint32_t(20_MHz)`.
  *
  * <b>What it costs.</b> The compiler works out literals and everything calculated from
  * them alone, and what is left beside a float is a float's sum or product, in ESP-IDF's
- * debug build too. An integer, or a duration that is not a float's, makes it a double
- * when it is only known at run time, which most microcontrollers have to work out in
- * software: give it as a float, `float(millivolts) * 1_mV`.
+ * debug build too. An integer or a double, or a duration that is not a float's, makes it
+ * a double when it is only known at run time, which most microcontrollers have to work
+ * out in software: give it as a float, `float(millivolts) * 1_mV`.
  *
  * \section units_ex1 Example
  * \snippet math_example.cpp units example
@@ -103,6 +108,11 @@ void error_not_a_whole_number_of_its_SI_unit();
 /// An integer to count with, which bool is not.
 template <typename T>
 concept Integer = std::integral<T> && !std::same_as<T, bool>;
+
+/// A number that counts how many of a quantity: 3, or 0.5. (A float does not: on a
+/// microcontroller it has to stay one.)
+template <typename T>
+concept Count = Integer<T> || std::same_as<T, double>;
 
 /**
  * @brief An amount of something, kept in SI units.
@@ -151,6 +161,10 @@ public:
   constexpr Quantity &operator+=(const Quantity &o) { return *this = *this + o; }
   /// Take away another of the same.
   constexpr Quantity &operator-=(const Quantity &o) { return *this = *this - o; }
+  /// So many times as much.
+  constexpr Quantity &operator*=(double n) { return *this = Quantity(si_ * n); }
+  /// Share it out.
+  constexpr Quantity &operator/=(double n) { return *this = Quantity(si_ / n); }
   /// Two of the same.
   constexpr auto operator<=>(const Quantity &) const = default;
 
@@ -174,18 +188,16 @@ constexpr Quantity<A - B> operator/(Quantity<A> a, Quantity<B> b) {
   return Quantity<A - B>(static_cast<double>(a) / static_cast<double>(b));
 }
 
-// An integer counts: how many of a quantity.
-
 /// @brief So many of a quantity.
-template <Integer N, Dimension D> constexpr Quantity<D> operator*(N n, Quantity<D> q) {
+template <Count N, Dimension D> constexpr Quantity<D> operator*(N n, Quantity<D> q) {
   return Quantity<D>(static_cast<double>(n) * static_cast<double>(q));
 }
 /// @brief So many of a quantity.
-template <Integer N, Dimension D> constexpr Quantity<D> operator*(Quantity<D> q, N n) {
+template <Count N, Dimension D> constexpr Quantity<D> operator*(Quantity<D> q, N n) {
   return n * q;
 }
 /// @brief A quantity shared out.
-template <Integer N, Dimension D> constexpr Quantity<D> operator/(Quantity<D> q, N n) {
+template <Count N, Dimension D> constexpr Quantity<D> operator/(Quantity<D> q, N n) {
   return Quantity<D>(static_cast<double>(q) / static_cast<double>(n));
 }
 /// @brief So many per quantity: `1 / 50_Hz` is a time.
@@ -194,21 +206,17 @@ constexpr Quantity<Dimension{} - D> operator/(N n, Quantity<D> q) {
   return Quantity<Dimension{} - D>(static_cast<double>(n) / static_cast<double>(q));
 }
 
-// A float or a double is a plain number in SI units and may be of any kind, so what
-// comes of it and a quantity is a plain number of its type.
+// A float is a plain number in SI units, and so is what comes of it and a quantity.
 
 /// @brief A number of a unit, read or measured, in SI units: `degrees * 1_deg`.
-template <std::floating_point T, Dimension D> constexpr T operator*(T n, Quantity<D> q) {
-  return n * static_cast<T>(q);
-}
+template <std::floating_point T, Dimension D>
+requires(!Count<T>) constexpr T operator*(T n, Quantity<D> q) { return n * static_cast<T>(q); }
 /// @brief As n * q.
-template <std::floating_point T, Dimension D> constexpr T operator*(Quantity<D> q, T n) {
-  return n * static_cast<T>(q);
-}
+template <std::floating_point T, Dimension D>
+requires(!Count<T>) constexpr T operator*(Quantity<D> q, T n) { return n * static_cast<T>(q); }
 /// @brief A quantity over a number, in SI units.
-template <std::floating_point T, Dimension D> constexpr T operator/(Quantity<D> q, T n) {
-  return static_cast<T>(q) / n;
-}
+template <std::floating_point T, Dimension D>
+requires(!Count<T>) constexpr T operator/(Quantity<D> q, T n) { return static_cast<T>(q) / n; }
 /// @brief A number in SI units in another unit: `x / 1_mm`. (A product, since a division
 ///        costs a microcontroller many times as much; the compiler works out 1 / q.)
 template <std::floating_point T, Dimension D> constexpr T operator/(T n, Quantity<D> q) {
@@ -285,7 +293,8 @@ template <std::floating_point T, Dimension D> constexpr bool operator>=(T n, Qua
   return n >= static_cast<T>(q);
 }
 
-/// @brief A duration in seconds: a quantity, but a plain float for a float's duration,
+namespace detail {
+/// A duration in seconds: a quantity, but a plain float for a float's duration,
 ///        so that it stays one.
 template <typename Rep, typename Period>
 constexpr auto seconds(const std::chrono::duration<Rep, Period> &time) {
@@ -294,25 +303,27 @@ constexpr auto seconds(const std::chrono::duration<Rep, Period> &time) {
   else
     return Quantity<Dimension{.time = 1}>(std::chrono::duration<double>(time).count());
 }
+} // namespace detail
+
 /// @brief A quantity per time: `300_mm / 200ms` is a speed.
 template <Dimension D, typename Rep, typename Period>
 constexpr auto operator/(Quantity<D> q, const std::chrono::duration<Rep, Period> &time) {
-  return q / seconds(time);
+  return q / detail::seconds(time);
 }
 /// @brief A quantity for some time: `2_mph * 10s` is a distance.
 template <Dimension D, typename Rep, typename Period>
 constexpr auto operator*(Quantity<D> q, const std::chrono::duration<Rep, Period> &time) {
-  return q * seconds(time);
+  return q * detail::seconds(time);
 }
 /// @brief As q * time.
 template <Dimension D, typename Rep, typename Period>
 constexpr auto operator*(const std::chrono::duration<Rep, Period> &time, Quantity<D> q) {
-  return seconds(time) * q;
+  return detail::seconds(time) * q;
 }
 /// @brief A time per quantity: `10s / 5_rev`.
 template <Dimension D, typename Rep, typename Period>
 constexpr auto operator/(const std::chrono::duration<Rep, Period> &time, Quantity<D> q) {
-  return seconds(time) / q;
+  return detail::seconds(time) / q;
 }
 
 using Length = Quantity<Dimension{.length = 1}>;                                        ///< m

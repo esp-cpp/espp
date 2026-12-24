@@ -100,8 +100,8 @@ input range to a standardized output range of [-1,1].
 The `units` header has literals for writing a value in the unit it is known in,
 metric or English: `310_mm`, `12.2_in`, `95_deg`, `450_lbf`, `3000_rpm`, `20_MHz`
 (`using namespace espp::unit_literals;`). They become the plain number in SI units
-wherever a float or a double is wanted, so they fit every `Config`, and cost nothing on
-the microcontroller. Quantities of different kinds do not mix (`300_mm + 5_deg` does
+wherever a float or a double is wanted, so they fit every `Config`, and the compiler
+works them out. Quantities of different kinds do not mix (`300_mm + 5_deg` does
 not compile), and multiply and divide into others (`450_lbf * 6_in` is a torque).
 
 For a number that is not in SI units, divide by the unit: `5.8_GHz / 1_MHz` for a field
