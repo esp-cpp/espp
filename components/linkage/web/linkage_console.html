@@ -714,7 +714,6 @@
       selected = (g.workspace && g.workspace.limits[was.selected]) || null;
       els.preset.value = was.preset; els.presetDesc.textContent = was.about;
       els.limitNote.textContent = "";
-      els.fileError.hidden = true;
       state = asLoaded = null;
       machine = was.machine; readable = was.readable;
       geometryToForm(g);
@@ -919,7 +918,7 @@
     const toBody = (f, p) => { const x = p[0] - f[0], y = p[1] - f[1]; return [f[2] * x + f[3] * y, f[2] * y - f[3] * x]; };
 
     // a geometry of its own: nothing is left of what was looked at before
-    function newMachine() { newAction(); machine++; readable = null; off.clear(); selected = moveFrom = null; els.limitNote.textContent = ""; els.fileNote.hidden = els.fileError.hidden = true; }
+    function newMachine() { newAction(); machine++; readable = null; unplaced = false; off.clear(); selected = moveFrom = null; els.limitNote.textContent = ""; els.fileNote.hidden = els.fileError.hidden = true; }
     // the limits changed, or what they are limits of
     function applyLimits() {
       const w = geometry.workspace;
@@ -1243,6 +1242,7 @@
     }
     // what a limit checks, in a few words
     const summary = (l) => whatOf(l) + (l.keep ? ", keeping " + inUnit(l.type, l.keep) : "");
+    const atLeast = (v) => { const per = Math.pow(10, Math.max(1, 1 - Math.floor(Math.log10(v)))); return String(Math.ceil(v * per - 1e-9) / per); }; // rounded up, to two digits or a tenth
     const some = (v) => String(+v.toPrecision(5)); // not rounded away when it is small
     function whatOf(l) {
       const deg = (v) => fmt(v * DEGREES, 1) + "°";
@@ -1562,7 +1562,10 @@
     }
     // the limits that count while some are switched off
     // whether the tool's fields have something else than the pose shown
-    const notSolved = () => !!pose && !unreached && [[els.tx, 0], [els.ty, 1]].some(([el, i]) => !(Math.abs(num(el) - mm(pose.tool[i])) < 0.006));
+    const notSolved = () => !!pose && !unreached && [["x", els.tx], ["y", els.ty]].some(([axis, el], i) => {
+      const asked = !target ? NaN : isFour() ? (target[0] === axis ? target[1] : NaN) : target[i]; // (it may be a little past the reach)
+      return !(Math.abs(num(el) - mm(pose.tool[i])) < 0.006) && !(Math.abs(num(el) - mm(asked)) < 0.006);
+    });
     const limitsOn = () => (active.length === 0 ? "the linkage's stops alone" : active.length === 1 ? "the one limit that is on" : "the " + active.length + " limits that are on");
     function renderMove() {
       els.clearBtn.hidden = !moveFrom;
@@ -1583,11 +1586,17 @@
       };
       // a joint whose middle nothing gives turns the shorter way, for all that is known
       const guessed = moves.joints.from.map((a, i) => (Math.abs(a - moves.joints.to[i]) > 1e-9 && middleOf(i) === null ? jointName(i) : null)).filter(Boolean);
-      const step = space && Number.isFinite(space.step) ? space.step : null;
+      // between two poses that are checked: of the limits on places the one that moves furthest,
+      // and for those on angles how far a joint turns (Workspace::check_move())
+      const steps = space ? space.steps : [], far = steps.reduce((best, v, i) => (v !== null && (best === null || v > steps[best]) ? i : best), null);
+      const places = far === null ? "" : "What is limited can move up to " + atLeast(mm(steps[far])) + " mm between two poses that are checked" +
+        (steps.filter((v) => v !== null && v < steps[far] * 0.99).length ? " (for “" + (active[far].name || "a limit without a name") + "”, and less for the others)" : "") +
+        ": anything thinner than that can be passed unseen, so give it as much to keep.";
+      const angles = space && space.valid && active.some((l) => l.type === "joint_range" || l.type === "joint_region") ? "A joint turns up to " + atLeast(1.5 * geometry.workspace.max_step * DEGREES) + "° between them, which is what a thin limit on angles needs." : "";
       els.moveStatus.replaceChildren(make("div", { textContent: "From " + at(moves.start) + " to " + at(pose.tool) + " mm" + (unreached ? ", the last pose: what was asked for is out of reach." : ":") }),
         ...(moves.line ? [say("Straight line", moves.line)] : []), say(isFour() ? "The crank turning" : "Joints together", moves.joints),
         ...(guessed.length ? [make("div", { textContent: "With the joints together " + guessed.join(" and ") + (guessed.length > 1 ? " go" : " goes") + " the shorter way round, which is a guess: if the motor goes the other way, set the middle of its travel under “How moves are checked”." })] : []),
-        ...(step !== null && total ? [make("div", { textContent: "What is limited can move up to " + fmt(mm(step), 1) + " mm between two poses that are checked: anything thinner than that can be passed unseen, so give it as much to keep." })] : []),
+        ...[places, angles && !places ? angles.replace("between them", "between two poses that are checked") : angles].filter(Boolean).map((text) => make("div", { textContent: text })),
         ...(moves.line ? [make("div", { textContent: "In the drawing the line is solid and the joints' way dotted, green as far as each is allowed and red after." })] : []));
     }
 
@@ -1770,8 +1779,8 @@
       for (const last of said ? [false, true] : [false]) for (let i = 1; i < points.length; i++) {
         const a = points[i - 1], b = points[i];
         if (!a || !b) continue;
-        const inside = !plain && a[3] && b[3], refused = inside && said && (said[i - 1] !== ALLOWED || said[i] !== ALLOWED);
-        if (refused !== last && said) continue;
+        const inside = !plain && !!(a[3] && b[3]), refused = inside && said && (said[i - 1] !== ALLOWED || said[i] !== ALLOWED);
+        if (said && !!refused !== last) continue;
         since = refused && i - 1 === at ? since + 1 : refused ? 1 : 0; // each stretch starts with a dash
         at = i;
         ctx.globalAlpha = refused ? 0.55 : inside ? 0.85 : plain ? 0.35 : 0.6;

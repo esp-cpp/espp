@@ -63,7 +63,7 @@ const char *page_limits(Machine<Bar> &machine, const char *text) {
     espp::linkage_console::detail::Json j;
     j.begin_object().field("valid", false).field("reason", read.problem);
     j.key("limits").begin_array().end_array().key("middle").begin_array().null().null();
-    return page_answer(j.end_array().key("step").null().end_object().str());
+    return page_answer(j.end_array().key("steps").begin_array().end_array().end_object().str());
   }
   machine.set_limits(read.config);
   return machine.ask([](const auto &space) {

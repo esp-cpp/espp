@@ -637,47 +637,49 @@ LinkStep link_step(const FourBar<T> &four, const linkage::Body &body, double tur
   }
 }
 
-/// The furthest that what the limits are about may move between two poses of a move that are
-/// checked, m: what is thinner than that can be passed unseen. Two parts that both move may
-/// come as much nearer to each other as they move together.
+/// The furthest that what a limit is about may move between two poses of a move that are checked,
+/// m: what is thinner than that can be passed unseen. Two parts that both move may come as
+/// much nearer to each other as they move together. Nothing for a limit that is not of places.
 template <typename Linkage>
-double farthest_between(const Linkage &machine, const Limits<Linkage> &config) {
+std::optional<double> farthest_between(const Linkage &machine, const Limits<Linkage> &config,
+                                       const typename Workspace<Linkage>::Limit &limit) {
   using Traits = linkage::detail::Traits<Linkage>;
+  using T = typename Traits::Scalar;
   const double turn = 1.5 * static_cast<double>(config.max_step);
   const double step =
       static_cast<double>(config.max_step) * static_cast<double>(Traits::size(machine));
-  double most = step;
-  for (const auto &limit : config.limits) {
-    const auto *clearance = std::get_if<linkage::Clearance<typename Traits::Scalar>>(&limit.rule);
-    if (clearance == nullptr)
+  if (std::holds_alternative<linkage::PointRegion<T>>(limit.rule) ||
+      std::holds_alternative<linkage::PointSide<T>>(limit.rule))
+    return step;
+  const auto *clearance = std::get_if<linkage::Clearance<T>>(&limit.rule);
+  if (clearance == nullptr)
+    return std::nullopt;
+  double both = 0;
+  for (const auto *part : {&clearance->a, &clearance->b}) {
+    if (part->body == linkage::Body::Ground)
       continue;
-    double both = 0;
-    for (const auto *part : {&clearance->a, &clearance->b}) {
-      if (part->body == linkage::Body::Ground)
-        continue;
-      if (part->body == linkage::Body::Tool) { // which does not turn
-        both += step;
-        continue;
-      }
-      const auto link = link_step(machine, part->body, turn, step);
-      both += std::accumulate(part->outline.begin(), part->outline.end(), 0.0,
-                              [&](double most_yet, const auto &corner) {
-                                const V at(corner.x(), corner.y());
-                                return std::max(most_yet, link.of(at));
-                              });
+    if (part->body == linkage::Body::Tool) { // which does not turn
+      both += step;
+      continue;
     }
-    most = std::max(most, both);
+    const auto link = link_step(machine, part->body, turn, step);
+    both += std::accumulate(part->outline.begin(), part->outline.end(), 0.0,
+                            [&](double most_yet, const auto &corner) {
+                              const V at(corner.x(), corner.y());
+                              return std::max(most_yet, link.of(at));
+                            });
   }
-  return most;
+  return both;
 }
 } // namespace detail
 
 /**
- * Whether limits are usable on a linkage, in its precision: {valid, reason, limits, middle, step},
+ * Whether limits are usable on a linkage, in its precision: {valid, reason, limits, middle, steps},
  * `reason` what is wrong that is not a limit's, `limits` for each what is wrong with it (an
  * empty string when nothing is), `middle` the middle of each joint's travel (null where it is
- * not known), and `step` how far what is limited may move between two poses of a move that are
- * checked, m. With limits that are not usable the last two are null.
+ * not known), and `steps` how far what each limit is about may move between two poses of a move
+ * that are checked, m (null for one that is not of places). With limits that are not usable the
+ * last two have only nulls.
  */
 template <typename Linkage>
 std::string limits_json(const Linkage &machine, const Limits<Linkage> &config) {
@@ -712,11 +714,16 @@ std::string limits_json(const Linkage &machine, const Limits<Linkage> &config) {
     else
       j.null();
   }
-  j.end_array().key("step");
-  if (space.is_valid())
-    j.value(detail::farthest_between(machine, config));
-  else
-    j.null();
+  j.end_array().key("steps").begin_array();
+  for (const auto &limit : config.limits) {
+    const auto far = space.is_valid() ? detail::farthest_between(machine, config, limit)
+                                      : std::optional<double>();
+    if (far)
+      j.value(*far);
+    else
+      j.null();
+  }
+  j.end_array();
   j.end_object();
   return j.str();
 }

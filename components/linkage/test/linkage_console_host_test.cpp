@@ -806,7 +806,7 @@ TEST_CASE("limits_json: what is wrong with each limit, exactly when Workspace re
   CHECK(limits_json(FiveF(large),
                     {.limits = {{.name = "x", .rule = Conditioning<float>{0.1F, 0}}}}) ==
         "{\"valid\":false,\"reason\":\"the linkage's size, in its unit of length\",\"limits\":["
-        "\"\"],\"middle\":[null,null],\"step\":null}");
+        "\"\"],\"middle\":[null,null],\"steps\":[null]}");
 }
 
 TEST_CASE("limits_json: the middle of each joint's travel is the one a move turns about") {
@@ -870,7 +870,7 @@ TEST_CASE("limits_json: no more than the step can what is limited move between t
                                                                    {Body::Ground, {V(0, 0)}}}}}};
       const auto json = parsed(limits_json(machine, config));
       REQUIRE(member(json, {"valid"}).boolean);
-      const double step = member(json, {"step"}).number;
+      const double step = member(json, {"steps"}).items.at(0).number;
       const double angle = 1.5 * config.max_step;
       const double length = config.max_step * espp::linkage::detail::Traits<Linkage>::size(
                                                   machine); // Workspace::jumps()
@@ -903,19 +903,29 @@ TEST_CASE("limits_json: no more than the step can what is limited move between t
   };
   compare(four, std::array{Body::Crank, Body::Coupler, Body::Rocker}, four_pose);
 
-  // without parts it is what the tool and the joint may move; two that both move add up
-  const auto step_of = [&](const Limits<Five> &config) {
-    return member(parsed(limits_json(five, config)), {"step"}).number;
+  // a point's is what the tool and the joint may move, and of two parts that both move it adds up
+  const auto step_of = [&](SeatSpace::Rule rule, double max_step = Limits<Five>{}.max_step) {
+    const Limits<Five> config{.limits = {{.name = "x", .rule = std::move(rule)}},
+                              .max_step = max_step};
+    const auto got = member(parsed(limits_json(five, config)), {"steps"}).items.at(0);
+    return got.is(JsonValue::Kind::Number) ? std::optional<double>(got.number) : std::nullopt;
   };
-  const double tool = step_of({});
-  CHECK(tool == doctest::Approx(Limits<Five>{}.max_step * 1.12));
+  const std::vector<V> square{V(-1, -1), V(1, -1), V(1, 1), V(-1, 1)};
+  const double tool = Limits<Five>{}.max_step * 1.12;
+  CHECK(step_of(PointRegion<double>{.outline = square}).value() == doctest::Approx(tool));
+  CHECK(step_of(PointRegion<double>{.outline = square}, 0.01).value() == doctest::Approx(0.0112));
+  CHECK(step_of(PointSide<double>{Point::PivotA, Point::KneeA, Point::KneeB, Side::Left}).value() ==
+        doctest::Approx(tool));
   const Part<double> pin{Body::Tool, {V(0.5, 0)}}, on_crank{Body::ProximalB, {V(0.27, 0)}},
       frame{Body::Ground, {V(0, 0), V(1, 0)}};
-  CHECK(step_of({.limits = {{.name = "a", .rule = Clearance<double>{pin, frame}}}}) ==
-        doctest::Approx(tool));
-  CHECK(step_of({.limits = {{.name = "a", .rule = Clearance<double>{pin, on_crank}}}}) ==
+  CHECK(step_of(Clearance<double>{pin, frame}).value() == doctest::Approx(tool));
+  CHECK(step_of(Clearance<double>{pin, on_crank}).value() ==
         doctest::Approx(tool + 1.5 * Limits<Five>{}.max_step * 0.27));
-  CHECK(step_of({.max_step = 0.01}) == doctest::Approx(0.0112));
+  // and there is none for angles, sines and torques
+  CHECK_FALSE(step_of(JointRange<double>{0, {0, 1}}).has_value());
+  CHECK_FALSE(step_of(JointRegion<double>{square}).has_value());
+  CHECK_FALSE(step_of(Conditioning<double>{0.1, 0}).has_value());
+  CHECK_FALSE(step_of(HoldingTorque<double>{V(0, 1), V(1, 1)}).has_value());
 }
 
 TEST_CASE("pose_json: what refuses a pose, by how much, each limit's margin and every body") {
@@ -1082,7 +1092,7 @@ TEST_CASE("the grids: each cell is what the workspace says of the pose at its ce
   const auto no_use = parsed(limits_json(five, odd));
   CHECK_FALSE(member(no_use, {"valid"}).boolean);
   CHECK(member(no_use, {"middle"}).items.at(0).is(JsonValue::Kind::Null));
-  CHECK(member(no_use, {"step"}).is(JsonValue::Kind::Null));
+  CHECK(member(no_use, {"steps"}).items.at(0).is(JsonValue::Kind::Null));
   const auto each = parsed(pose_json(SeatSpace(five, odd), {42 * deg, 147 * deg}));
   for (const auto &one : member(each, {"refused"}).items)
     CHECK(one.boolean);
@@ -1367,7 +1377,7 @@ TEST_CASE("what the page calls: each function asks what it says, of what was set
   CHECK(contains(lk_check(0.7, 2.5), "\"reason\":\"invalid\""));
   CHECK(lk_limits(0, "{\"limits\":[{\"type\":\"conditioning\",\"holding\":0.1},{}]}") ==
         std::string("{\"valid\":false,\"reason\":\"limit 2: type is missing\",\"limits\":[],"
-                    "\"middle\":[null,null],\"step\":null}"));
+                    "\"middle\":[null,null],\"steps\":[]}"));
   for (int precision : {0, 1}) {
     lk_precision(precision);
     CHECK(contains(lk_check(0.7, 2.5), "\"ok\":false,\"reason\":\"invalid\""));
