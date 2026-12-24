@@ -154,16 +154,16 @@ template <std::floating_point T> struct Turn {
   T most{0};   ///< more than this out and back is too far; infinite when it is no matter
 };
 /**
- * How both links of a chain turn in a step while its end goes no further than `far`, and
+ * How both links of a chain turn in a step while its end goes no further than `reached`, and
  * strays from an even way by no more than `stray`. Turn::most of each is given.
  * @return Whether that shows all there is to know: not when one can have turned by more
  *         than that and come back. It is then fast at both ends of the step. (At one only
  *         it is where the chain is in line as a move begins, or ends.) However fast, it
- *         turns no more than `far` can make it, which is how a chain that goes along the
+ *         turns no more than `reached` can make it, which is how a chain that goes along the
  *         edge of its reach is told from one that turns there.
  */
 template <std::floating_point T>
-bool chain_turns(const Chain<T> &now, const Chain<T> &before, T far, T stray,
+bool chain_turns(const Chain<T> &now, const Chain<T> &before, T reached, T stray,
                  const std::array<T, 2> &lengths, std::array<Turn<T>, 2> &links) {
   const auto speeds = [&](const Chain<T> &chain, T Turn<T>::*when) {
     const Vector2d<T> a = chain.pin - chain.start, b = chain.end - chain.pin;
@@ -186,7 +186,8 @@ bool chain_turns(const Chain<T> &now, const Chain<T> &before, T far, T stray,
     const bool fast_now = !(std::abs(turn.now) <= turn.most),
                fast_before = !(std::abs(turn.before) <= turn.most);
     if (fast_now || fast_before) {
-      const T most = std::sqrt(turned_back_squared(lengths[i], lengths[1 - i], apart(), T(0), far));
+      const T most =
+          std::sqrt(turned_back_squared(lengths[i], lengths[1 - i], apart(), T(0), reached));
       const auto held = [&](T speed) {
         return std::copysign(std::abs(speed) < most ? std::abs(speed) : most, speed);
       };

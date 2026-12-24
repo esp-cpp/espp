@@ -115,11 +115,11 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
   };
   /// Both at a constant speed.
   static Turns even_turns(const Linkage &five, const Pose &pose, const Pose &last, T turn, T step) {
-    Turns turns;
-    turns.now = turns.before = pose.q - last.q;
-    turns.step = step;
-    limit(five, turn, turns);
-    return turns;
+    Turns how;
+    how.now = how.before = pose.q - last.q;
+    how.step = step;
+    limit(five, turn, how);
+    return how;
   }
   /// With the tool on a line; nothing where a joint can have turned by more than twice
   /// `turn`, or the joint gone further than `step`, and back.
@@ -137,20 +137,22 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
                         {c.pivot_a, last.knee_a, last.tool, way}, way.magnitude(), T(0),
                         {c.proximal_a, five.reach_a_}, a))
       return std::nullopt;
-    const Vector now = way + (pose.joint - pose.tool).perpendicular() * a[1].now,
-                 before = way + (last.joint - last.tool).perpendicular() * a[1].before;
-    const T far = std::sqrt(std::max({now.magnitude_squared(), before.magnitude_squared(),
-                                      (pose.joint - last.joint).magnitude_squared()}));
+    // (which it does not leave with the tool on it, however fast distal A turns)
+    const Vector now = offset > 0 ? way + (pose.joint - pose.tool).perpendicular() * a[1].now : way,
+                 before = offset > 0 ? way + (last.joint - last.tool).perpendicular() * a[1].before
+                                     : way;
+    const T joint_way = std::sqrt(std::max({now.magnitude_squared(), before.magnitude_squared(),
+                                            (pose.joint - last.joint).magnitude_squared()}));
     if (!chain_turns<T>({c.pivot_b, pose.knee_b, pose.joint, now},
-                        {c.pivot_b, last.knee_b, last.joint, before}, far, a[1].unseen * offset,
-                        {c.proximal_b, c.distal_b}, b))
+                        {c.pivot_b, last.knee_b, last.joint, before}, joint_way,
+                        a[1].unseen * offset, {c.proximal_b, c.distal_b}, b))
       return std::nullopt;
-    Turns turns{Joints(a[0].now, b[0].now), Joints(a[0].before, b[0].before),
-                Joints(a[0].unseen, b[0].unseen), step};
-    limit(five, turn, turns);
-    if (turns.meet && may_go_round(five, pose, last, turns))
+    Turns how{Joints(a[0].now, b[0].now), Joints(a[0].before, b[0].before),
+              Joints(a[0].unseen, b[0].unseen), step};
+    limit(five, turn, how);
+    if (how.meet && may_go_round(five, pose, last, how))
       return std::nullopt;
-    return turns;
+    return how;
   }
   /// Work out what of a step can be left out for every pose.
   static void limit(const Linkage &five, T turn, Turns &turns) {
@@ -192,19 +194,23 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
                  go_b = (pose.knee_b - c.pivot_b).perpendicular() * turn.y();
     // distal A turns by about / square to keep the joint a link's length from knee B
     const T square = a.cross(b), about = (go_b - go_a).dot(b),
-            far = T(1.5) * std::abs(square) * step;
+            most = T(1.5) * std::abs(square) * step;
     const auto further = [&](const Vector &arm) {
       const Vector way = go_a * square + arm.perpendicular() * about;
-      return std::abs(way.x()) + std::abs(way.y()) > far;
+      return std::abs(way.x()) + std::abs(way.y()) > most;
     };
     return further(a) || further(pose.tool - pose.knee_a);
   }
-  /// How far the knees go against each other between two poses, and what their paths bend by.
+  /// What the paths of the knees bend by between two poses, both together.
+  static T knees_bend(const Linkage &five, const Pose &pose, const Pose &last) {
+    return ((pose.knee_a - last.knee_a).magnitude_squared() * five.inverse_.proximal_a +
+            (pose.knee_b - last.knee_b).magnitude_squared() * five.inverse_.proximal_b) /
+           8;
+  }
+  /// How far they go against each other between two poses, that included.
   static T knees_go(const Linkage &five, const Pose &pose, const Pose &last) {
-    const Vector go_a = pose.knee_a - last.knee_a, go_b = pose.knee_b - last.knee_b;
-    return (go_b - go_a).magnitude() + (go_a.magnitude_squared() * five.inverse_.proximal_a +
-                                        go_b.magnitude_squared() * five.inverse_.proximal_b) /
-                                           8;
+    return ((pose.knee_b - last.knee_b) - (pose.knee_a - last.knee_a)).magnitude() +
+           knees_bend(five, pose, last);
   }
   static T knees_apart_squared(const Pose &pose, const Pose &last) {
     return std::min((pose.knee_b - pose.knee_a).magnitude_squared(),
@@ -221,11 +227,15 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return reach * reach * turned > step * step;
   }
   /// Whether the joint can have gone round the knees, or half round and back: where these
-  /// go far, next to how far apart they are.
+  /// go far, next to how far apart they are. Where they turn round they do not, over the
+  /// step as a whole, but what their paths bend by turns the line between them, and the
+  /// joint with it.
   static bool may_go_round(const Linkage &five, const Pose &pose, const Pose &last,
                            const Turns &turns) {
-    const T go = 3 * (knees_go(five, pose, last) + turns.knees);
-    return knees_apart_squared(pose, last) < go * go;
+    const T apart_squared = knees_apart_squared(pose, last),
+            go = 3 * (knees_go(five, pose, last) + turns.knees),
+            out = std::max(five.config().distal_a, five.reach_a_) * knees_bend(five, pose, last);
+    return apart_squared < go * go || out * out > turns.step * turns.step * apart_squared;
   }
 
   /// Whether a point is in one place whatever the joints do.
@@ -386,14 +396,33 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
     return on_rocker ? Point::PivotB : Point::CrankPin;
   }
 
-  struct Turns {}; ///< (evenly: there is nothing to know about them)
-  static Turns even_turns(const Linkage &, const Pose &, const Pose &, T, T) { return {}; }
-  /// The joint of a crossed parallelogram with a crank about as long as its base goes
-  /// once round pivot B while the crank's pin passes it, and is back where it was. That
-  /// of one that is not crossed goes as evenly as its crank.
-  static bool swings(const Linkage &four, const Pose &pose, const Pose &last, const Turns &) {
-    const Vector &pivot = four.config().pivot_b;
-    return !four.parallel() && (pose.crank_pin - pivot).dot(last.crank_pin - pivot) < 0;
+  struct Turns {
+    Joints turn{0}; ///< how far the crank turns in a step, all of it at the same speed
+    T step{0};      ///< how far the joint and the tool may go
+  };
+  static Turns even_turns(const Linkage &, const Pose &pose, const Pose &last, T, T step) {
+    return {pose.q - last.q, step};
+  }
+  /// Whether the joint, or the tool, may have gone out by more than a step and come back
+  /// between two poses near each other, as a five-bar's: where the links line up it is
+  /// fast at both. And the joint of a crossed parallelogram with a crank about as long as
+  /// its base goes once round pivot B while the crank's pin passes it. That of one that is
+  /// not crossed goes as evenly as its crank.
+  static bool swings(const Linkage &four, const Pose &pose, const Pose &last, const Turns &turns) {
+    if (four.parallel())
+      return false;
+    const auto &c = four.config();
+    if ((pose.crank_pin - c.pivot_b).dot(last.crank_pin - c.pivot_b) < 0)
+      return true;
+    const T turn = std::abs(turns.turn);
+    const auto fast = [&](const Pose &p) {
+      const auto motion = four.motion(p);
+      const T most = T(1.5) * std::abs(motion.sin_transmission) * turns.step,
+              joint = std::abs((p.crank_pin - c.pivot_a).cross(p.joint - p.crank_pin)) *
+                      four.inverse_.coupler;
+      return !(motion.tool.magnitude() * turn <= most) || !(joint * turn <= most);
+    };
+    return fast(pose) && fast(last);
   }
 
   static bool stays(const Linkage &four, Point p) {

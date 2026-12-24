@@ -3438,6 +3438,83 @@ TEST_CASE("a joint that goes out and back is seen where distal links fold over e
   }
 }
 
+TEST_CASE("nor where a move begins just beside the pose in which the knees turn round") {
+  // they hardly move against each other over the step, but the line between them turns
+  for (const double distal : {0.15, 0.5}) {
+    const Five five = five_bar<double>(0.2, {0.1, distal, 0.1, distal}, V(0, 0), "+-", Side::Left);
+    for (const double max_step : {0.0043633231, 0.02}) {
+      for (int k = 0; k < 40; k++) { // how far the knees pass beside each other
+        const double off = 1e-6 * std::pow(1.2, k), half = max_step / 2;
+        for (const double begins : {0.8, 1.0, 1.1}) {
+          const auto from = five.forward(V(-half * begins, std::numbers::pi + off + half * begins)),
+                     to = five.forward(V(3 * half, std::numbers::pi + off - 3 * half));
+          REQUIRE(from);
+          REQUIRE(to);
+          CAPTURE(distal);
+          CAPTURE(max_step);
+          CAPTURE(off);
+          CAPTURE(begins);
+          CHECK_FALSE(goes_unseen(five, *from, *to, false, V(0, 0), max_step) > 1.0);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("nor does a four-bar's tool where all its links line up") {
+  // a long tool on a short rocker that turns round there, in between two poses close to
+  // each other
+  struct Links {
+    double base, coupler, rocker, tool;
+  };
+  for (const auto &links : {Links{0.198, 0.007, 0.005, 1.0}, Links{0.194, 0.013, 0.007, 0.7},
+                            Links{0.181, 0.03, 0.011, 0.9}, Links{0.19, 0.03, 0.02, 0.5}}) {
+    for (const Side closure : {Side::Left, Side::Right}) {
+      const Four four({.pivot_a = V(0, 0),
+                       .pivot_b = V(links.base, 0),
+                       .crank = 0.2,
+                       .coupler = links.coupler,
+                       .rocker = links.rocker,
+                       .closure = closure,
+                       .tool_link = espp::linkage::Link::Rocker,
+                       .tool = V(links.tool, 0)});
+      const double size = links.base + 0.2 + links.coupler + links.rocker + links.tool;
+      for (const double max_step : {0.0043633231, 0.0174532925}) {
+        for (int k = 1; k < 20; k++) {
+          const auto from = four.forward(-max_step * k / 20),
+                     to = four.forward(max_step * (1 - k / 20.0) * 0.99);
+          REQUIRE(from);
+          REQUIRE(to);
+          std::vector<Four::Pose> seen;
+          const CornerSpace space(
+              four,
+              {.limits = {{.name = "seen", .rule = CornerSpace::Custom([&](const Four::Pose &pose) {
+                                             seen.push_back(pose);
+                                             return 1.0;
+                                           })}},
+               .max_step = max_step});
+          REQUIRE(space.is_valid());
+          static_cast<void>(space.check_move(*from, *to));
+          double most = 0;
+          for (size_t i = 1; i < seen.size(); i++) {
+            for (int part = 1; part < 64; part++) {
+              const auto pose =
+                  four.forward(seen[i - 1].q + (seen[i].q - seen[i - 1].q) * part / 64);
+              if (pose)
+                most = std::max(most, std::min(pose->tool.distance(seen[i - 1].tool),
+                                               pose->tool.distance(seen[i].tool)));
+            }
+          }
+          CAPTURE(links.base);
+          CAPTURE(max_step);
+          CAPTURE(k);
+          CHECK(most < 2.0 * max_step * size);
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("nor does it go out and back unseen on a line") {
   // the tool all but on knee A, about which the joint turns: along the thin ring that it
   // can reach
