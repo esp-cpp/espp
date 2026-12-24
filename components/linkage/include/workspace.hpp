@@ -70,13 +70,10 @@ namespace espp {
  * much as Limit::keep. A part that reaches out past the links' ends moves further, by
  * as many times as it is further out: leave that much more.
  *
- * Beside a singular pose the joint can go further than that between two of them and
- * come back, by several times as much: where a five-bar's distal links fold over each
- * other, or on a line with the tool all but on knee A. The largest of those swings are
- * followed, in steps so short that the check can take a hundred times as long, but not
- * all. So give a Conditioning limit, which keeps a machine from where its motors lose
- * the tool as well: with 0.05 (3 degrees) for both of its angles, the joint went no
- * further than 1.2 times the distance above in 34000 moves and lines past such poses.
+ * Beside a singular pose the joint can go out and come back within a step, where a
+ * five-bar's distal links fold over each other or an arm is all but straight. The steps
+ * get shorter there until it cannot have gone further than that, so such a move takes
+ * longer to check; where no step is short enough it is refused, as Reason::NoPose.
  *
  * Which way round a joint turns is its motor's business: set Config::center to each
  * JointMap::wrap_center, or the way that is checked may not be the way that is
@@ -465,7 +462,14 @@ public:
       return jumps(pose, last) || turned(pose, last) > Scalar(1.5) * config_.max_step;
     };
     const Scalar steps = std::ceil(most / config_.max_step);
-    walk(move, way, 1 / steps, pose_at, too_far);
+    const auto turns_of = [&](const Pose &pose, const Pose &last) {
+      std::optional<Turns> turns =
+          Traits::even_turns(linkage_, pose, last, config_.max_step, farthest_step_);
+      if (Traits::swings(linkage_, pose, last, *turns))
+        turns.reset();
+      return turns;
+    };
+    walk(move, way, 1 / steps, pose_at, too_far, turns_of);
     // angles too large to add up a step to do not get there
     Scalar off = 0;
     for (size_t i = 0; i < start.size(); i++)
@@ -516,7 +520,11 @@ public:
     };
     // a step of the tool that turns the joints by about max_step
     const Scalar tool_step = config_.max_step * Traits::size(linkage_) / 4;
-    walk(move, way, length > tool_step ? tool_step / length : Scalar(1), pose_at, too_far);
+    const auto turns_of = [&](const Pose &pose, const Pose &last) {
+      return Traits::line_turns(linkage_, pose, last, config_.max_step, farthest_step_);
+    };
+    walk(move, way, length > tool_step ? tool_step / length : Scalar(1), pose_at, too_far,
+         turns_of);
     return move;
   }
 
@@ -567,6 +575,7 @@ protected:
     return digits;
   }();
 
+  using Turns = typename Traits::Turns;
   using Arms = typename Traits::Arms;
   using Points = std::array<Vector, kPoses>;  ///< a point of each pose
   using Margins = std::array<Scalar, kPoses>; ///< one limit's margin in each pose
@@ -958,31 +967,31 @@ protected:
     return most;
   }
   /// Whether the tool, or the joint, moves further between two poses than max_step
-  /// of the linkage's size, or may have.
+  /// of the linkage's size.
   bool jumps(const Pose &pose, const Pose &last) const {
     return !linkage::detail::within(pose.tool, last.tool, farthest_step_) ||
-           !linkage::detail::within(pose.joint, last.joint, farthest_step_) ||
-           Traits::may_go_round(linkage_, pose, last, config_.max_step);
+           !linkage::detail::within(pose.joint, last.joint, farthest_step_);
   }
   /// Whether any of the poses with a joint error does. Beside a singular pose one of
   /// them can go a lot further than the one commanded, over what is between.
-  bool any_jumps(const Poses &next, const Poses &last) const {
+  bool any_jumps(const Poses &next, const Poses &last, const Turns &turns) const {
     bool jump = false;
     for (size_t i = 1, was = 1; i < next.count && !jump; i++) {
       while (was < last.count && last.which[was] < next.which[i])
         was++;
       // (one that closes only now comes from nowhere that is known)
       if (was < last.count && last.which[was] == next.which[i])
-        jump = jumps(next.pose[i], last.pose[was]);
+        jump = jumps(next.pose[i], last.pose[was]) ||
+               Traits::swings(linkage_, next.pose[i], last.pose[was], turns);
     }
     return jump;
   }
 
   /// Go along a move that has begun, in steps of `longest` of it, halved where the
   /// next pose is too far from the last.
-  template <typename PoseAt, typename TooFar>
-  void walk(Move &move, Way &way, Scalar longest, const PoseAt &pose_at,
-            const TooFar &too_far) const {
+  template <typename PoseAt, typename TooFar, typename TurnsOf>
+  void walk(Move &move, Way &way, Scalar longest, const PoseAt &pose_at, const TooFar &too_far,
+            const TurnsOf &turns_of) const {
     longest = std::max(longest, std::numeric_limits<Scalar>::min()); // > 0
     // at the edge of the reach a joint turns with the root of the way that is left
     const Scalar shortest = longest * std::min(Scalar(1) / 4096, config_.max_step / 64);
@@ -994,7 +1003,7 @@ protected:
       std::optional<Pose> pose = pose_at(next);
       if (pose && !Traits::finite(*pose))
         pose.reset();
-      if (pose && (too_far(*pose, move.pose) || !follows(*pose, way))) {
+      if (pose && (too_far(*pose, move.pose) || !follows(*pose, move.pose, way, turns_of))) {
         const Scalar half = step / 2;
         if (step > shortest && done + half > done) {
           step = half;
@@ -1015,12 +1024,16 @@ protected:
 
   /// Solve the poses a joint error makes of the next pose of a move. Whether none of
   /// them jumps from where it was.
-  bool follows(const Pose &pose, Way &way) const {
+  template <typename TurnsOf>
+  bool follows(const Pose &pose, const Pose &last, Way &way, const TurnsOf &turns_of) const {
+    const std::optional<Turns> turns = turns_of(pose, last);
+    if (!turns)
+      return false;
     const auto arms = Traits::arms_of(linkage_, pose);
     solve_around(pose, arms, way.next());
     if (custom_)
       Traits::set_angles(linkage_, way.next().pose[0], arms);
-    return !any_jumps(way.next(), way.poses[way.last]);
+    return !any_jumps(way.next(), way.poses[way.last], *turns);
   }
 
   /// Start a move from a pose, which may be outside.

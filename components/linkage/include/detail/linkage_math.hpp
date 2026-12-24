@@ -129,6 +129,85 @@ bool on_side(const Vector2d<T> &from, const Vector2d<T> &to, const Vector2d<T> &
 }
 
 /**
+ * The most that the first of two links in a chain can have turned and come back, squared,
+ * while the ends of the chain went `change` nearer or further apart and back. In line, that
+ * is the root of it, and square to the line between the ends no more than in proportion.
+ * @param apart_squared How far apart the ends are.
+ * @param across The cross product of the links.
+ */
+template <std::floating_point T>
+T turned_back_squared(T first, T second, T apart_squared, T across, T change) {
+  const T in_line =
+      change * (1 + std::abs((second - first) * (second + first)) / apart_squared) / first;
+  const T sine_squared = across * across / (first * first * apart_squared);
+  return in_line < sine_squared ? in_line * in_line / sine_squared : in_line;
+}
+
+/// A chain of two links in a pose, and how far its end would go in a step at the speed it
+/// has there.
+template <std::floating_point T> struct Chain { Vector2d<T> start{}, pin{}, end{}, way{}; };
+/// How a link turns in a step.
+template <std::floating_point T> struct Turn {
+  T now{0};    ///< how far, at the speed it has where that ends
+  T before{0}; ///< and at the speed it has where it begins
+  T unseen{0}; ///< how far it can have turned besides what the two show, >= 0
+  T most{0};   ///< more than this out and back is too far; infinite when it is no matter
+};
+/**
+ * How both links of a chain turn in a step while its end goes no further than `far`, and
+ * strays from an even way by no more than `stray`. Turn::most of each is given.
+ * @return Whether that shows all there is to know: not when one can have turned by more
+ *         than that and come back. It is then fast at both ends of the step. (At one only
+ *         it is where the chain is in line as a move begins, or ends.) However fast, it
+ *         turns no more than `far` can make it, which is how a chain that goes along the
+ *         edge of its reach is told from one that turns there.
+ */
+template <std::floating_point T>
+bool chain_turns(const Chain<T> &now, const Chain<T> &before, T far, T stray,
+                 const std::array<T, 2> &lengths, std::array<Turn<T>, 2> &links) {
+  const auto speeds = [&](const Chain<T> &chain, T Turn<T>::*when) {
+    const Vector2d<T> a = chain.pin - chain.start, b = chain.end - chain.pin;
+    const T across = a.cross(b), inverse = 1 / across;
+    links[0].*when = b.dot(chain.way) * inverse;
+    links[1].*when = -a.dot(chain.way) * inverse;
+    return std::abs(across);
+  };
+  const T across_now = speeds(now, &Turn<T>::now), across_before = speeds(before, &Turn<T>::before);
+  const auto apart = [&] {
+    return std::min((now.end - now.start).magnitude_squared(),
+                    (before.end - before.start).magnitude_squared());
+  };
+  bool shows = true;
+  for (size_t i = 0; i < 2; i++) {
+    Turn<T> &turn = links[i];
+    if (std::isinf(turn.most))
+      continue;
+    // (what is not a number, for links in line, is fast)
+    const bool fast_now = !(std::abs(turn.now) <= turn.most),
+               fast_before = !(std::abs(turn.before) <= turn.most);
+    if (fast_now || fast_before) {
+      const T most = std::sqrt(turned_back_squared(lengths[i], lengths[1 - i], apart(), T(0), far));
+      const auto held = [&](T speed) {
+        return std::copysign(std::abs(speed) < most ? std::abs(speed) : most, speed);
+      };
+      turn.now = held(turn.now);
+      turn.before = held(turn.before);
+      turn.unseen = most;
+      shows = shows && !(fast_now && fast_before && most > turn.most);
+    } else {
+      turn.unseen = std::abs(turn.now - turn.before) / 8;
+    }
+    if (stray > 0) {
+      turn.unseen += std::sqrt(turned_back_squared(lengths[i], lengths[1 - i], apart(),
+                                                   std::min(across_now, across_before), stray));
+      shows = shows && (fast_now || fast_before || turn.unseen <= turn.most);
+    }
+    turn.unseen = std::min(turn.unseen, turn.most);
+  }
+  return shows;
+}
+
+/**
  * Two links in a chain between two points, and the pin between them: where two
  * circles about the points meet. What depends only on their lengths is worked out
  * once, and the rest is a division and a square root.

@@ -189,11 +189,9 @@ if (auto check = seat.check(pose); !check.ok())
   `check_line()` with the tool on a straight line, every `max_step` of joint
   travel (0.25 degrees; it is set in rad), and they say how far the move may go. A
   limit that is thinner than the tool moves in a step can be missed, so leave that
-  much as `keep`, and more for a part that reaches further out than the links.
-- **Give a `Conditioning` limit**, at least 0.05 for both of its angles. Beside a
-  singular pose, where a five-bar's distal links fold over each other, the joint can
-  swing out and back between two poses that `check_move()` looks at, and following it
-  can take a hundred times as long. The motors lose the tool there as well.
+  much as `keep`, and more for a part that reaches further out than the links. Beside
+  a singular pose, where the joint can go out and back within a step, the steps are
+  shorter and the check takes longer. A `Conditioning` limit keeps a machine from there.
 - **Set `center`** to each `JointMap::wrap_center`. It is what says which way
   round a joint turns between two angles. Without it that is taken from a limit on
   the joint, or else guessed as the shorter way, and the way that was checked may
@@ -240,8 +238,8 @@ instruction cache:
 |---|---|---|
 | `check()` against the STEM's four limits | 18 µs | 43 µs |
 | `check()` against those and a `Clearance` | 20 µs | 57 µs |
-| `check_line()` over 210 mm of its travel (180 poses) | 4 ms | 10 ms |
-| the same line, and a `Clearance` | | 13 ms |
+| `check_line()` over 210 mm of its travel (180 poses) | 5 ms | 12 ms |
+| the same line, and a `Clearance` | | 14 ms |
 | `check()` of a four-bar against a `Clearance` | 9 µs | 15 µs |
 
 Solving a five-bar's pose takes 8 µs, a four-bar's 6 µs. No pose in the STEM's reach
