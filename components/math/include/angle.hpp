@@ -18,7 +18,14 @@ namespace espp {
  * \snippet math_example.cpp angle example
  */
 template <std::floating_point T> T wrap_angle(T angle) {
-  return std::remainder(angle, T(2) * std::numbers::pi_v<T>);
+  constexpr T pi = std::numbers::pi_v<T>, two_pi = T(2) * pi;
+  // up to about a turn and a half std::remainder()'s answer is this, which is much
+  // quicker on a microcontroller and as exact: the two are within a factor of 2
+  if (std::abs(angle) <= pi)
+    return angle;
+  if (std::abs(angle) < T(9)) // < 3 pi
+    return angle > 0 ? angle - two_pi : angle + two_pi;
+  return std::remainder(angle, two_pi);
 }
 
 /**

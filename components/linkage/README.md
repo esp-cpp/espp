@@ -189,7 +189,9 @@ if (auto check = seat.check(pose); !check.ok())
   `check_line()` with the tool on a straight line, every `max_step` of joint
   travel (0.25 degrees; it is set in rad), and they say how far the move may go. A
   limit that is thinner than the tool moves in a step can be missed, so leave that
-  much as `keep`.
+  much as `keep`, and more for a part that reaches further out than the links. Beside
+  a singular pose, where the joint can go out and back within a step, the steps are
+  shorter and the check takes longer. A `Conditioning` limit keeps a machine from there.
 - **Set `center`** to each `JointMap::wrap_center`. It is what says which way
   round a joint turns between two angles. Without it that is taken from a limit on
   the joint, or else guessed as the shorter way, and the way that was checked may
@@ -204,9 +206,9 @@ if (auto check = seat.check(pose); !check.ok())
     machine came from. More than halfway through a thin wall, that is its far side.
     Draw what must not be passed at least twice as deep as the machine can be
     pushed into it: a `keep_out` zone over everything behind the wall.
-  - Parts that cross in the model, when one is not convex, may leave no telling
-    which way is out; then every move is refused. Give such a part as a few convex
-    ones.
+  - When one of two parts that overlap is not convex, by its `radius` or without, there
+    is no telling how far in it is, so every move is refused, out as well. Give such a
+    part as a few convex pieces, each in a limit of its own.
 - **When it cannot get back in.** It can be that no move is allowed: with a
   `joint_error`, one of the poses it stands for may get further out whichever way it
   goes. Plan for it. A second `Workspace` without the `joint_error` has more ways, for
@@ -217,6 +219,8 @@ if (auto check = seat.check(pose); !check.ok())
   joints off by that much either way. Those are the poses it looks at (nine for a
   five-bar, three for a four-bar), so a pin or a post smaller than the error moves
   the tool needs that distance as `keep`.
+- **The unit of length.** Any will do, if everything is in it. In float the linkage's
+  links have to add up to between 1e-5 and 1e6 of it, or the workspace is not valid.
 
 For a four-bar, `inverse(axis, value)` of the workspace gives the crank angle that
 is allowed when the linkage alone has two.
@@ -232,22 +236,27 @@ instruction cache:
 
 | | exact | with a `joint_error` |
 |---|---|---|
-| `check()` against the STEM's four limits | 21 µs | 0.22 ms |
-| `check()` against those and a `Clearance` | 37 µs | 0.37 ms |
-| `check_line()` over 210 mm of its travel (180 poses) | 15 ms | 52 ms |
+| `check()` against the STEM's four limits | 18 µs | 43 µs |
+| `check()` against those and a `Clearance` | 20 µs | 57 µs |
+| `check_line()` over 210 mm of its travel (180 poses) | 5 ms | 12 ms |
+| the same line, and a `Clearance` | | 14 ms |
+| `check()` of a four-bar against a `Clearance` | 9 µs | 15 µs |
 
-Solving a pose takes 12 µs. So check a move once before it starts, and poses in the
-control loop: solving and checking with a joint error and a clearance fits a 1 kHz
-loop, at 0.45 ms, while both cores check moves. Three things matter for that:
+Solving a five-bar's pose takes 8 µs, a four-bar's 6 µs. No pose in the STEM's reach
+takes longer than 0.12 ms to check with a joint error and a clearance: the slowest are
+outside a limit, where it works out by how much. So a 1 kHz loop that solves and checks
+one takes 7 % of a core, and 9 % while both cores check moves as well, which can wait
+their turn in a task of low priority. What makes a difference:
 
-- **The instruction cache.** With the S3's default 16 KB the code of a few kinds of
-  limit does not fit, and that same check in that loop takes 1.2 ms. Set
-  `CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB`.
+- **The instruction cache.** Set `CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB`. With the S3's
+  default 16 KB it depends on where the linker happens to put the code: two builds of
+  all but the same code took as long as above, and up to 2.5 times that, and the busy
+  loop 13 and 23 % of a core.
 - **The build.** With ESP-IDF's defaults (160 MHz, `-Og`) everything takes two to
-  three times as long.
-- **The outlines.** Those with many corners cost the most, so list them last.
+  five times as long.
+- **The limits.** An outline costs by its corners, so list those with many last.
 
-The task that checks moves needs about 4 kB of stack for it. Checking does not
+The task that checks moves needs about 4.5 kB of stack for it. Checking does not
 allocate, and tasks on both cores can share a workspace, if a `Custom` function in it
 can be called from each.
 

@@ -45,13 +45,16 @@ template <std::floating_point T> struct Frame {
   Vector2d<T> along{Vector2d<T>::unit_x()}; ///< its x axis, a unit vector (y is a quarter turn on)
 
   /// A point of the body, in the plane.
-  Vector2d<T> to_plane(const Vector2d<T> &p) const {
-    return origin + along * p.x() + along.perpendicular() * p.y();
-  }
+  Vector2d<T> to_plane(const Vector2d<T> &p) const { return origin + turn_to_plane(p); }
   /// A point of the plane, in the body.
-  Vector2d<T> to_body(const Vector2d<T> &p) const {
-    const Vector2d<T> d = p - origin;
-    return Vector2d<T>{along.dot(d), along.cross(d)};
+  Vector2d<T> to_body(const Vector2d<T> &p) const { return turn_to_body(p - origin); }
+  /// A direction of the body, in the plane.
+  Vector2d<T> turn_to_plane(const Vector2d<T> &v) const {
+    return along * v.x() + along.perpendicular() * v.y();
+  }
+  /// A direction of the plane, in the body.
+  Vector2d<T> turn_to_body(const Vector2d<T> &v) const {
+    return Vector2d<T>{along.dot(v), along.cross(v)};
   }
 };
 
@@ -62,8 +65,11 @@ template <std::floating_point T> struct Frame {
  * One point is a pin (or a wheel), two a bar with round ends, three or more a
  * closed outline, convex or not, its corners in order either way round. `radius`
  * is added all round: a pin's radius, half a bar's width, a fillet, or a cable's
- * bulk. Give a shape that is not convex as a few that are, where a machine may
- * have to get out of touching it: gap() then always tells how far that is.
+ * bulk. Give a shape that is not convex (dents of up to 1/100000 of its size do not
+ * count: they are a file's rounding; nor do those its coordinates round by, in float
+ * about 1 um for each metre from its body's origin) as a few that are, each in a limit
+ * of its own: gap() then tells how far in a machine is that is found touching it, and
+ * so whether a move takes it out. For one that is not convex it cannot.
  *
  * Give one part for each layer that matters: two parts that pass each other in
  * different planes should not be compared.
@@ -86,9 +92,18 @@ template <std::floating_point T> struct Part {
    *        workspace with no limits yet).
    * @param drawn The outline in the plane, in that pose.
    * @param radius Added all round.
+   * @return The part. One that is convex but for the drawing's rounding, which is more
+   *         a long way from its origin, is given its convex hull: nothing that was drawn
+   *         is left out.
    */
   static Part from_drawing(Body body, const Frame<T> &frame, std::vector<Vector2d<T>> drawn,
                            T radius = T(0)) {
+    if (linkage::detail::usable_outline(drawn, 3)) {
+      const T rounding =
+          T(8) * std::numeric_limits<T>::epsilon() * linkage::detail::reach_of(drawn);
+      if (linkage::detail::is_convex(drawn, rounding))
+        drawn = linkage::detail::hull_of(std::move(drawn));
+    }
     std::transform(drawn.begin(), drawn.end(), drawn.begin(),
                    [&](const auto &p) { return frame.to_body(p); });
     return {.body = body, .outline = std::move(drawn), .radius = radius};
@@ -107,7 +122,7 @@ template <std::floating_point T> struct Part {
 template <std::floating_point T> struct Bounds {
   Vector2d<T> centre{}; ///< in the body's frame
   T radius{0};          ///< reaches every point of the part, its own radius included
-  bool convex{false};   ///< whether its outline is, but for rounding
+  bool convex{false};   ///< whether its outline is, but for the dents Part does not count
 
   /// Round a part.
   static Bounds of(const Part<T> &part) {
@@ -123,10 +138,88 @@ template <std::floating_point T> struct Bounds {
     for (const auto &p : part.outline)
       b.radius = std::max(b.radius, p.distance(b.centre));
     b.radius += part.radius;
-    b.convex = linkage::detail::is_convex(part.outline);
+    // (turning a part into its body's frame rounds its corners, also a small one's)
+    b.convex =
+        linkage::detail::is_convex(part.outline, T(8) * std::numeric_limits<T>::epsilon() *
+                                                     linkage::detail::reach_of(part.outline));
     return b;
   }
 };
+
+namespace detail {
+/**
+ * linkage::gap(), for two parts that are asked about in one pose after another, near
+ * each other: the direction in the plane that they were apart along the last time is
+ * kept, along which they usually still are, and that is quick to tell.
+ */
+template <std::floating_point T> class GapFinder {
+public:
+  /// As linkage::gap(). The parts and their bounds have to stay where they are, and
+  /// `axis` is the direction kept: zero at first.
+  GapFinder(const Part<T> &a, const Bounds<T> &bounds_a, const Part<T> &b,
+            const Bounds<T> &bounds_b, T enough, T rounding, Vector2d<T> &axis)
+      : a_(a)
+      , b_(b)
+      , bounds_a_(bounds_a)
+      , bounds_b_(bounds_b)
+      , enough_(std::max(enough, T(0)))
+      , rounding_(rounding)
+      , circles_(enough_ + bounds_a.radius + bounds_b.radius)
+      , strip_(enough_ + a.radius + b.radius)
+      , axis_(axis) {}
+
+  /// The gap with their bodies here.
+  T operator()(const Frame<T> &frame_a, const Frame<T> &frame_b) {
+    const Vector2d<T> between =
+        frame_b.to_plane(bounds_b_.centre) - frame_a.to_plane(bounds_a_.centre);
+    const T distance_squared = between.magnitude_squared();
+    if (!std::isfinite(distance_squared))
+      return std::numeric_limits<T>::quiet_NaN();
+    // the circles round them, then a strip between them: neither needs a root or a division
+    if (distance_squared >= circles_ * circles_)
+      return enough_;
+    if (!(axis_.magnitude_squared() > 0))
+      axis_ = between;
+    if (apart_along(a_.outline, frame_a.turn_to_body(axis_), b_.outline,
+                    frame_b.turn_to_body(axis_), axis_.dot(frame_b.origin - frame_a.origin),
+                    strip_))
+      return enough_;
+    return measure(frame_a, frame_b);
+  }
+
+protected:
+  /// The gap itself, and the direction it is along.
+  T measure(const Frame<T> &frame_a, const Frame<T> &frame_b) {
+    // everything in a's frame: only b's points need moving
+    const Frame<T> b_in_a{.origin = frame_a.to_body(frame_b.origin),
+                          .along = frame_a.turn_to_body(frame_b.along)};
+    const T apart = std::sqrt(b_in_a.origin.magnitude_squared());
+    const T touching =
+        std::max(rounding_, length_tolerance(apart + bounds_a_.radius + bounds_b_.radius));
+    Vector2d<T> way;
+    const T gap = outline_gap(
+        a_.outline, b_.outline, [&](const Vector2d<T> &p) { return b_in_a.to_plane(p); },
+        [&](const Vector2d<T> &p) { return b_in_a.to_body(p); }, touching,
+        bounds_a_.convex && bounds_b_.convex, way);
+    axis_ = frame_a.turn_to_plane(way);
+    const T parts = gap - a_.radius - b_.radius;
+    // what is added all round overlaps as the rest does: how far in, only for convex
+    // ones. What counts as overlapping is what the caller says, if it does: a limit that
+    // refuses a pose has to refuse the moves from it by the same measure.
+    const T allowed = rounding_ > 0 ? rounding_ : touching;
+    if (parts < -allowed && !(bounds_a_.convex && bounds_b_.convex))
+      return -std::numeric_limits<T>::infinity();
+    return parts;
+  }
+
+  const Part<T> &a_, &b_;
+  const Bounds<T> &bounds_a_, &bounds_b_;
+  T enough_, rounding_;
+  T circles_; ///< how far apart the middles of the circles round them are enough
+  T strip_;   ///< how wide a strip between the outlines is
+  Vector2d<T> &axis_;
+};
+} // namespace detail
 
 /**
  * @brief The gap between two parts.
@@ -138,14 +231,13 @@ template <std::floating_point T> struct Bounds {
  * @param bounds_b Bounds::of(b).
  * @param enough A gap of this or more need not be exact: some value from `enough`
  *        up to the gap comes back, sooner. Infinite for the exact gap.
- * @param rounding How far apart, or in each other, still counts as touching: at
- *        least what the parts themselves round by.
+ * @param rounding How far apart, or in each other, still counts as touching. 0 for
+ *        what the parts themselves round by; with less than that, one that rests on
+ *        another can come out as overlapping when one of them is not convex.
  * @return The distance between them, 0 when they touch, < 0 when they overlap: by
- *         how far, as the shortest move that takes them apart. When one is not
- *         convex it is how deep the edges of one end in the other instead, or
- *         minus infinity when one runs right through the other, so there is no
- *         telling which way is out. NaN when a frame is not finite or
- *         a part has no corners.
+ *         how far, as the shortest move that takes them apart. Minus infinity when
+ *         they overlap and one is not convex: there is no telling how far that is, or
+ *         which way is out. NaN when a frame is not finite or a part has no corners.
  *
  * The parts may belong to different linkages, if their frames are in one plane.
  */
@@ -155,27 +247,12 @@ T gap(const Part<T> &a, const Frame<T> &frame_a, const Bounds<T> &bounds_a, cons
       T enough = std::numeric_limits<T>::infinity(), T rounding = T(0)) {
   if (a.outline.empty() || b.outline.empty())
     return std::numeric_limits<T>::quiet_NaN();
-  const T apart = frame_a.to_plane(bounds_a.centre).distance(frame_b.to_plane(bounds_b.centre)) -
-                  bounds_a.radius - bounds_b.radius;
-  if (!std::isfinite(apart))
-    return std::numeric_limits<T>::quiet_NaN();
-  if (apart >= enough)
-    return apart;
-  // everything in a's frame: only b's points need moving
-  const Frame<T> b_in_a{
-      .origin = frame_a.to_body(frame_b.origin),
-      .along = Vector2d<T>{frame_a.along.dot(frame_b.along), frame_a.along.cross(frame_b.along)}};
-  const T touching =
-      std::max(rounding, detail::length_tolerance(b_in_a.origin.magnitude() + bounds_a.radius +
-                                                  bounds_b.radius));
-  return detail::outline_gap(
-             a.outline, b.outline, [&](const Vector2d<T> &p) { return b_in_a.to_plane(p); },
-             [&](const Vector2d<T> &p) { return b_in_a.to_body(p); }, touching,
-             bounds_a.convex && bounds_b.convex) -
-         a.radius - b.radius;
+  Vector2d<T> axis;
+  return detail::GapFinder<T>(a, bounds_a, b, bounds_b, enough, rounding, axis)(frame_a, frame_b);
 }
 
 /// @brief The gap between two parts, asked once: what Bounds::of() finds is not kept.
+///        It allocates to find that, so in a loop keep the bounds and use the other one.
 template <std::floating_point T>
 T gap(const Part<T> &a, const Frame<T> &frame_a, const Part<T> &b, const Frame<T> &frame_b) {
   return gap(a, frame_a, Bounds<T>::of(a), b, frame_b, Bounds<T>::of(b));

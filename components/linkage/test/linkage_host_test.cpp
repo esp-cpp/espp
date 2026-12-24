@@ -24,6 +24,7 @@
 #include <fstream>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -841,6 +842,132 @@ TEST_CASE("float: near the reach, inverse() keeps the configured bend") {
   }
 }
 
+TEST_CASE("float: with the distal links in line, inverse() finds what forward() gives") {
+  // the joint is then on the line between the knees, and which side of it is rounding
+  using Vec = espp::Vector2d<float>;
+  int found = 0;
+  for (float q = -1.4f; q < 1.4f; q += 0.0137f) {
+    const float base = 0.5f + 0.4f * std::cos(q); // the knees as far apart as the links reach
+    for (const auto side : {Side::Left, Side::Right}) {
+      const FiveBar<float> five({.pivot_b = Vec(base, 0),
+                                 .proximal_a = 0.2f,
+                                 .distal_a = 0.3f,
+                                 .proximal_b = 0.2f,
+                                 .distal_b = 0.2f,
+                                 .tool = Vec(0.1f, 0.05f),
+                                 .bend_a = q > 0 ? Bend::Cw : Bend::Ccw,
+                                 .bend_b = q > 0 ? Bend::Ccw : Bend::Cw,
+                                 .closure = side});
+      const auto pose = five.forward(Vec(q, std::numbers::pi_v<float> - q));
+      if (!pose || std::abs(q) < 0.4f) // (and not where the arms are straight as well)
+        continue;
+      found++;
+      CHECK(five.inverse(pose->tool).has_value());
+    }
+  }
+  CHECK(found > 200);
+}
+
+TEST_CASE_TEMPLATE("with the tool on knee A, arm A cannot move it: singular everywhere", T, float,
+                   double) {
+  // back along distal A by its length, or all but
+  for (const T short_of : {T(0), T(20) * std::numeric_limits<T>::epsilon()}) {
+    const FiveBar<T> five({.pivot_b = espp::Vector2d<T>(T(0.3), 0),
+                           .proximal_a = T(0.2),
+                           .distal_a = T(0.3),
+                           .proximal_b = T(0.2),
+                           .distal_b = T(0.25),
+                           .tool = espp::Vector2d<T>(short_of - T(0.3), 0)});
+    REQUIRE(five.is_valid());
+    int poses = 0;
+    for (T a = -3; a < 3; a += T(0.21)) {
+      for (T b = -3; b < 3; b += T(0.21)) {
+        const auto pose = five.forward(espp::Vector2d<T>(a, b));
+        if (!pose)
+          continue;
+        poses++;
+        CHECK(pose->tool.distance(pose->knee_a) < T(100) * std::numeric_limits<T>::epsilon());
+        CHECK(five.singularity(*pose).serial_a == 0);
+        CHECK(five.singularity(*pose).is_singular(0));
+        CHECK_FALSE(five.inverse_jacobian(*pose));
+        CHECK(five.inverse_all(pose->tool).empty()); // it leaves arm B free
+      }
+    }
+    CHECK(poses > 100);
+  }
+}
+
+TEST_CASE("float: a knee's angle is as good with a short crank a long way from the origin") {
+  const FiveBar<double> exact(FiveBar<double>({.pivot_a = V(3, -2),
+                                               .pivot_b = V(3.2, -2),
+                                               .proximal_a = 0.03,
+                                               .distal_a = 0.3,
+                                               .proximal_b = 0.03,
+                                               .distal_b = 0.3})
+                                  .config()
+                                  .cast<float>()
+                                  .cast<double>());
+  const FiveBar<float> five(exact.config().cast<float>());
+  double most = 0;
+  int poses = 0;
+  for (float a = -3; a < 3; a += 0.037f) {
+    for (float b = -3; b < 3; b += 0.041f) {
+      const auto pose = five.forward(espp::Vector2d<float>(a, b));
+      const auto truth = exact.forward(V(a, b));
+      if (!pose || !truth)
+        continue;
+      poses++;
+      const auto off = [](double x, double y) {
+        return std::abs(std::remainder(x - y, 2 * std::numbers::pi));
+      };
+      most = std::max({most, off(pose->knee_angle_a, truth->knee_angle_a),
+                       off(pose->knee_angle_b, truth->knee_angle_b)});
+    }
+  }
+  CHECK(poses > 3000);
+  // (6e-6 if the cranks' directions come from their ends, which round there)
+  CHECK(most < 3e-6);
+}
+
+TEST_CASE_TEMPLATE("an arm folded right back over itself, at the inner end of its reach", T, float,
+                   double) {
+  using Linkage = FiveBar<T>;
+  using Vec = espp::Vector2d<T>;
+  constexpr T epsilon = std::numeric_limits<T>::epsilon();
+  int solved = 0;
+  // the first link the shorter, whose knee is then behind the pivot, and the longer
+  for (const T first : {T(0.1), T(0.3)}) {
+    const T second = T(0.4) - first, inner = std::abs(first - second);
+    const Linkage five({.pivot_b = Vec(T(0.25), 0),
+                        .proximal_a = first,
+                        .distal_a = second,
+                        .proximal_b = T(0.25),
+                        .distal_b = T(0.3)});
+    REQUIRE(five.is_valid());
+    for (T angle = -3; angle < 3; angle += T(0.21)) {
+      const Vec way(std::cos(angle), std::sin(angle));
+      const Vec knee = way * (first < second ? -first : first);
+      // on it, and nearer by less than the links' lengths round by
+      for (const T nearer : {T(0), T(100) * epsilon}) {
+        const Vec tool = way * (inner - nearer);
+        const auto all = five.inverse_all(tool);
+        // there whenever there is one a little further out, where it is not folded
+        CHECK(all.empty() == five.inverse_all(way * (inner + T(1000) * epsilon)).empty());
+        for (const auto &s : all) {
+          solved++;
+          // (the bend is the root of a small difference: that much of it can be left)
+          CHECK(s.pose.knee_a.distance(knee) < 40 * std::sqrt(epsilon));
+          CHECK(s.pose.tool.distance(tool) < 300 * epsilon);
+          CHECK(s.pose.knee_a.distance(s.pose.joint) == doctest::Approx(second).epsilon(1e-5));
+          CHECK(std::abs(s.pose.knee_angle_a) > T(std::numbers::pi) - 200 * std::sqrt(epsilon));
+        }
+      }
+      CHECK(five.inverse_all(way * (inner - T(3000) * epsilon)).empty());
+    }
+  }
+  CHECK(solved > 60);
+}
+
 TEST_CASE("float: a pose on a knee stop is inside it, forward and inverse") {
   Random random;
   const auto base = to_float(stem_seat().config);
@@ -1133,6 +1260,39 @@ TEST_CASE("matches: forward()'s poses where the reach ends, in float, whatever t
     }
   }
   CHECK(edges > 10000);
+}
+
+TEST_CASE_TEMPLATE("with the knees nearer than the distal links differ they are no longer than "
+                   "they are",
+                   T, float, double) {
+  using Vec = espp::Vector2d<T>;
+  std::mt19937 random(5);
+  std::uniform_real_distribution<double> u(0, 1);
+  const double epsilon = std::numeric_limits<T>::epsilon(), pi = std::numbers::pi;
+  int inside = 0;
+  for (int n = 0; n < 20000; n++) {
+    // cranks end to end between the pivots, the knees all but in one place
+    const T crank = T(0.05 + 0.2 * u(random)), distal_a = T(0.05 + 0.3 * u(random));
+    const T distal_b = T(distal_a + (2 * u(random) - 1) * 200 * epsilon);
+    const FiveBar<T> five({.pivot_a = Vec(0, 0),
+                           .pivot_b = Vec(2 * crank, 0),
+                           .proximal_a = crank,
+                           .distal_a = distal_a,
+                           .proximal_b = crank,
+                           .distal_b = distal_b,
+                           .bend_a = n % 2 == 0 ? Bend::Ccw : Bend::Cw,
+                           .bend_b = n % 4 < 2 ? Bend::Ccw : Bend::Cw,
+                           .closure = n % 8 < 4 ? Side::Left : Side::Right});
+    const double turn = 1000 * epsilon * (2 * u(random) - 1);
+    const auto pose = five.forward(Vec(T(turn), T(pi - turn * u(random))));
+    if (!pose)
+      continue;
+    inside += pose->knee_a.distance(pose->knee_b) < std::abs(distal_a - distal_b);
+    CAPTURE(n);
+    CHECK(pose->joint.distance(pose->knee_a) == doctest::Approx(distal_a).epsilon(1e4 * epsilon));
+    CHECK(pose->joint.distance(pose->knee_b) == doctest::Approx(distal_b).epsilon(1e4 * epsilon));
+  }
+  CHECK(inside > 50);
 }
 
 TEST_CASE("JointMap: speeds and torques, conserving power") {

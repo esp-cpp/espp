@@ -130,7 +130,9 @@ template <std::floating_point T> struct PointSide {
  *
  * Usually with Limit::keep, the gap to leave. Parts that overlap in the model
  * have a margin < 0 by the shortest move that takes them apart, or minus infinity
- * when one is not convex and the other runs right through it (see linkage::gap()).
+ * when one is not convex (see linkage::gap()): then no move is allowed, not even out.
+ * Where a machine may be found like that, give such a part as convex pieces, each in
+ * a limit of its own.
  */
 template <std::floating_point T> struct Clearance {
   Part<T> a{}; ///< one part
@@ -149,7 +151,10 @@ template <std::floating_point T> struct Clearance {
  *        or their speeds run away. Margin: a sine.
  *
  * Both are |sin| of an angle between two links, 0 where they line up and 1 where
- * they are square (see FiveBar::Singularity, FourBar::Singularity).
+ * they are square (see FiveBar::Singularity, FourBar::Singularity). Limit::keep adds to
+ * both of them, also to one left at 0. The margin is the lower of the two: a machine
+ * found too low in one may get as low in the other on its way back. Give them as two
+ * limits for each to hold by itself.
  */
 template <std::floating_point T> struct Conditioning {
   /// At least this between the links that hold the joint: a five-bar's distal
@@ -175,7 +180,10 @@ template <std::floating_point T> struct Conditioning {
  * @brief The joint torques a load may need, held still. Margin: torque.
  *
  * Near a singular pose the torque for a load grows without bound, or the drives'
- * brakes stop holding it: this keeps to the poses where they do.
+ * brakes stop holding it: this keeps to the poses where they do. The margin is what the
+ * joint that is nearer to its limit has to spare: a machine found with one joint over
+ * may get the other as far over on its way back. Give them as two limits, the other
+ * joint's `max` a large number in each, for both to hold by themselves.
  */
 template <std::floating_point T> struct HoldingTorque {
   /// The force the tool applies, in the plane: to hold a weight m g pulling -v,
