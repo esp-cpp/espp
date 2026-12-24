@@ -418,7 +418,9 @@ public:
    * @param to Where to go. When \p from is outside, the move may end outside too,
    *        nearer (Reason::Returning).
    * @return Whether all of it is allowed; if not, what stops it and how far it may
-   *         go.
+   *         go. Where the joint goes too fast to be followed it is stopped, as
+   *         Reason::NoPose: where a five-bar's knees all but meet, or the crank's pin
+   *         all but passes pivot B in a four-bar whose rocker swings round there.
    */
   [[nodiscard]] Move check_move(const Pose &from, const Pose &to) const {
     Move move;
@@ -952,7 +954,7 @@ protected:
   bool jumps(const Pose &pose, const Pose &last) const {
     return !linkage::detail::within(pose.tool, last.tool, farthest_step_) ||
            !linkage::detail::within(pose.joint, last.joint, farthest_step_) ||
-           Traits::may_go_round(linkage_, pose, last);
+           Traits::may_go_round(linkage_, pose, last, config_.max_step);
   }
   /// Whether any of the poses with a joint error does. Beside a singular pose one of
   /// them can go a lot further than the one commanded, over what is between.

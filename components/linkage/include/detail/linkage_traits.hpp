@@ -101,9 +101,21 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return five.inverse_.reach_a > 0 ? p : Point::KneeA;
   }
 
-  /// Whether the joint can have been all the way round between two poses near each
-  /// other. Not a five-bar's: where its knees pass each other it ends up across them.
-  static bool may_go_round(const Linkage &, const Pose &, const Pose &) { return false; }
+  /// Whether the joint can have been somewhere else between two poses near each other
+  /// and have come back. A five-bar's where its knees come together, turn round and part:
+  /// they have to be followed there in steps that are short next to how far apart they
+  /// are. `turn` is how far the joints may turn in one, but for a half more.
+  static bool may_go_round(const Linkage &five, const Pose &pose, const Pose &last, T turn) {
+    const auto &c = five.config();
+    // they are never closer than the distal links differ by, and most never get there
+    if (std::abs(c.distal_a - c.distal_b) > 3 * turn * (c.proximal_a + c.proximal_b))
+      return false;
+    const T apart2 = std::min((pose.knee_b - pose.knee_a).magnitude_squared(),
+                              (last.knee_b - last.knee_a).magnitude_squared());
+    const T travel2 = (pose.knee_a - last.knee_a).magnitude_squared() +
+                      (pose.knee_b - last.knee_b).magnitude_squared();
+    return apart2 < 8 * travel2; // twice what the two go, or a little more
+  }
 
   /// Whether a point is in one place whatever the joints do.
   static bool stays(const Linkage &, Point p) { return p == Point::PivotA || p == Point::PivotB; }
@@ -264,10 +276,11 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
   }
 
   /// The joint of a crossed parallelogram with a crank about as long as its base goes
-  /// once round pivot B while the crank's pin passes it, and is back where it was.
-  static bool may_go_round(const Linkage &four, const Pose &pose, const Pose &last) {
+  /// once round pivot B while the crank's pin passes it, and is back where it was. That
+  /// of one that is not crossed goes as evenly as its crank.
+  static bool may_go_round(const Linkage &four, const Pose &pose, const Pose &last, T) {
     const Vector &pivot = four.config().pivot_b;
-    return (pose.crank_pin - pivot).dot(last.crank_pin - pivot) < 0;
+    return !four.parallel() && (pose.crank_pin - pivot).dot(last.crank_pin - pivot) < 0;
   }
 
   static bool stays(const Linkage &four, Point p) {

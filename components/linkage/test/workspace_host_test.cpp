@@ -3171,8 +3171,8 @@ TEST_CASE("a joint that goes all the way round between two poses is not missed")
     CHECK(from->joint.distance(V(0, 0)) < 0.12); // both beside pivot A
     CHECK(to->joint.distance(V(0, 0)) < 0.12);
     double furthest = 0;
-    for (int i = -20000; i <= 20000; i++) {
-      if (const auto pose = four.forward(shorter / 2000 * i / 0.35))
+    for (int i = -2000; i <= 2000; i++) {
+      if (const auto pose = four.forward(shorter / 200 * i / 0.35))
         furthest = std::max(furthest, pose->joint.x());
     }
     CHECK(furthest > 0.6); // and past pivot B on the way
@@ -3203,6 +3203,141 @@ TEST_CASE("a joint that goes all the way round between two poses is not missed")
       if (std::abs(shorter) >= 1e-4)
         CHECK(open.check_move(*from, *to).ok());
     }
+  }
+}
+
+TEST_CASE("nor is it with the pin on pivot B as far as float can tell") {
+  using F = espp::Vector2d<float>;
+  using FourF = FourBar<float>;
+  std::mt19937 random(11);
+  std::uniform_real_distribution<double> u(0, 1);
+  for (int n = 0; n < 200; n++) {
+    const double length = 0.2 + 0.4 * u(random), way = 6.0 * u(random) - 3.0;
+    const F pivot_a(static_cast<float>(u(random)), static_cast<float>(u(random)));
+    const F pivot_b = pivot_a + F(static_cast<float>(length * std::cos(way)),
+                                  static_cast<float>(length * std::sin(way)));
+    const float base = pivot_a.distance(pivot_b);
+    const float arm = n % 3 == 0   ? base
+                      : n % 3 == 1 ? std::nextafter(base, 1.0f)
+                                   : std::nextafter(base, 0.0f);
+    auto config = FourF::Config::parallelogram(pivot_a, pivot_b, arm);
+    config.closure = Side::Right;
+    const FourF four(config);
+    const auto from = four.forward(static_cast<float>(way - 0.01 - 0.05 * u(random)));
+    const auto to = four.forward(static_cast<float>(way + 0.01 + 0.05 * u(random)));
+    REQUIRE(from);
+    REQUIRE(to);
+    const Workspace<FourF> space(four, {.max_step = n % 2 == 0 ? 0.0043633231f : 0.02f});
+    CAPTURE(n);
+    CHECK_FALSE(space.check_move(*from, *to).ok());
+  }
+}
+
+TEST_CASE("nor is it in one of the poses of a joint error") {
+  // only with the error does the pin pass pivot B
+  auto config = Four::Config::parallelogram(V(0, 0), V(0.35, 0), 0.35 - 1e-6);
+  config.closure = Side::Right;
+  const Four four(config);
+  const auto from = four.forward(0.005), to = four.forward(0.05);
+  REQUIRE(from);
+  REQUIRE(to);
+  const CornerSpace::Limit post{
+      .name = "post",
+      .rule = PointRegion<double>{
+          .point = Point::Joint, .outline = rectangle(0.6, -0.2, 0.8, 0.2), .keep_out = true}};
+  CHECK(CornerSpace(four, {.limits = {post}}).check_move(*from, *to).ok());
+  const CornerSpace space(four, {.limits = {post}, .joint_error = 0.02});
+  REQUIRE(space.check(*from).ok());
+  REQUIRE(space.check(*to).ok());
+  CHECK_FALSE(space.check_move(*from, *to).ok());
+}
+
+TEST_CASE("a parallelogram passes its line with arms as long as its base") {
+  const auto passes = [](auto scalar, double shorter) {
+    using T = decltype(scalar);
+    using F = espp::Vector2d<T>;
+    using Linkage = FourBar<T>;
+    const Linkage four(Linkage::Config::parallelogram(F(0, 0), F(T(0.35), 0), T(0.35 - shorter)));
+    const auto from = four.forward(T(-0.5)), to = four.forward(T(0.61));
+    REQUIRE(from);
+    REQUIRE(to);
+    for (const double max_step : {0.001, 0.0043633231, 0.0277, 0.09}) {
+      for (const double error : {0.0, 0.0175}) {
+        const Workspace<Linkage> space(four, {.joint_error = T(error), .max_step = T(max_step)});
+        CAPTURE(shorter);
+        CAPTURE(max_step);
+        CHECK(space.check_move(*from, *to).ok());
+        CHECK(space.check_move(*to, *from).ok());
+      }
+    }
+  };
+  for (const double shorter : {0.0, 1e-7, 1e-6, 1e-5, 1e-3}) {
+    passes(0.0, shorter);
+    passes(0.0f, shorter);
+  }
+}
+
+TEST_CASE("nor is a five-bar's joint, where its knees come together and part") {
+  // cranks end to end between the pivots: the knees meet, or all but, and turn round
+  const auto config = [](double gap, double longer) {
+    return FiveBar<double>::Config{.pivot_a = V(0, 0),
+                                   .pivot_b = V(0.2 + gap, 0),
+                                   .proximal_a = 0.1,
+                                   .distal_a = 0.15,
+                                   .proximal_b = 0.1,
+                                   .distal_b = 0.15 + longer,
+                                   .bend_a = espp::linkage::Bend::Ccw,
+                                   .bend_b = espp::linkage::Bend::Cw,
+                                   .closure = Side::Left};
+  };
+  const double pi = std::numbers::pi;
+  // the joint swings out about them and back; with distal links of one length, or all but
+  for (const double shorter : {0.0, 1e-7, 1e-6}) {
+    for (const double off : {4.6e-8, 1e-6, 7e-6}) {
+      const FiveBar<double> five(config(shorter, -shorter));
+      const auto from = five.forward(V(-0.04, pi + off + 0.04));
+      const auto to = five.forward(V(0.04, pi + off - 0.04));
+      REQUIRE(from);
+      REQUIRE(to);
+      V out = from->joint;
+      for (int i = -2000; i <= 2000; i++) {
+        const double at = std::copysign(std::pow(10.0, -12.0 * std::abs(i) / 2000), i);
+        const auto pose = five.forward(V(0.04 * at, pi + off - 0.04 * at));
+        if (pose && pose->joint.distance(from->joint) > out.distance(from->joint))
+          out = pose->joint;
+      }
+      REQUIRE(out.distance(from->joint) > 0.1);
+      REQUIRE(out.distance(to->joint) > 0.1);
+      const auto post = rectangle(out.x() - 0.02, out.y() - 0.02, out.x() + 0.02, out.y() + 0.02);
+      for (const double max_step : {0.0043633231, 0.0277, 0.0899}) {
+        for (const double error : {0.0, 1e-5}) {
+          const SeatSpace space(five,
+                                {.limits = {{.name = "post",
+                                             .rule = PointRegion<double>{.point = Point::Joint,
+                                                                         .outline = post,
+                                                                         .keep_out = true}}},
+                                 .joint_error = V(error, error),
+                                 .max_step = max_step});
+          REQUIRE(space.check(*from).ok());
+          REQUIRE(space.check(*to).ok());
+          CAPTURE(shorter);
+          CAPTURE(off);
+          CAPTURE(max_step);
+          CAPTURE(error);
+          CHECK_FALSE(space.check_move(*from, *to).ok());
+          CHECK_FALSE(space.check_move(*to, *from).ok());
+        }
+      }
+    }
+  }
+  // and where they stay a little apart it is followed, whatever the distal links
+  for (const double longer : {0.0, 1e-4, 0.002, 0.05}) {
+    const FiveBar<double> apart(config(longer + 1e-4, longer));
+    const auto from = apart.forward(V(-0.04, pi + 0.04)), to = apart.forward(V(0.04, pi - 0.04));
+    REQUIRE(from);
+    REQUIRE(to);
+    CAPTURE(longer);
+    CHECK(SeatSpace(apart, {}).check_move(*from, *to).ok());
   }
 }
 

@@ -237,7 +237,7 @@ instruction cache:
 | `check()` against the STEM's four limits | 18 µs | 43 µs |
 | `check()` against those and a `Clearance` | 20 µs | 57 µs |
 | `check_line()` over 210 mm of its travel (180 poses) | 4 ms | 10 ms |
-| the same line, and a `Clearance` | | 12 ms |
+| the same line, and a `Clearance` | | 13 ms |
 | `check()` of a four-bar against a `Clearance` | 9 µs | 15 µs |
 
 Solving a five-bar's pose takes 8 µs, a four-bar's 6 µs. No pose in the STEM's reach
