@@ -2,7 +2,8 @@
 
 // A small JSON reader for the espp.linkage/1 files the linkage console opens
 // (console_json.hpp writes them). Strict: what is not JSON is refused, and so is
-// an object that has a key twice, since one of the two would be ignored.
+// an object that has a key twice, since one of the two would be ignored. (A browser's
+// JSON.parse() keeps the last, so it has to be given the file's own text.)
 
 #include <algorithm>
 #include <cmath>
@@ -37,16 +38,19 @@ struct JsonValue {
 /// Parses one JSON text.
 class JsonReader {
 public:
-  /// The value a text holds, or nothing when it is not JSON.
-  static std::optional<JsonValue> parse(std::string_view text) {
+  /// The value a text holds, or nothing when it cannot be read: \p problem says why.
+  static std::optional<JsonValue> parse(std::string_view text, std::string *problem = nullptr) {
     JsonReader reader(text);
     JsonValue root;
-    if (!reader.value(root, 0))
-      return std::nullopt;
+    bool good = reader.value(root, 0);
     reader.space();
-    if (reader.at_ != text.size())
-      return std::nullopt;
-    return root;
+    good = good && reader.at_ == text.size();
+    if (good)
+      return root;
+    if (problem != nullptr)
+      *problem =
+          reader.twice_.empty() ? "it is not JSON" : "\"" + reader.twice_ + "\" is in it twice";
+    return std::nullopt;
   }
 
 protected:
@@ -109,8 +113,12 @@ protected:
     do {
       std::string key;
       space();
-      if (!more() || text_[at_] != '"' || !string(key) || out.find(key) != nullptr)
+      if (!more() || text_[at_] != '"' || !string(key))
         return false;
+      if (out.find(key) != nullptr) {
+        twice_ = key;
+        return false;
+      }
       space();
       if (!take(':'))
         return false;
@@ -199,18 +207,21 @@ protected:
       byte(0x80 | (code & 0x3F));
     }
   }
-  /// What follows a backslash and a u: one code unit, or a pair of them.
+  /// What follows a backslash and a u: one code unit, or a pair of them. Half of a pair, which
+  /// a browser may write, is the character for what cannot be shown.
   bool escaped_code(std::string &out) {
     uint32_t code = 0;
-    if (!code_unit(code) || (code >= 0xDC00 && code < 0xE000))
+    if (!code_unit(code))
       return false;
     if (code >= 0xD800 && code < 0xDC00) {
+      const size_t after = at_;
       uint32_t low = 0;
-      if (!word("\\u") || !code_unit(low) || low < 0xDC00 || low >= 0xE000)
-        return false;
-      code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+      if (word("\\u") && code_unit(low) && low >= 0xDC00 && low < 0xE000)
+        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+      else
+        at_ = after; // what follows is something else, read next
     }
-    append_utf8(out, code);
+    append_utf8(out, code >= 0xD800 && code < 0xE000 ? 0xFFFD : code);
     return true;
   }
   bool escape(std::string &out) {
@@ -244,5 +255,6 @@ protected:
 
   std::string_view text_;
   size_t at_{0};
+  std::string twice_{}; ///< the key that an object has twice
 };
 } // namespace espp::linkage_console::detail

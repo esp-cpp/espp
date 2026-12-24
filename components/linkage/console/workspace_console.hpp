@@ -6,8 +6,9 @@
 // espp::Workspace says about poses and moves, as JSON strings (see
 // linkage_console.hpp).
 //
-//   read_workspace<Linkage>(text)  -> the limits a file has, or why they cannot be read
-//   read_json<Linkage>(text)       -> the same as JSON, with every default filled in
+//   read_workspace<Linkage>(json)  -> the limits a file has, or why they cannot be read
+//   file_json(text)                -> whether a file can be read, and its limits with every
+//                                     default filled in
 //   limits_json(linkage, config)   -> whether the limits are usable, and what is wrong
 //                                     with each that is not
 //   pose_json(space, q)            -> what the workspace says of a pose, how far inside
@@ -54,6 +55,7 @@ inline constexpr std::array<const char *, 9> kBodyNames{"ground",   "tool",     
 inline constexpr std::array<const char *, 2> kSideNames{"left", "right"};
 
 template <typename Linkage> constexpr size_t kJoints = linkage::detail::Traits<Linkage>::kJoints;
+template <typename Linkage> constexpr bool kTwoJoints = kJoints<Linkage> == 2;
 
 /// One number for each joint, as a file has them, from and to what the linkage takes.
 template <typename Linkage>
@@ -273,7 +275,7 @@ typename Workspace<Linkage>::Rule read_rule(Fields &f, const std::string &type,
     f.point("force", rule.force, true);
     std::array<double, kJoints<Linkage>> max{};
     f.numbers("max", max, true);
-    if constexpr (kJoints < Linkage >> 1)
+    if constexpr (kTwoJoints<Linkage>)
       rule.max = V(max[0], max[1]);
     else
       rule.max = V(max[0], 0);
@@ -325,7 +327,7 @@ void rule_fields(Json &j, const typename Workspace<Linkage>::Rule &any) {
         } else if constexpr (std::is_same_v<Rule, linkage::HoldingTorque<double>>) {
           j.field("type", "holding_torque").key("force").exact(rule.force);
           j.key("max").begin_array().exact(rule.max.x());
-          if constexpr (kJoints < Linkage >> 1)
+          if constexpr (kTwoJoints<Linkage>)
             j.exact(rule.max.y());
           j.end_array();
         }
@@ -354,14 +356,9 @@ template <typename Linkage> struct ReadLimits {
  * of its kind, or it is not read; whether the limits then make sense on a linkage is
  * limits_json()'s to say.
  */
-template <typename Linkage> ReadLimits<Linkage> read_workspace(std::string_view text) {
+template <typename Linkage> ReadLimits<Linkage> read_workspace(const detail::JsonValue &json) {
   ReadLimits<Linkage> out;
-  const auto json = detail::JsonReader::parse(text);
-  if (!json) {
-    out.problem = "it is not JSON";
-    return out;
-  }
-  detail::Fields f(*json, "", out.problem);
+  detail::Fields f(json, "", out.problem);
   const detail::JsonValue *limits = f.take("limits", false);
   std::array<double, detail::kJoints<Linkage>> joints{};
   if (f.numbers("joint_error", joints))
@@ -396,6 +393,14 @@ template <typename Linkage> ReadLimits<Linkage> read_workspace(std::string_view 
   return out;
 }
 
+/// read_workspace() of a text.
+template <typename Linkage> ReadLimits<Linkage> read_workspace(std::string_view text) {
+  std::string problem;
+  if (const auto json = detail::JsonReader::parse(text, &problem))
+    return read_workspace<Linkage>(*json);
+  return {.problem = problem};
+}
+
 /// Write limits as the "workspace" of an espp.linkage/1 file, an object.
 template <typename Linkage> void workspace_object(detail::Json &j, const Limits<Linkage> &config) {
   j.begin_object().key("limits").begin_array();
@@ -411,17 +416,37 @@ template <typename Linkage> void workspace_object(detail::Json &j, const Limits<
   j.key("max_step").exact(config.max_step).end_object();
 }
 
-/// read_workspace() as {ok, reason, workspace}: the workspace with every default
-/// filled in, null when it cannot be read.
-template <typename Linkage> std::string read_json(std::string_view text) {
-  const auto read = read_workspace<Linkage>(text);
+/**
+ * Whether an espp.linkage/1 file can be read, and its limits: {ok, reason, workspace}, the
+ * workspace with every default filled in, or null when it has none. It has to be the file's
+ * own text: a browser's JSON.parse() drops one of two values that have the same key, and
+ * with it maybe a limit. (The geometry's fields are the page's to read.)
+ */
+inline std::string file_json(std::string_view text) {
+  std::string problem, workspace;
+  const auto file = detail::JsonReader::parse(text, &problem);
+  const auto *limits = file ? file->find("workspace") : nullptr;
+  if (limits != nullptr && !limits->is(detail::JsonValue::Kind::Null)) {
+    const auto read = [&](const auto &found) {
+      problem = found.problem.empty() ? "" : "its workspace cannot be read: " + found.problem;
+      return found.problem.empty();
+    };
+    detail::Json j;
+    const auto *type = file->find("type");
+    if (type != nullptr && type->text == "four_bar") {
+      if (const auto found = read_workspace<Four>(*limits); read(found))
+        workspace_object<Four>(j, found.config);
+    } else if (const auto found = read_workspace<FiveBar<double>>(*limits); read(found)) {
+      workspace_object<FiveBar<double>>(j, found.config);
+    }
+    workspace = j.str();
+  }
   detail::Json j;
-  j.begin_object().field("ok", read.problem.empty()).field("reason", read.problem);
-  j.key("workspace");
-  if (read.problem.empty())
-    workspace_object<Linkage>(j, read.config);
-  else
+  j.begin_object().field("ok", problem.empty()).field("reason", problem).key("workspace");
+  if (workspace.empty())
     j.null();
+  else
+    j.raw(workspace);
   j.end_object();
   return j.str();
 }
@@ -455,6 +480,10 @@ template <typename Linkage> struct RuleReason {
                        [&](const auto &p) { return p.distance(from) > furthest; });
   }
   static constexpr const char *kTooFar = "a corner is over 100 times the linkage's size away";
+  static constexpr const char *kDegrees = "an angle is over 8 turns: is it in degrees?";
+  static bool in_rad(const T &angle) {
+    return std::abs(angle) <= Workspace<Linkage>::kLargestAngle;
+  }
 
   std::string operator()(const std::monostate &) const { return "it checks nothing"; }
   std::string operator()(const typename Workspace<Linkage>::Custom &) const {
@@ -463,6 +492,8 @@ template <typename Linkage> struct RuleReason {
   std::string operator()(const linkage::JointRange<T> &rule) const {
     if (rule.joint >= Traits::kJoints)
       return "this linkage has one joint";
+    if (!in_rad(rule.range.min) || !in_rad(rule.range.max))
+      return kDegrees;
     if (!rule.range.is_valid())
       return "it must run from its lowest angle to its highest";
     return rule.range.whole_turn() ? "a whole turn or more limits nothing" : "";
@@ -471,6 +502,9 @@ template <typename Linkage> struct RuleReason {
     if constexpr (Traits::kJoints != 2) {
       return "this linkage has one joint: give it a range";
     } else {
+      if (!std::all_of(rule.outline.begin(), rule.outline.end(),
+                       [](const auto &q) { return in_rad(q.x()) && in_rad(q.y()); }))
+        return kDegrees;
       const std::string why = outline_reason(rule.outline, 3);
       return why.empty() ? "it spans a whole turn or more of a joint" : why;
     }
@@ -510,6 +544,8 @@ template <typename Linkage> struct RuleReason {
     return "both must be from 0 to less than 1, and one of them more than 0";
   }
   std::string operator()(const linkage::HoldingTorque<T> &rule) const {
+    if (!std::isfinite(rule.force.magnitude_squared()))
+      return "the force is too large";
     return rule.force.magnitude_squared() > 0 ? "what each joint can hold must be more than 0"
                                               : "the force must be more than 0";
   }
@@ -554,8 +590,9 @@ std::string limits_json(const Linkage &machine, const Limits<Linkage> &config) {
   detail::Json j;
   j.begin_object().field("valid", space.is_valid()).field("reason", reason);
   j.key("limits").begin_array();
+  const bool usable = Workspace<Linkage>(machine, {}).is_valid(); // if not, it is not the limits
   for (const auto &limit : config.limits)
-    j.value(machine.is_valid() ? detail::limit_reason(machine, limit) : std::string());
+    j.value(usable ? detail::limit_reason(machine, limit) : std::string());
   j.end_array().end_object();
   return j.str();
 }
@@ -619,6 +656,32 @@ std::string grid_json(const Space &space, const V &min, const V &max, int nx, in
 /// The joint angles the page gave, for a workspace.
 template <typename Linkage> using Angles = std::array<double, kJoints<Linkage>>;
 
+/// A linkage without its own stops.
+template <std::floating_point T> FiveBar<T> without_stops(const FiveBar<T> &five) {
+  auto config = five.config();
+  config.knee_a.reset();
+  config.knee_b.reset();
+  return FiveBar<T>(config);
+}
+template <std::floating_point T> FourBar<T> without_stops(const FourBar<T> &four) {
+  auto config = four.config();
+  config.travel.reset();
+  return FourBar<T>(config);
+}
+
+/// A pose's joint angles as the motors turn to them from others, as Workspace::check_move()
+/// takes them: about the middle of the travel, or the shorter way where that is not known.
+template <typename Linkage>
+Angles<Linkage> turned_to(const Workspace<Linkage> &space, typename Linkage::Pose pose,
+                          const Angles<Linkage> &from) {
+  using T = typename Workspace<Linkage>::Scalar;
+  auto near = joint_numbers<Linkage>(pose.q);
+  for (size_t i = 0; i < near.size(); i++)
+    near[i] = static_cast<double>(unwrap_angle(static_cast<T>(near[i]), static_cast<T>(from[i])));
+  pose.q = joints_from<Linkage>(near);
+  return joint_numbers<Linkage>(space.check_move(pose, pose).pose.q);
+}
+
 /// A workspace with only one of its limits (or all of them, for none of them).
 template <typename Linkage> Workspace<Linkage> only(const Workspace<Linkage> &space, int limit) {
   auto config = space.config();
@@ -648,8 +711,11 @@ std::string pose_json(const Workspace<Linkage> &space, const detail::Angles<Link
     for (size_t i = 0; i < space.config().limits.size(); i++)
       j.value(space.margin(i, *pose));
     j.end_array().key("refused").begin_array();
+    const auto machine = detail::without_stops(space.linkage());
     for (size_t i = 0; i < space.config().limits.size(); i++) {
-      const auto one = detail::only(space, static_cast<int>(i)).check(*pose);
+      // (its stops are not this limit's doing)
+      const Workspace<Linkage> alone(machine, detail::only(space, static_cast<int>(i)).config());
+      const auto one = alone.check(*pose);
       j.value(one.reason == linkage::Reason::Limit || one.reason == linkage::Reason::Invalid);
     }
     j.end_array().key("bodies").begin_object();
@@ -713,12 +779,13 @@ std::string crank_json(const Workspace<FourBar<T>> &space, int steps, int limit 
 
 /**
  * Whether a machine may go from the pose at some joint angles to the one at others:
- * {pose, start, joints, line}: where the tool starts, then each {ok, reason, limit, margin, text,
- * inside, fraction, tool, from, to, path}: how far it may go (`fraction`, and the `tool` there),
- * whether all of it is inside the workspace, the joint angles it goes between as the motors turn
- * them and the way the tool goes, `path`. `joints` is with the joints moving together, and `line`
- * with the tool on a straight line (null for a four-bar, whose tool has one way). {pose: false}
- * when one of the poses is none.
+ * {pose, start, joints, line}. `start` is where the tool starts, and `joints` (the joints
+ * moving together) and `line` (the tool on a straight line; null for a four-bar, whose tool
+ * has one way) are each {ok, reason, limit, margin, text, inside, fraction, tool, path}: how
+ * far it may go (`fraction`, and the `tool` there), whether all of that is inside the
+ * workspace, and the way the tool would go to the end, `path`. `joints` also has the joint
+ * angles it goes between as the motors turn them, `from` and `to`. {pose: false} when one of
+ * the poses is none.
  */
 template <typename Linkage>
 std::string moves_json(const Workspace<Linkage> &space, const detail::Angles<Linkage> &from,
@@ -742,17 +809,12 @@ std::string moves_json(const Workspace<Linkage> &space, const detail::Angles<Lin
   };
   j.field("start", start->tool);
   const auto move = space.check_move(*start, *end);
-  // the angles as the motors turn them: a move that goes nowhere stays at the first ones
   const auto first = detail::joint_numbers<Linkage>(space.check_move(*start, *start).pose.q);
-  auto last = detail::joint_numbers<Linkage>(move.pose.q);
-  if (move.fraction > 0) {
-    for (size_t i = 0; i < last.size(); i++)
-      last[i] = first[i] + (last[i] - first[i]) / static_cast<double>(move.fraction);
-  }
+  const auto last = detail::turned_to(space, *end, first);
   const auto angles = [&](const char *key, const detail::Angles<Linkage> &q) {
     j.key(key).begin_array();
     for (const double angle : q)
-      j.value(angle);
+      j.exact(angle);
     j.end_array();
   };
   j.key("joints");
@@ -760,7 +822,7 @@ std::string moves_json(const Workspace<Linkage> &space, const detail::Angles<Lin
   angles("from", first);
   angles("to", last);
   j.key("path").begin_array();
-  for (int i = 0; i <= kPieces && move.fraction > 0; i++) {
+  for (int i = 0; i <= kPieces; i++) {
     detail::Angles<Linkage> q{};
     for (size_t n = 0; n < q.size(); n++)
       q[n] = first[n] + (last[n] - first[n]) * i / kPieces;

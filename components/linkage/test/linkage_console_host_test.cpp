@@ -29,6 +29,26 @@ using espp::linkage::Body;
 using espp::linkage::Point;
 using espp::linkage::Side;
 
+// what the page calls (console/linkage_console_wasm.cpp)
+extern "C" {
+const char *lk_set(double, double, double, double, double, double, double, double, double, double,
+                   int, int, int, int, double, double, int, double, double);
+const char *lk_four_set(double, double, double, double, double, double, double, int, int, double,
+                        double, double, double, int, double, double);
+const char *lk_precision(int);
+const char *lk_forward(double, double, double, double);
+const char *lk_inverse(double, double, double, double);
+const char *lk_read_file(const char *);
+const char *lk_limits(int, const char *);
+const char *lk_check(double, double);
+const char *lk_four_check(double);
+const char *lk_allowed(double, double, double, double, int, int, int);
+const char *lk_allowed_joints(double, double, double, double, int, int, int);
+const char *lk_four_allowed(int, int);
+const char *lk_moves(double, double, double, double);
+const char *lk_four_moves(double, double);
+}
+
 namespace {
 constexpr double deg = std::numbers::pi / 180.0;
 bool contains(const std::string &s, const std::string &part) {
@@ -370,7 +390,7 @@ Limits<Five> one_of_each() {
   return {.limits = {{.name = "range", .rule = JointRange<double>{1, {-0.1, 1.0 / 3}}},
                      {.name = "joints",
                       .rule = JointRegion<double>{{V(0, 2), V(1, 2), V(0.5, 3)}},
-                      .keep = 0.01},
+                      .keep = 0.1 / 3},
                      {.name = "zone",
                       .rule = PointRegion<double>{.point = Point::KneeB,
                                                   .outline = {V(0.1, 0.2), V(1, 0.2), V(1, 1)},
@@ -388,9 +408,9 @@ Limits<Five> one_of_each() {
                       .keep = 0.005},
                      {.name = "sines", .rule = Conditioning<double>{.holding = 0.3, .moving = 0.1}},
                      {.name = "load",
-                      .rule = HoldingTorque<double>{.force = V(-3, 100), .max = V(30, 40)}}},
-          .joint_error = V(0.01, 0.02),
-          .center = V(0.5, 2.5),
+                      .rule = HoldingTorque<double>{.force = V(-1.0 / 3, 100), .max = V(30, 40)}}},
+          .joint_error = V(0.01, 0.02 / 3),
+          .center = V(0.5 / 3, 2.5),
           .max_step = 0.01};
 }
 } // namespace
@@ -412,36 +432,25 @@ TEST_CASE("the JSON reader: values, and what is not JSON") {
   CHECK(a.items[5].is(Kind::Null));
   CHECK(member(*value, {"b"}).is(Kind::Object));
   CHECK(member(*value, {"c"}).text == "x\n\"\xc3\xa9\xf0\x9f\x98\x80/");
+  // half of a pair, which a browser may write, is the character for what cannot be shown
+  for (const char *text : {"\"\\ud800\"", "\"\\udc00\""})
+    CHECK(detail::JsonReader::parse(text)->text == "\xef\xbf\xbd");
+  CHECK(detail::JsonReader::parse("\"\\ud800\\u0041\"")->text == "\xef\xbf\xbd"
+                                                                 "A");
   CHECK(value->find("d") == nullptr);
-  for (const char *text : {"",
-                           "{",
-                           "}",
-                           "[1,]",
-                           "[1 2]",
-                           "{\"a\"}",
-                           "{\"a\":1,}",
-                           "{a:1}",
-                           "01",
-                           "1.",
-                           ".5",
-                           "+1",
-                           "-",
-                           "1e",
-                           "nan",
-                           "Infinity",
-                           "1e999",
-                           "tru",
-                           "\"x",
-                           "\"\\q\"",
-                           "\"\\u12\"",
-                           "\"\\ud800\"",
-                           "\"\\udc00\"",
-                           "\"\n\"",
-                           "1 1",
-                           "{\"a\":1,\"a\":2}"}) {
+  for (const char *text :
+       {"",           "{",       "}",         "[1,]",     "[1 2]", "{\"a\"}",
+        "{\"a\":1,}", "{a:1}",   "01",        "1.",       ".5",    "+1",
+        "-",          "1e",      "nan",       "Infinity", "1e999", "tru",
+        "\"x",        "\"\\q\"", "\"\\u12\"", "\"\n\"",   "1 1",   "{\"a\":1,\"a\":2}"}) {
     CAPTURE(text);
     CHECK_FALSE(detail::JsonReader::parse(text).has_value());
   }
+  std::string why;
+  CHECK_FALSE(detail::JsonReader::parse("{\"a\":{\"b\":1,\"b\":1}}", &why).has_value());
+  CHECK(why == "\"b\" is in it twice");
+  CHECK_FALSE(detail::JsonReader::parse("{\"a\":1", &why).has_value());
+  CHECK(why == "it is not JSON");
   // not so deep that it runs out of stack
   CHECK(detail::JsonReader::parse(std::string(30, '[') + std::string(30, ']')).has_value());
   CHECK_FALSE(detail::JsonReader::parse(std::string(100000, '[')).has_value());
@@ -460,7 +469,7 @@ TEST_CASE("workspace: what is written is read back the same, to the last digit")
   CHECK(std::get<JointRange<double>>(limits[0].rule).joint == 1);
   CHECK(std::get<JointRange<double>>(limits[0].rule).range.max == 1.0 / 3);
   CHECK(std::get<JointRegion<double>>(limits[1].rule).outline[2].y() == 3);
-  CHECK(limits[1].keep == 0.01);
+  CHECK(limits[1].keep == 0.1 / 3);
   const auto &zone = std::get<PointRegion<double>>(limits[2].rule);
   CHECK((zone.keep_out && zone.point == Point::KneeB && zone.outline[0].y() == 0.2));
   const auto &side = std::get<PointSide<double>>(limits[3].rule);
@@ -473,11 +482,11 @@ TEST_CASE("workspace: what is written is read back the same, to the last digit")
   CHECK(std::get<Conditioning<double>>(limits[5].rule).holding == 0.3);
   CHECK(std::get<Conditioning<double>>(limits[5].rule).moving == 0.1);
   const auto &load = std::get<HoldingTorque<double>>(limits[6].rule);
-  CHECK((load.force.x() == -3 && load.force.y() == 100));
+  CHECK((load.force.x() == -1.0 / 3 && load.force.y() == 100));
   CHECK((load.max.x() == 30 && load.max.y() == 40));
-  CHECK(read.config.joint_error.y() == 0.02);
+  CHECK(read.config.joint_error.y() == 0.02 / 3);
   REQUIRE(read.config.center.has_value());
-  CHECK(read.config.center->x() == 0.5);
+  CHECK(read.config.center->x() == 0.5 / 3);
   CHECK(read.config.max_step == 0.01);
 
   // a four-bar's: one number for its one joint
@@ -513,8 +522,47 @@ TEST_CASE("workspace: what a file leaves out has its default, and read_json() fi
   CHECK((region.point == Point::Tool && !region.keep_out));
   CHECK(std::get<espp::linkage::Clearance<double>>(read.config.limits.at(1).rule).a.radius == 0);
   CHECK(read_workspace<Five>("{}").config.limits.empty());
-  CHECK(read_json<Five>("{}") == "{\"ok\":true,\"reason\":\"\",\"workspace\":{\"limits\":[],"
-                                 "\"joint_error\":[0,0],\"max_step\":0.0043633231}}");
+  CHECK(file_json("{\"workspace\":{}}") ==
+        "{\"ok\":true,\"reason\":\"\",\"workspace\":{\"limits\":[],"
+        "\"joint_error\":[0,0],\"max_step\":0.0043633231}}");
+  CHECK(file_json("{\"type\":\"four_bar\",\"workspace\":{}}") ==
+        "{\"ok\":true,\"reason\":\"\",\"workspace\":{\"limits\":[],"
+        "\"joint_error\":[0],\"max_step\":0.0043633231}}");
+  for (const char *without : {"{}", "{\"workspace\":null}"})
+    CHECK(file_json(without) == "{\"ok\":true,\"reason\":\"\",\"workspace\":null}");
+}
+
+TEST_CASE("workspace: every name in a file is the point or the body it says") {
+  using namespace espp::linkage;
+  const std::vector<std::pair<const char *, Body>> bodies{
+      {"ground", Body::Ground},        {"tool", Body::Tool},
+      {"proximal_a", Body::ProximalA}, {"distal_a", Body::DistalA},
+      {"proximal_b", Body::ProximalB}, {"distal_b", Body::DistalB},
+      {"crank", Body::Crank},          {"coupler", Body::Coupler},
+      {"rocker", Body::Rocker}};
+  for (const auto &[name, body] : bodies) {
+    CAPTURE(name);
+    const auto read = read_workspace<Five>(
+        std::string("{\"limits\":[{\"type\":\"clearance\",\"a\":{\"body\":\"") + name +
+        "\",\"outline\":[[0,0]]},\"b\":{\"body\":\"ground\",\"outline\":[[0,0]]}}]}");
+    REQUIRE(read.problem == "");
+    CHECK(std::get<Clearance<double>>(read.config.limits.at(0).rule).a.body == body);
+  }
+  const std::vector<std::pair<const char *, Point>> points{
+      {"tool", Point::Tool},         {"joint", Point::Joint},  {"pivot_a", Point::PivotA},
+      {"pivot_b", Point::PivotB},    {"knee_a", Point::KneeA}, {"knee_b", Point::KneeB},
+      {"crank_pin", Point::CrankPin}};
+  for (const auto &[name, point] : points) {
+    CAPTURE(name);
+    for (const auto &[side_text, side] : {std::pair{"left", Side::Left}, {"right", Side::Right}}) {
+      const auto read = read_workspace<Four>(
+          std::string("{\"limits\":[{\"type\":\"point_side\",\"start\":\"") + name +
+          "\",\"end\":\"tool\",\"point\":\"joint\",\"side\":\"" + side_text + "\"}]}");
+      REQUIRE(read.problem == "");
+      CHECK(std::get<PointSide<double>>(read.config.limits.at(0).rule).start == point);
+      CHECK(std::get<PointSide<double>>(read.config.limits.at(0).rule).side == side);
+    }
+  }
 }
 
 TEST_CASE("workspace: what cannot be read is refused, with where and why") {
@@ -547,6 +595,24 @@ TEST_CASE("workspace: what cannot be read is refused, with where and why") {
   CHECK(limit("\"type\":\"point_region\",\"outline\":[],\"point\":\"elbow\"") ==
         "limit 1 (x): point must be one of tool, joint, pivot_a, pivot_b, knee_a, knee_b, "
         "crank_pin");
+  // each corner is looked at, and null (what JSON makes of what is no number) is no 0
+  for (const char *corners : {"[[0,0],[1,null],[1,1]]", "[[0,0],[1],[1,1]]", "[[0,0],[1,0],1]"})
+    CHECK(limit(std::string("\"type\":\"point_region\",\"outline\":") + corners) ==
+          "limit 1 (x): outline must be a list of points, each [x, y]");
+  CHECK(problem("{\"joint_error\":[0,null]}") == "joint_error must be a list of 2 numbers");
+  CHECK(problem("{\"limits\":[{\"name\":7,\"type\":\"conditioning\"}]}") ==
+        "limit 1: name must be a string");
+  for (const char *no_number : {"true", "null", "\"0.1\"", "[1]"})
+    CHECK(limit(std::string("\"type\":\"conditioning\",\"keep\":") + no_number) ==
+          "limit 1 (x): keep must be a number");
+  for (const char *missing : {"start", "end", "point", "side"}) {
+    std::string fields = "\"type\":\"point_side\"";
+    for (const auto &[key, name] :
+         {std::pair{"start", "pivot_a"}, {"end", "knee_a"}, {"point", "knee_b"}, {"side", "left"}})
+      if (std::string(key) != missing)
+        fields += std::string(",\"") + key + "\":\"" + name + "\"";
+    CHECK(limit(fields) == std::string("limit 1 (x): ") + missing + " is missing");
+  }
   CHECK(limit("\"type\":\"point_side\",\"start\":\"pivot_a\",\"end\":\"knee_a\",\"point\":"
               "\"knee_b\"") == "limit 1 (x): side is missing");
   CHECK(limit("\"type\":\"joint_range\",\"range\":[0,1]") == "limit 1 (x): joint is missing");
@@ -566,8 +632,16 @@ TEST_CASE("workspace: what cannot be read is refused, with where and why") {
   // it says which one
   CHECK(problem("{\"limits\":[{\"type\":\"conditioning\"},{\"type\":3}]}") ==
         "limit 2: type must be a string");
-  CHECK(read_json<Five>("{\"limits\":1}") ==
-        "{\"ok\":false,\"reason\":\"limits must be a list\",\"workspace\":null}");
+  CHECK(file_json("{\"workspace\":{\"limits\":1}}") ==
+        "{\"ok\":false,\"reason\":\"its workspace cannot be read: limits must be a list\","
+        "\"workspace\":null}");
+  // of two values with one key a browser keeps the last: here the file is refused instead
+  for (const char *twice :
+       {"{\"workspace\":{\"limits\":[{\"type\":\"conditioning\",\"holding\":0.6}],\"limits\":[]}}",
+        "{\"workspace\":{\"limits\":[]},\"workspace\":{}}",
+        "{\"workspace\":{\"limits\":[{\"type\":\"conditioning\",\"holding\":0.5,\"keep\":0.1,"
+        "\"keep\":0}]}}"})
+    CHECK(contains(file_json(twice), "is in it twice\",\"workspace\":null}"));
 }
 
 TEST_CASE("workspace: every preset's is usable and has its first pose in it, in float too") {
@@ -639,6 +713,9 @@ TEST_CASE("limits_json: what is wrong with each limit, exactly when Workspace re
   CHECK(of_five(JointRange<double>{0, {1, 0}}) ==
         "it must run from its lowest angle to its highest");
   CHECK(of_five(JointRange<double>{0, {0, 7}}) == "a whole turn or more limits nothing");
+  CHECK(of_five(JointRange<double>{0, {88, 92}}) == "an angle is over 8 turns: is it in degrees?");
+  CHECK(of_five(JointRegion<double>{{V(88, 100), V(92, 100), V(90, 104)}}) ==
+        "an angle is over 8 turns: is it in degrees?");
   CHECK(of_four(JointRange<double>{1, {0, 1}}) == "this linkage has one joint");
   CHECK(of_five(JointRegion<double>{square}) == "");
   CHECK(of_five(JointRegion<double>{bow}) == "its outline crosses itself, or encloses no area");
@@ -699,6 +776,16 @@ TEST_CASE("limits_json: what is wrong with each limit, exactly when Workspace re
   auto bad = stem();
   bad.distal_a = -1;
   CHECK(rest({.limits = {fine}}, Five(bad)) == "the geometry is not usable");
+  // a linkage that is too large for float, but fine in double: that is not the limits' doing
+  auto large = stem().cast<float>();
+  for (float *length : {&large.proximal_a, &large.distal_a, &large.proximal_b, &large.distal_b})
+    *length *= 1e7F;
+  large.pivot_b = large.pivot_b * 1e7F;
+  using FiveF = espp::FiveBar<float>;
+  CHECK(limits_json(FiveF(large),
+                    {.limits = {{.name = "x", .rule = Conditioning<float>{0.1F, 0}}}}) ==
+        "{\"valid\":false,\"reason\":\"the linkage's size, in its unit of length\",\"limits\":["
+        "\"\"]}");
 }
 
 TEST_CASE("pose_json: what refuses a pose, by how much, each limit's margin and every body") {
@@ -739,6 +826,17 @@ TEST_CASE("pose_json: what refuses a pose, by how much, each limit's margin and 
   CHECK(member(out, {"bodies"}).find("rocker") == nullptr);
   // no pose at all
   CHECK(pose_json(space, {-150 * deg, -10 * deg}) == "{\"pose\":false}");
+  // past a stop as well: a limit that would refuse it still says so
+  auto stopped = stem();
+  stopped.knee_a = AngleRange<double>{-1.2, 0.5};
+  const SeatSpace both(
+      Five(stopped),
+      {.limits = {{.name = "a", .rule = espp::linkage::JointRange<double>{0, {1.0, 1.5}}},
+                  {.name = "b", .rule = espp::linkage::JointRange<double>{0, {0.5, 1.5}}}}});
+  const auto past_both = parsed(pose_json(both, {0.733, 2.566}));
+  CHECK(member(past_both, {"reason"}).text == "stops");
+  CHECK(member(past_both, {"refused"}).items.at(0).boolean);
+  CHECK_FALSE(member(past_both, {"refused"}).items.at(1).boolean);
 
   // two parts that overlap when one is not convex: no telling how far
   const std::vector<V> corner_piece{V(-1, -1), V(1, -1),     V(1, 1),
@@ -916,14 +1014,31 @@ TEST_CASE("moves_json: whether a machine may go there, how far, and the way") {
   CHECK_FALSE(member(back, {"line", "inside"}).boolean);
   const auto down = parsed(moves_json(space, {up->q.x(), up->q.y()}, {home.x(), home.y()}));
   CHECK_FALSE(member(down, {"line", "ok"}).boolean);
-  // one that cannot begin has no way to show, but still says where it is
   CHECK(member(down, {"line", "fraction"}).number < 0.05);
+  // one that cannot begin still says where it was to go, and which way
+  const V lower(-20.975 * deg, 143.88 * deg);
+  const auto stuck = parsed(moves_json(space, {home.x(), home.y()}, {lower.x(), lower.y()}));
+  REQUIRE(member(stuck, {"joints", "fraction"}).number == 0);
+  CHECK(member(stuck, {"joints", "from"}).items.at(0).number == doctest::Approx(home.x()));
+  CHECK(member(stuck, {"joints", "to"}).items.at(0).number == doctest::Approx(lower.x()));
+  CHECK(member(stuck, {"joints", "to"}).items.at(1).number == doctest::Approx(lower.y()));
+  CHECK(member(stuck, {"joints", "path"}).items.size() == 61);
   // the joint angles as the motors turn them: about the bench study's middle, so not over 180
   const auto over = five.inverse(V(-0.03, 0.30));
   REQUIRE(over.has_value());
   const auto turned = parsed(
       moves_json(space, {over->q.x(), over->q.y() - 2 * std::numbers::pi}, {to->q.x(), to->q.y()}));
   CHECK(std::abs(member(turned, {"joints", "from"}).items.at(1).number - 150 * deg) < 1);
+  // without a middle, the shorter way from where it is, on past half a turn
+  const Five open(presets().at(2).config);
+  const SeatSpace unlimited(open, {});
+  const auto round =
+      parsed(moves_json(unlimited, {(178 - 360) * deg, -60 * deg}, {-120 * deg, -60 * deg}));
+  CHECK(member(round, {"joints", "from"}).items.at(0).number == doctest::Approx(-182 * deg));
+  CHECK(member(round, {"joints", "to"}).items.at(0).number == doctest::Approx(-120 * deg));
+  const auto over_half =
+      parsed(moves_json(unlimited, {-120 * deg, -60 * deg}, {170 * deg, -60 * deg}));
+  CHECK(member(over_half, {"joints", "to"}).items.at(0).number == doctest::Approx(-190 * deg));
   // no pose at one of the ends
   CHECK(moves_json(space, {home.x(), home.y()}, {-150 * deg, -10 * deg}) == "{\"pose\":false}");
 
@@ -968,4 +1083,94 @@ TEST_CASE("workspace: the same questions in float") {
   CHECK(contains(joint_grid_json(space, V(42, 147) * deg, V(42.1, 147.1) * deg, 1, 1),
                  "\"cells\":[-1]"));
   check_numbers(moves_json(space, {42 * deg, 147 * deg}, {14.03 * deg, 168.88 * deg}));
+}
+
+TEST_CASE("what the page calls: each function asks what it says, of what was set last") {
+  const auto set_stem = [] {
+    return lk_set(0, 0, 0.17, 0, 0.31, 0.17, 0.27, 0.27, 0.1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0);
+  };
+  const std::string limits = written<Five>(stem_limits());
+  const Five five_bar(stem());
+  const SeatSpace space(five_bar, stem_limits());
+  CHECK(lk_precision(0) == std::string("{\"precision\":\"double\"}"));
+  CHECK(set_stem() == check_json(stem()));
+  CHECK(lk_limits(0, limits.c_str()) == limits_json(five_bar, stem_limits()));
+  CHECK(lk_check(0.7, 2.5) == pose_json(space, {0.7, 2.5}));
+  CHECK(lk_moves(0.7, 2.5, 0.6, 2.7) == moves_json(space, {0.7, 2.5}, {0.6, 2.7}));
+  for (int only : {-1, 1, 3}) {
+    CAPTURE(only);
+    CHECK(lk_allowed(-0.5, -0.4, 0.6, 0.7, 30, 20, only) ==
+          tool_grid_json(space, V(-0.5, -0.4), V(0.6, 0.7), 30, 20, only));
+    CHECK(lk_allowed_joints(-0.5, 1.4, 1.6, 3.7, 30, 20, only) ==
+          joint_grid_json(space, V(-0.5, 1.4), V(1.6, 3.7), 30, 20, only));
+  }
+  // (an answer is there until the next one)
+  const std::string by_region = lk_allowed_joints(-0.5, 1.4, 1.6, 3.7, 30, 20, 3);
+  const std::string by_pin = lk_allowed_joints(-0.5, 1.4, 1.6, 3.7, 30, 20, 0);
+  CHECK(by_region != by_pin);
+  // the other precision has the same limits, and answers in its own
+  using FiveF = espp::FiveBar<float>;
+  const espp::Workspace<FiveF> single(FiveF(stem().cast<float>()), stem_limits().cast<FiveF>());
+  lk_precision(1);
+  CHECK(lk_check(0.7, 2.5) == pose_json(single, {0.7, 2.5}));
+  lk_precision(0);
+  CHECK(lk_check(0.7, 2.5) == pose_json(space, {0.7, 2.5}));
+  // limits that cannot be read refuse every pose, in both
+  CHECK(lk_limits(0, "{\"limits\":[{\"type\":\"conditioning\",\"holding\":0.1},{}]}") ==
+        std::string("{\"valid\":false,\"reason\":\"limit 2: type is missing\",\"limits\":[]}"));
+  for (int precision : {0, 1}) {
+    lk_precision(precision);
+    CHECK(contains(lk_check(0.7, 2.5), "\"ok\":false,\"reason\":\"invalid\""));
+  }
+  lk_precision(0);
+  // another geometry has none until it is given some
+  lk_limits(0, limits.c_str());
+  REQUIRE(contains(lk_check(14.03 * deg, 168.88 * deg), "\"ok\":false"));
+  set_stem();
+  CHECK(contains(lk_check(14.03 * deg, 168.88 * deg), "\"ok\":true"));
+
+  // a four-bar's, beside the five-bar's
+  const auto config = corner_leg();
+  const Four leg(config);
+  const Limits<Four> travel{
+      .limits = {{.name = "t", .rule = espp::linkage::JointRange<double>{0, {1.5, 4.0}}},
+                 {.name = "s", .rule = espp::linkage::Conditioning<double>{0, 0.9}}}};
+  const LegSpace legs(leg, travel);
+  lk_four_set(config.pivot_a.x(), config.pivot_a.y(), config.pivot_b.x(), config.pivot_b.y(),
+              config.crank, config.coupler, config.rocker, 0, 1, config.tool.x(), config.tool.y(),
+              config.parallel_offset.x(), config.parallel_offset.y(), 1, 1.041, 4.607);
+  CHECK(lk_limits(1, written<Four>(travel).c_str()) == limits_json(leg, travel));
+  CHECK(lk_four_check(1.4) == pose_json(legs, {1.4}));
+  CHECK(lk_four_moves(1.6, 4.2) == moves_json(legs, {1.6}, {4.2}));
+  CHECK(lk_four_allowed(90, -1) == crank_json(legs, 90));
+  CHECK(lk_four_allowed(90, 1) == crank_json(legs, 90, 1));
+  const std::string by_sine = lk_four_allowed(90, 1), by_travel = lk_four_allowed(90, 0);
+  CHECK(by_sine != by_travel);
+  CHECK(contains(lk_check(14.03 * deg, 168.88 * deg), "\"ok\":true")); // the five-bar's are its own
+
+  // a file's text, as it is
+  CHECK(lk_read_file("{\"workspace\":{},\"workspace\":{}}") ==
+        std::string("{\"ok\":false,\"reason\":\"\\\"workspace\\\" is in it twice\","
+                    "\"workspace\":null}"));
+}
+
+TEST_CASE("a pose solved on a limit is on it: the page asks by the angles it was given") {
+  const Five five(stem());
+  const SeatSpace space(
+      five,
+      {.limits = {{.name = "region",
+                   .rule = espp::linkage::PointRegion<double>{
+                       .outline = {V(-0.1, 0.25), V(0.3, 0.25), V(0.3, 0.5), V(-0.1, 0.5)}}}}});
+  int refused = 0;
+  for (int i = 0; i < 200; i++) {
+    const auto solved = parsed(inverse_json(five, V(-0.05 + 0.001 * i, 0.25), V(0, 0)));
+    const auto &q = member(solved.items.at(0), {}).items; // its solutions
+    const auto &angles = member(q.at(0), {"q"}).items;
+    refused +=
+        !member(parsed(pose_json(space, {angles[0].number, angles[1].number})), {"ok"}).boolean;
+  }
+  CHECK(refused == 0);
+  const Four four(corner_leg());
+  const auto forward = parsed(forward_json(four, 1.0 / 3 + 1, V(0, 0)));
+  CHECK(member(forward, {"pose", "q"}).number == 1.0 / 3 + 1);
 }

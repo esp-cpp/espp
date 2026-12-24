@@ -26,7 +26,7 @@
       --warn:#b45309; --input-bg:#fff; --input-border:#c3cbd6; --chip-bg:#eef2f8; --row-alt:#f7f9fc;
       --shadow:0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04);
       --arm-a:#c2410c; --arm-b:#0e7490; --tool:#7c3aed; --coupler:#475569; --ground:#5c6675; --grid:#e4e8ef; --grid-major:#cfd6e0;
-      --ghost:#8a94a6; --canvas-bg:#fbfcfe; --limit:#64748b;
+      --ghost:#8a94a6; --canvas-bg:#fbfcfe; --limit:#64748b; --ok-text:#166534; --danger-text:#b91c1c;
     }
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]) {
@@ -35,7 +35,7 @@
         --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
         --shadow:0 1px 3px rgba(0,0,0,.4);
         --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --coupler:#cbd5e1; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
-        --ghost:#5f6b80; --canvas-bg:#0e1219; --limit:#8693a8;
+        --ghost:#5f6b80; --canvas-bg:#0e1219; --limit:#8693a8; --ok-text:var(--ok); --danger-text:var(--danger);
       }
     }
     :root[data-theme="dark"] {
@@ -44,7 +44,7 @@
       --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
       --shadow:0 1px 3px rgba(0,0,0,.4);
       --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --coupler:#cbd5e1; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
-      --ghost:#5f6b80; --canvas-bg:#0e1219; --limit:#8693a8;
+      --ghost:#5f6b80; --canvas-bg:#0e1219; --limit:#8693a8; --ok-text:var(--ok); --danger-text:var(--danger);
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }
@@ -80,10 +80,10 @@
     .fields > .hdr { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
     .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
     .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--chip-bg); color: var(--text-muted); border: 1px solid var(--panel-border); }
-    .badge.ok { color: var(--ok); border-color: currentColor; }
-    .badge.bad { color: var(--danger); border-color: currentColor; }
+    .badge.ok { color: var(--ok-text); border-color: currentColor; }
+    .badge.bad { color: var(--danger-text); border-color: currentColor; }
     .badge.warn { color: var(--warn); border-color: currentColor; }
-    .error { color: var(--danger); }
+    .error { color: var(--danger-text); }
     .notice { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--chip-bg); border-radius: 6px; }
     .canvas-wrap { position: relative; border: 1px solid var(--panel-border); border-radius: 8px; overflow: hidden; background: var(--canvas-bg); }
     canvas#view, canvas#jointView { display: block; width: 100%; height: 560px; touch-action: none; cursor: crosshair; }
@@ -96,9 +96,9 @@
     .link:hover { text-decoration: underline; }
     tr.picked td { background: var(--chip-bg); }
     tr.picked td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
-    tr.refuses td.num, tr.unusable td.num { color: var(--danger); font-weight: 700; }
+    tr.refuses td.num, tr.unusable td.num { color: var(--danger-text); font-weight: 700; }
     tr.off td { opacity: .55; }
-    td.why { white-space: normal; }
+    td.why { white-space: normal; overflow-wrap: anywhere; }
     .editor { border: 1px solid var(--panel-border); border-radius: 8px; padding: 10px 12px; margin-top: 10px; background: var(--row-alt); }
     .editor .grid { display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1fr); gap: 6px 8px; align-items: center; }
     .editor .grid > .wide { grid-column: span 2; width: 100%; }
@@ -106,7 +106,7 @@
     .editor .parts .grid { grid-template-columns: 58px minmax(0, 1fr); }
     .editor .parts .grid > .wide { grid-column: auto; }
     textarea { font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 6px; padding: 5px 7px; width: 100%; resize: vertical; }
-    textarea.bad { border-color: var(--danger); }
+    textarea.bad, input.bad { border-color: var(--danger); }
     textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     details > summary { cursor: pointer; font-size: 12.5px; color: var(--text-muted); margin-top: 10px; }
     .coords { position: absolute; right: 8px; bottom: 6px; font-size: 11.5px; color: var(--text-muted); pointer-events: none; font-variant-numeric: tabular-nums; }
@@ -156,7 +156,8 @@
           <div id="presetDesc" class="muted" style="margin-top:6px;"></div>
           <div class="row">
             <button id="loadBtn" title="Open an espp.linkage/1 file">Open…</button>
-            <button id="saveBtn" title="Save this geometry as an espp.linkage/1 file">Save…</button>
+            <button id="saveBtn" title="Save this geometry and its workspace as an espp.linkage/1 file">Save…</button>
+            <button id="undoBtn" title="Take back the last change to the geometry or its limits, also another preset or file (Ctrl+Z)" disabled>Undo</button>
             <input id="fileInput" type="file" accept=".json,application/json" hidden>
           </div>
           <div class="row"><input id="name" aria-label="Linkage name" placeholder="name" style="flex:1 1 auto;"></div>
@@ -270,6 +271,7 @@
         <div class="panel" id="workspacePanel">
           <h2>Workspace</h2>
           <div class="muted">What the machine's parts, stops and drives leave of the linkage's reach: a pose is in it when it is inside every limit. <span id="spaceShare"></span></div>
+          <div class="muted" style="margin-top:4px;">It is geometry and statics in one plane: it does not know how far a moving mass takes to stop, how parts bend, or about people and cables unless a limit says so, and it does not replace mechanical stops.</div>
           <div class="space" style="margin-top:8px;">
             <div>
               <div class="scroll-x">
@@ -295,13 +297,14 @@
                   <label class="check lbl" title="Each JointMap::wrap_center: which way round the motors turn"><input id="center_on" type="checkbox">middle °</label><input id="center_a" type="number" step="1" aria-label="Middle of joint A's travel (deg)"><input id="center_b" type="number" step="1" data-for="five_bar" aria-label="Middle of joint B's travel (deg)">
                   <span class="lbl">step °</span><input id="max_step" type="number" step="0.05" min="0.001" max="5" aria-label="The most a joint turns between two poses that are checked (deg)">
                 </div>
-                <div class="muted" style="margin-top:4px;">The middle of each joint's travel (<span class="mono">JointMap::wrap_center</span>) says which way round its motor turns between two angles. Without it that is taken from a limit on the joint, or guessed as the shorter way.</div>
+                <div class="muted" style="margin-top:4px;">The middle of each joint's travel (<span class="mono">JointMap::wrap_center</span>) says which way round its motor turns between two angles. Without it that is taken from a limit on the joint, or guessed as the shorter way. Ticked, it starts from that limit, or from the pose shown.</div>
               </details>
             </div>
             <div>
               <div data-for="five_bar">
                 <div class="canvas-wrap"><canvas id="jointView" tabindex="0" aria-label="The joint angles: joint A across, joint B up; drag to turn both joints, wheel to zoom, shift-drag to pan"></canvas><div id="jointCoords" class="coords"></div></div>
-                <div class="legend"><span>The same in joint angles: q<sub>A</sub> across, q<sub>B</sub> up. Drag to turn both.</span></div>
+                <div class="legend"><span>The same in joint angles, counter-clockwise from +x: q<sub>A</sub> across, q<sub>B</sub> up. Drag to turn both.</span></div>
+                <div class="legend"><span><i class="swatch" style="background:var(--ok); opacity:.45"></i>allowed</span><span data-limits hidden><i class="swatch" style="background:var(--ghost); opacity:.4"></i>refused</span><span><i class="swatch" style="background:var(--danger); opacity:.35"></i>past a knee stop</span></div>
               </div>
               <h3>A move</h3>
               <div class="row"><button id="startBtn" title="Check moves from the pose shown to the ones you go to next">Start from this pose</button><button id="clearBtn" hidden>Clear</button></div>
@@ -404,6 +407,7 @@
     installAppNav();
 
     const DEG = Math.PI / 180;
+    const MAX_STEP = 0.25 * DEG; // espp::Workspace's
     const FORMAT = "espp.linkage/1";
     const STORAGE_KEY = "espp.linkage_console.geometry";
     const PRECISION_KEY = "espp.linkage_console.precision";
@@ -414,10 +418,10 @@
     // ---- the module ----
     let M = null;
     function call(fn, ...args) { return JSON.parse(M.UTF8ToString(M["_lk_" + fn](...args))); }
-    // a function that takes a text after whether it is a four-bar's
-    function callText(fn, four, text) {
-      const at = M.stringToNewUTF8(text);
-      try { return call(fn, four ? 1 : 0, at); } finally { M._free(at); }
+    // a function whose last argument is a text
+    function callText(fn, ...args) {
+      const at = M.stringToNewUTF8(args.pop());
+      try { return call(fn, ...args, at); } finally { M._free(at); }
     }
 
     // ---- state ----
@@ -430,6 +434,8 @@
     let solutions = [];      // inverse_all at the tool target
     let target = null;       // the tool position asked for last (m; a four-bar's: [axis, value]), or null
     let reach = null;        // {nx, ny, min, max, cells}: where the linkage gets to
+    let shown = null;        // the cells drawn: {reach, allowed, picked}, finer ones when zoomed in
+    let unreached = false;   // whether the pose shown is only the last one: what was asked for has none
     let path = null;         // a four-bar's tool path: {middle, points, other}
     let other = null;        // a four-bar's pose in the other assembly, or null
     let forms = null;        // what a four-bar's closures are called when its opposite links are equal, or null
@@ -456,7 +462,10 @@
     // Either may have a workspace: { limits: [...], joint_error, center, max_step },
     // which the C++ reads (console/workspace_console.hpp). What it does not know in
     // there is refused instead: a limit half understood could allow what it is there to refuse.
-    function readLinkage(obj) {
+    // It has to be given the text: of two values with one key JSON.parse() drops the first.
+    function readLinkage(text) {
+      let obj;
+      try { obj = JSON.parse(text); } catch (e) { throw new Error("not JSON (" + e.message + ")"); }
       if (!obj || typeof obj !== "object") throw new Error("not a JSON object");
       if (obj.format !== FORMAT) throw new Error("not an " + FORMAT + " file (format: " + JSON.stringify(obj.format) + ")");
       if (obj.type !== "five_bar" && obj.type !== "four_bar") throw new Error("this console handles five_bar and four_bar linkages (type: " + JSON.stringify(obj.type) + ")");
@@ -481,12 +490,9 @@
         return [v[0], v[1]];
       };
       const name = typeof obj.name === "string" ? obj.name : "";
-      let workspace = null;
-      if (obj.workspace !== undefined && obj.workspace !== null) {
-        const read = callText("read_workspace", obj.type === "four_bar", JSON.stringify(obj.workspace));
-        if (!read.ok) throw new Error("its workspace cannot be read: " + read.reason);
-        workspace = read.workspace; // with every default filled in
-      }
+      const read = callText("read_file", text);
+      if (!read.ok) throw new Error(read.reason);
+      const workspace = read.workspace; // with every default filled in, or null
       if (obj.type === "four_bar") return Object.assign({}, obj, {
         name, pivot_a: point("pivot_a"), pivot_b: point("pivot_b"),
         crank: length("crank"), coupler: length("coupler"), rocker: length("rocker"),
@@ -517,7 +523,7 @@
       if (g.knee_a) out.knee_a = g.knee_a;
       if (g.knee_b) out.knee_b = g.knee_b;
       const w = g.workspace;
-      if (w && (w.limits.length || w.center || w.joint_error.some((e) => e !== 0))) out.workspace = w;
+      if (w && (w.limits.length || w.center || w.joint_error.some((e) => e !== 0) || Math.abs(w.max_step - MAX_STEP) > 1e-9)) out.workspace = w;
       // keep what this console does not know about
       for (const [k, v] of Object.entries(g)) if (!(k in out) && k !== "workspace" && v !== null && v !== undefined) out[k] = v;
       return out;
@@ -613,17 +619,63 @@
       els.geomStatus.append(badge);
       if (!valid) els.geomStatus.append(" " + r.reason);
       els.saveBtn.disabled = !valid;
-      save();
       reach = path = null;
       if (valid) computeReach();
       applyLimits();
+      changed();
       if (shownLimits !== g.workspace || shownType !== g.type) buildLimits();
       // the crank's angles are shown within half a turn of the middle of its travel
       const middle = path ? path.middle / DEG : 0;
       els.qa.min = middle - 180; els.qa.max = middle + 180;
     }
-    // the last geometry comes back when the page is opened again
-    function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(writeLinkage(geometry))); } catch (_) {} }
+    // The last geometry that is usable comes back when the page is opened again: one with an
+    // empty field could not be read then, and its limits would be lost with it.
+    function save() { if (valid) try { localStorage.setItem(STORAGE_KEY, JSON.stringify(writeLinkage(geometry))); } catch (_) {} }
+
+    // ---- taking changes back ----
+    // Everything that is saved, as it was before each change. What one action does (typing in
+    // one field, one drag, one click) is one step back.
+    const before = [];      // the states to go back to, the last one last
+    let state = null;       // the one there is now: {text, geometry, off, selected, preset, about}
+    let action = 0, actionOf = null, recorded = -1; // which action this is, its field, and the last one kept
+    let asLoaded = null;    // the geometry of the preset shown, as text: once it differs it is your own
+    const newAction = () => { action++; };
+    for (const type of ["pointerdown", "focusin", "click", "dblclick"]) document.addEventListener(type, newAction, true);
+    for (const type of ["input", "change"]) document.addEventListener(type, (e) => { if (e.target !== actionOf) { actionOf = e.target; newAction(); } }, true);
+    function changed() {
+      const list = geometry.workspace ? geometry.workspace.limits : [], text = JSON.stringify(geometry);
+      if (asLoaded !== null && text !== asLoaded) {
+        const from = els.preset.selectedOptions[0];
+        if (els.preset.value !== "") els.presetDesc.textContent = "Edited from “" + from.textContent + "”.";
+        els.preset.value = "";
+        asLoaded = null;
+      }
+      const now = { text, geometry: structuredClone(geometry), off: list.flatMap((l, i) => (off.has(l) ? [i] : [])), selected: list.indexOf(selected),
+                    preset: els.preset.value, about: els.presetDesc.textContent };
+      if (state && state.text !== text && action !== recorded) {
+        before.push(state);
+        if (before.length > 200) before.shift();
+      }
+      if (!state || state.text !== text) recorded = action;
+      state = now;
+      els.undoBtn.disabled = !before.length;
+      save();
+    }
+    function undo() {
+      const was = before.pop();
+      if (!was) return;
+      const type = geometry.type, g = was.geometry, list = g.workspace ? g.workspace.limits : [];
+      off.clear();
+      for (const i of was.off) off.add(list[i]);
+      selected = list[was.selected] || null;
+      els.preset.value = was.preset; els.presetDesc.textContent = was.about;
+      els.limitNote.textContent = "";
+      state = asLoaded = null;
+      geometryToForm(g);
+      setGeometry(g);
+      if (was.preset !== "") asLoaded = state.text;
+      if (type !== g.type) { moveFrom = null; startInTheMiddle(); fit(); } else resolve();
+    }
     // solve again after a change: for the tool position asked for, or at the same joint angles
     function resolve() {
       if (isFour()) { if (target) fourInverse(...target); else fourForward(q[0]); }
@@ -635,6 +687,7 @@
       if (isFour()) { fourForward(qa); return; }
       q = [qa, qb];
       target = null;
+      unreached = false;
       solutions = [];
       if (!valid) { pose = analysis = null; render(); return; }
       const r = call("forward", qa, qb, ...force());
@@ -661,6 +714,7 @@
       if (!valid) { stay(); solutions = []; render(); return; }
       const r = call("inverse", x, y, ...force());
       solutions = r.solutions;
+      unreached = !r.reachable;
       if (r.reachable) {
         pose = r.solutions[r.chosen]; analysis = r.analysis; q = pose.q.slice();
         setStatus("", "");
@@ -687,7 +741,7 @@
     // the pose at a crank angle; `keep` leaves the inverse's answers and status
     function fourForward(a, keep) {
       q = [crankTurn(a), 0];
-      if (!keep) target = null;
+      if (!keep) { target = null; unreached = false; }
       if (!valid) { pose = analysis = other = null; solutions = []; render(); return; }
       const r = call("four_forward", q[0], ...force());
       pose = r.ok ? r.pose : null; other = r.ok ? r.other : null; analysis = r.ok ? r.analysis : null;
@@ -706,6 +760,7 @@
       if (!valid) { fourForward(q[0], true); return; }
       const r = call("four_inverse", ...axisVector(), value);
       solutions = r.solutions;
+      unreached = !solutions.length;
       if (!solutions.length) {
         setStatus("bad", "Out of reach: the tool never gets to " + which + " = " + fmt(mm(value), 1) + " mm" + (geometry.travel ? " between the crank's stops." : "."));
         fourForward(q[0], true); // the crank stays, in the geometry and with the load there is now
@@ -730,7 +785,23 @@
       const b = reachBox();
       const nx = 200, ny = Math.max(20, Math.round(nx * (b.max[1] - b.min[1]) / (b.max[0] - b.min[0])));
       reach = call("reach", b.min[0], b.min[1], b.max[0], b.max[1], nx, Math.min(ny, 400));
-      reachImage = null;
+    }
+    // The cells to draw: those of all the reach, or finer ones for the part of it in view, so
+    // that zooming in on an edge shows where it is.
+    function computeShown() {
+      shown = null;
+      if (!geometry || isFour() || !valid || !reach) return;
+      on(planeView, () => {
+        if (!(W() > 0)) return;
+        const low = toWorld(0, H()), high = toWorld(W(), 0);
+        const min = low.map((v, i) => Math.max(v, reach.min[i])), max = high.map((v, i) => Math.min(v, reach.max[i]));
+        const wide = [0, 1].map((i) => max[i] - min[i]);
+        if (!(wide[0] > 0 && wide[1] > 0)) return; // none of it is in view
+        if (Math.max(...wide.map((v, i) => v / (reach.max[i] - reach.min[i]))) > 0.7) { shown = { reach, allowed, picked }; return; }
+        const cell = Math.max(...wide) / 200, [nx, ny] = wide.map((v) => Math.max(1, Math.ceil(v / cell)));
+        const over = (fn, ...rest) => call(fn, ...min, ...max, nx, ny, ...rest);
+        shown = { reach: over("reach"), allowed: allowed && over("allowed", -1), picked: picked && over("allowed", active.indexOf(selected)) };
+      });
     }
     // a box around everything the arms can reach
     function reachBox() {
@@ -761,7 +832,9 @@
     let verdict = null;      // what the workspace says of the pose shown
     let moveFrom = null;     // joint angles a move starts from
     let moves = null;        // whether it may go from there to the pose shown
-    const hasLimits = () => !!space && active.length > 0;
+    // whether more than the linkage's own stops counts: limits, the calibration error, or
+    // something in the workspace that is not usable, which refuses everything
+    const hasLimits = () => !!space && (active.length > 0 || !space.valid || geometry.workspace.joint_error.some((e) => e !== 0));
     const limitsShown = () => hasLimits() && els.showLimits.checked;
 
     // each type: what it is called, and its margin's unit
@@ -786,22 +859,22 @@
     const toBody = (f, p) => { const x = p[0] - f[0], y = p[1] - f[1]; return [f[2] * x + f[3] * y, f[2] * y - f[3] * x]; };
 
     // a geometry of its own: nothing is left of what was looked at before
-    function newMachine() { off.clear(); selected = moveFrom = null; els.limitNote.textContent = ""; }
+    function newMachine() { newAction(); off.clear(); selected = moveFrom = null; els.limitNote.textContent = ""; }
     // the limits changed, or what they are limits of
     function applyLimits() {
       const w = geometry.workspace;
       active = w ? w.limits.filter((l) => !off.has(l)) : [];
-      space = w && valid ? callText("limits", isFour(), JSON.stringify(Object.assign({}, w, { limits: active }))) : null;
+      space = w && valid ? callText("limits", isFour() ? 1 : 0, JSON.stringify(Object.assign({}, w, { limits: active }))) : null;
       const over = (only) => (isFour() ? call("four_allowed", PATH_STEPS, only)
         : call("allowed", ...reach.min, ...reach.max, reach.nx, reach.ny, only));
       allowed = hasLimits() ? over(-1) : null;
       picked = hasLimits() && active.includes(selected) ? over(active.indexOf(selected)) : null;
-      reachImage = null;
+      computeShown();
       computeJoints();
     }
     function limitsEdited() {
       applyLimits();
-      save();
+      changed();
       render();
     }
     // the middle of each joint's travel, as espp::Workspace takes it
@@ -924,16 +997,17 @@
         }
       }
     }
-    // the outside edge of the cells that are allowed
+    // the edge between the cells that are allowed and the others (not where the grid ends: that
+    // is only the end of what is in view)
     function drawEdge(grid) {
       const { nx, ny, cells, min, max } = grid, w = (max[0] - min[0]) / nx, h = (max[1] - min[1]) / ny;
-      const is = (c, r) => c >= 0 && r >= 0 && c < nx && r < ny && cells[r * nx + c] === ALLOWED;
+      const is = (c, r) => cells[r * nx + c] === ALLOWED;
       ctx.beginPath();
       const edge = (a, b) => { const [ax, ay] = toScreen(a), [bx, by] = toScreen(b); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); };
-      for (let r = 0; r <= ny; r++) for (let c = 0; c <= nx; c++) {
+      for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
         const x = min[0] + c * w, y = min[1] + r * h;
-        if (is(c, r) !== is(c - 1, r)) edge([x, y], [x, y + h]);
-        if (is(c, r) !== is(c, r - 1)) edge([x, y], [x + w, y]);
+        if (c > 0 && is(c, r) !== is(c - 1, r)) edge([x, y], [x, y + h]);
+        if (r > 0 && is(c, r) !== is(c, r - 1)) edge([x, y], [x + w, y]);
       }
       ctx.strokeStyle = css("--ok"); ctx.lineWidth = 1.5; ctx.stroke();
     }
@@ -978,7 +1052,7 @@
         joints.all = all;
       }
       drawCells(joints, joints.image);
-      if (jointsPicked) drawPicked(jointsPicked);
+      if (jointsPicked && !all) drawPicked(jointsPicked);
       if (els.showLimits.checked && space) for (const l of geometry.workspace.limits) {
         if (off.has(l) && l !== selected) continue;
         if (l.type === "joint_region" && l.outline.length) {
@@ -1048,7 +1122,17 @@
     // new one in the edge there.
     function grabCorner(sx, sy) {
       const at = cornerAt(sx, sy);
-      if (at) { const [o, i] = at; return (x, y) => { o.corners[i] = o.into(toWorld(x, y)); cornersMoved(); }; }
+      const still = (x, y) => Math.hypot(x - sx, y - sy) < 3; // only a click so far
+      if (at) {
+        const [o, i] = at, [cx, cy] = toScreen(o.out(o.corners[i]));
+        let moving = false;
+        return (x, y) => {
+          if (!moving && still(x, y)) return;
+          moving = true;
+          o.corners[i] = o.into(toWorld(x + cx - sx, y + cy - sy)); // it keeps its distance to the pointer
+          cornersMoved();
+        };
+      }
       for (const o of outlines()) {
         const n = o.corners.length;
         for (let i = 0; i < (n > 2 ? n : n - 1); i++) {
@@ -1057,7 +1141,7 @@
           if (Math.hypot(ax + t * (bx - ax) - sx, ay + t * (by - ay) - sy) > 5) continue;
           let added = false;
           return (x, y) => {
-            if (!added && Math.hypot(x - sx, y - sy) < 3) return; // only a click so far
+            if (!added && still(x, y)) return;
             o.corners.splice(i + 1, added ? 1 : 0, o.into(toWorld(x, y)));
             added = true;
             cornersMoved();
@@ -1080,7 +1164,9 @@
       return el;
     }
     // what a limit checks, in a few words
-    function summary(l) {
+    const summary = (l) => whatOf(l) + (l.keep ? ", keeping " + inUnit(l.type, l.keep) : "");
+    const some = (v) => String(+v.toPrecision(3)); // not rounded away when it is small
+    function whatOf(l) {
       const deg = (v) => fmt(v * DEGREES, 1) + "°";
       switch (l.type) {
         case "joint_range": return jointName(l.joint) + " from " + deg(l.range[0]) + " to " + deg(l.range[1]);
@@ -1089,7 +1175,7 @@
         case "point_side": return POINTS[l.point] + " " + l.side + " of " + POINTS[l.start] + " → " + POINTS[l.end];
         case "clearance": return BODIES[l.a.body] + " to " + BODIES[l.b.body];
         case "conditioning": return [l.holding > 0 && "holding ≥ " + l.holding, l.moving > 0 && "moving ≥ " + l.moving].filter(Boolean).join(", ") || "nothing";
-        default: return fmt(Math.hypot(...l.force), 0) + " N with " + l.max.map((m) => fmt(m, 0)).join(", ") + " N·m";
+        default: return some(Math.hypot(...l.force)) + " N with " + l.max.map(some).join(", ") + " N·m";
       }
     }
     // a limit of a type to start from, around the pose shown
@@ -1150,25 +1236,36 @@
         limitRows.set(l, { row, name, checks, margin });
         els.limitTable.append(row);
       }
+      const type = els.addType.value;
       els.addType.textContent = "";
-      for (const [type, [label]] of Object.entries(TYPES)) if (!(isFour() && type === "joint_region")) els.addType.append(make("option", { value: type, textContent: label }));
-      const error = w ? w.joint_error : [0, 0], centre = w && w.center;
+      for (const [value, [label]] of Object.entries(TYPES)) if (!(isFour() && value === "joint_region")) els.addType.append(make("option", { value, textContent: label }));
+      if (type && !(isFour() && type === "joint_region")) els.addType.value = type;
+      showWhole();
+      buildEditor();
+    }
+    // what is of the whole workspace, not of a limit
+    function showWhole() {
+      const w = geometry.workspace, error = w ? w.joint_error : [0, 0], centre = w && w.center;
       show(els.error_a, error[0], DEGREES); if (!isFour()) show(els.error_b, error[1], DEGREES);
       els.center_on.checked = !!centre;
       els.center_a.disabled = els.center_b.disabled = !centre;
       show(els.center_a, centre ? centre[0] : 0, DEGREES, 2); show(els.center_b, centre && !isFour() ? centre[1] : 0, DEGREES, 2);
-      show(els.max_step, w ? w.max_step : 0.25 * DEG, DEGREES);
-      buildEditor();
+      show(els.max_step, w ? w.max_step : MAX_STEP, DEGREES);
     }
+    // edit a limit, or none; the keyboard stays where the list was
     function pick(l) {
+      const was = selected, inPanel = els.workspacePanel.contains(document.activeElement);
       selected = l;
       applyLimits();
+      changed();
       buildLimits();
       render();
+      const row = limitRows.get(l || was);
+      if (inPanel) (row ? row.name : els.addBtn).focus();
     }
     // the workspace, made when there is none yet
     function theWorkspace() {
-      if (!geometry.workspace) shownLimits = geometry.workspace = { limits: [], joint_error: isFour() ? [0] : [0, 0], max_step: 0.25 * DEG };
+      if (!geometry.workspace) shownLimits = geometry.workspace = { limits: [], joint_error: isFour() ? [0] : [0, 0], max_step: MAX_STEP };
       return geometry.workspace;
     }
     function buildEditor() {
@@ -1182,7 +1279,10 @@
       const number = (get, set, per, name, step) => {
         const el = make("input", { type: "number", step: step || 1, value: +(get() * per).toFixed(4) });
         el.setAttribute("aria-label", name);
-        el.addEventListener("input", () => { const v = parseFloat(el.value); if (isFinite(v)) { set(v / per); edited(); } });
+        const mark = () => { const bad = !isFinite(parseFloat(el.value)); el.classList.toggle("bad", bad); el.setAttribute("aria-invalid", bad); return bad; };
+        el.addEventListener("input", () => { if (!mark()) { set(parseFloat(el.value) / per); edited(); } });
+        // left without a number, it shows the one that is still used
+        el.addEventListener("change", () => { if (mark()) { el.value = +(get() * per).toFixed(4); mark(); } });
         return el;
       };
       const choice = (options, value, set, name) => {
@@ -1196,23 +1296,31 @@
       // corners as lines of two numbers; the ones whose line stays as it is stay exact
       const corners = (list, per, digits, name) => {
         const text = (p) => p.map((v) => +(v * per).toFixed(digits)).join(", ");
-        const el = make("textarea", { className: "wide", rows: Math.min(8, Math.max(3, list().length)), spellcheck: false });
+        const el = make("textarea", { rows: Math.min(8, Math.max(3, list().length)), spellcheck: false });
         el.setAttribute("aria-label", name);
-        const show = () => { el.value = list().map(text).join("\n"); el.classList.remove("bad"); };
+        const note = make("div", { className: "error", role: "status", hidden: true });
+        // a line that is not two numbers: none of it is used until it is
+        const mark = (line) => {
+          el.classList.toggle("bad", line > 0); el.setAttribute("aria-invalid", line > 0);
+          note.hidden = !(line > 0);
+          note.textContent = line > 0 ? "Line " + line + " is not two numbers. The " + list().length + " corners from before are still the ones used." : "";
+        };
+        const show = () => { el.value = list().map(text).join("\n"); mark(0); };
         el.addEventListener("input", () => {
           const exact = new Map(list().map((p) => [text(p), p])), next = [];
-          let good = true;
-          for (const at of el.value.split("\n").map((t) => t.trim()).filter(Boolean)) {
-            const n = at.split(/[\s,;]+/).filter(Boolean).map(Number);
-            good = good && n.length === 2 && n.every(isFinite);
+          let wrong = 0;
+          el.value.split("\n").forEach((line, i) => {
+            const at = line.trim(), n = at.split(/[\s,;]+/).filter(Boolean).map(Number);
+            if (!at) return;
+            if (!wrong && !(n.length === 2 && n.every(isFinite))) wrong = i + 1;
             next.push(exact.get(at) || n.map((v) => v / per));
-          }
-          el.classList.toggle("bad", !good);
-          if (good) { list().splice(0, Infinity, ...next); edited(); }
+          });
+          mark(wrong);
+          if (!wrong) { list().splice(0, Infinity, ...next); edited(); }
         });
         show();
         shownCorners.push(show);
-        return el;
+        return make("div", { className: "wide" }, el, note);
       };
       const [unitPer, unit] = UNITS[TYPES[l.type][1]];
       const name = make("input", { value: l.name, className: "wide" });
@@ -1221,11 +1329,15 @@
       const grid = make("div", { className: "grid" }, label("Name"), name);
       const hint = [];
       if (l.type === "joint_range") {
-        if (!isFour()) grid.append(label("Joint"), choice([["0", "q_A"], ["1", "q_B"]], String(l.joint), (v) => { l.joint = Number(v); }, "Joint"));
+        if (!isFour()) grid.append(label("Joint"), choice([["0", "q_A"], ["1", "q_B"]], String(l.joint), (v) => {
+          const usual = () => jointName(l.joint) + "'s travel";
+          if (l.name === usual()) { l.joint = Number(v); l.name = name.value = usual(); } else l.joint = Number(v);
+        }, "Joint"));
         grid.append(label("From, to (°)"), ...[0, 1].map((i) => number(() => l.range[i], (v) => { l.range[i] = v; }, DEGREES, i ? "Highest angle (deg)" : "Lowest angle (deg)")));
+        hint.push("Counter-clockwise from +x." + (isFour() ? " The crank's stops under Geometry limit it as well, and inverse kinematics keeps to them." : " The knees' stops are under Geometry."));
       } else if (l.type === "joint_region") {
         grid.append(label("Corners (°)", "q_A, q_B"), corners(() => l.outline, DEGREES, 4, "Corners, q_A and q_B (deg)"));
-        hint.push("One corner a line: q_A, q_B. In the joint angles' drawing");
+        hint.push("One corner a line: q_A, q_B, counter-clockwise from +x. In the joint angles' drawing");
       } else if (l.type === "point_region") {
         grid.append(label("Keep the"), choice(pointNames().filter((p) => !p.startsWith("pivot")).map((p) => [p, POINTS[p]]), l.point, (v) => { l.point = v; }, "Point"));
         grid.append(label("In or out"), choice([["in", "inside the outline"], ["out", "outside it: a zone to keep out of"]], l.keep_out ? "out" : "in", (v) => { l.keep_out = v === "out"; }, "Inside or outside"));
@@ -1266,25 +1378,29 @@
           parts.append(column);
         }
         box.append(make("h3", { textContent: "The two parts (mm)" }), parts);
-        hint.push("One corner is a pin, two a bar, more an outline. On a link they are along it from its first joint, and across. " +
+        hint.push("One corner is a pin, two a bar, more an outline. On a link, x is along it from its first joint (a pivot, a knee or the crank's pin) to the next, and y across it, to the left. On the tool, they are from the tool, along the plane's axes. " +
           "To take a part from a CAD drawing, go to the pose it is drawn in, enter it on the frame, then put it on its link. In the drawing");
       }
       if (["joint_region", "point_region", "clearance"].includes(l.type)) hint.push("drag a corner to move it, or an edge to add one; double-click a corner to remove it.");
       if (hint.length) box.append(make("div", { className: "muted", style: "margin-top:8px;", textContent: hint.join(" ").replace(/drawing drag/, "drawing, drag") }));
       const list = geometry.workspace.limits, at = list.indexOf(l);
       const up = make("button", { type: "button", textContent: "Move up", disabled: at === 0, title: "The first limit that refuses a pose is the one named; the cheap ones first are quicker" });
-      up.addEventListener("click", () => { list.splice(at - 1, 2, l, list[at - 1]); buildLimits(); limitsEdited(); });
+      up.addEventListener("click", () => {
+        list.splice(at - 1, 2, l, list[at - 1]);
+        buildLimits(); limitsEdited();
+        limitRows.get(l).name.focus();
+      });
       const remove = make("button", { type: "button", textContent: "Delete" });
       remove.addEventListener("click", () => {
         list.splice(at, 1);
-        const undo = make("button", { className: "link", type: "button", textContent: "Undo" }), machine = geometry.workspace;
-        undo.addEventListener("click", () => { els.limitNote.textContent = ""; if (geometry.workspace !== machine) return; list.splice(at, 0, l); pick(l); save(); });
-        els.limitNote.replaceChildren("Deleted “" + (l.name || "limit") + "”. ", undo);
         pick(null);
-        save();
+        els.limitNote.textContent = "Deleted “" + (l.name || "limit") + "”. Undo brings it back.";
       });
       const done = make("button", { type: "button", textContent: "Done" });
-      done.addEventListener("click", () => pick(null));
+      done.addEventListener("click", () => {
+        const bad = box.querySelector("textarea.bad"); // what was typed there is not used yet
+        if (bad) bad.focus(); else pick(null);
+      });
       box.append(make("div", { className: "row", style: "margin-top:10px;" }, done, up, remove));
     }
     // the answers for the pose shown
@@ -1300,16 +1416,18 @@
           : verdict.margins[i] === null ? (l.type === "clearance" ? "overlap" : "—") : inUnit(l.type, verdict.margins[i]);
         row.className = [l === selected && "picked", i < 0 && "off", wrong && "unusable", bad && "refuses"].filter(Boolean).join(" ");
       }
-      // how much of the reach is left
+      // how much of the reach is left, by the poses that were looked at
+      const total = geometry && geometry.workspace ? geometry.workspace.limits.length : 0, hidden = total - active.length;
       let share = "";
       if (some && space.valid) {
         const inReach = isFour() ? path.points.map((p) => !!p && p[3] === 1) : reach.cells.map((v) => v !== null && v > 0);
         const cells = isFour() ? allowed : allowed.cells, all = inReach.filter(Boolean).length, left = inReach.filter((is, i) => is && cells[i] === ALLOWED).length;
         const percent = 100 * left / all;
-        share = "They leave " + (left === 0 ? "nothing" : left === all ? "all" : (percent < 1 ? "less than 1" : percent > 99 ? "over 99" : "about " + Math.round(percent)) + " %") + " of " + (isFour() ? "the crank's travel." : "it.");
+        const apart = isFour() ? "every " + fmt(360 / PATH_STEPS, 1) + "° of the crank" : fmt(mm((reach.max[0] - reach.min[0]) / reach.nx), 1) + " mm apart";
+        share = "Of the poses looked at, " + apart + ", " + (hidden ? "those switched on leave " : "they leave ") +
+          (left === 0 ? "none" : left === all ? "all" : (percent < 1 ? "less than 1" : percent > 99 ? "over 99" : "about " + Math.round(percent)) + " %") + ".";
       }
       els.spaceShare.textContent = share;
-      const hidden = geometry && geometry.workspace ? geometry.workspace.limits.length - active.length : 0;
       const badge = (kind, text) => make("span", { className: "badge " + kind, textContent: text });
       els.limitStatus.hidden = !(some || hidden);
       els.limitStatus.textContent = "";
@@ -1319,23 +1437,30 @@
           (space.reason || (bad >= 0 ? (active[bad].name || "a limit without a name") + ": " + space.limits[bad] : "one of them is not usable")) + ".");
       } else if (some && verdict && verdict.pose) {
         const l = verdict.limit === null ? null : active[verdict.limit];
-        els.limitStatus.append(verdict.ok ? badge("ok", "in the workspace") : badge("bad", "refused"));
+        // green only for the machine's whole workspace, and for the pose that was asked for
+        els.limitStatus.append(!verdict.ok ? badge("bad", "refused") : hidden ? badge("warn", "inside " + limitsOn()) : unreached ? badge("", "in the workspace") : badge("ok", "in the workspace"));
         if (!verdict.ok) els.limitStatus.append(" " + (l ? l.name || "a limit without a name" : verdict.reason === "no_pose" ? "The links cannot close with every calibration error" : "Past the linkage's stops") +
           (verdict.margin ? ", by " + inUnit(l ? l.type : "joint_range", -verdict.margin) : l && l.type === "clearance" ? ": the parts overlap" : "") + ".");
+        if (unreached) els.limitStatus.append(" That is the last pose, which is still shown.");
+        if (!total) els.limitStatus.append(" No limits are entered: only the linkage's stops and the calibration error count.");
       }
       if (hidden) els.limitStatus.append(make("span", { className: "muted", textContent: " " + (hidden === 1 ? "One limit is" : hidden + " limits are") + " switched off here." }));
       renderMove();
     }
+    // the limits that count while some are switched off
+    const limitsOn = () => (active.length === 0 ? "the linkage's stops alone" : active.length === 1 ? "the one limit that is on" : "the " + active.length + " limits that are on");
     function renderMove() {
       els.clearBtn.hidden = !moveFrom;
       els.startBtn.disabled = !pose;
       if (!moveFrom) { els.moveStatus.textContent = "Set a start, then go to another pose: whether the machine may go there, and what stops it."; return; }
       if (!moves || !moves.pose) { els.moveStatus.textContent = pose ? "The start is not a pose of this linkage any more." : "No pose to go to."; return; }
       const at = (p) => "(" + fmt(mm(p[0]), 1) + ", " + fmt(mm(p[1]), 1) + ")";
+      const total = geometry.workspace ? geometry.workspace.limits.length : 0;
       const say = (what, m) => {
         const l = m.limit === null ? null : active[m.limit];
-        const text = m.ok ? (m.reason === "returning" ? "allowed: back towards the workspace, and still outside at the end" : m.inside ? "allowed" : "allowed: it comes back in")
-          : "stops after " + fmt(100 * m.fraction, 0) + " %, at " + at(m.tool) + ": " + (l ? l.name || "a limit without a name" : m.text);
+        const by = !total ? " by the linkage alone: no limits are entered" : active.length < total ? " by " + limitsOn() : "";
+        const text = m.ok ? "allowed" + by + (m.reason === "returning" ? ": back towards the workspace, and still outside at the end" : m.inside ? "" : ": it comes back in")
+          : "stops after " + Math.floor(100 * m.fraction) + " %, at " + at(m.tool) + ": " + (l ? l.name || "a limit without a name" : m.text);
         return make("div", { className: m.ok ? "" : "error" }, make("b", { textContent: what + ": " }), text + ".");
       };
       els.moveStatus.replaceChildren(make("div", { textContent: "From " + at(moves.start) + " to " + at(pose.tool) + " mm:" }),
@@ -1343,7 +1468,6 @@
     }
 
     // ---- drawing ----
-    let reachImage = null;
     const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     function resize() {
       for (const v of [planeView, jointView]) {
@@ -1382,6 +1506,12 @@
       }
       return { min, max };
     }
+    // how near and how far the current view may look: from 1/10000 of the linkage to 100 times
+    // it, and from 0.1 degrees to three turns
+    function boundScale() {
+      const [near, far] = view === jointView ? [0.1 * DEG, 6 * Math.PI] : [size() / 1e4, size() * 100];
+      view.scale = Math.min(W() / near, Math.max(W() / far, view.scale));
+    }
     // show all of a box in the current view
     function fitBox(b) {
       view.cx = (b.min[0] + b.max[0]) / 2; view.cy = (b.min[1] + b.max[1]) / 2;
@@ -1390,6 +1520,7 @@
     function fit() {
       if (!geometry || !valid) return;
       fitBox(reachedBox());
+      computeShown();
       fitJoints();
       render();
     }
@@ -1433,8 +1564,8 @@
     }
     // the reach, faded where a limit refuses it
     function buildReachImage() {
-      const other = css("--ghost"), stop = css("--danger"), said = limitsShown() && allowed;
-      return cellImage(reach, (v, i) => {
+      const other = css("--ghost"), stop = css("--danger"), said = limitsShown() && shown.allowed;
+      return cellImage(shown.reach, (v, i) => {
         if (v === null) return null;
         if (v === 0) return [other, 0.16];
         if (v < 0) return [stop, 0.28];
@@ -1515,7 +1646,7 @@
         const inside = !plain && a[3] && b[3], refused = inside && said && (said[i - 1] !== ALLOWED || said[i] !== ALLOWED);
         ctx.globalAlpha = refused ? 0.55 : inside ? 0.85 : plain ? 0.35 : 0.6;
         line(a, b, refused ? css("--danger") : inside ? transmissionColour((a[2] + b[2]) / 2) : css("--ghost"), refused ? 2 : inside ? 4 : 1.5);
-        if (inside && picked && picked[i] === 0) { ctx.globalAlpha = 0.35; line(a, b, css("--accent"), 9); }
+        if (inside && said && picked && picked[i] === 0) { ctx.globalAlpha = 0.35; line(a, b, css("--accent"), 9); }
       }
       ctx.globalAlpha = 1;
     }
@@ -1569,11 +1700,13 @@
       if (isFour()) {
         if (valid) renderFour();
       } else if (geometry && valid) {
-        if (els.showReach.checked && reach) {
-          if (!reachImage) reachImage = buildReachImage();
-          drawCells(reach, reachImage);
-          if (limitsShown() && allowed) drawEdge(allowed);
-          if (picked) drawPicked(picked);
+        if (els.showReach.checked && shown) {
+          if (!shown.image) shown.image = buildReachImage();
+          drawCells(shown.reach, shown.image);
+          if (limitsShown() && shown.allowed) {
+            drawEdge(shown.allowed);
+            if (shown.picked) drawPicked(shown.picked);
+          }
         }
         drawLimits();
         if (els.showOthers.checked) for (const s of solutions) if (pose !== s && !(s.configured && s.within_knee_ranges)) drawPose(s, true);
@@ -1586,8 +1719,8 @@
           ctx.strokeStyle = css("--danger"); ctx.lineWidth = 2;
           ctx.beginPath(); ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6); ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6); ctx.stroke();
         }
-        on(jointView, renderJoints);
       }
+      if (!isFour()) on(jointView, renderJoints);
       renderPanels();
       renderWorkspace();
     }
@@ -1738,43 +1871,63 @@
       else if (kind === "a") solveForward(Math.atan2(w[1] - geometry.pivot_a[1], w[0] - geometry.pivot_a[0]), q[1]);
       else if (kind === "b") solveForward(q[0], Math.atan2(w[1] - geometry.pivot_b[1], w[0] - geometry.pivot_b[0]));
     }
-    // A drawing's pointer: shift-drag pans and the wheel zooms, press(x, y) starts anything
-    // else and gives what to do as the pointer moves, coords(world) says where it is, and
-    // moved() is told when it shows another part.
+    // A drawing's pointer: shift-drag pans, the wheel zooms and two fingers do both; press(x, y)
+    // starts anything else and gives what to do as the pointer moves, coords(world) says where it
+    // is, and moved() is told when it shows another part.
     function wire(which, { press, coords, moved }) {
-      const canvas = which.canvas;
+      const canvas = which.canvas, fingers = new Map(); // where each pointer that is down is
       const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-      let drag = null;
-      canvas.addEventListener("pointerdown", (e) => {
-        if (!geometry || !valid) return;
-        const [sx, sy] = at(e);
-        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
-        if (e.shiftKey || e.button === 1) {
-          const { cx, cy } = which;
-          drag = (x, y) => { which.cx = cx - (x - sx) / which.scale; which.cy = cy + (y - sy) / which.scale; moved(); render(); };
-        } else drag = on(which, () => press(sx, sy));
-      });
-      canvas.addEventListener("pointermove", (e) => {
-        const [sx, sy] = at(e);
+      let drag = null;    // what moving does
+      let waiting = null; // a finger's press, until it moves or lifts: another may follow it
+      // look at another part: `to` on the screen shows what `from` did, larger by `zoom`
+      const look = (from, to, zoom) => {
         on(which, () => {
-          coords(toWorld(sx, sy));
-          if (drag) drag(sx, sy);
-        });
-      });
-      for (const end of ["pointerup", "pointercancel"]) canvas.addEventListener(end, () => { drag = null; });
-      canvas.addEventListener("dblclick", (e) => on(which, () => removeCorner(...at(e))));
-      canvas.addEventListener("wheel", (e) => {
-        e.preventDefault();
-        const [sx, sy] = at(e);
-        on(which, () => {
-          const before = toWorld(sx, sy);
-          view.scale *= Math.exp(-e.deltaY * 0.0015);
-          const after = toWorld(sx, sy);
-          view.cx += before[0] - after[0]; view.cy += before[1] - after[1];
+          const held = toWorld(...from);
+          view.scale *= zoom;
+          boundScale();
+          const now = toWorld(...to);
+          view.cx += held[0] - now[0]; view.cy += held[1] - now[1];
         });
         moved();
         render();
-      }, { passive: false });
+      };
+      const start = () => { const p = waiting; waiting = null; if (p) drag = on(which, () => press(...p)); };
+      canvas.addEventListener("pointerdown", (e) => {
+        if (!geometry || !valid || e.button > 1) return;
+        const p = at(e);
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        fingers.set(e.pointerId, p);
+        if (fingers.size > 1) { drag = waiting = null; return; }
+        if (e.shiftKey || e.button === 1) {
+          let last = p;
+          drag = (x, y) => { look(last, [x, y], 1); last = [x, y]; };
+        } else {
+          waiting = p;
+          if (e.pointerType !== "touch") start();
+        }
+      });
+      canvas.addEventListener("pointermove", (e) => {
+        const p = at(e);
+        on(which, () => coords(toWorld(...p)));
+        if (fingers.size === 2 && fingers.has(e.pointerId)) {
+          const middle = () => { const [a, b] = [...fingers.values()]; return [[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], Math.hypot(a[0] - b[0], a[1] - b[1]) || 1]; };
+          const [from, apart] = middle();
+          fingers.set(e.pointerId, p);
+          const [to, now] = middle();
+          look(from, to, now / apart);
+          return;
+        }
+        if (fingers.has(e.pointerId)) fingers.set(e.pointerId, p);
+        if (waiting && Math.hypot(p[0] - waiting[0], p[1] - waiting[1]) >= 4) start();
+        if (drag) on(which, () => drag(...p));
+      });
+      for (const end of ["pointerup", "pointercancel"]) canvas.addEventListener(end, (e) => {
+        if (end === "pointerup") start();
+        fingers.delete(e.pointerId);
+        drag = waiting = null;
+      });
+      canvas.addEventListener("dblclick", (e) => on(which, () => removeCorner(...at(e))));
+      canvas.addEventListener("wheel", (e) => { e.preventDefault(); look(at(e), at(e), Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
     }
     wire(planeView, {
       press(sx, sy) {
@@ -1784,11 +1937,12 @@
         return (x, y) => dragTo(kind === "away" ? "tool" : kind, x, y); // it is there now
       },
       coords(w) { els.coords.textContent = fmt(mm(w[0]), 1) + ", " + fmt(mm(w[1]), 1) + " mm"; },
-      moved() {},
+      moved: computeShown,
     });
     wire(jointView, {
       press(sx, sy) {
-        const corner = grabCorner(sx, sy);
+        // the pose first, as in the other drawing, then the corners
+        const [x0, y0] = toScreen(nearView(q)), corner = Math.hypot(x0 - sx, y0 - sy) <= 12 ? null : grabCorner(sx, sy);
         if (corner) return corner;
         const turn = (x, y) => { const w = toWorld(x, y); solveForward(w[0], w[1]); };
         turn(sx, sy);
@@ -1813,6 +1967,14 @@
       if (!d || !valid) return;
       e.preventDefault();
       solveForward(q[0] + d[0], q[1] + d[1]);
+    });
+
+    els.undoBtn.addEventListener("click", undo);
+    document.addEventListener("keydown", (e) => {
+      // (in a field the browser takes back what was typed there)
+      if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.target.closest("input:not([type=range]):not([type=checkbox]), textarea")) return;
+      e.preventDefault();
+      undo();
     });
 
     const sliderMoved = () => solveForward(num(els.qa) * DEG, num(els.qb) * DEG);
@@ -1841,7 +2003,7 @@
     });
     els.showOthers.addEventListener("change", render);
     els.showReach.addEventListener("change", render);
-    els.showLimits.addEventListener("change", () => { reachImage = null; render(); });
+    els.showLimits.addEventListener("change", () => { if (shown) shown.image = null; render(); });
     els.fitBtn.addEventListener("click", fit);
 
     // the workspace's own controls
@@ -1851,20 +2013,23 @@
       theWorkspace().limits.push(l);
       els.limitNote.textContent = "";
       pick(l);
-      save();
       const seen = (p) => on(planeView, () => { const [x, y] = toScreen(p); return x > 0 && y > 0 && x < W() && y < H(); });
       if (l.type === "clearance" && !l.b.outline.every(seen)) fit();
     });
-    const wholeWorkspace = (id, set) => els[id].addEventListener(els[id].type === "checkbox" ? "change" : "input", () => {
-      if (!geometry) return;
-      set(theWorkspace());
-      limitsEdited();
-    });
-    const errors = (w) => { w.joint_error = [els.error_a, els.error_b].slice(0, isFour() ? 1 : 2).map((el) => read(el, DEGREES) || 0); };
+    const wholeWorkspace = (id, set) => {
+      els[id].addEventListener("input", () => {
+        if (!geometry || !isFinite(num(els[id]))) return; // (not a number yet)
+        set(theWorkspace());
+        limitsEdited();
+      });
+      // left without a number, it shows the one that is still used
+      els[id].addEventListener("change", () => { if (geometry && !isFinite(num(els[id]))) showWhole(); });
+    };
+    const errors = (w) => { w.joint_error = [els.error_a, els.error_b].slice(0, isFour() ? 1 : 2).map((el) => read(el, DEGREES)); };
     const centre = (w) => {
       const on = els.center_on.checked;
       els.center_a.disabled = els.center_b.disabled = !on;
-      if (on) w.center = [els.center_a, els.center_b].slice(0, isFour() ? 1 : 2).map((el) => read(el, DEGREES) || 0); else delete w.center;
+      if (on) w.center = [els.center_a, els.center_b].slice(0, isFour() ? 1 : 2).map((el) => read(el, DEGREES)); else delete w.center;
     };
     wholeWorkspace("error_a", errors); wholeWorkspace("error_b", errors);
     wholeWorkspace("center_a", centre); wholeWorkspace("center_b", centre);
@@ -1877,7 +2042,7 @@
       centre(theWorkspace());
       limitsEdited();
     });
-    wholeWorkspace("max_step", (w) => { w.max_step = read(els.max_step, DEGREES) || 0; });
+    wholeWorkspace("max_step", (w) => { w.max_step = read(els.max_step, DEGREES); });
     els.startBtn.addEventListener("click", () => { if (pose) { moveFrom = q.slice(); render(); } });
     els.clearBtn.addEventListener("click", () => { moveFrom = null; render(); });
 
@@ -1896,10 +2061,12 @@
       const p = presets[i];
       els.presetDesc.textContent = p ? p.description : "";
       if (!p) return;
-      const g = readLinkage(p.linkage);
+      const g = readLinkage(JSON.stringify(p.linkage));
       newMachine();
+      asLoaded = null;
       geometryToForm(g);
       setGeometry(g);
+      asLoaded = state.text;
       solveForward(...p.q);
       fit();
     }
@@ -1918,9 +2085,8 @@
       catch (e) { els.geomStatus.textContent = ""; const s = document.createElement("span"); s.className = "error"; s.textContent = "Could not open " + f.name + ": " + e.message; els.geomStatus.append(s); }
     });
     function loadText(text, source) {
-      let obj;
-      try { obj = JSON.parse(text); } catch (e) { throw new Error("not JSON (" + e.message + ")"); }
-      const g = readLinkage(obj);
+      const g = readLinkage(text);
+      asLoaded = null;
       els.preset.value = "";
       els.presetDesc.textContent = "From " + source + ".";
       newMachine();
@@ -1996,30 +2162,33 @@
       const custom = document.createElement("option"); custom.value = ""; custom.textContent = "(your own)"; els.preset.append(custom);
       resize();
       scaleBar();
-      const resized = new ResizeObserver(() => { resize(); computeJoints(); render(); });
+      const resized = new ResizeObserver(() => { resize(); computeShown(); computeJoints(); render(); });
       resized.observe(els.view); resized.observe(els.jointView);
       let precision = "double";
       try { precision = localStorage.getItem(PRECISION_KEY) || "double"; } catch (_) {}
       setPrecision(precision);
       let saved = null;
-      try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"); } catch (_) {}
-      let restored = false;
+      try { saved = localStorage.getItem(STORAGE_KEY); } catch (_) {}
+      let restored = false, lost = "";
       if (saved) {
         try {
           const g = readLinkage(saved);
           const match = presets.findIndex((p) => p.name === g.name);
-          els.preset.value = match >= 0 && JSON.stringify(writeLinkage(readLinkage(presets[match].linkage))) === JSON.stringify(writeLinkage(g)) ? String(match) : "";
+          els.preset.value = match >= 0 && JSON.stringify(writeLinkage(readLinkage(JSON.stringify(presets[match].linkage)))) === JSON.stringify(writeLinkage(g)) ? String(match) : "";
           if (els.preset.value !== "") usePreset(match);
           else { els.presetDesc.textContent = "Your last geometry."; geometryToForm(g); setGeometry(g); startInTheMiddle(); fit(); }
           restored = true;
-        } catch (_) {}
+        } catch (e) {
+          lost = e.message;
+          try { localStorage.setItem(STORAGE_KEY + ".unread", saved); } catch (_) {} // not written over
+        }
       }
       if (!restored) { els.preset.value = "0"; usePreset(0); }
+      if (lost) els.presetDesc.textContent = "Your last geometry could not be opened (" + lost + "). " + els.presetDesc.textContent;
       document.body.dataset.ready = "linkage-console";
     }
     if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-      reachImage = null; // and the others' images, in the new colours
-      for (const grid of [picked, joints, jointsPicked]) if (grid) grid.image = null;
+      for (const grid of [shown, shown && shown.picked, joints, jointsPicked]) if (grid) grid.image = null; // in the new colours
       render();
     });
     const script = document.createElement("script");

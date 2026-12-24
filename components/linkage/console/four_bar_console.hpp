@@ -54,7 +54,7 @@ inline void geometry_fields(Json &j, const Four::Config &c) {
 /// Every point of a pose, as an object.
 template <std::floating_point T>
 void pose_object(Json &j, const FourBar<T> &four, const typename FourBar<T>::Pose &p) {
-  j.begin_object().field("q", p.q);
+  j.begin_object().key("q").exact(p.q); // (exactly: the page asks about the pose by it)
   j.field("crank_pin", p.crank_pin).field("joint", p.joint).field("tool", p.tool);
   j.field("coupler_angle", p.coupler_angle).field("rocker_angle", p.rocker_angle);
   j.field("within_travel", four.within_travel(p)).end_object();
@@ -291,7 +291,7 @@ std::string nearest_json(const FourBar<T> &four, const V &point, double from, do
   detail::Json j;
   j.begin_object();
   if (const auto q = nearest(four, point, from, within))
-    j.field("q", *q);
+    j.key("q").exact(*q);
   else
     j.key("q").null();
   j.end_object();

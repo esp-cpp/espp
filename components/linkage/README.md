@@ -321,8 +321,9 @@ Python, as their readers land:
 }
 ```
 
-`tool` (default `[0, 0]`: the tool on the joint), `knee_a` and `knee_b`
-(`[min, max]`, no stop when absent) are optional.
+`tool` (default `[0, 0]`: the tool on the joint), `bend_a` (default `"ccw"`), `bend_b`
+(`"cw"`), `closure` (`"right"`), and `knee_a` and `knee_b` (`[min, max]`, no stop when
+absent) are optional.
 
 A four-bar's `type` is `four_bar`:
 
@@ -344,9 +345,9 @@ A four-bar's `type` is `four_bar`:
 }
 ```
 
-`tool_link` (`"rocker"`, the default, or `"coupler"`), `tool` and
-`parallel_offset` (default `[0, 0]`) and `travel` (`[min, max]`, the whole turn
-when absent) are optional.
+`closure` (default `"left"`), `tool_link` (`"rocker"`, the default, or `"coupler"`),
+`tool` and `parallel_offset` (default `[0, 0]`) and `travel` (`[min, max]`, the whole
+turn when absent) are optional.
 
 With opposite links equal (to about a millionth of the linkage's size, so write
 them with all their digits) `closure` is the form: `"left"` the parallelogram,
@@ -389,21 +390,37 @@ on it with the same names as in C++:
 | `joint_region` | `outline` (corners `[q_a, q_b]`) |
 | `point_region` | `outline`; `point` (default `"tool"`), `keep_out` (default `false`) |
 | `point_side` | `start`, `end`, `point`, `side` (`"left"` or `"right"`) |
-| `clearance` | `a` and `b`, each a `body`, an `outline` in its frame and a `radius` (default 0) |
+| `clearance` | `a` and `b`, each a `body`, an `outline` in that body's frame (below) and a `radius` added all round (default 0) |
 | `conditioning` | `holding`, `moving` (default 0) |
 | `holding_torque` | `force` (`[x, y]`), `max` (one number for each joint) |
 
-Every limit may have a `name` and a `keep` (default 0). Points are `tool`, `joint`,
-`pivot_a`, `pivot_b`, `knee_a`, `knee_b` and `crank_pin`; bodies `ground`, `tool`,
-`proximal_a`, `distal_a`, `proximal_b`, `distal_b`, `crank`, `coupler` and `rocker`.
-`joint_error` (default 0) and `center` (default none) are lists with one number for each
-joint, so of one for a four-bar, and `max_step` is a number. A function
-(`Workspace::Custom`) cannot be saved.
+Every limit may have a `name` and a `keep` (default 0): how far inside to stay, in the
+limit's own unit, so in rad for a joint limit and in m for a clearance. Points are `tool`,
+`joint`, `pivot_a`, `pivot_b`, `knee_a`, `knee_b` and `crank_pin`. An outline has its corners
+in order, either way round; of a `clearance`, one corner is a pin and two a bar.
+
+The corners of a part are in the frame of the body it is on, so that it moves with it. On a
+link, x is along the link from its first joint towards the next, and y across it, to the left:
+
+| `body` | Its origin | Its x axis |
+|---|---|---|
+| `ground` | the plane's | the plane's |
+| `tool` | the tool | the plane's (it does not turn) |
+| `proximal_a`, `proximal_b` | pivot A, pivot B | towards its knee |
+| `distal_a`, `distal_b` | knee A, knee B | towards the joint |
+| `crank` | pivot A | towards its pin |
+| `coupler` | the crank's pin | towards the joint |
+| `rocker` | pivot B | towards the joint |
+
+`joint_error` (rad, default 0) and `center` (rad, default none) are lists with one number for
+each joint, so of one for a four-bar. `max_step` is a number, in rad: from 1e-5 to 0.09, by
+default 0.25 degrees. A function (`Workspace::Custom`) cannot be saved.
 
 A reader keeps the keys it does not know (later versions add the joint maps beside
 these), but not inside `workspace`: a limit that is only half understood could allow
 what it was written to refuse, so a reader that meets a type or a key it does not know
-there refuses the file.
+there refuses the file. It refuses one that gives a key twice as well. Most JSON readers
+keep the last of the two and say nothing, and with the other a limit can be lost.
 
 ## Linkage Console
 
@@ -436,13 +453,14 @@ leave (`console/workspace_console.hpp` runs `Workspace` itself):
   the poses it should.
 - **Editing.** Add, change and remove limits. Type or paste corners, one a line, or drag them
   in the drawing. A part drawn in the CAD's pose can be entered on the frame and then
-  put on its link, where it stays in place.
+  put on its link, where it stays in place. Undo takes back any change, another preset or
+  file as well.
 - **Moves.** Start from one pose and go to another: whether the machine may go there in a
   straight line and with its joints moving together, and what stops it where.
 
 What it draws is a grid of poses, so a limit thinner than a cell (under a hundredth of the
-reach) can be missed between two of them; the answers for the pose shown and for moves are
-`Workspace`'s own.
+reach) can be missed between two of them. Zoom in for a finer one. The answers for the pose
+shown and for moves are `Workspace`'s own.
 
 The solver runs in double (as on a PC) or float (as on a microcontroller): the two
 differ near the reach and near singularities, so pick float to see a

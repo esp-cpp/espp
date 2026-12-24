@@ -68,7 +68,8 @@ inline void geometry_fields(Json &j, const Five::Config &c) {
 /// Every point of a pose, into an open object.
 template <std::floating_point T>
 void pose_fields(Json &j, const FiveBar<T> &five, const typename FiveBar<T>::Pose &p) {
-  j.field("q", p.q).field("knee_a", p.knee_a).field("knee_b", p.knee_b);
+  // (the page asks about the pose by its joint angles: exactly, or one on a limit is off it)
+  j.key("q").exact(V(p.q.x(), p.q.y())).field("knee_a", p.knee_a).field("knee_b", p.knee_b);
   j.field("joint", p.joint).field("tool", p.tool);
   j.field("knee_angle_a", p.knee_angle_a).field("knee_angle_b", p.knee_angle_b);
   j.field("within_knee_ranges", five.within_knee_ranges(p));

@@ -29,7 +29,7 @@ em++ -std=c++23 -Oz -fno-exceptions -flto -I"$here" -I"$components/linkage/inclu
   "$here/linkage_console_wasm.cpp" \
   -sMODULARIZE -sEXPORT_NAME=LinkageSolverModule -sENVIRONMENT=web,node -sSINGLE_FILE=1 \
   -sALLOW_MEMORY_GROWTH -sFILESYSTEM=0 -sASSERTIONS=0 \
-  -sEXPORTED_FUNCTIONS=_lk_presets,_lk_set,_lk_precision,_lk_forward,_lk_inverse,_lk_reach,_lk_four_set,_lk_four_forward,_lk_four_inverse,_lk_four_nearest,_lk_four_path,_lk_read_workspace,_lk_limits,_lk_check,_lk_four_check,_lk_allowed,_lk_allowed_joints,_lk_four_allowed,_lk_moves,_lk_four_moves,_malloc,_free \
+  -sEXPORTED_FUNCTIONS=_lk_presets,_lk_set,_lk_precision,_lk_forward,_lk_inverse,_lk_reach,_lk_four_set,_lk_four_forward,_lk_four_inverse,_lk_four_nearest,_lk_four_path,_lk_read_file,_lk_limits,_lk_check,_lk_four_check,_lk_allowed,_lk_allowed_joints,_lk_four_allowed,_lk_moves,_lk_four_moves,_malloc,_free \
   -sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToNewUTF8 \
   -o "$out"
 echo "wrote $out ($(wc -c < "$out" | tr -d ' ') bytes)"
