@@ -48,8 +48,7 @@ public:
     if (good)
       return root;
     if (problem != nullptr)
-      *problem =
-          reader.twice_.empty() ? "it is not JSON" : "\"" + reader.twice_ + "\" is in it twice";
+      *problem = reader.problem_.empty() ? "it is not JSON" : reader.problem_;
     return std::nullopt;
   }
 
@@ -81,8 +80,12 @@ protected:
 
   bool value(JsonValue &out, int depth) {
     space();
-    if (!more() || depth > kDeepest)
+    if (!more())
       return false;
+    if (depth > kDeepest) {
+      problem_ = "it has lists and objects more than 32 deep in each other";
+      return false;
+    }
     switch (text_[at_]) {
     case '{':
       return object(out, depth);
@@ -116,7 +119,7 @@ protected:
       if (!more() || text_[at_] != '"' || !string(key))
         return false;
       if (out.find(key) != nullptr) {
-        twice_ = key;
+        problem_ = "\"" + key + "\" is in it twice";
         return false;
       }
       space();
@@ -166,7 +169,10 @@ protected:
         return false;
     }
     out = std::strtod(std::string(text_.substr(start, at_ - start)).c_str(), nullptr);
-    return std::isfinite(out);
+    if (std::isfinite(out))
+      return true;
+    problem_ = "it has a number that is too large";
+    return false;
   }
 
   /// Four hexadecimal digits.
@@ -255,6 +261,6 @@ protected:
 
   std::string_view text_;
   size_t at_{0};
-  std::string twice_{}; ///< the key that an object has twice
+  std::string problem_{}; ///< what is wrong with one that is JSON all the same
 };
 } // namespace espp::linkage_console::detail

@@ -27,6 +27,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -810,7 +811,14 @@ std::string moves_json(const Workspace<Linkage> &space, const detail::Angles<Lin
   j.field("start", start->tool);
   const auto move = space.check_move(*start, *end);
   const auto first = detail::joint_numbers<Linkage>(space.check_move(*start, *start).pose.q);
-  const auto last = detail::turned_to(space, *end, first);
+  auto last = detail::turned_to(space, *end, first);
+  // half a turn from the middle both ways round are as near: the one that it went
+  const auto stopped = detail::joint_numbers<Linkage>(move.pose.q);
+  constexpr double turn = 2 * std::numbers::pi;
+  for (size_t i = 0; i < last.size() && move.fraction > 0; i++) {
+    const double went = first[i] + (stopped[i] - first[i]) / static_cast<double>(move.fraction);
+    last[i] += turn * std::round((went - last[i]) / turn);
+  }
   const auto angles = [&](const char *key, const detail::Angles<Linkage> &q) {
     j.key(key).begin_array();
     for (const double angle : q)

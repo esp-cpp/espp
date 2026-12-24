@@ -165,13 +165,17 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
         assert.strictEqual(await page.eval((s) => document.querySelector(s).getAttribute("aria-invalid"), area), "true");
         assert.strictEqual(await page.eval((s) => document.querySelector(s).nextElementSibling.textContent, area),
           "Line " + line + " is not two numbers. The 36 corners from before are still the ones used.");
-        // and Done does not throw it away
-        await page.eval(() => [...document.querySelectorAll("#editor button")].find((b) => b.textContent === "Done").click());
-        assert.strictEqual(await page.eval(() => els.editor.hidden), false);
+        // it is not thrown away by looking at another limit, and the list says so
+        await pickLimit(0);
+        assert.match((await limits())[3].checks, /^tool in 36 corners The corners typed for it cannot be read yet: these are the ones from before\.$/);
+        await pickLimit(3);
+        assert.strictEqual(await page.eval((s) => document.querySelector(s).value, area), bad);
+        assert.strictEqual(await page.eval((s) => document.querySelector(s).getAttribute("aria-invalid"), area), "true");
         assert.deepStrictEqual((await saved()).workspace.limits[3].outline, after);
       }
       await page.set(area, text);
       assert.deepStrictEqual((await saved()).workspace.limits[3].outline, before);
+      assert.strictEqual((await limits())[3].checks, "tool in 36 corners");
     });
     await test("a number field left empty shows the number that is still used", async () => {
       const left = (selector) => page.eval((s) => {
@@ -269,9 +273,11 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
         const r = els[id].getBoundingClientRect(), [x, y] = on(id === "view" ? planeView : jointView, () => toScreen(p));
         for (let i = 0; i < Math.abs(n); i++) els[id].dispatchEvent(new WheelEvent("wheel", { clientX: r.left + x, clientY: r.top + y, deltaY: n > 0 ? -100 : 100, cancelable: true }));
       }, canvas, at, turns);
+      const rest = () => new Promise((done) => setTimeout(done, 150)); // the finer cells come when it rests
       const cell = () => page.eval(() => (shown.reach.max[0] - shown.reach.min[0]) / shown.reach.nx);
       near(await cell(), 0.007, 0.001, "a cell");
       await wheel("view", [0.07, 0.249], 20);
+      await rest();
       assert.ok(await cell() < 0.001, "a cell " + await cell() + " m wide");
       // the edge drawn is where the limit is, to a cell
       const edge = await page.eval(() => {
@@ -282,9 +288,17 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       });
       near(edge, 0.249, 0.001, "the edge");
       for (const n of [400, -800]) for (const [canvas, at] of [["view", [0.07, 0.249]], ["jointView", [0.7, 2.5]]]) await wheel(canvas, at, n);
+      await rest();
       assert.ok(await page.eval(() => [planeView, jointView].every((v) => v.scale > 0.1 && v.scale < 1e7 && isFinite(v.cx))));
       await page.click("#fitBtn");
       near(await cell(), 0.007, 0.001, "a cell");
+      // over a geometry that is not usable, which has no size, it does nothing
+      await page.set("#proximal_a", "");
+      const scales = () => page.eval(() => [planeView.scale, jointView.scale]);
+      const fitted = await scales();
+      for (const canvas of ["view", "jointView"]) await wheel(canvas, [0.07, 0.249], 3);
+      assert.deepStrictEqual(await scales(), fitted);
+      await page.click("#undoBtn");
     });
     await test("two fingers zoom and pan, and do not move the tool", async () => {
       const [before, scale, after, now] = await page.eval(() => {
@@ -413,10 +427,56 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       for (const v of ["3", "33", "334"]) await page.set("#proximal_a", v);
       await page.click("#undoBtn");
       assert.deepStrictEqual(await saved(), mine);
+      // and can be made again, until something else is changed
+      await page.click("#redoBtn");
+      near((await saved()).proximal_a, 0.334, 1e-12, "made again");
+      await page.eval(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
+      await page.eval(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Z", ctrlKey: true, shiftKey: true, bubbles: true })));
+      near((await saved()).proximal_a, 0.334, 1e-12, "made again");
+      await page.click("#undoBtn");
+      await page.set("#distal_a", "171");
+      assert.strictEqual(await page.eval(() => els.redoBtn.disabled), true);
+      // the same field again after an undo is a step of its own
+      const select = (v) => page.eval((x) => { els.closure.value = x; els.closure.dispatchEvent(new Event("change", { bubbles: true })); }, v);
+      await select("left");
+      await page.eval(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
+      await select("left");
+      await page.click("#undoBtn");
+      const now = await saved();
+      assert.deepStrictEqual([now.closure, now.distal_a], ["right", 0.171]);
+    });
+    await test("undo keeps the limits that are on, and the pose and start of the machine it is", async () => {
+      await usePreset("STEM seat lift");
+      const toggle = (i) => page.eval((n) => document.querySelectorAll("#limitTable input")[n].click(), i);
+      await toggle(3);
+      await page.set("#name", "mine");
+      await toggle(3);
+      await goTo(66, 208.5);
+      await page.click("#undoBtn");
+      assert.match(await status(), /^refused clearance region, by 40\.\d mm\.$/); // not switched off again
+      // one that comes back is as it was when it was deleted
+      await toggle(1);
+      await pickLimit(1);
+      await page.eval(() => [...document.querySelectorAll("#editor button")].find((b) => b.textContent === "Delete").click());
+      await page.click("#undoBtn");
+      assert.deepStrictEqual((await limits()).map((l) => l.on), [true, false, true, true]);
+      // another machine of the same type
+      await usePreset("Lift-drive base middle leg");
+      await page.click("#startBtn");
+      await page.click("#undoBtn");
+      assert.strictEqual(await page.eval(() => geometry.name), "STEM seat lift");
+      assert.strictEqual(await page.eval(() => !!pose && moveFrom === null), true);
+      assert.strictEqual(await page.text("#poseStatus"), "");
     });
     await test("a reload with an empty field brings back the last geometry that could be used", async () => {
-      const mine = await saved();
+      await usePreset("STEM seat lift");
+      await page.set("#name", "mine");
+      await page.set("#pivot_bx", "171");
       await page.set("#pivot_bx", "");
+      await pickLimit(3);
+      await page.set(labelled("Keep"), "25"); // which is kept all the same
+      const mine = await saved();
+      mine.pivot_b = [0.171, 0];
       assert.match(await page.text("#geomStatus"), /not usable/);
       const again = async () => { await page.eval(() => { delete document.body.dataset.ready; location.reload(); }); await ready(); };
       await again();
@@ -425,17 +485,20 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       const text = '{"format":"espp.linkage/1","type":"later","name":"x"}';
       await page.eval((t) => localStorage.setItem(STORAGE_KEY, t), text);
       await again();
-      assert.match(await page.text("#presetDesc"), /^Your last geometry could not be opened \(.*"later".*\)\. prototype-fw STEM_V3/);
+      assert.match(await page.text("#presetDesc"), /^Your last geometry could not be opened \(.*"later".*\)\. A copy is kept in this browser's storage, as espp\.linkage_console\.geometry\.unread\. prototype-fw STEM_V3/);
       assert.strictEqual(await page.eval(() => localStorage.getItem(STORAGE_KEY + ".unread")), text);
     });
     await test("out of reach: what is said of the workspace is of the last pose, and says so", async () => {
       await usePreset("STEM seat lift");
+      await page.click("#startBtn");
       await goTo(2000, 2000);
+      assert.match(await page.text("#moveStatus"), /^From .* mm, the last pose: what was asked for is out of reach\./);
       assert.match(await page.text("#poseStatus"), /^Out of reach/);
       assert.strictEqual(await status(), "in the workspace That is the last pose, which is still shown.");
       assert.strictEqual(await page.eval(() => els.limitStatus.firstElementChild.className.trim()), "badge");
       await goTo(66, 420);
       assert.strictEqual(await status(), "in the workspace");
+      await page.click("#clearBtn");
     });
     await test("a move: allowed in a straight line, stopped with the joints together, and where", async () => {
       await usePreset("Symmetric five-bar with limits");
@@ -510,6 +573,14 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       }
       assert.deepStrictEqual(await saved(), before);
       assert.strictEqual(await open(null), null); // none at all is fine
+      assert.strictEqual(await page.eval(() => els.fileNote.hidden), true);
+      // a stop or a workspace under another name limits nothing: it is kept, and said
+      const near_miss = Object.assign({}, before, { Workspace: { limits: [] }, knee_a: [0, 1] });
+      await page.eval((t) => loadText(t, "a test"), JSON.stringify(near_miss));
+      assert.strictEqual(await page.text("#fileNote"), "Not used here, and kept in the file: “Workspace”, “knee_a”.");
+      assert.deepStrictEqual(await saved(), near_miss);
+      await usePreset("Crank-rocker");
+      assert.strictEqual(await page.eval(() => els.fileNote.hidden), true);
     });
     await test("in float, and after a reload: the same limits", async () => {
       await usePreset("STEM seat lift");

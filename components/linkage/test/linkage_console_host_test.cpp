@@ -449,6 +449,12 @@ TEST_CASE("the JSON reader: values, and what is not JSON") {
   std::string why;
   CHECK_FALSE(detail::JsonReader::parse("{\"a\":{\"b\":1,\"b\":1}}", &why).has_value());
   CHECK(why == "\"b\" is in it twice");
+  CHECK_FALSE(detail::JsonReader::parse("[1e999]", &why).has_value());
+  CHECK(why == "it has a number that is too large");
+  CHECK_FALSE(
+      detail::JsonReader::parse(std::string(40, '[') + std::string(40, ']'), &why).has_value());
+  CHECK(why == "it has lists and objects more than 32 deep in each other");
+  why.clear();
   CHECK_FALSE(detail::JsonReader::parse("{\"a\":1", &why).has_value());
   CHECK(why == "it is not JSON");
   // not so deep that it runs out of stack
@@ -837,6 +843,12 @@ TEST_CASE("pose_json: what refuses a pose, by how much, each limit's margin and 
   CHECK(member(past_both, {"reason"}).text == "stops");
   CHECK(member(past_both, {"refused"}).items.at(0).boolean);
   CHECK_FALSE(member(past_both, {"refused"}).items.at(1).boolean);
+  stopped.knee_a.reset();
+  stopped.knee_b = AngleRange<double>{0, 1};
+  const SeatSpace by_b(Five(stopped), both.config());
+  const auto past_b = parsed(pose_json(by_b, {0.733, 2.566}));
+  CHECK(member(past_b, {"reason"}).text == "stops");
+  CHECK(member(past_b, {"refused"}).items.at(0).boolean);
 
   // two parts that overlap when one is not convex: no telling how far
   const std::vector<V> corner_piece{V(-1, -1), V(1, -1),     V(1, 1),
@@ -860,6 +872,9 @@ TEST_CASE("pose_json: what refuses a pose, by how much, each limit's margin and 
   const auto past = parsed(pose_json(leg, {1.0}));
   CHECK(member(past, {"reason"}).text == "stops");
   CHECK(member(past, {"margin"}).number == doctest::Approx(1.0 - 1.041));
+  const LegSpace narrow(
+      four, {.limits = {{.name = "t", .rule = espp::linkage::JointRange<double>{0, {1.5, 4}}}}});
+  CHECK(member(parsed(pose_json(narrow, {1.0})), {"refused"}).items.at(0).boolean);
 }
 
 TEST_CASE("the grids: each cell is what the workspace says of the pose at its centre") {
@@ -918,6 +933,10 @@ TEST_CASE("the grids: each cell is what the workspace says of the pose at its ce
     CAPTURE(which);
     CHECK(seen[which] > 0);
   }
+  // no more cells than it may take, however many are asked for
+  const auto many = parsed(tool_grid_json(space, V(0, 0.3), V(0.1, 0.4), 100000, -5));
+  CHECK((member(many, {"nx"}).number == 400 && member(many, {"ny"}).number == 1));
+  CHECK(member(many, {"cells"}).items.size() == 400);
   // limits that are not usable refuse everything
   auto broken = limits;
   broken.limits.push_back({.name = "nothing yet"});
@@ -1017,7 +1036,10 @@ TEST_CASE("moves_json: whether a machine may go there, how far, and the way") {
   CHECK(member(down, {"line", "fraction"}).number < 0.05);
   // one that cannot begin still says where it was to go, and which way
   const V lower(-20.975 * deg, 143.88 * deg);
-  const auto stuck = parsed(moves_json(space, {home.x(), home.y()}, {lower.x(), lower.y()}));
+  // (given a turn away: the motors turn about the middle of the bench study's angles)
+  constexpr double a_turn = 2 * std::numbers::pi;
+  const auto stuck =
+      parsed(moves_json(space, {home.x(), home.y()}, {lower.x() + a_turn, lower.y() - a_turn}));
   REQUIRE(member(stuck, {"joints", "fraction"}).number == 0);
   CHECK(member(stuck, {"joints", "from"}).items.at(0).number == doctest::Approx(home.x()));
   CHECK(member(stuck, {"joints", "to"}).items.at(0).number == doctest::Approx(lower.x()));
@@ -1039,6 +1061,12 @@ TEST_CASE("moves_json: whether a machine may go there, how far, and the way") {
   const auto over_half =
       parsed(moves_json(unlimited, {-120 * deg, -60 * deg}, {170 * deg, -60 * deg}));
   CHECK(member(over_half, {"joints", "to"}).items.at(0).number == doctest::Approx(-190 * deg));
+  // a middle that the angles are a turn away from
+  const SeatSpace centred(open, {.center = V(-120 * deg, -60 * deg)});
+  const auto brought = parsed(moves_json(centred, {240 * deg, 300 * deg}, {250 * deg, 290 * deg}));
+  CHECK(member(brought, {"joints", "from"}).items.at(0).number == doctest::Approx(-120 * deg));
+  CHECK(member(brought, {"joints", "to"}).items.at(0).number == doctest::Approx(-110 * deg));
+  CHECK(member(brought, {"joints", "to"}).items.at(1).number == doctest::Approx(-70 * deg));
   // no pose at one of the ends
   CHECK(moves_json(space, {home.x(), home.y()}, {-150 * deg, -10 * deg}) == "{\"pose\":false}");
 
@@ -1061,6 +1089,25 @@ TEST_CASE("moves_json: whether a machine may go there, how far, and the way") {
   const auto &before = whole[near_stop].items, &after = whole[near_stop + 1].items;
   const double stopped_at = member(swing, {"tool"}).items[0].number;
   CHECK((stopped_at <= before[0].number && stopped_at >= after[0].number));
+
+  // To an angle opposite the middle, as near either way round: the way drawn is the way it
+  // was checked, so the tool was stopped on it.
+  const Four turning(four_presets().at(1).config);
+  const LegSpace half(
+      turning, {.limits = {{.name = "t",
+                            .rule = espp::linkage::JointRange<double>{0, {10 * deg, 350 * deg}}}}});
+  for (int start = 20; start <= 340; start += 10) {
+    CAPTURE(start);
+    const auto json = parsed(moves_json(half, {start * deg}, {0.0}));
+    const auto &there = member(json, {"joints"});
+    const double share = member(there, {"fraction"}).number;
+    const double from_a = member(there, {"from"}).items.at(0).number;
+    const double to_a = member(there, {"to"}).items.at(0).number;
+    const auto at_stop = turning.forward(from_a + (to_a - from_a) * share);
+    REQUIRE(at_stop.has_value());
+    CHECK(at_stop->tool.x() == doctest::Approx(member(there, {"tool"}).items.at(0).number));
+    CHECK(at_stop->tool.y() == doctest::Approx(member(there, {"tool"}).items.at(1).number));
+  }
 
   // a four-bar's tool has one way: no line
   const Four four(corner_leg());
@@ -1115,7 +1162,10 @@ TEST_CASE("what the page calls: each function asks what it says, of what was set
   CHECK(lk_check(0.7, 2.5) == pose_json(single, {0.7, 2.5}));
   lk_precision(0);
   CHECK(lk_check(0.7, 2.5) == pose_json(space, {0.7, 2.5}));
-  // limits that cannot be read refuse every pose, in both
+  // limits that cannot be read refuse every pose, in both: also when what could be read of them
+  // limits nothing
+  CHECK(contains(lk_limits(0, "{\"joint_error\":[0.1],\"limits\":[]}"), "\"valid\":false"));
+  CHECK(contains(lk_check(0.7, 2.5), "\"reason\":\"invalid\""));
   CHECK(lk_limits(0, "{\"limits\":[{\"type\":\"conditioning\",\"holding\":0.1},{}]}") ==
         std::string("{\"valid\":false,\"reason\":\"limit 2: type is missing\",\"limits\":[]}"));
   for (int precision : {0, 1}) {
@@ -1127,7 +1177,10 @@ TEST_CASE("what the page calls: each function asks what it says, of what was set
   lk_limits(0, limits.c_str());
   REQUIRE(contains(lk_check(14.03 * deg, 168.88 * deg), "\"ok\":false"));
   set_stem();
-  CHECK(contains(lk_check(14.03 * deg, 168.88 * deg), "\"ok\":true"));
+  for (int precision : {1, 0}) {
+    lk_precision(precision);
+    CHECK(contains(lk_check(14.03 * deg, 168.88 * deg), "\"ok\":true"));
+  }
 
   // a four-bar's, beside the five-bar's
   const auto config = corner_leg();
@@ -1173,4 +1226,7 @@ TEST_CASE("a pose solved on a limit is on it: the page asks by the angles it was
   const Four four(corner_leg());
   const auto forward = parsed(forward_json(four, 1.0 / 3 + 1, V(0, 0)));
   CHECK(member(forward, {"pose", "q"}).number == 1.0 / 3 + 1);
+  const V beside(-0.4, 0.1);
+  CHECK(member(parsed(nearest_json(four, beside, 1.5, 1)), {"q"}).number ==
+        nearest(four, beside, 1.5, 1).value());
 }

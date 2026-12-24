@@ -26,7 +26,7 @@
       --warn:#b45309; --input-bg:#fff; --input-border:#c3cbd6; --chip-bg:#eef2f8; --row-alt:#f7f9fc;
       --shadow:0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04);
       --arm-a:#c2410c; --arm-b:#0e7490; --tool:#7c3aed; --coupler:#475569; --ground:#5c6675; --grid:#e4e8ef; --grid-major:#cfd6e0;
-      --ghost:#8a94a6; --canvas-bg:#fbfcfe; --limit:#64748b; --ok-text:#166534; --danger-text:#b91c1c;
+      --ghost:#8a94a6; --canvas-bg:#fbfcfe; --limit:#64748b; --ok-text:#166534; --danger-text:#b91c1c; --warn-text:#92400e;
     }
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]) {
@@ -35,7 +35,7 @@
         --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
         --shadow:0 1px 3px rgba(0,0,0,.4);
         --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --coupler:#cbd5e1; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
-        --ghost:#5f6b80; --canvas-bg:#0e1219; --limit:#8693a8; --ok-text:var(--ok); --danger-text:var(--danger);
+        --ghost:#5f6b80; --canvas-bg:#0e1219; --limit:#8693a8; --ok-text:var(--ok); --danger-text:#f87171; --warn-text:var(--warn);
       }
     }
     :root[data-theme="dark"] {
@@ -44,7 +44,7 @@
       --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
       --shadow:0 1px 3px rgba(0,0,0,.4);
       --arm-a:#fb923c; --arm-b:#22d3ee; --tool:#a78bfa; --coupler:#cbd5e1; --ground:#98a2b3; --grid:#1a202b; --grid-major:#263041;
-      --ghost:#5f6b80; --canvas-bg:#0e1219; --limit:#8693a8; --ok-text:var(--ok); --danger-text:var(--danger);
+      --ghost:#5f6b80; --canvas-bg:#0e1219; --limit:#8693a8; --ok-text:var(--ok); --danger-text:#f87171; --warn-text:var(--warn);
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }
@@ -82,7 +82,7 @@
     .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--chip-bg); color: var(--text-muted); border: 1px solid var(--panel-border); }
     .badge.ok { color: var(--ok-text); border-color: currentColor; }
     .badge.bad { color: var(--danger-text); border-color: currentColor; }
-    .badge.warn { color: var(--warn); border-color: currentColor; }
+    .badge.warn { color: var(--warn-text); border-color: currentColor; }
     .error { color: var(--danger-text); }
     .notice { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--chip-bg); border-radius: 6px; }
     .canvas-wrap { position: relative; border: 1px solid var(--panel-border); border-radius: 8px; overflow: hidden; background: var(--canvas-bg); }
@@ -154,10 +154,12 @@
             <select id="preset" aria-label="Start from a preset" style="flex:1 1 auto; min-width:0;"></select>
           </div>
           <div id="presetDesc" class="muted" style="margin-top:6px;"></div>
+          <div id="fileNote" role="status" style="margin-top:6px; font-size:12.5px; color:var(--warn);" hidden></div>
           <div class="row">
             <button id="loadBtn" title="Open an espp.linkage/1 file">Open…</button>
             <button id="saveBtn" title="Save this geometry and its workspace as an espp.linkage/1 file">Save…</button>
             <button id="undoBtn" title="Take back the last change to the geometry or its limits, also another preset or file (Ctrl+Z)" disabled>Undo</button>
+            <button id="redoBtn" title="Make the change again that Undo took back (Ctrl+Shift+Z)" disabled>Redo</button>
             <input id="fileInput" type="file" accept=".json,application/json" hidden>
           </div>
           <div class="row"><input id="name" aria-label="Linkage name" placeholder="name" style="flex:1 1 auto;"></div>
@@ -529,6 +531,17 @@
       return out;
     }
 
+    // Keys that mean nothing here are kept, but said: a limit or a stop under a name that is
+    // only nearly right does not limit anything.
+    const KEYS = { four_bar: ["crank", "coupler", "rocker", "tool_link", "parallel_offset", "travel"],
+                   five_bar: ["proximal_a", "distal_a", "proximal_b", "distal_b", "bend_a", "bend_b", "knee_a", "knee_b"] };
+    function sayUnused(g) {
+      const known = ["format", "name", "type", "pivot_a", "pivot_b", "closure", "tool", "workspace"].concat(KEYS[g.type]);
+      const others = Object.keys(g).filter((k) => !known.includes(k));
+      els.fileNote.hidden = !others.length;
+      els.fileNote.textContent = "Not used here, and kept in the file: " + others.map((k) => "“" + k + "”").join(", ") + ".";
+    }
+
     // ---- the form <-> the geometry ----
     const num = (el) => parseFloat(el.value);
     const MM = 1000, DEGREES = 1 / DEG; // per m, per rad
@@ -628,53 +641,74 @@
       const middle = path ? path.middle / DEG : 0;
       els.qa.min = middle - 180; els.qa.max = middle + 180;
     }
-    // The last geometry that is usable comes back when the page is opened again: one with an
-    // empty field could not be read then, and its limits would be lost with it.
-    function save() { if (valid) try { localStorage.setItem(STORAGE_KEY, JSON.stringify(writeLinkage(geometry))); } catch (_) {} }
+    // What there is comes back when the page is opened again. A geometry that is not usable may
+    // have an empty field, which could not be read then: the last one that was is saved in
+    // its place, with the limits and the name there are now.
+    let usable = null;
+    function save() {
+      if (valid) usable = structuredClone(geometry);
+      if (!usable || usable.type !== geometry.type) return;
+      const g = Object.assign({}, geometry, usable, { name: geometry.name, workspace: geometry.workspace });
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(writeLinkage(g))); } catch (_) {}
+    }
 
     // ---- taking changes back ----
     // Everything that is saved, as it was before each change. What one action does (typing in
-    // one field, one drag, one click) is one step back.
-    const before = [];      // the states to go back to, the last one last
-    let state = null;       // the one there is now: {text, geometry, off, selected, preset, about}
+    // one field, one drag, one click) is one step back. Which limits are switched off is no
+    // change: only a limit that comes back is as it was then.
+    const before = [], after = []; // the states to go back to and to return to, the next one last
+    let state = null;       // the one there is now: {text, geometry, machine, ids, off, selected, preset, about}
     let action = 0, actionOf = null, recorded = -1; // which action this is, its field, and the last one kept
+    let machine = 0;        // which preset or file this is
     let asLoaded = null;    // the geometry of the preset shown, as text: once it differs it is your own
+    const ids = new WeakMap(); // which limit it is, also when it is a copy of one
+    let lastId = 0;
+    const idOf = (l) => { if (!ids.has(l)) ids.set(l, ++lastId); return ids.get(l); };
+    const theLimits = () => (geometry && geometry.workspace ? geometry.workspace.limits : []);
     const newAction = () => { action++; };
     for (const type of ["pointerdown", "focusin", "click", "dblclick"]) document.addEventListener(type, newAction, true);
     for (const type of ["input", "change"]) document.addEventListener(type, (e) => { if (e.target !== actionOf) { actionOf = e.target; newAction(); } }, true);
     function changed() {
-      const list = geometry.workspace ? geometry.workspace.limits : [], text = JSON.stringify(geometry);
+      const list = theLimits(), text = JSON.stringify(geometry);
       if (asLoaded !== null && text !== asLoaded) {
         const from = els.preset.selectedOptions[0];
         if (els.preset.value !== "") els.presetDesc.textContent = "Edited from “" + from.textContent + "”.";
         els.preset.value = "";
         asLoaded = null;
       }
-      const now = { text, geometry: structuredClone(geometry), off: list.flatMap((l, i) => (off.has(l) ? [i] : [])), selected: list.indexOf(selected),
-                    preset: els.preset.value, about: els.presetDesc.textContent };
-      if (state && state.text !== text && action !== recorded) {
-        before.push(state);
+      if (state && state.text !== text) {
+        after.length = 0;
+        if (action !== recorded) before.push(state);
         if (before.length > 200) before.shift();
       }
       if (!state || state.text !== text) recorded = action;
-      state = now;
-      els.undoBtn.disabled = !before.length;
+      state = { text, geometry: structuredClone(geometry), machine, ids: list.map(idOf), off: list.filter((l) => off.has(l)).map(idOf), selected: list.indexOf(selected),
+                preset: els.preset.value, about: els.presetDesc.textContent };
+      els.undoBtn.disabled = !before.length; els.redoBtn.disabled = !after.length;
       save();
     }
-    function undo() {
-      const was = before.pop();
-      if (!was) return;
-      const type = geometry.type, g = was.geometry, list = g.workspace ? g.workspace.limits : [];
+    // go to the state at the end of one list; the one there is now goes to the other
+    function travel(from, to) {
+      if (!from.length) return;
+      to.push(state);
+      const was = from.pop(), g = was.geometry, another = was.machine !== machine;
+      const now = new Map(theLimits().map((l) => [idOf(l), off.has(l)]));
       off.clear();
-      for (const i of was.off) off.add(list[i]);
-      selected = list[was.selected] || null;
+      (g.workspace ? g.workspace.limits : []).forEach((l, i) => {
+        ids.set(l, was.ids[i]);
+        if (now.has(was.ids[i]) ? now.get(was.ids[i]) : was.off.includes(was.ids[i])) off.add(l);
+      });
+      selected = (g.workspace && g.workspace.limits[was.selected]) || null;
       els.preset.value = was.preset; els.presetDesc.textContent = was.about;
       els.limitNote.textContent = "";
       state = asLoaded = null;
+      machine = was.machine;
       geometryToForm(g);
       setGeometry(g);
       if (was.preset !== "") asLoaded = state.text;
-      if (type !== g.type) { moveFrom = null; startInTheMiddle(); fit(); } else resolve();
+      sayUnused(g);
+      if (another) { moveFrom = null; startInTheMiddle(); fit(); } else resolve();
+      newAction(); // what comes next is a step of its own
     }
     // solve again after a change: for the tool position asked for, or at the same joint angles
     function resolve() {
@@ -859,7 +893,7 @@
     const toBody = (f, p) => { const x = p[0] - f[0], y = p[1] - f[1]; return [f[2] * x + f[3] * y, f[2] * y - f[3] * x]; };
 
     // a geometry of its own: nothing is left of what was looked at before
-    function newMachine() { newAction(); off.clear(); selected = moveFrom = null; els.limitNote.textContent = ""; }
+    function newMachine() { newAction(); machine++; off.clear(); selected = moveFrom = null; els.limitNote.textContent = ""; els.fileNote.hidden = true; }
     // the limits changed, or what they are limits of
     function applyLimits() {
       const w = geometry.workspace;
@@ -1216,8 +1250,10 @@
     // only filled in as the pose does, so what is being typed stays.
     let limitRows = new Map(); // a limit's {row, name, checks, margin}
     let shownCorners = [];     // the editor's corners: functions that show them again
+    const drafts = new WeakMap(); // what is typed for an outline that cannot be read yet
+    const outlinesOf = (l) => [l.outline, l.a && l.a.outline, l.b && l.b.outline].filter(Boolean);
     let shownLimits, shownType; // the workspace and the type of linkage they were made for
-    function showCorners() { for (const show of shownCorners) show(); }
+    function showCorners() { for (const show of shownCorners) show(true); }
     function buildLimits() {
       const w = geometry.workspace, list = w ? w.limits : [];
       shownLimits = w; shownType = geometry.type;
@@ -1305,8 +1341,7 @@
           note.hidden = !(line > 0);
           note.textContent = line > 0 ? "Line " + line + " is not two numbers. The " + list().length + " corners from before are still the ones used." : "";
         };
-        const show = () => { el.value = list().map(text).join("\n"); mark(0); };
-        el.addEventListener("input", () => {
+        const read = () => {
           const exact = new Map(list().map((p) => [text(p), p])), next = [];
           let wrong = 0;
           el.value.split("\n").forEach((line, i) => {
@@ -1316,7 +1351,20 @@
             next.push(exact.get(at) || n.map((v) => v / per));
           });
           mark(wrong);
-          if (!wrong) { list().splice(0, Infinity, ...next); edited(); }
+          return wrong ? null : next;
+        };
+        // the corners there are, or what was typed for them the last time and cannot be read
+        const show = (anew) => {
+          if (anew) drafts.delete(list());
+          el.value = drafts.has(list()) ? drafts.get(list()) : list().map(text).join("\n");
+          read();
+        };
+        el.addEventListener("input", () => {
+          const next = read();
+          if (!next) { drafts.set(list(), el.value); render(); return; }
+          drafts.delete(list());
+          list().splice(0, Infinity, ...next);
+          edited();
         });
         show();
         shownCorners.push(show);
@@ -1397,10 +1445,7 @@
         els.limitNote.textContent = "Deleted “" + (l.name || "limit") + "”. Undo brings it back.";
       });
       const done = make("button", { type: "button", textContent: "Done" });
-      done.addEventListener("click", () => {
-        const bad = box.querySelector("textarea.bad"); // what was typed there is not used yet
-        if (bad) bad.focus(); else pick(null);
-      });
+      done.addEventListener("click", () => pick(null));
       box.append(make("div", { className: "row", style: "margin-top:10px;" }, done, up, remove));
     }
     // the answers for the pose shown
@@ -1411,7 +1456,7 @@
       for (const [l, { row, name, checks, margin }] of limitRows) {
         const i = active.indexOf(l), wrong = i >= 0 && space ? space.limits[i] : "", bad = i >= 0 && !!verdict && !wrong && space.valid && verdict.refused[i];
         name.textContent = l.name || "(no name)";
-        checks.textContent = wrong ? "Not usable: " + wrong + "." : summary(l);
+        checks.textContent = (wrong ? "Not usable: " + wrong + "." : summary(l)) + (outlinesOf(l).some((o) => drafts.has(o)) ? " The corners typed for it cannot be read yet: these are the ones from before." : "");
         margin.textContent = i < 0 ? "off" : wrong || !verdict || !space.valid ? "—"
           : verdict.margins[i] === null ? (l.type === "clearance" ? "overlap" : "—") : inUnit(l.type, verdict.margins[i]);
         row.className = [l === selected && "picked", i < 0 && "off", wrong && "unusable", bad && "refuses"].filter(Boolean).join(" ");
@@ -1463,7 +1508,7 @@
           : "stops after " + Math.floor(100 * m.fraction) + " %, at " + at(m.tool) + ": " + (l ? l.name || "a limit without a name" : m.text);
         return make("div", { className: m.ok ? "" : "error" }, make("b", { textContent: what + ": " }), text + ".");
       };
-      els.moveStatus.replaceChildren(make("div", { textContent: "From " + at(moves.start) + " to " + at(pose.tool) + " mm:" }),
+      els.moveStatus.replaceChildren(make("div", { textContent: "From " + at(moves.start) + " to " + at(pose.tool) + " mm" + (unreached ? ", the last pose: what was asked for is out of reach." : ":") }),
         ...(moves.line ? [say("Straight line", moves.line)] : []), say(isFour() ? "The crank turning" : "Joints together", moves.joints));
     }
 
@@ -1509,6 +1554,7 @@
     // how near and how far the current view may look: from 1/10000 of the linkage to 100 times
     // it, and from 0.1 degrees to three turns
     function boundScale() {
+      if (!valid) return; // (a linkage that is not usable has no size)
       const [near, far] = view === jointView ? [0.1 * DEG, 6 * Math.PI] : [size() / 1e4, size() * 100];
       view.scale = Math.min(W() / near, Math.max(W() / far, view.scale));
     }
@@ -1873,13 +1919,14 @@
     }
     // A drawing's pointer: shift-drag pans, the wheel zooms and two fingers do both; press(x, y)
     // starts anything else and gives what to do as the pointer moves, coords(world) says where it
-    // is, and moved() is told when it shows another part.
+    // is, and moved() is told when it has come to show another part.
     function wire(which, { press, coords, moved }) {
       const canvas = which.canvas, fingers = new Map(); // where each pointer that is down is
       const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
       let drag = null;    // what moving does
       let waiting = null; // a finger's press, until it moves or lifts: another may follow it
       // look at another part: `to` on the screen shows what `from` did, larger by `zoom`
+      let resting = 0;
       const look = (from, to, zoom) => {
         on(which, () => {
           const held = toWorld(...from);
@@ -1888,8 +1935,9 @@
           const now = toWorld(...to);
           view.cx += held[0] - now[0]; view.cy += held[1] - now[1];
         });
-        moved();
-        render();
+        render(); // with the cells there are, until it rests
+        clearTimeout(resting);
+        resting = setTimeout(() => { moved(); render(); }, 60);
       };
       const start = () => { const p = waiting; waiting = null; if (p) drag = on(which, () => press(...p)); };
       canvas.addEventListener("pointerdown", (e) => {
@@ -1927,7 +1975,7 @@
         drag = waiting = null;
       });
       canvas.addEventListener("dblclick", (e) => on(which, () => removeCorner(...at(e))));
-      canvas.addEventListener("wheel", (e) => { e.preventDefault(); look(at(e), at(e), Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+      canvas.addEventListener("wheel", (e) => { e.preventDefault(); if (geometry && valid) look(at(e), at(e), Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
     }
     wire(planeView, {
       press(sx, sy) {
@@ -1969,12 +2017,13 @@
       solveForward(q[0] + d[0], q[1] + d[1]);
     });
 
-    els.undoBtn.addEventListener("click", undo);
+    els.undoBtn.addEventListener("click", () => travel(before, after));
+    els.redoBtn.addEventListener("click", () => travel(after, before));
     document.addEventListener("keydown", (e) => {
       // (in a field the browser takes back what was typed there)
-      if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.target.closest("input:not([type=range]):not([type=checkbox]), textarea")) return;
+      if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.altKey || e.target.closest("input:not([type=range]):not([type=checkbox]), textarea")) return;
       e.preventDefault();
-      undo();
+      if (e.shiftKey) travel(after, before); else travel(before, after);
     });
 
     const sliderMoved = () => solveForward(num(els.qa) * DEG, num(els.qb) * DEG);
@@ -2092,6 +2141,7 @@
       newMachine();
       geometryToForm(g);
       setGeometry(g);
+      sayUnused(g);
       startInTheMiddle();
       fit();
     }
@@ -2102,7 +2152,8 @@
         // the closing angle nearest the middle, inside the stops
         const n = path.points.length - 1;
         let best = 0, least = Infinity;
-        path.points.forEach((p, i) => { const off = Math.abs(i / n - 0.5); if (p && p[3] && off < least) { least = off; best = i; } });
+        const left = !!allowed && allowed.includes(ALLOWED); // of what the limits leave, if they leave any
+        path.points.forEach((p, i) => { const away = Math.abs(i / n - 0.5); if (p && p[3] && away < least && (!left || allowed[i] === ALLOWED)) { least = away; best = i; } });
         fourForward(path.middle + Math.PI * (2 * best / n - 1));
         return;
       }
@@ -2176,7 +2227,7 @@
           const match = presets.findIndex((p) => p.name === g.name);
           els.preset.value = match >= 0 && JSON.stringify(writeLinkage(readLinkage(JSON.stringify(presets[match].linkage)))) === JSON.stringify(writeLinkage(g)) ? String(match) : "";
           if (els.preset.value !== "") usePreset(match);
-          else { els.presetDesc.textContent = "Your last geometry."; geometryToForm(g); setGeometry(g); startInTheMiddle(); fit(); }
+          else { els.presetDesc.textContent = "Your last geometry."; geometryToForm(g); setGeometry(g); sayUnused(g); startInTheMiddle(); fit(); }
           restored = true;
         } catch (e) {
           lost = e.message;
@@ -2184,7 +2235,7 @@
         }
       }
       if (!restored) { els.preset.value = "0"; usePreset(0); }
-      if (lost) els.presetDesc.textContent = "Your last geometry could not be opened (" + lost + "). " + els.presetDesc.textContent;
+      if (lost) els.presetDesc.textContent = "Your last geometry could not be opened (" + lost + "). A copy is kept in this browser's storage, as " + STORAGE_KEY + ".unread. " + els.presetDesc.textContent;
       document.body.dataset.ready = "linkage-console";
     }
     if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
