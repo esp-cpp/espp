@@ -74,8 +74,9 @@ namespace espp {
  * a step: where a five-bar's distal links fold over each other or an arm is all but
  * straight, or a four-bar's links all but line up. The steps get shorter there until it
  * cannot have gone much further than that, so such a move takes longer to check; where no
- * step is short enough it is refused, as Reason::NoPose. linkage::Conditioning keeps a
- * machine away from there altogether.
+ * step is short enough it is refused, as Reason::NoPose. In float, or on a line, it can
+ * still go much further unseen in rare cases, where the knees pass within micrometres of
+ * each other. linkage::Conditioning keeps a machine away from there.
  *
  * Which way round a joint turns is its motor's business: set Config::center to each
  * JointMap::wrap_center, or the way that is checked may not be the way that is

@@ -3468,7 +3468,8 @@ TEST_CASE("nor does a four-bar's tool where all its links line up") {
     double base, coupler, rocker, tool;
   };
   for (const auto &links : {Links{0.198, 0.007, 0.005, 1.0}, Links{0.194, 0.013, 0.007, 0.7},
-                            Links{0.181, 0.03, 0.011, 0.9}, Links{0.19, 0.03, 0.02, 0.5}}) {
+                            Links{0.181, 0.03, 0.011, 0.9}, Links{0.19, 0.03, 0.02, 0.5},
+                            Links{0.295, 0.1, 0.005, 1.0}, Links{0.445, 0.25, 0.005, 2.5}}) {
     for (const Side closure : {Side::Left, Side::Right}) {
       const Four four({.pivot_a = V(0, 0),
                        .pivot_b = V(links.base, 0),
@@ -3513,6 +3514,76 @@ TEST_CASE("nor does a four-bar's tool where all its links line up") {
       }
     }
   }
+}
+
+TEST_CASE("a four-bar goes past the pose where its links line up, in float too") {
+  // where rounding makes the joint look fast however short the step is
+  using FourF = FourBar<float>;
+  struct Links {
+    double crank{}, coupler{}, rocker{}, base{};
+    Side closure{};
+    espp::linkage::Link tool_link{};
+    double x{}, y{}, from{}, to{}, error{}, max_step{};
+  };
+  constexpr auto Coupler = espp::linkage::Link::Coupler, Rocker = espp::linkage::Link::Rocker;
+  constexpr double step = 0.0043633231;
+  const auto goes = [](const Links &l) {
+    const auto at = [](double x, double y) {
+      return FourF::Vector(static_cast<float>(x), static_cast<float>(y));
+    };
+    const FourF four({.pivot_a = at(0, 0),
+                      .pivot_b = at(l.base, 0),
+                      .crank = static_cast<float>(l.crank),
+                      .coupler = static_cast<float>(l.coupler),
+                      .rocker = static_cast<float>(l.rocker),
+                      .closure = l.closure,
+                      .tool_link = l.tool_link,
+                      .tool = at(l.x, l.y)});
+    const auto from = four.forward(static_cast<float>(l.from)),
+               to = four.forward(static_cast<float>(l.to));
+    REQUIRE(from);
+    REQUIRE(to);
+    const Workspace<FourF> space(four, {.joint_error = static_cast<float>(l.error),
+                                        .max_step = static_cast<float>(l.max_step)});
+    REQUIRE(space.is_valid());
+    return space.check_move(*from, *to).ok();
+  };
+  // in whole millimetres
+  CHECK(goes(
+      {0.309, 0.223, 0.219, 0.305, Side::Right, Coupler, 0.314, -0.064, 0.101, -0.799, 0, step}));
+  CHECK(goes(
+      {0.092, 0.104, 0.098, 0.098, Side::Left, Rocker, 0.384, -0.035, 0.715, -0.619, 0.002, step}));
+  // a parallelogram from a drawing, its links not quite equal: a shorter coupler can go
+  // past, and one that is longer by less than the tolerance
+  for (const Side closure : {Side::Left, Side::Right}) {
+    for (const double off : {2e-5, 1e-5, -1e-5, -1e-4, -1e-3}) {
+      CAPTURE(off);
+      CHECK(goes({0.2, 0.3 + off, 0.2, 0.3, closure, Coupler, 0.05, 0, -0.3, 0.3, 0, step}));
+      CHECK(goes({0.2, 0.3 + off, 0.2, 0.3, closure, Coupler, 0.05, 0, -0.3, 0.3, 0, 0.001}));
+    }
+  }
+}
+
+TEST_CASE("a leg with its motors all but on one axis takes no more steps for it") {
+  // its knees stay beside each other, and both go the same way round
+  const auto looked_at = [](double apart) {
+    const Five leg = five_bar<double>(apart, {0.2, 0.2, 0.2, 0.2}, V(0, 0), "++", Side::Left);
+    const auto from = leg.forward(V(1.0, 1.0)), to = leg.forward(V(1.5, 1.5));
+    REQUIRE(from);
+    REQUIRE(to);
+    int poses = 0;
+    const Workspace<Five> space(
+        leg, {.limits = {{.name = "count", .rule = Workspace<Five>::Custom([&](const Five::Pose &) {
+                                             poses++;
+                                             return 1.0;
+                                           })}}});
+    REQUIRE(space.is_valid());
+    CHECK(space.check_move(*from, *to).ok());
+    return poses;
+  };
+  const int far_apart = looked_at(0.001);
+  CHECK(looked_at(1e-4) <= far_apart + 2);
+  CHECK(looked_at(1e-5) <= far_apart + 2);
 }
 
 TEST_CASE("nor does it go out and back unseen on a line") {

@@ -342,6 +342,7 @@ public:
         .crank = 1 / config.crank, .coupler = 1 / config.coupler, .rocker = 1 / config.rocker};
     links_ = {config.coupler, config.rocker, length_tolerance_};
     arm_ = {config.crank, config.coupler, length_tolerance_};
+    swing_ = swing();
   }
 
   /// @brief The configuration.
@@ -812,6 +813,22 @@ protected:
            std::abs(c.coupler - c.rocker) <= base + c.crank;
   }
 
+  /// The most that the joint or the tool goes out and back as the crank turns, for each rad
+  /// of it and with its pin 1 away from pivot B: less in proportion as that is further. The
+  /// line between the two turns by crank / distance. And their distance d itself goes out
+  /// and back by up to base * crank * turn^2 / (8 d), which turns the rocker by up to the
+  /// root of 2 * coupler / (rocker * d) times that, where it is in line with the coupler;
+  /// and the coupler the same with the two lengths swapped.
+  T swing() const {
+    const auto &c = config_;
+    const auto turn = [&](T link, T other) {
+      return c.crank + std::sqrt(base_.magnitude() * c.crank * other / link) / 2;
+    };
+    const T tool = c.tool.magnitude(), rocker = turn(c.rocker, c.coupler);
+    return std::max(c.rocker * rocker,
+                    tool * (c.tool_link == Link::Rocker ? rocker : turn(c.coupler, c.rocker)));
+  }
+
   /// 1 / each length: a division costs a microcontroller as much as a dozen products.
   struct Inverse {
     T crank{}, coupler{}, rocker{};
@@ -825,6 +842,7 @@ protected:
   Vector base_{};        ///< pivot A to pivot B
   bool equal_{false};    ///< opposite links are equal: a parallelogram, or crossed
   Inverse inverse_{};
+  T swing_{};                            ///< see swing()
   linkage::detail::LinkPair<T> links_{}; ///< the crank's pin to the joint to pivot B
   linkage::detail::LinkPair<T> arm_{};   ///< pivot A to the crank's pin to the joint
 };

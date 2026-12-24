@@ -201,11 +201,15 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     };
     return further(a) || further(pose.tool - pose.knee_a);
   }
-  /// What the paths of the knees bend by between two poses, both together.
+  /// What the paths of the knees bend by against each other between two poses: nothing
+  /// where both go the same way round, as those of a leg with its motors on one axis do.
   static T knees_bend(const Linkage &five, const Pose &pose, const Pose &last) {
-    return ((pose.knee_a - last.knee_a).magnitude_squared() * five.inverse_.proximal_a +
-            (pose.knee_b - last.knee_b).magnitude_squared() * five.inverse_.proximal_b) /
-           8;
+    const auto &c = five.config();
+    const T a = (pose.knee_a - last.knee_a).magnitude_squared() * five.inverse_.proximal_a *
+                five.inverse_.proximal_a,
+            b = (pose.knee_b - last.knee_b).magnitude_squared() * five.inverse_.proximal_b *
+                five.inverse_.proximal_b;
+    return ((pose.knee_b - c.pivot_b) * b - (pose.knee_a - c.pivot_a) * a).magnitude() / 8;
   }
   /// How far they go against each other between two poses, that included.
   static T knees_go(const Linkage &five, const Pose &pose, const Pose &last) {
@@ -404,16 +408,22 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
     return {pose.q - last.q, step};
   }
   /// Whether the joint, or the tool, may have gone out by more than a step and come back
-  /// between two poses near each other, as a five-bar's: where the links line up it is
-  /// fast at both. And the joint of a crossed parallelogram with a crank about as long as
-  /// its base goes once round pivot B while the crank's pin passes it. That of one that is
-  /// not crossed goes as evenly as its crank.
+  /// between two poses near each other: where the links line up it is fast at both, and
+  /// FourBar::swing() says that it can have gone that far. (In float it can look fast in
+  /// any step, however short, which that does not.) And the joint of a crossed parallelogram with a
+  /// crank about as long as its base goes once round pivot B while the crank's pin passes it. That
+  /// of one that is not crossed goes as evenly as its crank.
   static bool swings(const Linkage &four, const Pose &pose, const Pose &last, const Turns &turns) {
     if (four.parallel())
       return false;
     const auto &c = four.config();
     if ((pose.crank_pin - c.pivot_b).dot(last.crank_pin - c.pivot_b) < 0)
       return true;
+    const T apart_squared = std::min((pose.crank_pin - c.pivot_b).magnitude_squared(),
+                                     (last.crank_pin - c.pivot_b).magnitude_squared()),
+            out = four.swing_ * turns.turn;
+    if (!(out * out > turns.step * turns.step * apart_squared))
+      return false;
     const T turn = std::abs(turns.turn);
     const auto fast = [&](const Pose &p) {
       const auto motion = four.motion(p);
