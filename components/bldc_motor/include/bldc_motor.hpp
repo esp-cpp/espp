@@ -43,7 +43,7 @@ public:
     float kv_rating;               /**< Motor KV rating (1/K_bemf) - rpm/V */
     float phase_inductance{0};     /**< Motor phase inductance (Henries). */
     float current_limit{1.0f};     /**< Current limit (Amps) for the controller. */
-    float velocity_limit{1000.0f}; /**< Velocity limit (RPM) for the controller. */
+    float velocity_limit{1000.0f}; /**< Velocity limit (rad/s) for the controller. */
     float zero_electric_offset{0.0f};
     detail::SensorDirection sensor_direction{detail::SensorDirection::UNKNOWN};
     detail::FocType foc_type{detail::FocType::SPACE_VECTOR_PWM}; /**< How the voltage for the phases

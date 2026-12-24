@@ -11,6 +11,7 @@
 #include "pose2d.hpp"
 #include "quaternion.hpp"
 #include "range_mapper.hpp"
+#include "units.hpp"
 #include "vector2d.hpp"
 #include "vector3d.hpp"
 
@@ -364,6 +365,34 @@ extern "C" void app_main(void) {
     fmt::print("unwrap(-175 deg):     {} deg\n",
                espp::rad_to_deg(espp::unwrap_angle(espp::deg_to_rad(-175.0f), middle)));
     //! [angle example]
+  }
+
+  logger.info("=== units ===");
+  {
+    //! [units example]
+    using namespace espp::unit_literals;
+    using namespace std::chrono_literals;
+    // what a drawing, a datasheet and a scale say, as the plain SI numbers espp takes
+    struct Arm {
+      float length; // m
+      float limit;  // rad
+      float load;   // N
+    };
+    const Arm arm{.length = 12.2_in, .limit = 95_deg, .load = 450_lbf};
+    fmt::print("arm:                  {} m, {} rad, {} N\n", arm.length, arm.limit, arm.load);
+    // quantities multiply and divide into others
+    const float torque = 450_lbf * 6_in, turning = 3000_rpm / 9, speed = 300_mm / 1.5s;
+    fmt::print("torque, speeds:       {} N m, {} rad/s, {} m/s\n", torque, turning, speed);
+    // and back again: divide by the unit to have a number of it
+    fmt::print("arm:                  {} mm, {} deg, {} lbf\n", arm.length / 1_mm,
+               arm.limit / 1_deg, arm.load / 1_lbf);
+    const int frequency_mhz = 5.8_GHz / 1_MHz;
+    // a reading, from a sensor that gives degrees
+    float angle = 95.0f;
+    angle *= 1_deg;
+    fmt::print("reading:              {} rad\n", angle);
+    fmt::print("5.8 GHz:              {} MHz\n", frequency_mhz);
+    //! [units example]
   }
 
   logger.info("=== pose2d ===");
