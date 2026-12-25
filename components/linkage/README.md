@@ -177,9 +177,9 @@ if (auto check = seat.check(pose); !check.ok())
   the linkage's size. Compare only parts that share a layer: links pass each other
   in different planes.
 - **Check that it limits.** A limit that cannot limit anything (no rule set,
-  angles in degrees, an outline that crosses itself, points on one link) makes the
-  whole workspace not valid, which refuses everything: `is_valid()`, and
-  `problem()` names it. One that is only wrong, with a corner misplaced or a part on
+  angles in degrees, an outline that crosses itself, points on one link, a pin without
+  a radius against a bar without one and nothing to keep) makes the whole workspace not
+  valid, which refuses everything: `is_valid()`, and `problem()` names it. One that is only wrong, with a corner misplaced or a part on
   the wrong link, cannot be told from a right one, so find a pose each limit should
   refuse, and see that it does.
 - **It refuses, and says why.** `check()` names the first limit a pose is outside

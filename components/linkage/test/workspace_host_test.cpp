@@ -393,16 +393,17 @@ TEST_CASE("STEM seat: the pins' clearances are the ones in its Geometry.md") {
   const Part<double> crank_b{.body = Body::ProximalB, .outline = {V(0, 0), V(0.270, 0)}};
   const Part<double> pin_a{.body = Body::ProximalA, .outline = {V(0.310, 0)}};
   const Part<double> pin_b{.body = Body::ProximalB, .outline = {V(0.270, 0)}};
-  const SeatSpace space(five,
-                        {.limits = {{.name = "pin B", .rule = Clearance<double>{pin_b, crank_a}},
-                                    {.name = "pin A", .rule = Clearance<double>{pin_a, crank_b}}}});
+  const SeatSpace space(
+      five,
+      {.limits = {{.name = "pin B", .rule = Clearance<double>{pin_b, crank_a}, .keep = 0.050},
+                  {.name = "pin A", .rule = Clearance<double>{pin_a, crank_b}, .keep = 0.050}}});
   REQUIRE(space.is_valid());
   for (size_t i = 0; i < published.size(); i++) {
     CAPTURE(golden.poses[i].name);
     const auto pose = five.inverse(golden.poses[i].tool);
     REQUIRE(pose);
-    CHECK(std::abs(space.margin(0, *pose) * 1000 - published[i][0]) < 0.06);
-    CHECK(std::abs(space.margin(1, *pose) * 1000 - published[i][1]) < 0.06);
+    CHECK(std::abs(space.margin(0, *pose) * 1000 + 50 - published[i][0]) < 0.06);
+    CHECK(std::abs(space.margin(1, *pose) * 1000 + 50 - published[i][1]) < 0.06);
   }
 }
 
@@ -786,7 +787,7 @@ TEST_CASE("clearance: the seat's bar against something on the frame") {
 
 TEST_CASE("keep: how far inside to stay, whatever the limit") {
   const auto five = stem();
-  const Part<double> pin{.body = Body::Tool, .outline = {V(0, 0)}};
+  const Part<double> pin{.body = Body::Tool, .outline = {V(0, 0)}, .radius = 0.01};
   const Part<double> post{.outline = {V(0.2, 0.3)}};
   // each with something kept, and the same with nothing
   std::vector<SeatSpace::Limit> limits{
@@ -1166,7 +1167,8 @@ TEST_CASE("poses and targets that are not finite are refused") {
       {.limits = {
            {.name = "zone",
             .rule = PointRegion<double>{.outline = rectangle(-1, -1, 0, 0), .keep_out = true}},
-           {.name = "parts", .rule = Clearance<double>{pin, {.outline = {V(-1, -1)}}}}}});
+           {.name = "parts",
+            .rule = Clearance<double>{pin, {.outline = {V(-1, -1)}, .radius = 0.01}}}}});
   REQUIRE(zones.is_valid());
   for (const auto &v : {V(kNan, 0.29), V(0.1, kNan), V(kInfinity, 0.29), V(0.1, -kInfinity)}) {
     bad = *home;
@@ -1517,7 +1519,7 @@ TEST_CASE("a linkage takes only its own bodies and points, and points whose side
   };
   const auto parts = [](Body body) {
     return Clearance<double>{
-        {.body = body, .outline = {V(0, 0)}},
+        {.body = body, .outline = {V(0, 0)}, .radius = 0.01},
         {.body = body == Body::Ground ? Body::Tool : Body::Ground, .outline = {V(1, 1)}}};
   };
   for (const Point p : {Point::Tool, Point::Joint}) {
@@ -2025,6 +2027,61 @@ TEST_CASE("a line steps finer where the joint outruns the tool") {
   CHECK(most > step * size * 0.5); // where it does not hold them back they are close to it
 }
 
+TEST_CASE("a clearance that no pose could be outside is not usable") {
+  const auto five = stem();
+  const auto problem = [&](const Part<double> &a, const Part<double> &b, double keep = 0) {
+    const SeatSpace::Config config{
+        .limits = {{.name = "?", .rule = Clearance<double>{a, b}, .keep = keep}}};
+    const SeatSpace space(five, config);
+    // in float it is the same, and either way round
+    const FiveBar<float> small(five.config().cast<float>());
+    CHECK(Workspace<FiveBar<float>>(small, config.cast<FiveBar<float>>()).is_valid() ==
+          space.is_valid());
+    CHECK(
+        SeatSpace(five, {.limits = {{.name = "?", .rule = Clearance<double>{b, a}, .keep = keep}}})
+            .is_valid() == space.is_valid());
+    CHECK(space.problem() == (space.is_valid() ? "" : "?"));
+    return !space.is_valid();
+  };
+  const auto part = [](Body body, std::vector<V> outline, double radius = 0) {
+    return Part<double>{.body = body, .outline = std::move(outline), .radius = radius};
+  };
+  const auto pin = part(Body::Tool, {V(0, 0)}), post = part(Body::Ground, {V(0.1, 0.4)});
+  const auto bar = part(Body::DistalA, {V(0, 0), V(0.27, 0)});
+  const auto wall = part(Body::Ground, {V(0, 0.4), V(0.3, 0.4)});
+  // a point touches a line or a point, at most
+  CHECK(problem(pin, post));
+  CHECK(problem(pin, wall));
+  CHECK(problem(bar, post));
+  CHECK(problem(part(Body::DistalA, {V(0.1, 0), V(0.1, 0)}), wall)); // a bar of no length
+  // with a radius on either, something to keep, or an area, there is something to be in
+  for (const double radius : {0.0, 0.01}) {
+    CHECK(problem(pin, part(Body::Ground, wall.outline, radius)) == (radius == 0));
+    CHECK(problem(part(Body::Tool, pin.outline, radius), post) == (radius == 0));
+    CHECK(problem(pin, wall, radius) == (radius == 0));
+  }
+  CHECK_FALSE(problem(pin, part(Body::Ground, rectangle(0, 0.4, 0.3, 0.41))));
+  // and so there is where two lines cross
+  CHECK_FALSE(problem(bar, wall));
+
+  // it is so: none of the poses is outside what is not usable, by the gap itself, and some are
+  // outside the rest
+  const auto deepest = [&](const Part<double> &a, const Part<double> &b) {
+    const SeatSpace frames(five, {});
+    double least = kInfinity;
+    for (int i = 0; i < 72 * 72; i++) {
+      if (const auto pose = five.forward(V(deg(5.0 * (i % 72)), deg(5.0 * (i / 72)))))
+        least =
+            std::min(least, gap_of(a, frames.frame(*pose, a.body), b, frames.frame(*pose, b.body)));
+    }
+    return least;
+  };
+  CHECK(deepest(pin, wall) >= 0);
+  CHECK(deepest(bar, post) >= 0);
+  CHECK(deepest(bar, wall) < -0.01);
+  CHECK(deepest(pin, part(Body::Ground, wall.outline, 0.05)) < -0.01);
+}
+
 TEST_CASE("limits in another unit, or drawn wrong") {
   const auto five = stem();
   const auto wants = [&](SeatSpace::Rule rule) {
@@ -2035,7 +2092,7 @@ TEST_CASE("limits in another unit, or drawn wrong") {
   };
   CHECK(wants(zone(rectangle(-5, 0.1, 5, 0.2))));
   CHECK_FALSE(wants(zone(rectangle(-50, 100, 50, 200)))); // mm
-  const Part<double> pin{.body = Body::ProximalA, .outline = {V(0.3, 0)}};
+  const Part<double> pin{.body = Body::ProximalA, .outline = {V(0.3, 0)}, .radius = 0.01};
   CHECK(wants(Clearance<double>{pin, {.outline = {V(0, 0), V(1, 0)}}}));
   CHECK_FALSE(wants(Clearance<double>{pin, {.outline = {V(0, 0), V(170, 0)}}}));
   CHECK_FALSE(wants(Clearance<double>{{.body = Body::ProximalA, .outline = {V(310, 0)}}, pin}));
@@ -2144,7 +2201,7 @@ TEST_CASE("a machine a long way from its drawing's origin") {
       five, {.limits = {{.name = "zone", .rule = PointRegion<double>{.outline = zone}},
                         {.name = "bar",
                          .rule = Clearance<double>{{.body = Body::DistalA, .outline = {V(0.27, 0)}},
-                                                   {.outline = {far_off}}}}}});
+                                                   {.outline = {far_off}, .radius = 0.01}}}}});
   CHECK(space.problem() == "");
   CHECK(space.inverse(far_off + V(0.1, 0.3)));
   CHECK_FALSE(space.inverse(far_off + V(0.1, 0.19)));

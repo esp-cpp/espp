@@ -231,10 +231,13 @@ for x in range(-4, 25):
             check(box.check(a).ok() == box_f.check(b).ok(), f"float and double agree at {p}")
 
 # --- not usable: everything is refused -------------------------------------------------------
+pin = lk.Part(body=lk.Body.Tool, outline=[(0, 0)])  # a point, which is never in a line
+wall = lk.Part(body=lk.Body.Ground, outline=[(0, 0.5), (1, 0.5)])
 for rule in (lk.JointRange(joint=2, range=lk.AngleRange()), lk.JointRegion(),
              lk.PointRegion(outline=[(0, 0), (1, 1)]),
              lk.PointRegion(point=lk.Point.CrankPin, outline=rectangle(0, 0, 1, 1)),
              lk.PointSide(start=lk.Point.Tool, end=lk.Point.Tool), lk.Clearance(a=bar, b=bar),
+             lk.Clearance(a=pin, b=wall),
              lk.Conditioning(), lk.HoldingTorque(),
              lk.JointRange(range=lk.AngleRange()),
              lk.JointRange(range=lk.AngleRange(min=100, max=175)),
@@ -247,6 +250,7 @@ for rule in (lk.JointRange(joint=2, range=lk.AngleRange()), lk.JointRegion(),
 check(raises(TypeError, lambda: Space.Limit(name="?", rule=None)), "None is no rule")
 check(raises(TypeError, lambda: Space.Limit("?", region)), "keyword arguments only")
 check(with_rule(region, keep=-0.01).problem == "?", "keep is not for loosening a limit")
+check(with_rule(lk.Clearance(a=pin, b=wall), keep=0.01).is_valid(), "a point to keep off a line")
 check(Space(stem, Space.Config(max_step=0.25)).problem == "max_step" and Space.MAX_STEP < 0.25,
       "a step in degrees")
 check(box.is_valid() and box.problem == "", "nothing wrong with this one")

@@ -540,7 +540,10 @@ template <typename Linkage> struct RuleReason {
                   part->body == linkage::Body::Ground ? machine.config().pivot_a : Vector2d<T>()))
         return kTooFar;
     }
-    return rule.a.body == rule.b.body ? "both parts are on one body, so the gap never changes" : "";
+    if (rule.a.body == rule.b.body)
+      return "both parts are on one body, so the gap never changes";
+    // nothing else is wrong with it
+    return "a point is never in a line or another point: give one a radius, or a distance to keep";
   }
   std::string operator()(const linkage::Conditioning<T> &) const {
     return "both must be from 0 to less than 1, and one of them more than 0";

@@ -326,7 +326,8 @@ public:
    *        limits of less than a whole turn, and no angle over kLargestAngle;
    *        no corner beyond kFarthest; joints, points and bodies this linkage
    *        has; a region's point one that moves; three points whose side can change;
-   *        parts on different bodies; finite numbers, none < 0 that should not be; a
+   *        parts on different bodies that can be in each other, or something to keep
+   *        between them; finite numbers, none < 0 that should not be; a
    *        max_step from 1e-5 to kMaxStep;
    *        at most kMaxLimits limits; a linkage whose size is from kSmallest to
    *        kLargest of its unit (in float 1e-5 to 1e6, so metres and millimetres do).
@@ -638,11 +639,26 @@ protected:
       return "center";
     const auto bad = std::find_if(config_.limits.begin(), config_.limits.end(), [&](const auto &l) {
       return !std::isfinite(l.keep) || l.keep < 0 ||
-             !std::visit([&](const auto &rule) { return usable_rule(rule); }, l.rule);
+             !std::visit([&](const auto &rule) { return usable_rule(rule); }, l.rule) ||
+             never_refuses(l);
     });
     if (bad == config_.limits.end())
       return {};
     return bad->name.empty() ? std::string("a limit without a name") : bad->name;
+  }
+  /// Whether no pose could be outside a limit: a Clearance of a point, with nothing to keep, from a
+  /// line or another point, which it is never in.
+  static bool never_refuses(const Limit &limit) {
+    const auto *rule = std::get_if<linkage::Clearance<Scalar>>(&limit.rule);
+    if (rule == nullptr || limit.keep > 0 || rule->a.radius > 0 || rule->b.radius > 0)
+      return false;
+    const auto is_line = [](const std::vector<Vector> &outline) { return outline.size() < 3; };
+    const auto is_point = [](const std::vector<Vector> &outline) {
+      return std::all_of(outline.begin(), outline.end(),
+                         [&](const Vector &p) { return p == outline.front(); });
+    };
+    return is_line(rule->a.outline) && is_line(rule->b.outline) &&
+           (is_point(rule->a.outline) || is_point(rule->b.outline));
   }
   /// Whether an angle could be in rad.
   static bool in_rad(const Scalar &angle) { return std::abs(angle) <= kLargestAngle; }

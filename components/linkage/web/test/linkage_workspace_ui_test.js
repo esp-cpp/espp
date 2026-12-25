@@ -39,7 +39,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
 /* eslint-disable no-undef */
 (async () => {
   const page = await openPage("file://" + path.join(web, "linkage_console.html"));
-  const ready = () => page.waitFor(() => document.body.dataset.ready === "linkage-console", 10000, "the module");
+  const ready = () => page.waitFor(() => !!document.body && document.body.dataset.ready === "linkage-console", 20000, "the module"); // (there is no body for a moment in a reload)
   const usePreset = (name) => page.eval((n) => {
     const o = [...document.getElementById("preset").options].find((x) => x.textContent === n);
     if (!o) throw new Error("no preset " + n);
@@ -406,10 +406,17 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.ok(greener(seen.j) > 60 && Math.abs(greener(seen.k)) < 40, JSON.stringify(seen));
       // in the other theme's colours when that is changed
       const colours = () => page.eval(() => { const c = (grid) => [...grid.image.getContext("2d").getImageData(0, 0, grid.nx, grid.ny).data]; render(); const g = joints.cells.findIndex((v) => v === ALLOWED), i = 4 * ((joints.ny - 1 - Math.floor(g / joints.nx)) * joints.nx + g % joints.nx); return c(joints).slice(i, i + 4).join(); });
-      const theme = async (value) => { await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] }); await new Promise((done) => setTimeout(done, 300)); return colours(); };
-      const light = await theme("light"), dark = await theme("dark");
-      assert.notStrictEqual(dark, light);
-      assert.strictEqual(await theme("light"), light);
+      // (the page is told of it by an event, which comes with a frame: this one after the page's own)
+      const now = await page.eval(() => { const dark = matchMedia("(prefers-color-scheme: dark)"); window.themes = 0; dark.addEventListener("change", () => { window.themes++; }); return dark.matches ? "dark" : "light"; });
+      const change = async (value) => {
+        const n = await page.eval(() => window.themes);
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+        await page.waitFor((was) => window.themes > was, 10000, "the " + value + " theme", n);
+        return colours();
+      };
+      const first = await colours(), other = await change(now === "dark" ? "light" : "dark");
+      assert.notStrictEqual(other, first);
+      assert.strictEqual(await change(now), first);
     });
     await test("a move says which limits it was checked against, when that is not all of them", async () => {
       await usePreset("STEM seat lift");
@@ -892,20 +899,21 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.click("#clearBtn");
       assert.ok((await limits()).every((l) => !l.how.includes("unusable")), JSON.stringify(await limits()));
     });
-    await test("a clearance that can refuse nothing says so", async () => {
+    await test("a clearance that can refuse nothing is not usable, and says why", async () => {
       await usePreset("Symmetric five-bar");
       await page.set("#addType", "clearance"); await page.click("#addBtn");
       const checks = async () => (await limits())[0].checks;
       await page.set(labelled("Part A's corners (mm)"), "250, 0"); await page.set(labelled("Part A's radius (mm)"), "0");
-      assert.doesNotMatch(await checks(), /Refuses nothing/);
+      assert.doesNotMatch(await checks(), /Not usable/);
       await page.set(labelled("Part B's corners (mm)"), "0, -300\n200, -300");
-      assert.match(await checks(), /^Refuses nothing as it is/);
+      assert.strictEqual(await checks(), "Not usable: a point is never in a line or another point: give one a radius, or a distance to keep.");
+      assert.match(await status(), /^limits not usable/);
       // (two thin bars do refuse, where they cross)
       await page.set(labelled("Part A's corners (mm)"), "0, 0\n250, 0");
-      assert.doesNotMatch(await checks(), /Refuses nothing/);
+      assert.doesNotMatch(await checks(), /Not usable/);
       await page.set(labelled("Part A's corners (mm)"), "250, 0");
       await page.set(labelled("Keep"), "2");
-      assert.doesNotMatch(await checks(), /Refuses nothing/);
+      assert.doesNotMatch(await checks(), /Not usable/);
     });
     await test("an angle that cannot be meant does not hang the page", async () => {
       await usePreset("STEM seat lift");
@@ -925,7 +933,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       for (const [preset, limit, why] of [
         ["Crank-rocker", { type: "point_region", point: "knee_b", outline: [[0, 0], [1, 0], [1, 1]] }, "this linkage has no knee_b"],
         ["Crank-rocker", { type: "point_side", start: "pivot_a", end: "knee_a", point: "joint", side: "left" }, "this linkage has no knee_a"],
-        ["Crank-rocker", { type: "clearance", a: { body: "distal_a", outline: [[0, 0]] }, b: { body: "ground", outline: [[0, 0]] } }, "this linkage has no distal_a"],
+        ["Crank-rocker", { type: "clearance", a: { body: "distal_a", outline: [[0, 0]], radius: 0.01 }, b: { body: "ground", outline: [[0, 0]] } }, "this linkage has no distal_a"],
         ["Crank-rocker", { type: "joint_range", joint: 1, range: [1, 4] }, "this linkage has one joint"],
         ["Symmetric five-bar", { type: "point_region", point: "crank_pin", outline: [[0, 0], [1, 0], [1, 1]] }, "this linkage has no crank_pin"]]) {
         await usePreset(preset);

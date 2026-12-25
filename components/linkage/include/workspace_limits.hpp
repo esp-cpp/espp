@@ -133,6 +133,11 @@ template <std::floating_point T> struct PointSide {
  * when one is not convex (see linkage::gap()): then no move is allowed, not even out.
  * Where a machine may be found like that, give such a part as convex pieces, each in
  * a limit of its own.
+ *
+ * A pin without a Part::radius is a point, which is never in a line or another point: at most it
+ * touches them. So against a bar without a radius, or another such pin, it limits nothing and
+ * is not usable, unless there is something to keep. (To measure how far apart they are, ask
+ * linkage::gap().)
  */
 template <std::floating_point T> struct Clearance {
   Part<T> a{}; ///< one part
