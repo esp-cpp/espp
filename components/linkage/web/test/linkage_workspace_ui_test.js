@@ -872,6 +872,11 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       two.workspace.limits = [two.workspace.limits[1], { name: "a", type: "joint_range", joint: 0, range: [-1, 3] }];
       await page.eval((t) => loadText(t, "a test"), JSON.stringify(two));
       assert.match(await move(), /up to 7\.4 mm from the poses that are checked: .*A joint turns up to 0\.38° between them/);
+      assert.doesNotMatch(await move(), /the joint error moves it|through two points/);
+      // with a joint error, or a side of a line, more is needed than that
+      const more = Object.assign({}, file, { workspace: { limits: [two.workspace.limits[0], { name: "s", type: "point_side", start: "pivot_a", end: "knee_a", point: "knee_b", side: "left" }], joint_error: [0.01, 0] } });
+      await page.eval((t) => loadText(t, "a test"), JSON.stringify(more));
+      assert.match(await move(), /as much to keep, and half of how far the joint error moves it as well, and draw nothing thinner than twice that\. A side of a line through two points that are near each other needs more\./);
       two.workspace.limits.shift();
       await page.eval((t) => loadText(t, "a test"), JSON.stringify(two));
       const angles = await move();

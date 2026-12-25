@@ -156,7 +156,7 @@ using V = espp::Vector2d<float>;
 using Seat = espp::Workspace<espp::FiveBar<float>>;
 Seat seat(lift, {.limits = {{.name = "clearance region",
                              .rule = espp::linkage::PointRegion<float>{.outline = region},
-                             .keep = 0.012f}, // see "How much to keep" below
+                             .keep = 0.022f}, // see "How much to keep" and "Calibration" below
                             {.name = "bar to bracket",
                              .rule = espp::linkage::Clearance<float>{.a = bar, .b = bracket},
                              .keep = 0.025f}},
@@ -231,8 +231,10 @@ if (auto check = seat.check(pose); !check.ok())
 - **Calibration.** With `joint_error` a pose has to be allowed with either or both
   joints off by that much either way. Those are the poses it looks at (nine for a
   five-bar, three for a four-bar), and one between them can be nearer to something
-  small, or to a corner: by half of how far the error of each joint moves the tool,
-  added up. Leave that as `keep` too, besides the one and a half steps.
+  small, or to a corner: by half of how far the error of each joint moves what the
+  limit is about, added up. That is the tool, or the point or part that the limit is
+  of, which can be a lot further. Leave that as `keep` too, besides the one and a half
+  steps.
 - **The unit of length.** Any will do, if everything is in it. In float the linkage's
   links have to add up to between 1e-5 and 1e6 of it, or the workspace is not valid.
 

@@ -1590,7 +1590,8 @@
       const steps = space ? space.steps : [], far = steps.reduce((best, v, i) => (v !== null && (best === null || v > steps[best]) ? i : best), null);
       const places = far === null ? "" : "On the way what is limited can be up to " + atLeast(mm(steps[far])) + " mm from the poses that are checked" +
         (steps.filter((v) => v !== null && v < steps[far] * 0.99).length ? " (for “" + (active[far].name || "a limit without a name") + "”, and less for the others)" : "") +
-        ": give every limit on places as much to keep, and draw nothing thinner than twice that.";
+        ": give every limit on places as much to keep" + ((geometry.workspace.joint_error || []).some((e) => e > 0) ? ", and half of how far the joint error moves it as well" : "") +
+        ", and draw nothing thinner than twice that." + (active.some((l) => l.type === "point_side") ? " A side of a line through two points that are near each other needs more." : "");
       const angles = space && space.valid && active.some((l) => l.type === "joint_range" || l.type === "joint_region") ? "A joint turns up to " + atLeast(1.5 * geometry.workspace.max_step * DEGREES) + "° between them, which is what a thin limit on angles needs." : "";
       els.moveStatus.replaceChildren(make("div", { textContent: "From " + at(moves.start) + " to " + at(pose.tool) + " mm" + (unreached ? ", the last pose: what was asked for is out of reach." : ":") }),
         ...(moves.line ? [say("Straight line", moves.line)] : []), say(isFour() ? "The crank turning" : "Joints together", moves.joints),

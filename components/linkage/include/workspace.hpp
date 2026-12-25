@@ -136,8 +136,9 @@ namespace espp {
  * <b>Calibration.</b> With Config::joint_error, a pose has to be allowed with either
  * or both joints off by that much either way, not only as commanded. Those poses
  * are checked and nothing between them. One between them can be nearer to something small, or
- * to a corner, by half of how far the error of each joint moves the tool, added up. Leave that
- * as Limit::keep as well, besides the one and a half steps.
+ * to a corner, by half of how far the error of each joint moves what the limit is about (the
+ * tool, or the point or the part that it is of, which can be a lot further), added up. Leave
+ * that as Limit::keep as well, besides the one and a half steps.
  *
  * \section workspace_margins Margins
  *
