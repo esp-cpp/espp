@@ -4,10 +4,11 @@ espp_add_component_test(linkage_host_test
   DOCTEST
   SOURCES linkage_host_test.cpp
   INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../console)
-# The linkage console's C++ side (../console), which the web app runs in WebAssembly.
+# The linkage console's C++ side (../console), which the web app runs in WebAssembly, with
+# the functions the page calls.
 espp_add_component_test(linkage_console_host_test
   DOCTEST
-  SOURCES linkage_console_host_test.cpp
+  SOURCES linkage_console_host_test.cpp ../console/linkage_console_wasm.cpp
   INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../console)
 espp_add_component_test(four_bar_host_test
   DOCTEST

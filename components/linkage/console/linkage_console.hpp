@@ -4,7 +4,8 @@
 // computed by the solvers the firmware runs, as JSON strings the page renders.
 // Built into WebAssembly by build_wasm.sh (linkage_console_wasm.cpp),
 // host-tested by test/linkage_console_host_test.cpp. This is the five-bars'
-// (espp::FiveBar) and the presets; the four-bars' is four_bar_console.hpp.
+// (espp::FiveBar) and the presets; the four-bars' is four_bar_console.hpp, and
+// workspace_console.hpp has the limits a machine puts on either.
 //
 //   check_json(config)           -> whether a geometry is usable, and why not
 //   forward_json(five, q, force) -> the pose at two joint angles, or why there
@@ -13,7 +14,7 @@
 //   inverse_json(five, p, force) -> every assembly reaching a tool position,
 //                                   labelled, the configured one picked and
 //                                   analysed as forward_json's
-//   workspace_json(five, ...)    -> a grid over the plane: where the configured
+//   reach_json(five, ...)        -> a grid over the plane: where the configured
 //                                   assembly reaches (and how well-conditioned
 //                                   it is there), where only another does
 //   presets_json()               -> geometries to start from (real machines)
@@ -24,18 +25,22 @@
 // pick, since the two differ near the reach and near singularities. A geometry
 // is written in the espp.linkage/1 fields (see the component's README):
 // pivot_a, pivot_b, proximal_a, distal_a, proximal_b, distal_b, tool, bend_a,
-// bend_b, closure, knee_a, knee_b.
+// bend_b, closure, knee_a, knee_b, and the workspace.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <concepts>
 #include <limits>
+#include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "console_json.hpp"
 #include "five_bar.hpp"
 #include "four_bar_console.hpp"
+#include "workspace_console.hpp"
 
 namespace espp::linkage_console {
 
@@ -63,7 +68,8 @@ inline void geometry_fields(Json &j, const Five::Config &c) {
 /// Every point of a pose, into an open object.
 template <std::floating_point T>
 void pose_fields(Json &j, const FiveBar<T> &five, const typename FiveBar<T>::Pose &p) {
-  j.field("q", p.q).field("knee_a", p.knee_a).field("knee_b", p.knee_b);
+  // (the page asks about the pose by its joint angles: exactly, or one on a limit is off it)
+  j.key("q").exact(V(p.q.x(), p.q.y())).field("knee_a", p.knee_a).field("knee_b", p.knee_b);
   j.field("joint", p.joint).field("tool", p.tool);
   j.field("knee_angle_a", p.knee_angle_a).field("knee_angle_b", p.knee_angle_b);
   j.field("within_knee_ranges", five.within_knee_ranges(p));
@@ -102,19 +108,99 @@ struct Preset {
   const char *description{""}; ///< where it comes from
   Five::Config config;         ///< its geometry and assembly
   V q;                         ///< a pose to show first (joint angles, rad)
+  Limits<Five> limits{};       ///< what its parts, stops and drives leave of its reach
 };
 
+/// The limits of the STEM seat lift (prototype-fw STEM_V3: Geometry.md section 6 for the
+/// pins, main/operable_range.hpp, Rev E, for the others), without its tilt limits.
+inline Limits<Five> stem_limits() {
+  using linkage::Point;
+  using linkage::Side;
+  constexpr double deg = std::numbers::pi / 180.0;
+  // the bench study's bounds on the encoders' angles, as corners: what the joints read when
+  // the encoders read 0
+  const auto joints = [](double a, double b) { return V((a - 11.27) * deg, (b + 169.18) * deg); };
+  // where the collision sweep of the chair's CAD found the seat clear, mm
+  constexpr std::array<std::array<double, 2>, 36> clear{{
+      {-40.4, 368.2}, {-41.0, 424.3}, {-39.0, 427.8}, {-37.0, 460.7}, {-28.9, 494.9},
+      {-14.7, 525.5}, {0.4, 544.5},   {24.9, 560.8},  {51.3, 569.0},  {86.5, 571.0},
+      {99.2, 568.7},  {102.6, 561.6}, {107.5, 558.0}, {153.4, 546.7}, {191.1, 533.1},
+      {221.3, 518.7}, {244.4, 506.0}, {248.5, 501.6}, {270.8, 459.1}, {287.0, 406.7},
+      {289.0, 379.8}, {291.0, 376.3}, {289.0, 321.5}, {281.3, 289.2}, {247.6, 285.0},
+      {209.2, 272.8}, {179.1, 258.8}, {140.4, 232.6}, {108.6, 244.9}, {88.0, 249.0},
+      {52.0, 249.0},  {39.6, 247.0},  {5.5, 235.0},   {-19.9, 245.2}, {-24.9, 253.1},
+      {-35.0, 307.5},
+  }};
+  std::vector<V> region(clear.size());
+  std::transform(clear.begin(), clear.end(), region.begin(),
+                 [](const auto &p) { return V(p[0] / 1000, p[1] / 1000); });
+  const double low = (96.0 - 47.0) / 0.6, right = (96.0 + 70.0) / (0.6 + 1.25);
+  return {.limits = {{.name = "knee B's pin on crank A",
+                      .rule = linkage::PointSide<double>{.start = Point::PivotA,
+                                                         .end = Point::KneeA,
+                                                         .point = Point::KneeB,
+                                                         .side = Side::Left}},
+                     {.name = "knee A's pin on crank B",
+                      .rule = linkage::PointSide<double>{.start = Point::PivotB,
+                                                         .end = Point::KneeB,
+                                                         .point = Point::KneeA,
+                                                         .side = Side::Right}},
+                     {.name = "bench study",
+                      .rule =
+                          linkage::JointRegion<double>{
+                              {joints(6, -47), joints(low, -47), joints(right, 0.6 * right - 96),
+                               joints((70.0 - 12.0) / 1.25, 12), joints((34.0 + 12.0) / 1.9, 12),
+                               joints(6, 1.9 * 6 - 34)}}},
+                     {.name = "clearance region",
+                      .rule = linkage::PointRegion<double>{.outline = std::move(region)}}}};
+}
+
+/// Limits of each other kind, for the textbook five-bar: a post beside its links, a bench
+/// below its tool, singular poses and the torque its motors have.
+inline Limits<Five> textbook_limits() {
+  using linkage::Body;
+  constexpr double deg = std::numbers::pi / 180.0;
+  return {
+      .limits = {{.name = "too near singular",
+                  .rule = linkage::Conditioning<double>{.holding = 0.35, .moving = 0.2}},
+                 {.name = "bench",
+                  .rule = linkage::PointRegion<double>{.outline = {V(-0.5, -0.6), V(0.7, -0.6),
+                                                                   V(0.7, -0.35), V(-0.5, -0.35)},
+                                                       .keep_out = true}},
+                 {.name = "link A to post",
+                  .rule =
+                      linkage::Clearance<double>{.a = {.body = Body::DistalA,
+                                                       .outline = {V(0, 0), V(0.25, 0)},
+                                                       .radius = 0.008},
+                                                 .b = {.body = Body::Ground,
+                                                       .outline = {V(-0.09, -0.35), V(-0.05, -0.35),
+                                                                   V(-0.05, -0.25), V(-0.09, -0.25)}}},
+                  .keep = 0.005},
+                 {.name = "too heavy to hold",
+                  .rule = linkage::HoldingTorque<double>{.force = V(0, 100), .max = V(15, 15)}}},
+      .joint_error = V(0.5 * deg, 0.5 * deg)};
+}
+
 /// The presets: the machines the component's golden poses come from, and a
-/// plain symmetric five-bar.
+/// plain symmetric five-bar, by itself and with limits.
 inline std::vector<Preset> presets() {
   using linkage::Bend;
   using linkage::Side;
-  constexpr double deg = 3.14159265358979323846 / 180.0;
+  constexpr double deg = std::numbers::pi / 180.0;
+  const Five::Config symmetric{.pivot_a = V(0.0, 0.0),
+                               .pivot_b = V(0.200, 0.0),
+                               .proximal_a = 0.150,
+                               .distal_a = 0.250,
+                               .proximal_b = 0.150,
+                               .distal_b = 0.250,
+                               .bend_a = Bend::Ccw,
+                               .bend_b = Bend::Cw,
+                               .closure = Side::Right};
   return {
       {"STEM seat lift",
        "prototype-fw STEM_V3 (Geometry.md): two crossed cranks, the seat 100 mm past the joint "
-       "on the purple bar. Below the seat's lowest pose the shading carries on where a crank's pin "
-       "would pass through the other crank: the machine's own travel limits stop it there.",
+       "on the purple bar. Its limits are the firmware's, without its tilt limits: the pins the "
+       "cranks cannot pass, a bench study of the joints and a collision sweep of the chair's CAD.",
        {.pivot_a = V(0.0, 0.0),
         .pivot_b = V(0.170, 0.0),
         .proximal_a = 0.310,
@@ -125,7 +211,8 @@ inline std::vector<Preset> presets() {
         .bend_a = Bend::Ccw,
         .bend_b = Bend::Cw,
         .closure = Side::Right},
-       V(14.03 * deg, 168.88 * deg)},
+       V(42.0 * deg, 147.0 * deg),
+       stem_limits()},
       {"Lift-drive base middle leg",
        "prototype-fw base_linkage (base_geometry.hpp, CAD Rev N): the wheel axle where the two "
        "links meet",
@@ -142,16 +229,12 @@ inline std::vector<Preset> presets() {
       {"Symmetric five-bar",
        "a textbook example: 200 mm between the pivots, 150 mm cranks, 250 mm links, the tool at "
        "the joint, elbows out",
-       {.pivot_a = V(0.0, 0.0),
-        .pivot_b = V(0.200, 0.0),
-        .proximal_a = 0.150,
-        .distal_a = 0.250,
-        .proximal_b = 0.150,
-        .distal_b = 0.250,
-        .bend_a = Bend::Ccw,
-        .bend_b = Bend::Cw,
-        .closure = Side::Right},
-       V(-120.0 * deg, -60.0 * deg)},
+       symmetric, V(-120.0 * deg, -60.0 * deg)},
+      {"Symmetric five-bar with limits",
+       "the same with a machine around it, made up to show the kinds of limit there are: a post "
+       "one link must clear, a bench under the tool, singular poses to stay away from, and motors "
+       "that hold 100 N only so far out",
+       symmetric, V(-120.0 * deg, -60.0 * deg), textbook_limits()},
   };
 }
 
@@ -165,6 +248,8 @@ inline std::string presets_json() {
     j.key("linkage").begin_object();
     j.field("format", "espp.linkage/1").field("name", p.name).field("type", "five_bar");
     detail::geometry_fields(j, p.config);
+    if (!p.limits.limits.empty())
+      workspace_object<Five>(j.key("workspace"), p.limits);
     j.end_object();
     j.field("q", p.q).end_object();
   }
@@ -197,6 +282,8 @@ template <typename Config> std::string invalid_reason(const Config &c) {
     return "knee A's range must run from its lowest angle to its highest";
   if (c.knee_b && !c.knee_b->is_valid())
     return "knee B's range must run from its lowest angle to its highest";
+  if ((c.knee_a && detail::in_degrees(*c.knee_a)) || (c.knee_b && detail::in_degrees(*c.knee_b)))
+    return "a knee's range is wider than a whole turn, or over 8 turns away (a file has it in rad)";
   const T base = c.pivot_a.distance(c.pivot_b);
   if (!(base > 0))
     return "the two pivots must be apart";
@@ -328,14 +415,14 @@ std::string inverse_json(const FiveBar<T> &five, const V &tool, const V &force) 
 }
 
 /**
- * The workspace on a grid of cell centres, row by row from `min` (x
+ * The reach on a grid of cell centres, row by row from `min` (x
  * fastest): {nx, ny, min, max, cells}, each cell the Jacobian's condition
  * number where the configured assembly reaches it inside the knee ranges, -1
  * where it reaches it outside them, 0 where only another assembly does, and
  * null where none does.
  */
 template <std::floating_point T>
-std::string workspace_json(const FiveBar<T> &five, const V &min, const V &max, int nx, int ny) {
+std::string reach_json(const FiveBar<T> &five, const V &min, const V &max, int nx, int ny) {
   detail::Json j;
   nx = std::max(1, std::min(nx, 400));
   ny = std::max(1, std::min(ny, 400));

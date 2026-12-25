@@ -58,7 +58,8 @@ there, so the assembly is configuration: `Config` names which way each knee
 bends and on which side the joint closes, and `forward()` and `inverse()`
 apply the same checks. Nothing is chosen by closeness to a previous pose, so
 neither solver can wander into another assembly, and `forward(inverse(p))` is
-`p`. Optional knee ranges model passive knee stops: `inverse()` refuses a pose
+`p` (but for a hair's breadth at the very edge of the reach, where the angles `inverse()`
+gives, rounded in float, may have no pose). Optional knee ranges model passive knee stops: `inverse()` refuses a pose
 outside them, `forward()` still returns it (a reading pressed past a stop is
 still where the linkage is) and `within_knee_ranges()` tells. A pose exactly on
 a stop is inside it; for a measured one, pass the settling error allowed there
@@ -321,8 +322,9 @@ Python, as their readers land:
 }
 ```
 
-`tool` (default `[0, 0]`: the tool on the joint), `knee_a` and `knee_b`
-(`[min, max]`, no stop when absent) are optional.
+`tool` (default `[0, 0]`: the tool on the joint), `bend_a` (default `"ccw"`), `bend_b`
+(`"cw"`), `closure` (`"right"`), and `knee_a` and `knee_b` (`[min, max]`, no stop when
+absent) are optional.
 
 A four-bar's `type` is `four_bar`:
 
@@ -344,16 +346,83 @@ A four-bar's `type` is `four_bar`:
 }
 ```
 
-`tool_link` (`"rocker"`, the default, or `"coupler"`), `tool` and
-`parallel_offset` (default `[0, 0]`) and `travel` (`[min, max]`, the whole turn
-when absent) are optional.
+`closure` (default `"left"`), `tool_link` (`"rocker"`, the default, or `"coupler"`),
+`tool` and `parallel_offset` (default `[0, 0]`) and `travel` (`[min, max]`, the whole
+turn when absent) are optional.
 
 With opposite links equal (to about a millionth of the linkage's size, so write
 them with all their digits) `closure` is the form: `"left"` the parallelogram,
 `"right"` the crossed one.
 
-A reader keeps the keys it does not know (later versions add the joint maps and
-the workspace beside these).
+Either may have a `workspace` beside its geometry, the limits of a [`Workspace`](#workspace)
+on it with the same names as in C++:
+
+```json
+{
+  "format": "espp.linkage/1",
+  "name": "Seat lift with a bracket",
+  "type": "five_bar",
+  "pivot_a": [0, 0],
+  "pivot_b": [0.17, 0],
+  "proximal_a": 0.31,
+  "distal_a": 0.17,
+  "proximal_b": 0.27,
+  "distal_b": 0.27,
+  "tool": [0.1, 0],
+  "workspace": {
+    "limits": [
+      { "name": "pin on crank A", "type": "point_side",
+        "start": "pivot_a", "end": "knee_a", "point": "knee_b", "side": "left" },
+      { "name": "bar to bracket", "type": "clearance", "keep": 0.025,
+        "a": { "body": "distal_a", "outline": [[0, 0], [0.27, 0]], "radius": 0.015 },
+        "b": { "body": "ground",
+               "outline": [[0.02, 0.1], [0.1, 0.1], [0.1, 0.14], [0.02, 0.14]] } },
+      { "name": "too heavy to hold here", "type": "holding_torque",
+        "force": [0, 1000], "max": [330, 330] }
+    ],
+    "joint_error": [0.0087, 0.0087]
+  }
+}
+```
+
+| `type` | Its fields |
+|---|---|
+| `joint_range` | `joint` (0 for q_a or the crank, 1 for q_b), `range` (`[min, max]`) |
+| `joint_region` | `outline` (corners `[q_a, q_b]`) |
+| `point_region` | `outline`; `point` (default `"tool"`), `keep_out` (default `false`) |
+| `point_side` | `start`, `end`, `point`, `side` (`"left"` or `"right"`) |
+| `clearance` | `a` and `b`, each a `body`, an `outline` in that body's frame (below) and a `radius` added all round (default 0) |
+| `conditioning` | `holding`, `moving` (default 0) |
+| `holding_torque` | `force` (`[x, y]`), `max` (one number for each joint) |
+
+Every limit may have a `name` and a `keep` (default 0): how far inside to stay, in the
+limit's own unit, so in rad for a joint limit and in m for a clearance. Points are `tool`,
+`joint`, `pivot_a` and `pivot_b`, on a five-bar `knee_a` and `knee_b` as well, and on a
+four-bar `crank_pin`. An outline has its corners in order, either way round; of a `clearance`,
+one corner is a pin or a wheel and two a bar, whose `radius` is half its width.
+
+The corners of a part are in the frame of the body it is on, so that it moves with it. On a
+link, x is along the link from its first joint towards the next, and y across it, to the left:
+
+| `body` | On a | Its origin | Its x axis |
+|---|---|---|---|
+| `ground` | both | the plane's | the plane's |
+| `tool` | both | the tool | the plane's (it does not turn) |
+| `proximal_a`, `proximal_b` | five-bar | pivot A, pivot B | towards its knee |
+| `distal_a`, `distal_b` | five-bar | knee A, knee B | towards the joint |
+| `crank` | four-bar | pivot A | towards its pin |
+| `coupler` | four-bar | the crank's pin | towards the joint |
+| `rocker` | four-bar | pivot B | towards the joint |
+
+`joint_error` (rad, default 0) and `center` (rad, default none) are lists with one number for
+each joint, so of one for a four-bar. `max_step` is a number, in rad: from 1e-5 to 0.09, by
+default 0.25 degrees. A function (`Workspace::Custom`) cannot be saved.
+
+A reader keeps the keys it does not know (later versions add the joint maps beside
+these), but not inside `workspace`: a limit that is only half understood could allow
+what it was written to refuse, so a reader that meets a type or a key it does not know
+there refuses the file. It refuses one that gives a key twice as well. Most JSON readers
+keep the last of the two and say nothing, and with the other a limit can be lost.
 
 ## Linkage Console
 
@@ -363,7 +432,7 @@ component's solvers compiled to WebAssembly (`console/build_wasm.sh` builds
 [apps page](https://esp-cpp.github.io/espp/apps/linkage_console.html)): drag the
 tool for inverse kinematics (every assembly, the configured one highlighted;
 pick one to configure it), move the joints for forward kinematics, see the
-workspace shaded by the Jacobian's condition number, the singularity measures,
+reach shaded by the Jacobian's condition number, the singularity measures,
 the Jacobian and the joint torques for a load, and open and save
 `espp.linkage/1` files. It starts from the golden machines' geometries.
 
@@ -372,6 +441,31 @@ the part past the crank's stops greyed: drag the tool along it, or turn the
 crank. Solving for the tool's x or y lists every crank angle that puts it there,
 and says when `FourBar::inverse()` would give none because there is more than
 one.
+
+Give either the limits of the machine built on it, and it shows the workspace they
+leave (`console/workspace_console.hpp` runs `Workspace` itself):
+
+- **What is left.** The reach is outlined where every limit allows it and faded where
+  one does not, in the plane and, for a five-bar, in joint angles. Pick a limit to see
+  what it refuses by itself; switch some off to look at the others. The STEM seat lift comes
+  with its firmware's limits (not its tilt limits), and "Symmetric five-bar with limits" has one of most of the
+  other kinds.
+- **What refuses a pose.** For the pose shown it lists how far inside each limit it is and
+  names the first that refuses it, so you can see for each limit that it refuses
+  the poses it should.
+- **Editing.** Add, change and remove limits. Type or paste corners, one a line, or drag them
+  in the drawing. A part drawn in the CAD's pose can be entered on the frame and then
+  put on its link, where it stays in place. It does not grow with the link: change a
+  length, and the parts on that link with it. Undo takes back any change, another preset or
+  file as well.
+- **Moves.** Start from one pose and go to another: whether the machine may go there in a
+  straight line and with its joints moving together, what stops it where, and which way
+  round the motors turn (it says when that is a guess, because nothing gives the middle of
+  their travel).
+
+What it draws is a grid of poses, so a limit thinner than a cell (under a hundredth of the
+reach) can be missed between two of them. Zoom in on a five-bar's for a finer one. The answers for the pose
+shown and for moves are `Workspace`'s own.
 
 The solver runs in double (as on a PC) or float (as on a microcontroller): the two
 differ near the reach and near singularities, so pick float to see a

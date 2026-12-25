@@ -6,6 +6,8 @@
 #include <cmath>
 #include <concepts>
 #include <cstdio>
+#include <cstdlib>
+#include <numbers>
 #include <string>
 #include <string_view>
 
@@ -60,6 +62,24 @@ public:
     return *this;
   }
   Json &value(float f) { return value(static_cast<double>(f)); }
+  /// A number with as many digits as it takes to read the same one back: for a file.
+  Json &exact(double d) {
+    comma();
+    if (!std::isfinite(d)) {
+      out_ += "null";
+      return *this;
+    }
+    char buf[32];
+    for (int digits = 10; digits <= 17; digits++) {
+      std::snprintf(buf, sizeof(buf), "%.*g", digits, d);
+      if (std::strtod(buf, nullptr) == d)
+        break;
+    }
+    out_ += buf;
+    return *this;
+  }
+  /// A point as [x, y], exactly.
+  Json &exact(const V &v) { return begin_array().exact(v.x()).exact(v.y()).end_array(); }
   /// A point as [x, y].
   template <std::floating_point T> Json &value(const Vector2d<T> &v) {
     begin_array();
@@ -126,6 +146,14 @@ private:
 // (by reference: CI's cppcheck asks for an enum parameter to be one)
 inline const char *side_name(const linkage::Side &s) {
   return s == linkage::Side::Left ? "left" : "right";
+}
+
+/// Whether an angle range of a file cannot be meant: over 8 turns, or over a whole turn, which
+/// leaves nothing out. It is in degrees then, most likely.
+template <typename Range> bool in_degrees(const Range &range) {
+  constexpr double whole = 2 * std::numbers::pi;
+  return std::abs(range.min) > 50 || std::abs(range.max) > 50 ||
+         range.max - range.min > whole * (1 + 1e-6);
 }
 
 /// A point the page gave (in double), for a solver of another precision.

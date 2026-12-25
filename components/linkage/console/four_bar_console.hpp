@@ -54,7 +54,7 @@ inline void geometry_fields(Json &j, const Four::Config &c) {
 /// Every point of a pose, as an object.
 template <std::floating_point T>
 void pose_object(Json &j, const FourBar<T> &four, const typename FourBar<T>::Pose &p) {
-  j.begin_object().field("q", p.q);
+  j.begin_object().key("q").exact(p.q); // (exactly: the page asks about the pose by it)
   j.field("crank_pin", p.crank_pin).field("joint", p.joint).field("tool", p.tool);
   j.field("coupler_angle", p.coupler_angle).field("rocker_angle", p.rocker_angle);
   j.field("within_travel", four.within_travel(p)).end_object();
@@ -145,6 +145,9 @@ inline std::string invalid_reason(const Four::Config &c) {
     return "the pivots, the tool and its offset must be numbers";
   if (c.travel && !c.travel->is_valid())
     return "the crank's stops must run from its lowest angle to its highest";
+  if (c.travel && detail::in_degrees(*c.travel))
+    return "the crank's stops are more than a whole turn apart, or over 8 turns away (a file has "
+           "them in rad)";
   const double base = c.pivot_a.distance(c.pivot_b);
   if (!(base > 0))
     return "the two pivots must be apart";
@@ -291,11 +294,19 @@ std::string nearest_json(const FourBar<T> &four, const V &point, double from, do
   detail::Json j;
   j.begin_object();
   if (const auto q = nearest(four, point, from, within))
-    j.field("q", *q);
+    j.key("q").exact(*q);
   else
     j.key("q").null();
   j.end_object();
   return j.str();
+}
+
+/// How many steps path_json() takes.
+inline int path_steps(int steps) { return std::clamp(steps, 8, 2000); }
+/// The crank angle of a point of path_json().
+template <std::floating_point T> T path_angle(const FourBar<T> &four, int point, int steps) {
+  return detail::middle(four) +
+         std::numbers::pi_v<T> * (2 * static_cast<T>(point) / static_cast<T>(steps) - 1);
 }
 
 /**
@@ -305,16 +316,13 @@ std::string nearest_json(const FourBar<T> &four, const V &point, double from, do
  * close; `other` is the other assembly's.
  */
 template <std::floating_point T> std::string path_json(const FourBar<T> &four, int steps) {
-  steps = std::clamp(steps, 8, 2000);
-  const T middle = detail::middle(four);
+  steps = path_steps(steps);
   detail::Json j;
-  j.begin_object().field("middle", middle);
+  j.begin_object().field("middle", detail::middle(four));
   const auto curve = [&](const char *key, const FourBar<T> &f) {
     j.key(key).begin_array();
     for (int i = 0; i <= steps; i++) {
-      const T q =
-          middle + std::numbers::pi_v<T> * (2 * static_cast<T>(i) / static_cast<T>(steps) - 1);
-      const auto p = f.forward(q);
+      const auto p = f.forward(path_angle(four, i, steps));
       if (!p) {
         j.null();
         continue;
