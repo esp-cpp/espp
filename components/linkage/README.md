@@ -155,7 +155,8 @@ limit is how far inside to stay: the gap to leave between two parts.
 using V = espp::Vector2d<float>;
 using Seat = espp::Workspace<espp::FiveBar<float>>;
 Seat seat(lift, {.limits = {{.name = "clearance region",
-                             .rule = espp::linkage::PointRegion<float>{.outline = region}},
+                             .rule = espp::linkage::PointRegion<float>{.outline = region},
+                             .keep = 0.012f}, // see "How much to keep" below
                             {.name = "bar to bracket",
                              .rule = espp::linkage::Clearance<float>{.a = bar, .b = bracket},
                              .keep = 0.025f}},
@@ -192,12 +193,13 @@ if (auto check = seat.check(pose); !check.ok())
   and the joint go up to one step: `max_step` times the links' lengths, the tool's
   distance from the joint and for a four-bar the distance between the pivots, added
   up, so 4.4 mm for 1 m.
-- **Leave one and a half steps as `keep`** of every limit on places, thick or thin,
+- **How much to keep: one and a half steps** of every limit on places, thick or thin,
   and more for a part that reaches further out than the links. A move that is allowed
   can be that far outside a limit on its way, though mostly it is half a step at the
   most. Draw nothing thinner either: give a post a radius of one and a half steps
   besides what there is to keep, or a machine that starts closer to it than that may
-  be let past it.
+  be let past it. What is thick enough it is not let past, but from that near it can
+  touch a corner on the way, by about half a step.
 - **Beside a singular pose,** where the joint can go out and back within a step, the
   steps are shorter and the check takes longer, and a move is refused where no step is
   short enough to follow the joint, or where the check would take more than 16384
@@ -228,8 +230,9 @@ if (auto check = seat.check(pose); !check.ok())
   the error none.
 - **Calibration.** With `joint_error` a pose has to be allowed with either or both
   joints off by that much either way. Those are the poses it looks at (nine for a
-  five-bar, three for a four-bar), so a pin or a post smaller than the error moves
-  the tool needs that distance as `keep`.
+  five-bar, three for a four-bar), and one between them can be nearer to something
+  small, or to a corner: by half of how far the error of each joint moves the tool,
+  added up. Leave that as `keep` too, besides the one and a half steps.
 - **The unit of length.** Any will do, if everything is in it. In float the linkage's
   links have to add up to between 1e-5 and 1e6 of it, or the workspace is not valid.
 
@@ -381,7 +384,7 @@ on it with the same names as in C++:
   "tool": [0.1, 0],
   "workspace": {
     "limits": [
-      { "name": "pin on crank A", "type": "point_side",
+      { "name": "pin on crank A", "type": "point_side", "keep": 0.012,
         "start": "pivot_a", "end": "knee_a", "point": "knee_b", "side": "left" },
       { "name": "bar to bracket", "type": "clearance", "keep": 0.025,
         "a": { "body": "distal_a", "outline": [[0, 0], [0.27, 0]], "radius": 0.015 },

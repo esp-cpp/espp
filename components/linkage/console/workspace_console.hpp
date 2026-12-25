@@ -536,6 +536,8 @@ template <typename Linkage> struct RuleReason {
         return (part == &rule.a ? "part A: " : "part B: ") + why;
       if (!part->is_valid())
         return "a radius must be 0 or more";
+      if (part->radius > Workspace<Linkage>::kFarthest * Traits::size(machine))
+        return "a radius is over 100 times the linkage's size";
       if (too_far(part->outline,
                   part->body == linkage::Body::Ground ? machine.config().pivot_a : Vector2d<T>()))
         return kTooFar;
@@ -564,6 +566,12 @@ std::string limit_reason(const Linkage &machine, const typename Workspace<Linkag
     return "";
   if (!(std::isfinite(limit.keep) && limit.keep >= 0))
     return "what to keep must be 0 or more";
+  using T = typename linkage::detail::Traits<Linkage>::Scalar;
+  if ((std::holds_alternative<linkage::PointRegion<T>>(limit.rule) ||
+       std::holds_alternative<linkage::PointSide<T>>(limit.rule) ||
+       std::holds_alternative<linkage::Clearance<T>>(limit.rule)) &&
+      limit.keep > Workspace<Linkage>::kFarthest * linkage::detail::Traits<Linkage>::size(machine))
+    return "what to keep is over 100 times the linkage's size";
   const std::string why = std::visit(RuleReason<Linkage>(machine), limit.rule);
   return why.empty() ? "it is not usable on this linkage" : why;
 }
@@ -694,7 +702,7 @@ std::string limits_json(const Linkage &machine, const Limits<Linkage> &config) {
   if (!machine.is_valid())
     reason = "the geometry is not usable";
   else if (rest.problem() == "joint_error")
-    reason = "the joint error must be 0 or more";
+    reason = "the joint error must be from 0 to 180 degrees";
   else if (rest.problem() == "max_step")
     reason = "the step to check moves in must be from 0.0006 to 5 degrees";
   else if (rest.problem() == "center")

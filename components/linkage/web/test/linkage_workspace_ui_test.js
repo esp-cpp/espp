@@ -442,7 +442,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.match(await status(), /^refused Past the linkage's stops, by 7\.\d\d°\. No limits are entered: only the linkage's stops and the calibration error count\.$/);
       assert.match(await page.text("#spaceShare"), /they leave (about [\d.]+|less than 1) %/);
       await page.set("#error_a", "-1");
-      assert.match(await status(), /^limits not usable .*the joint error must be 0 or more/);
+      assert.match(await status(), /^limits not usable .*the joint error must be from 0 to 180 degrees/);
       await usePreset("Lift-drive base corner leg");
       await page.set("#error_a", "5");
       await page.set("#qaNum", "61");
@@ -797,7 +797,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set(labelled("Part B is on"), "ground");
       assert.strictEqual(await status(), "in the workspace");
       await page.set("#error_a", "-1");
-      assert.match(await status(), /the joint error must be 0 or more/);
+      assert.match(await status(), /the joint error must be from 0 to 180 degrees/);
       await page.set("#error_a", "0.5");
     });
     await test("the rest of the workspace: calibration error, the middle of the travel, the step", async () => {

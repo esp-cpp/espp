@@ -731,6 +731,15 @@ TEST_CASE("limits_json: what is wrong with each limit, exactly when Workspace re
   const std::vector<V> bow{V(0, 0), V(1, 1), V(1, 0), V(0, 1)};
   CHECK(of_five(JointRange<double>{0, {0, 1}}) == "");
   CHECK(of_five(JointRange<double>{0, {0, 1}}, -1) == "what to keep must be 0 or more");
+  // what is too much has nothing else wrong with it
+  const std::string much = "what to keep is over 100 times the linkage's size";
+  const Part<double> on_tool{Body::Tool, {V(0, 0)}, 0.01};
+  CHECK(of_five(PointRegion<double>{.outline = {V(0, 0), V(1, 0), V(0, 1)}}, 200) == much);
+  CHECK(of_five(PointSide<double>{Point::PivotA, Point::KneeA, Point::KneeB, Side::Left}, 200) ==
+        much);
+  CHECK(of_five(Clearance<double>{on_tool, {Body::Ground, {V(0, 0)}, 0.01}}, 200) == much);
+  CHECK(of_five(Clearance<double>{on_tool, {Body::Ground, {V(0, 0)}, 200}}, 0) ==
+        "a radius is over 100 times the linkage's size");
   CHECK(of_five(JointRange<double>{0, {1, 0}}) ==
         "it must run from its lowest angle to its highest");
   CHECK(of_five(JointRange<double>{0, {0, 7}}) == "a whole turn or more limits nothing");
@@ -791,7 +800,8 @@ TEST_CASE("limits_json: what is wrong with each limit, exactly when Workspace re
     CHECK_FALSE(SeatSpace(machine, config).is_valid());
     return member(json, {"reason"}).text;
   };
-  CHECK(rest({.joint_error = V(-1, 0)}, five) == "the joint error must be 0 or more");
+  CHECK(rest({.joint_error = V(-1, 0)}, five) == "the joint error must be from 0 to 180 degrees");
+  CHECK(rest({.joint_error = V(0, 5)}, five) == "the joint error must be from 0 to 180 degrees");
   CHECK(rest({.center = V(90, 0)}, five) == "the middle of the travel must be within 8 turns");
   CHECK(rest({.max_step = 1}, five) ==
         "the step to check moves in must be from 0.0006 to 5 degrees");

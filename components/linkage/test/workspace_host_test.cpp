@@ -1109,6 +1109,15 @@ TEST_CASE("limits that make no sense: the workspace refuses everything") {
     config.limits[1].keep = keep;
     CHECK(refuses(config) == pin_limits()[1].name);
   }
+  // but as much as could be meant is fine, and torques and angles are in units of their own
+  config.limits[1].keep = 50 * 1.12;
+  CHECK(SeatSpace(five, config).is_valid());
+  CHECK(SeatSpace(five, {.joint_error = V(3.1, 3.1)}).is_valid());
+  CHECK(SeatSpace(five, {.limits = {{.name = "Nmm",
+                                     .rule = HoldingTorque<double>{V(0, 1), V(1e6, 1e6)},
+                                     .keep = 1e5}}})
+            .is_valid());
+  config.limits[1].keep = -0.001;
   config.limits[1].name.clear();
   CHECK_FALSE(refuses(config).empty());
   config.limits.assign(SeatSpace::kMaxLimits + 1, pin_limits()[0]);
@@ -1163,6 +1172,43 @@ TEST_CASE_TEMPLATE("a way to turn that cannot be told is not one of none", T, fl
   }
   CHECK(asked > 200);
   CHECK(same < asked);
+  // nor is a line from there, along which the joints would seem not to turn at all
+  int lines = 0;
+  const auto near = five.inverse(espp::Vector2d<T>(T(0.066), T(0.3)));
+  REQUIRE(near);
+  for (const T large : {T(1e8), T(1e17), T(1e30)}) {
+    for (int i = 0; i < 300; i++) {
+      const auto here = five.forward(espp::Vector2d<T>(large * (1 - T(i) / 1000), large));
+      if (!here || (sizeof(T) == 8 && large < T(1e10)))
+        continue;
+      CHECK_FALSE(seat.check_line(*here, near->tool).ok());
+      CHECK_FALSE(seat.check_move(*near, *here).ok()); // (which way there is not told either)
+      lines++;
+    }
+  }
+  CHECK(lines > 30);
+  // while a few turns, and a few hundred in double, are ordinary; a step is what decides
+  const T turns = 2 * std::numbers::pi_v<T>;
+  for (const T round : {T(0), turns, 10 * turns, 100 * turns}) {
+    auto from = five.forward(near->q + espp::Vector2d<T>(round, -round));
+    REQUIRE(from);
+    const auto down = seat.check_line(*from, espp::Vector2d<T>(T(0.066), T(0.25)));
+    CHECK(down.ok());
+    CHECK(seat.check_move(*from, *near).ok());
+  }
+  const T most_q = T(0.0043633231) / (2 * std::numeric_limits<T>::epsilon());
+  for (const T times : {T(0.5), T(2)}) {
+    const auto from = five.forward(espp::Vector2d<T>(most_q * times, 0)),
+               on = five.forward(espp::Vector2d<T>(most_q * times + T(0.25), 0));
+    const auto there = four.forward(most_q * times);
+    if (from && on) {
+      CHECK((seat.check_move(*from, *on).check.reason == espp::linkage::Reason::NoPose) ==
+            (times > 1));
+    }
+    if (there) {
+      CHECK(legs.check_move(*there, *there).ok() == (times < 1));
+    }
+  }
   // and a pose is in the place where it is
   const auto pose = five.inverse(espp::Vector2d<T>(T(0.066), T(0.3)));
   REQUIRE(pose);

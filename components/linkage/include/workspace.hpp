@@ -71,14 +71,17 @@ namespace espp {
  * of the poses a joint error stands for. (On a line the tool goes a quarter of it, but only
  * the one that is commanded, and not the joint.)
  *
- * So a move that is allowed can be a little outside a limit on its way: mostly by half a step
- * at the most, and never by more than one and a half. Leave one and a half steps as Limit::keep
- * of every limit on places, also of thick ones, whose corners are cut. A part that reaches out
- * past the links' ends moves further, by as many times as it is further out: leave that much
- * more. And draw nothing thinner than that: give a post a radius, or a wall half its thickness,
- * of one and a half steps, besides what there is to keep. A machine that starts between a
- * thinner one and where it should keep to is outside the limit already, and may be let past it,
- * for behind it is no further out (see below).
+ * So a move that starts inside the limits can be a little outside one on its way: mostly by
+ * half a step at the most, and never by more than one and a half. Leave one and a half steps as
+ * Limit::keep of every limit on places, also of thick ones, whose corners are cut. A part that
+ * reaches out past the links' ends moves further, by as many times as it is further out: leave
+ * that much more. So does the line of a PointSide through two points that are near each other.
+ *
+ * And draw nothing thinner than that: give a post a radius, or a wall half its thickness, of one
+ * and a half steps, besides what there is to keep. A machine that starts between a thinner one
+ * and where it should keep to is outside the limit already, and may be let past it, for behind
+ * it is no further out (see below). One that is thick enough it is not let past; but `keep` is
+ * used up then, and on the way it can touch a corner by about half a step.
  *
  * Beside a singular pose the joint, and the tool with it, can go out and come back within
  * a step: where a five-bar's distal links fold over each other or an arm is all but
@@ -132,8 +135,9 @@ namespace espp {
  *
  * <b>Calibration.</b> With Config::joint_error, a pose has to be allowed with either
  * or both joints off by that much either way, not only as commanded. Those poses
- * are checked and nothing between them, so something smaller than the distance the
- * error moves the tool can be missed: leave that much as Limit::keep round it.
+ * are checked and nothing between them. One between them can be nearer to something small, or
+ * to a corner, by half of how far the error of each joint moves the tool, added up. Leave that
+ * as Limit::keep as well, besides the one and a half steps.
  *
  * \section workspace_margins Margins
  *
@@ -462,7 +466,7 @@ public:
     Way way;
     if (!begin(from, way, move))
       return move;
-    if (!linkage_.matches(to)) {
+    if (!tells_steps(to.q) || !linkage_.matches(to)) {
       move.check = {.reason = Reason::NoPose};
       return move;
     }
@@ -472,13 +476,6 @@ public:
       const Scalar here = Traits::joint(from.q, i), there = Traits::joint(to.q, i);
       start[i] = motor_angle(here, i, here);
       turn[i] = motor_angle(there, i, start[i]) - start[i];
-      // angles so large that they round by more than a step do not tell what is between them
-      const Scalar rounding =
-          std::numeric_limits<Scalar>::epsilon() * (std::abs(here) + std::abs(there));
-      if (here != there && !(rounding <= config_.max_step)) {
-        move.check = {.reason = Reason::NoPose};
-        return move;
-      }
       most = std::max(most, std::abs(turn[i]));
     }
     if (!(most > 0)) {
@@ -1115,13 +1112,23 @@ protected:
     return !any_jumps(way.next(), way.poses[way.last], *turns);
   }
 
+  /// Whether angles are small enough to tell a step from the next, for what they round by. (What is
+  /// between larger ones comes out as nothing, and a move of nothing would be allowed.)
+  bool tells_steps(const Joints &q) const {
+    bool all = true;
+    for (size_t i = 0; i < Traits::kJoints; i++)
+      all = all && 2 * std::numeric_limits<Scalar>::epsilon() * std::abs(Traits::joint(q, i)) <=
+                       config_.max_step;
+    return all;
+  }
+
   /// Start a move from a pose, which may be outside.
   bool begin(const Pose &from, Way &way, Move &move) const {
     move.pose = from;
     if (!valid_)
       return false;
     const auto arms = Traits::arms_at(linkage_, from.q);
-    if (!Traits::matches(linkage_, from, arms)) {
+    if (!tells_steps(from.q) || !Traits::matches(linkage_, from, arms)) {
       move.check = {.reason = Reason::NoPose};
       return false;
     }

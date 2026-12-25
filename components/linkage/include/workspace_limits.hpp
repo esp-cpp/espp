@@ -108,6 +108,10 @@ template <std::floating_point T> struct PointRegion {
  * five-bar whose cranks are crossed stays crossed while each knee keeps to its
  * side of the other crank. The sign matters, not only the distance: past the
  * pin a pose is clear of it again, and unreachable.
+ *
+ * Between two poses of a move that are checked the line turns as well. Keep one and a half
+ * steps (see Workspace), and more when the third point is further from the two than they are
+ * from each other: by as many times.
  */
 template <std::floating_point T> struct PointSide {
   Point start{Point::PivotA}; ///< the line starts here
