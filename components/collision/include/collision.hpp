@@ -21,10 +21,14 @@ namespace collision {
  * use them. Only the hint is written: give each task its own.
  *
  * Everything is in one unit of length, whichever. In float the distance rounds by about a
- * millionth of the shapes' size and of how far they reach from their bodies' origins. It is the
- * larger shape that counts: a floor of 1 km rounds what stands on it by up to a millimetre, so
- * make none endless. How far the bodies are from the world's origin does not matter more than it
- * does to the frames themselves.
+ * millionth of the shapes' size, of how far they reach from their bodies' origins and of how far
+ * they are apart. How far they are from the world's origin does not matter more than it does to
+ * the frames themselves.
+ *
+ * Give the larger shape first where one is a lot larger, such as a floor. Its size does not make
+ * a distance too large then. As the second one it does: what is up to a millimetre into a floor
+ * of 1 km may be told to be apart from it. Either way more and more is refused that is apart when
+ * a shape is made as large as that, so make none endless.
  *
  * In float, cores that are nearly touching, to about 1/2000 of their size, are now and then told
  * to be nearer than they are, which refuses a limit that they keep. The radii are not a part of

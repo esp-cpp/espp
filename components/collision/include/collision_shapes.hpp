@@ -169,9 +169,8 @@ template <Vector V> struct Capsule {
 
 /// @brief A rectangle in the plane, a box in space, its sides along the body's axes.
 ///
-/// Make a floor or a wall as large as it has to be, not endless: distances round by its size, in
-/// float by up to a millimetre for 1 km. What stands far enough into an endless one may be told to
-/// be apart from it.
+/// A floor or a wall goes first in distance() and are_apart(), as the larger shape, and is made as
+/// large as it has to be and not endless: see there.
 template <Vector V> struct Box {
   V center{};            ///< in the body's frame
   V half{};              ///< half of its size along each axis, >= 0

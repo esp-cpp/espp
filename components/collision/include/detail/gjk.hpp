@@ -66,6 +66,8 @@ public:
   using T = ScalarOf<V>;
   /// The most steps. Boxes and the like take 3 to 6.
   static constexpr uint8_t kMostSteps = 32;
+  /// The most of them to find out whether two only touch.
+  static constexpr uint8_t kMostTurns = 6;
 
   Gjk(const A &a, const B &b, const Frame<V> &b_in_a)
       : a_(a)
@@ -163,9 +165,7 @@ private:
   }
   bool touches(const Simplex<V> &simplex) {
     const V square = unit(simplex.way);
-    if constexpr (VectorTraits<V>::kDimensions == 2) {
-      return touch_along(square) || touch_along(-square);
-    } else {
+    if constexpr (VectorTraits<V>::kDimensions == 3) {
       // if 0 is on a line between two corners, which way that plane is turned about it is not
       // known. (A third corner may be there for rounding only)
       V longest;
@@ -182,6 +182,8 @@ private:
       }
       // and if it is a thin triangle that is not known well either
       return touch_along(square) || touch_along(-square) || touch_about(unit(longest));
+    } else {
+      return touch_along(square) || touch_along(-square);
     }
   }
 
@@ -194,32 +196,41 @@ private:
   }
 
   /// Whether there is such a plane through a line. It is turned about that, from one point to
-  /// the next that is behind it, until there is none; or until it turned by more than half,
-  /// so that there are points all round the line.
+  /// the next that is behind it, until there is none; or a few times, as there are points all
+  /// round the line then, or it turns by less and less where a round shape is hardly behind it.
   bool touch_about(const V &line) requires(VectorTraits<V>::kDimensions == 3) {
-    if (!is_unit(line))
-      return false;
-    V first, last;
-    const uint8_t before = best_.steps;
-    for (V direction = square_to(line); is_unit(direction) && best_.steps < kMostSteps;
-         direction = unit(line.cross(last))) {
-      // the next point, as it is seen along the line
-      const V point = look(direction).between, beside = point - line * line.dot(point);
+    V direction = square_to(line);
+    for (uint8_t turns = 0; turns < kMostTurns; turns++) {
+      if (!is_unit(direction) || best_.steps >= kMostSteps)
+        return false;
+      const V behind = look(direction).between;
       if (!finite_ || apart_ >= -rounding_)
         return finite_;
-      if (best_.steps == before + 1)
-        first = beside;
-      if (line.dot(last.cross(first)) < -rounding_ * (largest(last) + largest(first)))
-        return false;
-      last = beside;
+      direction = unit(line.cross(behind));
     }
     return false;
   }
 
+  /// How far off a distance along a direction can be for rounding. That is less than rounding_
+  /// where the first shape is large but not along it: what stands on a floor.
+  T rounds_along(const V &direction) const {
+    constexpr T kOf = 8 * std::numeric_limits<T>::epsilon();
+    const V on_a = a_.support(direction), on_b = b_.support(b_in_a_.turn_to_body(-direction));
+    T most = kOf * largest(on_b);
+    for (size_t i = 0; i < VectorTraits<V>::kDimensions; i++)
+      most += kOf * std::abs(direction[i]) * (std::abs(on_a[i]) + std::abs(b_in_a_.origin[i]));
+    return most;
+  }
+
   Distance<V> nothing() const { return {.steps = best_.steps}; }
   Distance<V> measured(const Simplex<V> &simplex) {
+    if (best_.distance < 0) {
+      // 0 if that is only rounding, and else they may be a little into each other
+      if (best_.distance < -rounds_along(best_.normal))
+        return best_;
+      best_.distance = 0;
+    }
     best_.known = Known::Exactly;
-    best_.distance = std::max(best_.distance, T(0)); // two cores are not nearer than that
     best_.on_a = simplex.on_a();
     best_.on_b = simplex.on_b();
     return best_;

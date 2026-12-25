@@ -107,14 +107,22 @@ does all of that.
 
 ## How exact it is
 
-The distance rounds by about a millionth of the shapes' size in float (1e-15 in
-double), and that is all it can be too large by. It is the larger shape that counts, so
-do not make a floor "endless": one of 1 km rounds by up to a millimetre, and of
-something a third of a metre into one of 1000 km it is told that they are apart.
+The distance rounds by about a millionth of the shapes' size and of how far they are
+apart, in float (in double by about 1e-15 of that). That is all it can be too large by.
 
-Too small it can be by more, which refuses what would have been allowed. In float two
+**Give the larger shape first** where one is a lot larger, such as a floor or a wall. Its
+size does not make a distance too large then:
+
+| Up to how deep a crate in a floor may be told to be apart from it, in float | the floor first | the floor second |
+|---|---|---|
+| a floor of 20 m by 20 m | 0.0004 mm | 0.02 mm |
+| 2 km by 2 km | 0.0004 mm | 1.1 mm |
+| 2000 km by 2000 km | 0.0004 mm | 200 mm and more |
+
+Too small a distance can be by more, which refuses what would have been allowed. Over the
+last of those floors that is nearly everything, so do not make one endless. In float two
 boxes that are 1/10000 of their size apart are told to be nearer in about 1 of 3000
-poses, and none was at 1/1000. The radii are not a part of this, so to make shapes
+poses, and hardly ever at 1/1000. The radii are not a part of this, so to make shapes
 smaller by a radius of that much and give them that radius avoids it.
 
 ## What it costs
@@ -135,8 +143,8 @@ cycles each):
 | hulls of 40 points | 8000 | 1350 |
 
 Each two types of shapes that are checked against each other take about 4 KB of flash,
-and the first ones in space 7 KB. A `HullView` for all of them takes that once. The
-stack needs a little less than 1 KB.
+and the first ones in space 7 KB. A `HullView` for all of them takes that once. It
+needs up to 1.7 KB of stack.
 
 A circle or a sphere round each shape, checked first, is cheaper still when there are
 many pairs.
