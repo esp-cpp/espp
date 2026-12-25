@@ -1702,7 +1702,8 @@ void py_init_module_espp(py::module &m) {
                "between for very large or very small parts.")
           .def("normalized", &espp::Quaternion<float>::normalized,
                "*\n   * @brief This quaternion scaled to unit length.\n   * @return The unit "
-               "quaternion, or the identity if this one is zero.\n")
+               "quaternion, or the identity if this one is zero. All of it is not a number\n   *   "
+               "      if any part of this one is not, or is infinite.\n")
           .def("normalize", &espp::Quaternion<float>::normalize,
                "/ @brief Normalize in place (see normalized()). @return This quaternion.")
           .def(
@@ -1895,7 +1896,8 @@ void py_init_module_espp(py::module &m) {
                "between for very large or very small parts.")
           .def("normalized", &espp::Quaternion<double>::normalized,
                "*\n   * @brief This quaternion scaled to unit length.\n   * @return The unit "
-               "quaternion, or the identity if this one is zero.\n")
+               "quaternion, or the identity if this one is zero. All of it is not a number\n   *   "
+               "      if any part of this one is not, or is infinite.\n")
           .def("normalize", &espp::Quaternion<double>::normalize,
                "/ @brief Normalize in place (see normalized()). @return This quaternion.")
           .def(

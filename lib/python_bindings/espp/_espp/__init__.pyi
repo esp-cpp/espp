@@ -2678,7 +2678,8 @@ class Quaternion_float:
         """
         *
            * @brief This quaternion scaled to unit length.
-           * @return The unit quaternion, or the identity if this one is zero.
+           * @return The unit quaternion, or the identity if this one is zero. All of it is not a number
+           *         if any part of this one is not, or is infinite.
         """
     def rotate(self, v: Vector3d_float) -> Vector3d_float:
         """
@@ -2977,7 +2978,8 @@ class Quaternion_double:
         """
         *
            * @brief This quaternion scaled to unit length.
-           * @return The unit quaternion, or the identity if this one is zero.
+           * @return The unit quaternion, or the identity if this one is zero. All of it is not a number
+           *         if any part of this one is not, or is infinite.
         """
     def rotate(self, v: Vector3d_double) -> Vector3d_double:
         """
