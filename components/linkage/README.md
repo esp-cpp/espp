@@ -233,7 +233,8 @@ mechanical stops or a separate safety monitor. Two linkages that can hit each
 other need a check of their own (`linkage::gap()` takes parts of both, and is minus
 infinity when nothing can be told, so that no distance is taken to be kept). It needs a
 compiler that knows of infinity: with `-ffast-math`, `-Ofast` or `-ffinite-math-only` it
-does not compile, unless `-fno-finite-math-only` comes after them.
+does not compile, unless `-fno-finite-math-only` comes after them. It cannot see clang's
+`-fno-honor-nans` and `-fno-honor-infinities`, which do as much harm: leave them out.
 
 Measured in float on an ESP32-S3 at 240 MHz, built with `-O2` and with 32 KB of
 instruction cache:
