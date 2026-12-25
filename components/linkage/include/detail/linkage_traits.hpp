@@ -168,9 +168,7 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
       return std::nullopt;
     // The knees' ways, in the same three ways, or anywhere along the shorter of the two and
     // along the other as well.
-    const auto far = [&](const Joints &by) {
-      return by.x() * c.proximal_a + by.y() * c.proximal_b;
-    };
+    const auto go = [&](const Joints &by) { return by.x() * c.proximal_a + by.y() * c.proximal_b; };
     const Joints off(a[0].off, b[0].off);
     Joints turns_by = turned, stray(std::min(a[0].stray + 2 * a[0].off, a[0].change / 2),
                                     std::min(b[0].stray + 2 * b[0].off, b[0].change / 2));
@@ -183,24 +181,24 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     const Joints apart(a[0].beyond + 2 * a[0].off + (shorter_a ? std::abs(turned.x()) : T(0)),
                        b[0].beyond + 2 * b[0].off + (shorter_a ? T(0) : std::abs(turned.y()))),
         anywhere(a[0].most, b[0].most);
-    if (far(apart) < far(stray)) {
+    if (go(apart) < go(stray)) {
       stray = apart;
       turns_by = turned;
     }
-    if (!(far(stray) < far(anywhere))) {
+    if (!(go(stray) < go(anywhere))) {
       stray = anywhere;
       turns_by = {};
     }
-    Turns turns = limit(five, turns_by, a[0].most * c.proximal_a, b[0].most * c.proximal_b,
-                        stray * T(1.1), far(off), step);
+    Turns open = limit(five, turns_by, a[0].most * c.proximal_a, b[0].most * c.proximal_b,
+                       stray * T(1.1), go(off), step);
     // The tool on the line has the joint where that puts it, however near the knees are, unless
     // the distal links can have gone through being in line, to the other assembly. (Rounding may
     // take half of the room for that: with less, steps would be ever so short all the way.)
     const T sine = std::abs((pose.joint - pose.knee_a).cross(pose.joint - pose.knee_b)) *
                    five.inverse_.distal_a * five.inverse_.distal_b;
     const T uncertainly = a[1].off + b[1].off;
-    turns.held = 2 * uncertainly <= sine && a[1].most + b[1].most + uncertainly < sine;
-    return turns;
+    open.held = 2 * uncertainly <= sine && a[1].most + b[1].most + uncertainly < sine;
+    return open;
   }
 
   /// Whether the joint, or the tool, may be further than kSeen steps from both of two poses
@@ -233,7 +231,8 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
   }
 
   /// How far the joint, or the tool, may be in between from both of the poses that are looked
-  /// at, in steps. (Climbing from the worst of many random moves and lines found up to 1.4.)
+  /// at, in steps. (Rounding is an estimate, not a bound: climbing from the worst of many random
+  /// moves and lines, of links down to 1/2000 of each other, found up to 1.34.)
   static constexpr T kSeen{T(1.5)};
   static T rounding(const Linkage &five) {
     return linkage::detail::point_rounding(five.size_, five.config().pivot_a);
@@ -243,14 +242,14 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
   static Turns limit(const Linkage &five, const Joints &turn, T go_a, T go_b, const Joints &stray,
                      T off, T step) {
     const auto &c = five.config();
-    Turns turns{.turn = turn,
-                .stray = stray,
-                .most = (kSeen * step - go_a) / std::max(c.distal_a, five.reach_a_)};
-    turns.rounding = rounding(five) + off;
-    turns.solver = rounding(five) + off / 4; // (off along the path of the knee only)
-    turns.calm_squared = linkage::detail::calm_squared(c.distal_a, c.distal_b, go_a + go_b,
-                                                       turns.rounding, turns.solver, turns.most);
-    return turns;
+    Turns open{.turn = turn,
+               .stray = stray,
+               .most = (kSeen * step - go_a) / std::max(c.distal_a, five.reach_a_)};
+    open.rounding = rounding(five) + off;
+    open.solver = rounding(five) + off / 4; // (off along the path of the knee only)
+    open.calm_squared = linkage::detail::calm_squared(c.distal_a, c.distal_b, go_a + go_b,
+                                                      open.rounding, open.solver, open.most);
+    return open;
   }
 
   /// Whether a point is in one place whatever the joints do.
@@ -425,11 +424,11 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
     const T turn = pose.q - last.q, goes = std::abs(turn) * c.crank;
     const bool on_rocker = c.tool_link == Link::Rocker;
     // the joint is on that link too, and only the coupler goes along with the crank's pin
-    Turns turns{.turn = turn, .most = (kSeen * step - (on_rocker ? T(0) : goes)) / four.reach_};
-    turns.calm_squared = linkage::detail::calm_squared(on_rocker ? c.rocker : c.coupler,
-                                                       on_rocker ? c.coupler : c.rocker, goes,
-                                                       rounding(four), rounding(four), turns.most);
-    return turns;
+    Turns open{.turn = turn, .most = (kSeen * step - (on_rocker ? T(0) : goes)) / four.reach_};
+    open.calm_squared = linkage::detail::calm_squared(on_rocker ? c.rocker : c.coupler,
+                                                      on_rocker ? c.coupler : c.rocker, goes,
+                                                      rounding(four), rounding(four), open.most);
+    return open;
   }
   /// Whether the joint, or the tool, may be further than kSeen steps from both of two poses
   /// near each other in between.

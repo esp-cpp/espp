@@ -82,9 +82,11 @@ namespace espp {
  * Config::max_step of the linkage's size and its pivot's distance from the origin, added up:
  * 1/30000 of the size with the default step and a pivot near the origin, a hundred times that
  * with one a hundred sizes away. Moves are refused there, out of it as well: a machine found
- * that near has to be moved by other means, or checked in double. And beside a pose in which
- * links fold over each other float puts the joint itself some steps off, for check() too, if
- * the steps are much finer than the default or the pivots many sizes from the origin.
+ * that near has to be moved by other means, or checked in double. Lines are also refused with
+ * a five-bar's distal links in line and an arm straight to about 1/1000 at once. And beside a
+ * pose in which links fold over each other float puts the joint itself off, for check() too: by
+ * up to a few of the default steps, and by more of finer ones, with pivots many sizes from the
+ * origin, a link far shorter than the one it is pinned to, or a Config::center turns away.
  * linkage::Conditioning keeps a machine away from all of these.
  *
  * Which way round a joint turns is its motor's business: set Config::center to each

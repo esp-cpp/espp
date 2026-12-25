@@ -4137,10 +4137,12 @@ public:
   explicit Draws(unsigned seed)
       : rng_(seed) {}
   double between(double low, double high) { return low + (high - low) * (rng_() / 4294967296.0); }
-  /// Of any size as often, either way.
+  /// Of any size as often, and
+  double size(double low, double high) { return std::exp(between(std::log(low), std::log(high))); }
+  /// either way.
   double small(double low, double high) {
-    const double size = std::exp(between(std::log(low), std::log(high)));
-    return coin() ? size : -size;
+    const double by = size(low, high);
+    return coin() ? by : -by;
   }
   bool coin() { return (rng_() & 1024) != 0; }
   V in_box(double half) {
@@ -4334,6 +4336,44 @@ TEST_CASE("nor on a line along which an arm stays folded, in float") {
   CHECK(furthest_unseen(five, *to, *from, true, V(0, 0), m.max_step) < 1.5);
 }
 
+TEST_CASE("nor with a link far shorter than the one it is pinned to, in float") {
+  // the solver has where they are pinned from the longer one's length squared, so rounding puts
+  // it off by as many times more as that is longer: a rocker of a thousandth of the coupler
+  const FourBar<float> four({.pivot_b = vec<float>(V(0.0075533013, 0.00057042035)),
+                             .crank = 0.0067061856f,
+                             .coupler = 0.0080832029f,
+                             .rocker = 9.741797e-06f,
+                             .closure = Side::Left,
+                             .tool_link = espp::linkage::Link::Rocker,
+                             .tool = vec<float>(V(0.043974094, 0.0002148682))});
+  const auto start = four.forward(-1.1208677f), end = four.forward(-1.1208599f);
+  REQUIRE(start);
+  REQUIRE(end);
+  CHECK(furthest_unseen(four, *start, *end, 0, 0.0043633231) < 1.5);
+  CHECK(furthest_unseen(four, *end, *start, 0, 0.0043633231) < 1.5);
+  // and lines that end with arm A straight, the tool next to its knee
+  const FiveMove straight[]{{.pivot_b = V(-0.0049193357, 0.00051709625),
+                             .links = {0.0010182481, 0.00052457023, 0.0045832871, 0.0011824138},
+                             .tool = V(-0.0005256593, 1.5247355e-08),
+                             .bends = "--",
+                             .from = V(1.870976, 0.24170674),
+                             .to = V(-0.00029928377, 0.00097441283)}, // the tool
+                            {.pivot_b = V(0.10737799, -1.0036414),
+                             .links = {1.0094576, 0.13341539, 0.60139591, 0.24088001},
+                             .tool = V(-0.13465795, -8.9348236e-05),
+                             .bends = "++",
+                             .from = V(-2.0478404, 2.3155883),
+                             .to = V(-0.4628529, -0.89849234)}};
+  for (const auto &m : straight) {
+    const auto five = machine<float>(m);
+    const auto from = five.forward(vec<float>(m.from));
+    REQUIRE(from);
+    auto to = *from;
+    to.tool = vec<float>(m.to);
+    CHECK(furthest_unseen(five, *from, to, true, V(0, 0), m.max_step) < 1.5);
+  }
+}
+
 TEST_CASE_TEMPLATE("nor wherever else it was searched for", T, float, double) {
   // moves and lines past the place where the knees meet or are nearest, or the crank's pin and
   // pivot B: with arms that end to end are just as long as the base, and links that fold there
@@ -4361,8 +4401,8 @@ TEST_CASE_TEMPLATE("nor wherever else it was searched for", T, float, double) {
     // so that one of the poses with an error gets there, the arms turning against each other
     const int which = static_cast<int>(draws.between(0, 9));
     const V there(error.x() * (which % 3 - 1), std::numbers::pi + error.y() * (which / 3 - 1));
-    const double turn = std::abs(draws.small(0.1, 3)) * max_step * (draws.coin() ? 1 : -1),
-                 first = draws.between(0, 1), uneven = draws.small(1e-4, 0.5);
+    const double turn = draws.small(0.1, 3) * max_step, first = draws.between(0, 1),
+                 uneven = draws.small(1e-4, 0.5);
     const V way(turn, -turn * (i % 3 == 0 ? 1 : 1 + uneven));
     const auto from = five.forward(vec<T>(there - way * first)),
                to = five.forward(vec<T>(there + way * (1 - first)));
@@ -4397,8 +4437,7 @@ TEST_CASE_TEMPLATE("nor wherever else it was searched for", T, float, double) {
          .closure = i % 4 < 2 ? Side::Left : Side::Right,
          .tool_link = draws.coin() ? espp::linkage::Link::Rocker : espp::linkage::Link::Coupler,
          .tool = vec<T>(tool)});
-    const double turn = std::abs(draws.small(0.1, 6)) * max_step * (draws.coin() ? 1 : -1),
-                 first = draws.between(0, 1),
+    const double turn = draws.small(0.1, 6) * max_step, first = draws.between(0, 1),
                  there = error * (static_cast<int>(draws.between(0, 3)) - 1);
     if (four.config().template cast<double>().opposite_links_equal())
       continue;
@@ -4421,31 +4460,35 @@ TEST_CASE_TEMPLATE("nor wherever else it was searched for", T, float, double) {
 
 TEST_CASE_TEMPLATE("a link turns no more than it is said to", T, float, double) {
   // two links from one place to another that goes along a parabola, their ends near each other
-  // or as far apart as they reach, or nearly: against their directions all along it. What it is
-  // told is all off by the same, as rounding may have it.
+  // or as far apart as they reach, or nearly: against their directions all along it. It is told
+  // what the solver makes of ends that are off by as much as rounding may have them.
   using espp::linkage::detail::angle_of;
   using espp::linkage::detail::chain_turns;
   using espp::linkage::detail::direction;
+  using espp::linkage::detail::LinkPair;
   using espp::linkage::detail::most_turned;
   using espp::linkage::detail::Span;
   const auto to = [](double value) { return static_cast<T>(value); };
   Draws draws(7);
   int known = 0, tight = 0;
   for (int i = 0; i < 12000; i++) {
-    const double first = draws.between(0.05, 0.4), ratio = std::exp(draws.between(-1.5, 1.5)),
-                 second = i % 3 == 0 ? first : first * ratio, nearest = std::abs(first - second),
-                 furthest = first + second,
+    const double one = to(draws.between(0.05, 0.4)), // (as long as T has them)
+        ratio = i % 7 < 4 ? draws.size(0.2, 5) : draws.size(1e-3, 1e3),
+                 other = i % 3 == 0 ? one : static_cast<double>(to(one * ratio)), first = one,
+                 second = other, nearest = std::abs(first - second), furthest = first + second,
                  into = std::exp(draws.between(std::log(1e-8), 0)) * 0.99,
                  apart = i % 2 == 0 ? nearest + (furthest - nearest) * into
                                     : furthest - (furthest - nearest) * into,
-                 goes = std::exp(draws.between(std::log(1e-8), std::log(0.05))),
+                 goes = std::min(first, second) * draws.size(1e-8, 0.3),
                  bends = goes * draws.between(0, 1),
-                 off = std::exp(draws.between(std::log(2e-7), std::log(1e-4)));
+                 moved = i % 4 == 0 ? 0 : draws.size(1e-7, 1e-4),
+                 // (and by what is worked out from there, which rounds as well)
+        off = moved + 2 * furthest * std::numeric_limits<T>::epsilon();
     const double a = draws.between(-3, 3), b = draws.between(-3, 3), c = draws.between(-3, 3),
                  d = draws.between(-3, 3);
     const V middle = direction(a) * apart, way = direction(b) * goes,
             bow = direction(c) * (i % 5 == 0 ? 0 : bends), // its second derivative
-        shift = direction(d) * (i % 4 == 0 ? 0 : off * 0.9);
+        shift = direction(d) * moved;
     const auto at = [&](double share) {
       return middle + way * (share - 0.5) + bow * (share * (share - 1) / 2);
     };
@@ -4463,9 +4506,9 @@ TEST_CASE_TEMPLATE("a link turns no more than it is said to", T, float, double) 
         angles[which][k] = k == 0 ? angle : espp::unwrap_angle(angle, angles[which][k - 1]);
       }
     }
-    // what the links are where it is told that they are
-    const V told = at(1) + shift, pin = where_links_meet(V(0, 0), first, told, second, true);
-    if (!closes || !std::isfinite(pin.x()))
+    const V told = at(1) + shift;
+    espp::Vector2d<T> pin;
+    if (!closes || !LinkPair<T>(to(first), to(second), to(off)).pin({}, vec<T>(told), true, pin))
       continue;
     for (int which = 0; which < 2; which++) {
       const auto &all = angles[which];
@@ -4483,21 +4526,27 @@ TEST_CASE_TEMPLATE("a link turns no more than it is said to", T, float, double) 
     CAPTURE(i);
     for (const T enough : {infinity, T(0)}) { // without a closer look and with one
       const auto turns =
-          chain_turns<T>({to(first), to(second)}, {vec<T>(pin), vec<T>(told - pin)}, span,
+          chain_turns<T>({to(first), to(second)}, {pin, vec<T>(told) - pin}, span,
                          {vec<T>(way + bow / 2), to((way + bow / 2).magnitude() + bow.magnitude()),
                           to(bow.magnitude())},
                          to(end[0] - start[0]), {enough, enough});
       for (int which = 0; which < 2; which++) {
         CAPTURE(which);
-        const double most = static_cast<double>(turns[which].most) * 1.001 + 1e-6,
-                     beyond = static_cast<double>(turns[which].beyond) * 1.001 + 1e-6,
-                     uneven = static_cast<double>(turns[which].stray) * 1.001 + 1e-6,
+        // (rounding by a good part of a link also changes a little how fast it turns there)
+        const double most = static_cast<double>(turns[which].most) * 1.01 + 1e-6,
+                     beyond = static_cast<double>(turns[which].beyond) * 1.01 + 1e-6,
+                     uneven = static_cast<double>(turns[which].stray) * 1.01 + 1e-6,
                      further = std::max(start[which], end[which]),
                      nearer = std::min(start[which], end[which]);
         CHECK(most >= high[which] - low[which]);
         CHECK(beyond >= high[which] - further);
         CHECK(beyond >= nearer - low[which]);
         CHECK(uneven >= stray[which]);
+        // and how far the solver can have put it from where it is
+        const auto seen = which == 0 ? pin : vec<T>(told) - pin;
+        CHECK(static_cast<double>(turns[which].off) * 1.01 + 1e-6 >=
+              std::abs(std::remainder(angle_of(V(seen.x(), seen.y())) - end[which],
+                                      2 * std::numbers::pi)));
         known += std::isfinite(turns[which].most);
         tight += static_cast<double>(turns[which].most) <
                  4 * (high[which] - low[which]) + 4 * std::sqrt(off);
@@ -4525,6 +4574,13 @@ TEST_CASE_TEMPLATE("a link turns no more than it is said to", T, float, double) 
   CHECK(static_cast<double>(aside.most) > std::acos(0.7454) - std::acos(0.8214));
   CHECK(static_cast<double>(aside.most) < 0.13);
   CHECK(static_cast<double>(aside.beyond) > std::acos(0.7454) - std::acos(0.8056) - 1e-3);
+  // and past there, where it turns the more the further out they are: rounding may have them so
+  const auto past = most_turned<T>(T(0.0671), T(0.0116),
+                                   {vec<T>(V(0.0676, 0)), vec<T>(V(8e-4, 0)), 0, 0, T(2e-4)});
+  const auto angle_at = [](double apart) {
+    return std::acos((0.0671 * 0.0671 + apart * apart - 0.0116 * 0.0116) / (2 * 0.0671 * apart));
+  };
+  CHECK(static_cast<double>(past.most) > (angle_at(0.0670) - angle_at(0.0678)) * 0.999);
   // Beside a fold rounding counts by its root, and by no more than the step is long: 1e-6 on the
   // way out from a gap of 1e-3 turns it by about as much more, 1e-6 from the fold by the root.
   const auto out = [&](double gap, double goes, double off) {
