@@ -176,8 +176,10 @@ template <std::floating_point T> Approach<T> approach(const Span<T> &span) {
   how.clear = how.nearest - span.stray - span.off;
   if (!(how.clear > 0))
     return how;
-  const T nearer_by = how.nearest / how.clear,
-          across = std::abs(now.cross(way)) + span.off * (std::abs(way.x()) + std::abs(way.y()));
+  // with the ends off, a way to the side goes nearer or further as well
+  const T aside = span.off * (std::abs(way.x()) + std::abs(way.y()));
+  how.wide += 2 * aside / (furthest + how.nearest);
+  const T nearer_by = how.nearest / how.clear, across = std::abs(now.cross(way)) + aside;
   how.turn = across * nearer_by * nearer_by / ahead + 2 * span.sideways / how.clear;
   return how;
 }
@@ -201,13 +203,15 @@ template <std::floating_point T> struct Range {
  * turn most there, and no further than the step is long.
  * @param first The first link, and
  * @param second the second.
- * @param span The ends of the chain.
+ * @param chain The ends of the chain.
  */
-template <std::floating_point T> Range<T> most_turned(T first, T second, const Span<T> &span) {
+template <std::floating_point T> Range<T> most_turned(T first, T second, const Span<T> &chain) {
+  const T sum = first + second, differ = std::abs(first - second), all = sum - differ;
+  Span<T> span = chain;
+  span.off += 2 * std::numeric_limits<T>::epsilon() * sum; // what is worked out here rounds as well
   const Approach<T> how = approach(span);
   if (!(how.clear > 0))
     return {};
-  const T sum = first + second, differ = std::abs(first - second), all = sum - differ;
   // by how much the ends are further than folded, or nearer than stretched: the nearer of those
   const bool folded = how.nearest * how.nearest < first * first + second * second;
   const T high = how.nearest + how.wide + span.stray, low = how.nearest - span.stray;

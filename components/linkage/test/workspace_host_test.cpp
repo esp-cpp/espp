@@ -4523,8 +4523,8 @@ TEST_CASE_TEMPLATE("a link turns no more than it is said to", T, float, double) 
                  goes = std::min(first, second) * draws.size(1e-8, 0.3),
                  bends = goes * draws.between(0, 1),
                  moved = i % 4 == 0 ? 0 : draws.size(1e-7, 1e-4),
-                 // (and by what is worked out from there, which rounds as well)
-        off = moved + 2 * furthest * std::numeric_limits<T>::epsilon();
+                 // (and by the rounding of the place that it is told)
+        off = moved + furthest * std::numeric_limits<T>::epsilon();
     const double a = draws.between(-3, 3), b = draws.between(-3, 3), c = draws.between(-3, 3),
                  d = draws.between(-3, 3);
     const V middle = direction(a) * apart, way = direction(b) * goes,
@@ -4565,6 +4565,16 @@ TEST_CASE_TEMPLATE("a link turns no more than it is said to", T, float, double) 
     const Span<T> span{vec<T>(told), vec<T>(way), to(bent), to(bent), to(off)};
     const T infinity = std::numeric_limits<T>::infinity();
     CAPTURE(i);
+    // the closer look by itself, told no more than how far off that place is: what it rounds by
+    // itself is its own business
+    const auto place = vec<T>(told);
+    const double by = V(place.x(), place.y()).distance(at(1)) * 1.0001;
+    const Span<T> known_to{place, vec<T>(way), to(bent), to(bent), to(by)};
+    for (int which = 0; which < 2; which++) {
+      const auto closer = which == 0 ? most_turned(to(first), to(second), known_to)
+                                     : most_turned(to(second), to(first), known_to);
+      CHECK(static_cast<double>(closer.most) * 1.01 + 1e-6 >= high[which] - low[which]);
+    }
     for (const T enough : {infinity, T(0)}) { // without a closer look and with one
       const auto turns =
           chain_turns<T>({to(first), to(second)}, {pin, vec<T>(told) - pin}, span,
@@ -4622,6 +4632,15 @@ TEST_CASE_TEMPLATE("a link turns no more than it is said to", T, float, double) 
     return std::acos((0.0671 * 0.0671 + apart * apart - 0.0116 * 0.0116) / (2 * 0.0671 * apart));
   };
   CHECK(static_cast<double>(past.most) > (angle_at(0.0670) - angle_at(0.0678)) * 0.999);
+  // and a way to the side, which goes out or in as well when the ends are off to that side
+  const auto sideways =
+      most_turned<T>(T(0.2), T(0.9), {vec<T>(V(0.75, 0)), vec<T>(V(0, 1e-3)), 0, 0, T(4e-3)});
+  const auto turned_to = [](const V &end) {
+    const double apart = end.magnitude();
+    return angle_of(end) + std::acos((0.2 * 0.2 + apart * apart - 0.9 * 0.9) / (2 * 0.2 * apart));
+  };
+  CHECK(static_cast<double>(sideways.most) >
+        std::abs(turned_to(V(0.75, -4e-3)) - turned_to(V(0.75, -5e-3))) * 0.999);
   // Beside a fold rounding counts by its root, and by no more than the step is long: 1e-6 on the
   // way out from a gap of 1e-3 turns it by about as much more, 1e-6 from the fold by the root.
   const auto out = [&](double gap, double goes, double off) {
