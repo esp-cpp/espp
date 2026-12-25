@@ -1206,6 +1206,48 @@ TEST_CASE_TEMPLATE("nothing is said of what is not a shape or a place", T, float
   Frame<V> typed_off = there; // an eighth of a turn, to three digits
   typed_off.axes = {V(T(0.707), T(0.707), 0), V(T(-0.707), T(0.707), 0), V(0, 0, 1)};
   refused(plate, here, ball, typed_off);
+  // each axis by itself: ones that are too short and too long add up to as much, and so do ones
+  // that are not square to each other, with a sign that was typed wrong, or that are mirrored
+  const T h = half_root;
+  for (const auto &axes : std::vector<std::array<V, 3>>{
+           {V(h, h, 0), V(h, h, 0), V(0, 0, 1)},
+           {V(h, h, 0), V(h, -h, 0), V(0, 0, 1)},
+           {V(1, 0, 0), V(0, 1, 0), V(0, 0, -1)},
+           {V(1, 0, 0), V(0, 0, 1), V(0, 1, 0)},
+           {V(0, 0, 0), V(0, std::sqrt(T(1.5)), 0), V(0, 0, std::sqrt(T(1.5)))},
+           {V(T(0.99), 0, 0), V(0, std::sqrt(T(1.00995)), 0), V(0, 0, std::sqrt(T(1.00995)))},
+           {V(1, 0, 0), V(1, 0, 0), V(1, 0, 0)},
+           {V(2, 0, 0), V(0, T(0.5), 0), V(0, 0, 1)},
+           {V(1, 0, 0), V(T(0.01), std::sqrt(T(0.9999)), 0), V(0, 0, 1)}}) {
+    Frame<V> bent = there;
+    bent.axes = axes;
+    refused(plate, here, ball, bent);
+    refused(plate, bent, ball, here);
+  }
+  // how much is let through for what is typed or rounded: a tenth of a millimetre on 2 m
+  for (int which = 0; which < 3; which++) {
+    for (const T off : {T(2e-5), T(-2e-5), T(2e-4), T(-2e-4)}) {
+      Frame<V> nearly = there, tilted = there;
+      nearly.axes[which] = nearly.axes[which] * (1 + off);
+      tilted.axes[which] = tilted.axes[which] + tilted.axes[(which + 1) % 3] * off;
+      const bool taken = std::abs(off) < T(1e-4);
+      CHECK((distance(plate, here, ball, nearly).known == Known::Exactly) == taken);
+      CHECK((distance(plate, here, ball, tilted).known == Known::Exactly) == taken);
+      const Frame<W> flat{.origin = W(1, 0), .along = W(1 + off, 0)};
+      CHECK((distance(Ball<W>{}, at<T>(0, 0), Ball<W>{}, flat).known == Known::Exactly) == taken);
+    }
+  }
+  for (const T size : {T(0.85), T(0.92), T(1.08), T(1.15)}) { // of a quaternion, a tenth
+    const auto known = distance(plate, here, ball, turned(size, 0, 0, 0)).known;
+    CHECK((known == Known::Exactly) == (std::abs(size - 1) < T(0.1)));
+  }
+  // frames that are composed a hundred times on end are still ones
+  auto far_on = at<T>(D3());
+  const auto step = Frame<V>::from(V(), Quaternion<T>(T(0.9), T(0.3), T(-0.2), T(0.25)));
+  for (int i = 0; i < 100; i++)
+    far_on = far_on.compose(step);
+  far_on.origin = V(1, 0, 0);
+  CHECK(distance(ball, here, plate, far_on).known == Known::Exactly);
   // and what is too large to be multiplied is not less than it is
   const T most = std::numeric_limits<T>::max();
   const Ball<V> inside{.radius = most / 100};

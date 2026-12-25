@@ -252,15 +252,19 @@ private:
   bool finite_{true};
 };
 
-/// Whether a frame only turns things, so that they keep their size: its axes have a length of 1, in
-/// the middle. (Neither zeros nor what is not a number, nor numbers that were typed off.)
+/// How far off a frame may be from one that only turns things, which keep their size and shape
+/// then: what it rounds by, and no more than 0.1 mm on 2 m.
+template <std::floating_point T> constexpr T kBent = T(1e-4);
+/// Whether a frame is one, so its axes are unit vectors that are square to each other and the right
+/// way round. (Not so are zeros, what is not a number, and what was typed off or left out.)
 template <std::floating_point T> bool only_turns(const Frame<Vector2d<T>> &frame) {
-  return std::abs(frame.along.magnitude_squared() - 1) <= T(1e-4);
+  return std::abs(frame.along.magnitude_squared() - 1) <= kBent<T>;
 }
 template <std::floating_point T> bool only_turns(const Frame<Vector3d<T>> &frame) {
-  const T sum = frame.axes[0].magnitude_squared() + frame.axes[1].magnitude_squared() +
-                frame.axes[2].magnitude_squared();
-  return std::abs(sum - 3) <= T(3e-4);
+  const auto &[x, y, z] = frame.axes;
+  return std::abs(x.magnitude_squared() - 1) <= kBent<T> &&
+         std::abs(y.magnitude_squared() - 1) <= kBent<T> && std::abs(x.dot(y)) <= kBent<T> &&
+         (x.cross(y) - z).magnitude_squared() <= kBent<T> * kBent<T>;
 }
 
 /// How far apart two cores are, in the first one's frame. `hint` is in the world, and zero

@@ -47,8 +47,8 @@ the furthest one in a direction: see the wheel in the [example](./example).
 
 A `Frame` says where a body is, made from a `Pose2d`, or from a position and a
 `Quaternion`. `frame.compose(inner)` is a body that is fixed to another one. Make
-frames from poses again now and then: one that was composed thousands of times on
-end is not quite a turn any more, and gives distances that are too large.
+frames from poses again now and then: in float one that was composed over a hundred
+times on end may not quite be a turn any more, and nothing is said of what is there.
 
 ## How far apart
 
@@ -100,7 +100,8 @@ finite.
 
 That needs a compiler that knows of infinity: with `-ffast-math`, `-Ofast` or
 `-ffinite-math-only` the component does not compile. Add `-fno-finite-math-only` after
-those to use the rest of them.
+those to use the rest of them. It cannot see clang's `-fno-honor-nans` and
+`-fno-honor-infinities`, which do as much harm: leave them out.
 
 ## Moving things
 
@@ -151,10 +152,10 @@ nearly parallel, take more, and 32 at the most. A step looks at every point of a
 |---|---|---|
 | rectangles | 10 µs | 1.9 µs |
 | polygons of 20 corners | 21 µs | 4.6 µs |
-| capsules in space | 12 µs | 2.9 µs |
-| boxes in space | 22 µs | 3.2 µs |
-| hulls of 8 points | 23 µs | 4.4 µs |
-| hulls of 40 points | 53 µs | 9.8 µs |
+| capsules in space | 12 µs | 3.2 µs |
+| boxes in space | 23 µs | 3.4 µs |
+| hulls of 8 points | 24 µs | 4.7 µs |
+| hulls of 40 points | 53 µs | 10 µs |
 
 Each two types of shapes that are checked against each other take about 4 KB of flash,
 and the first ones in space 7 KB. A `HullView` for all of them takes that once. It
