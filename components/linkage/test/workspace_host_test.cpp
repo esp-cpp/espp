@@ -956,7 +956,7 @@ TEST_CASE("the joint error: a pose has to be allowed with the calibration out") 
   CHECK(edge.pose.tool.y() > 0.57);
   CHECK(bare.check(edge.pose).reason == SeatReason::NoPose);
   CHECK(bare.check(edge.pose).margin == 0); // no telling how far
-  CHECK(why(bare, bare.check(edge.pose)) == "the links cannot get there");
+  CHECK(why(bare, bare.check(edge.pose)) == "the links cannot get there, or not be followed there");
   // and a machine standing there can still come away
   const auto away = bare.check_line(edge.pose, V(0.066, 0.4));
   CHECK(away.ok());
@@ -1089,6 +1089,7 @@ TEST_CASE("limits that make no sense: the workspace refuses everything") {
   rule(Clearance<double>{pin, pin}); // on one body
   rule(Clearance<double>{pin, {}});
   rule(Clearance<double>{pin, {.outline = rectangle(0, 0, 1, 1), .radius = -1}});
+  rule(Clearance<double>{pin, {.outline = rectangle(0, 0, 1, 1), .radius = 1000}});
   rule(Clearance<double>{pin, {.body = Body::Rocker, .outline = {V(0, 0)}}});
   rule(Conditioning<double>{});
   rule(Conditioning<double>{.holding = 1});
@@ -1097,12 +1098,14 @@ TEST_CASE("limits that make no sense: the workspace refuses everything") {
   rule(SeatSpace::Custom{});
   CHECK(refuses({.joint_error = V(-0.1, 0)}) == "joint_error");
   CHECK(refuses({.joint_error = V(0, kNan)}) == "joint_error");
+  CHECK(refuses({.joint_error = V(5, 0)}) == "joint_error"); // degrees
   CHECK(refuses({.center = V(0, kInfinity)}) == "center");
   CHECK(refuses({.max_step = 0}) == "max_step");
   CHECK(refuses({.max_step = kNan}) == "max_step");
   CHECK(refuses({.max_step = 0.25}) == "max_step"); // degrees
   auto config = SeatSpace::Config{.limits = pin_limits()};
-  for (const double keep : {kNan, kInfinity, -0.001}) { // less than 0 would loosen it
+  // (less than 0 would loosen it, and further than anything is may as well be the wrong unit)
+  for (const double keep : {kNan, kInfinity, -0.001, 1000.0, 1e30}) {
     config.limits[1].keep = keep;
     CHECK(refuses(config) == pin_limits()[1].name);
   }
@@ -1123,6 +1126,47 @@ TEST_CASE("limits that make no sense: the workspace refuses everything") {
       Four(golden_four_bar::corner().config),
       {.limits = {{.name = "?", .rule = JointRegion<double>{stem_range::joint_outline()}}}});
   CHECK_FALSE(corner.is_valid());
+}
+
+TEST_CASE_TEMPLATE("a way to turn that cannot be told is not one of none", T, float, double) {
+  // angles so large that what is between them is not a number, or rounds to nothing
+  const FourBar<T> four({.pivot_b = espp::Vector2d<T>(T(0.3), 0),
+                         .crank = T(0.1),
+                         .coupler = T(0.28),
+                         .rocker = T(0.16),
+                         .closure = Side::Left,
+                         .tool = espp::Vector2d<T>(T(0.05), T(0.08))});
+  const auto five = FiveBar<T>(stem().config().template cast<T>());
+  const Workspace<FourBar<T>> legs(four, {});
+  const Workspace<FiveBar<T>> seat(five, {});
+  const T most = std::numeric_limits<T>::max();
+  int asked = 0, same = 0;
+  for (const T large : {most, most / 2, T(1e9), T(1e17), T(1e30)}) {
+    for (int i = 0; i < 400; i++) {
+      const T q = large * (1 - T(i) / 1000), away = i % 2 == 0 ? -q : q + 100;
+      const auto from = four.forward(q), to = four.forward(away);
+      if (from && to && legs.check(*from).ok()) {
+        const auto move = legs.check_move(*from, *to);
+        // (it is where it is, or it was shown that it gets there)
+        CHECK((!move.ok() || move.pose.tool.distance(to->tool) < T(0.02)));
+        asked++;
+        same += move.ok();
+      }
+      const auto here = five.forward(espp::Vector2d<T>(q, q)),
+                 there = five.forward(espp::Vector2d<T>(away, q));
+      if (here && there && seat.check(*here).ok()) {
+        const auto move = seat.check_move(*here, *there);
+        CHECK((!move.ok() || move.pose.tool.distance(there->tool) < T(0.02)));
+        asked++;
+      }
+    }
+  }
+  CHECK(asked > 200);
+  CHECK(same < asked);
+  // and a pose is in the place where it is
+  const auto pose = five.inverse(espp::Vector2d<T>(T(0.066), T(0.3)));
+  REQUIRE(pose);
+  CHECK(seat.check_move(*pose, *pose).ok());
 }
 
 TEST_CASE("poses and targets that are not finite are refused") {
@@ -4197,6 +4241,53 @@ template <std::floating_point T> FourBar<T> machine(const FourMove &m) {
                      .tool = vec<T>(m.tool)});
 }
 } // namespace
+
+TEST_CASE_TEMPLATE("a post as thick as the docs ask for is not let past", T, float, double) {
+  // with one and a half steps to keep, moves right through its middle that begin anywhere, also
+  // right in front of it; and one of any thickness not when they begin where they keep to
+  Draws draws(1035);
+  int asked = 0, close = 0;
+  for (int i = 0; i < 4000; i++) {
+    const bool thin = i % 2 == 0;
+    std::array<double, 4> links{};
+    std::generate(links.begin(), links.end(), [&] { return draws.between(0.12, 0.4); });
+    const double base = draws.between(0.02, 0.4), away = draws.between(-0.05, 0.2),
+                 aside = draws.between(-0.1, 0.1), q_a = draws.between(-3, 3),
+                 q_b = draws.between(-3, 3), a = draws.between(-0.3, 0.3),
+                 b = draws.between(-0.3, 0.3), share = draws.between(0.02, 0.5);
+    const auto five = five_bar<T>(base, links, V(away, aside), i % 3 == 0 ? "+-" : "++",
+                                  i % 5 < 2 ? Side::Left : Side::Right);
+    const V start(q_a, q_b), turn(a, b);
+    const auto from = five.forward(vec<T>(start)),
+               there = five.forward(vec<T>(start + turn * share)),
+               to = five.forward(vec<T>(start + turn));
+    if (!from || !there || !to)
+      continue;
+    const double size = links[0] + links[1] + links[2] + links[3] + V(away, aside).magnitude(),
+                 step = 0.0043633231 * size;
+    const T radius = static_cast<T>((thin ? 0.05 : 1.5) * step), keep = static_cast<T>(1.5 * step);
+    const auto far = [&](const auto &pose) { return pose->tool.distance(there->tool); };
+    if (far(from) <= radius || far(to) <= radius)
+      continue; // it would begin or end in it
+    using Space = Workspace<FiveBar<T>>;
+    const Space space(
+        five, {.limits = {{.name = "post",
+                           .rule = Clearance<T>{{.body = Body::Tool, .outline = {vec<T>(V(0, 0))}},
+                                                {.outline = {there->tool}, .radius = radius}},
+                           .keep = keep}}});
+    REQUIRE(space.is_valid());
+    const auto move = space.check_move(*from, *to);
+    CAPTURE(i);
+    if (thin)
+      CHECK_FALSE((move.ok() && move.inside));
+    else
+      CHECK_FALSE(move.ok());
+    asked++;
+    close += far(from) <= radius + keep;
+  }
+  CHECK(asked > 300);
+  CHECK(close > 20);
+}
 
 TEST_CASE_TEMPLATE("nor in the worst single steps that were found", T, float, double) {
   // by climbing from random ones: beside a fold, where rounding by far less than a step puts the

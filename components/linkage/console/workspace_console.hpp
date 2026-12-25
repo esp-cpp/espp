@@ -640,9 +640,10 @@ LinkStep link_step(const FourBar<T> &four, const linkage::Body &body, double tur
   }
 }
 
-/// The furthest that what a limit is about may move between two poses of a move that are checked,
-/// m: what is thinner than that can be passed unseen. Two parts that both move may come as
-/// much nearer to each other as they move together. Nothing for a limit that is not of places.
+/// The furthest that what a limit is about can be, on a move that is allowed, from the poses of it
+/// that are checked, m: what it needs to keep, and to be drawn as thick as on either side (see the
+/// Workspace docs). Two parts that both move may come as much nearer to each other as they move
+/// together. Nothing for a limit that is not of places.
 template <typename Linkage>
 std::optional<double> farthest_between(const Linkage &machine, const Limits<Linkage> &config,
                                        const typename Workspace<Linkage>::Limit &limit) {
@@ -650,7 +651,7 @@ std::optional<double> farthest_between(const Linkage &machine, const Limits<Link
   using T = typename Traits::Scalar;
   const double turn = 1.5 * static_cast<double>(config.max_step);
   const double step =
-      static_cast<double>(config.max_step) * static_cast<double>(Traits::size(machine));
+      1.5 * static_cast<double>(config.max_step) * static_cast<double>(Traits::size(machine));
   if (std::holds_alternative<linkage::PointRegion<T>>(limit.rule) ||
       std::holds_alternative<linkage::PointSide<T>>(limit.rule))
     return step;
@@ -680,8 +681,8 @@ std::optional<double> farthest_between(const Linkage &machine, const Limits<Link
  * Whether limits are usable on a linkage, in its precision: {valid, reason, limits, middle, steps},
  * `reason` what is wrong that is not a limit's, `limits` for each what is wrong with it (an
  * empty string when nothing is), `middle` the middle of each joint's travel (null where it is
- * not known), and `steps` how far what each limit is about may move between two poses of a move
- * that are checked, m (null for one that is not of places). With limits that are not usable the
+ * not known), and `steps` how far what each limit is about can be from the poses of a move that
+ * are checked, m (null for one that is not of places). With limits that are not usable the
  * last two have only nulls.
  */
 template <typename Linkage>

@@ -890,7 +890,7 @@ TEST_CASE("limits_json: no more than the step can what is limited move between t
             });
       }
       CHECK(most <= step * (1 + 1e-9));
-      CHECK(most > step / 25); // nor is it far too careful
+      CHECK(most > step / 40); // nor is it far too careful
     }
   };
   const Five five(stem());
@@ -915,9 +915,10 @@ TEST_CASE("limits_json: no more than the step can what is limited move between t
     return got.is(JsonValue::Kind::Number) ? std::optional<double>(got.number) : std::nullopt;
   };
   const std::vector<V> square{V(-1, -1), V(1, -1), V(1, 1), V(-1, 1)};
-  const double tool = Limits<Five>{}.max_step * 1.12;
+  const double tool = 1.5 * Limits<Five>{}.max_step * 1.12; // (see the Workspace docs)
   CHECK(step_of(PointRegion<double>{.outline = square}).value() == doctest::Approx(tool));
-  CHECK(step_of(PointRegion<double>{.outline = square}, 0.01).value() == doctest::Approx(0.0112));
+  CHECK(step_of(PointRegion<double>{.outline = square}, 0.01).value() ==
+        doctest::Approx(1.5 * 0.0112));
   CHECK(step_of(PointSide<double>{Point::PivotA, Point::KneeA, Point::KneeB, Side::Left}).value() ==
         doctest::Approx(tool));
   const Part<double> pin{Body::Tool, {V(0.5, 0)}, 0.01}, on_crank{Body::ProximalB, {V(0.27, 0)}},
@@ -971,7 +972,8 @@ TEST_CASE("pose_json: what refuses a pose, by how much, each limit's margin and 
   // no pose at all
   CHECK(pose_json(space, {-150 * deg, -10 * deg}) ==
         "{\"pose\":false,\"ok\":false,\"reason\":\"no_pose\",\"limit\":null,\"margin\":0,"
-        "\"text\":\"the links cannot get there\",\"margins\":[null,null,null,null],"
+        "\"text\":\"the links cannot get there, or not be followed "
+        "there\",\"margins\":[null,null,null,null],"
         "\"refused\":[false,false,false,false],\"bodies\":{}}");
   // past a stop as well: a limit that would refuse it still says so
   auto stopped = stem();

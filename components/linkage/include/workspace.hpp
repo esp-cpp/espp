@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <optional>
 #include <string>
@@ -64,11 +65,20 @@ namespace espp {
  * convex. check_move() checks the way there with the joints moving together, and
  * check_line() with the tool on a straight line. They look at poses close to each
  * other, not in between: the joints at most Config::max_step apart, and the tool and
- * the joint at most that (in rad) times the linkage's size, its links' lengths added
- * up, in each of the poses a joint error stands for. With 0.25 degrees and 1 m of links
- * that is 4 mm, a quarter of it on a line. Where a limit is thinner than that, leave one and
- * a half times as much as Limit::keep. A part that reaches out past the links' ends moves
- * further, by as many times as it is further out: leave that much more.
+ * the joint at most one step, which is that (in rad) times the linkage's size: its links'
+ * lengths, how far the tool is from the joint, and for a four-bar how far the pivots are
+ * apart, added up. With 0.25 degrees and a size of 1 m a step is 4.4 mm. That holds in each
+ * of the poses a joint error stands for. (On a line the tool goes a quarter of it, but only
+ * the one that is commanded, and not the joint.)
+ *
+ * So a move that is allowed can be a little outside a limit on its way: mostly by half a step
+ * at the most, and never by more than one and a half. Leave one and a half steps as Limit::keep
+ * of every limit on places, also of thick ones, whose corners are cut. A part that reaches out
+ * past the links' ends moves further, by as many times as it is further out: leave that much
+ * more. And draw nothing thinner than that: give a post a radius, or a wall half its thickness,
+ * of one and a half steps, besides what there is to keep. A machine that starts between a
+ * thinner one and where it should keep to is outside the limit already, and may be let past it,
+ * for behind it is no further out (see below).
  *
  * Beside a singular pose the joint, and the tool with it, can go out and come back within
  * a step: where a five-bar's distal links fold over each other or an arm is all but
@@ -175,8 +185,8 @@ public:
   static constexpr size_t kMaxLimits = 32; ///< The most limits one may have.
 
   static constexpr Scalar kMaxStep{Scalar(0.09)}; ///< The most Config::max_step may be: 5 deg.
-  /// The furthest a corner of a limit may be, in sizes of the linkage (its links'
-  /// lengths added up): further is not in the linkage's unit.
+  /// The furthest a corner of a limit may be, and the most it may keep or a part's radius be,
+  /// in sizes of the linkage: more is not in the linkage's unit.
   static constexpr Scalar kFarthest{100};
   /// The least and the most the linkage's size may be, in its unit: products of four
   /// lengths have to fit in a Scalar.
@@ -339,7 +349,8 @@ public:
    * @brief Whether the linkage and every limit are usable: a rule in every limit;
    *        outlines that enclose an area and do not cross themselves; joint
    *        limits of less than a whole turn, and no angle over kLargestAngle;
-   *        no corner beyond kFarthest; joints, points and bodies this linkage
+   *        no corner beyond kFarthest, nor a radius or a distance to keep that is more; a
+   *        joint error of half a turn at the most; joints, points and bodies this linkage
    *        has; a region's point one that moves; three points whose side can change;
    *        parts on different bodies, and not a point without a radius against a line or
    *        another point, unless there is something to keep between them; finite
@@ -458,8 +469,16 @@ public:
     std::array<Scalar, Traits::kJoints> start{}, turn{};
     Scalar most = 0;
     for (size_t i = 0; i < start.size(); i++) {
-      start[i] = motor_angle(Traits::joint(from.q, i), i, Traits::joint(from.q, i));
-      turn[i] = motor_angle(Traits::joint(to.q, i), i, start[i]) - start[i];
+      const Scalar here = Traits::joint(from.q, i), there = Traits::joint(to.q, i);
+      start[i] = motor_angle(here, i, here);
+      turn[i] = motor_angle(there, i, start[i]) - start[i];
+      // angles so large that they round by more than a step do not tell what is between them
+      const Scalar rounding =
+          std::numeric_limits<Scalar>::epsilon() * (std::abs(here) + std::abs(there));
+      if (here != there && !(rounding <= config_.max_step)) {
+        move.check = {.reason = Reason::NoPose};
+        return move;
+      }
       most = std::max(most, std::abs(turn[i]));
     }
     if (!(most > 0)) {
@@ -557,7 +576,7 @@ public:
     case Reason::Returning:
       return "still outside, on its way back in";
     case Reason::NoPose:
-      return "the links cannot get there";
+      return "the links cannot get there, or not be followed there";
     case Reason::Stops:
       return "past the linkage's stops";
     case Reason::Limit:
@@ -644,13 +663,13 @@ protected:
       return "max_step";
     for (size_t i = 0; i < Traits::kJoints; i++) {
       const Scalar error = Traits::joint(config_.joint_error, i);
-      if (!std::isfinite(error) || error < 0)
+      if (!(error >= 0 && error <= std::numbers::pi_v<Scalar>))
         return "joint_error";
     }
     if (config_.center && !angles_in_rad(*config_.center))
       return "center";
     const auto bad = std::find_if(config_.limits.begin(), config_.limits.end(), [&](const auto &l) {
-      return !std::isfinite(l.keep) || l.keep < 0 ||
+      return !std::isfinite(l.keep) || l.keep < 0 || !keeps_in_unit(l) ||
              !std::visit([&](const auto &rule) { return usable_rule(rule); }, l.rule) ||
              never_refuses(l);
     });
@@ -691,7 +710,15 @@ protected:
   }
   bool in_unit(const linkage::Part<Scalar> &part) const {
     return in_unit(part.outline,
-                   part.body == linkage::Body::Ground ? linkage_.config().pivot_a : Vector{});
+                   part.body == linkage::Body::Ground ? linkage_.config().pivot_a : Vector{}) &&
+           part.radius <= kFarthest * Traits::size(linkage_);
+  }
+  /// Whether what a limit keeps could be a distance, where it is one.
+  bool keeps_in_unit(const Limit &limit) const {
+    const bool of_places = std::holds_alternative<linkage::PointRegion<Scalar>>(limit.rule) ||
+                           std::holds_alternative<linkage::PointSide<Scalar>>(limit.rule) ||
+                           std::holds_alternative<linkage::Clearance<Scalar>>(limit.rule);
+    return !of_places || limit.keep <= kFarthest * Traits::size(linkage_);
   }
   static bool usable_rule(const std::monostate &) { return false; }
   static bool usable_rule(const Custom &rule) { return static_cast<bool>(rule); }

@@ -188,13 +188,21 @@ if (auto check = seat.check(pose); !check.ok())
 - **Moves.** Two allowed poses may have a refused one between them. `check_move()`
   checks the way with the joints moving together and `check_line()` with the tool on a
   straight line, every `max_step` of joint travel (0.25 degrees; it is set in rad),
-  and they say how far the move may go. A limit that is thinner than the tool moves in
-  a step can be missed, so leave one and a half times that much as `keep`, and more
-  for a part that reaches further out than the links. Beside a singular pose, where
-  the joint can go out and back within a step, the steps are shorter and the check
-  takes longer, and a move is refused where no step is short enough to follow the
-  joint, or where the check would take more than 16384 poses plus 128 for each step of
-  its length. A `Conditioning` limit keeps a machine from there.
+  and they say how far the move may go. Between two poses that are checked the tool
+  and the joint go up to one step: `max_step` times the links' lengths, the tool's
+  distance from the joint and for a four-bar the distance between the pivots, added
+  up, so 4.4 mm for 1 m.
+- **Leave one and a half steps as `keep`** of every limit on places, thick or thin,
+  and more for a part that reaches further out than the links. A move that is allowed
+  can be that far outside a limit on its way, though mostly it is half a step at the
+  most. Draw nothing thinner either: give a post a radius of one and a half steps
+  besides what there is to keep, or a machine that starts closer to it than that may
+  be let past it.
+- **Beside a singular pose,** where the joint can go out and back within a step, the
+  steps are shorter and the check takes longer, and a move is refused where no step is
+  short enough to follow the joint, or where the check would take more than 16384
+  poses plus 128 for each step of its length. A `Conditioning` limit keeps a machine
+  from there.
 - **Set `center`** to each `JointMap::wrap_center`. It is what says which way
   round a joint turns between two angles. Without it that is taken from a limit on
   the joint, or else guessed as the shorter way, and the way that was checked may

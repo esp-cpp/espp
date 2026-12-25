@@ -1588,9 +1588,9 @@
       // between two poses that are checked: of the limits on places the one that moves furthest,
       // and for those on angles how far a joint turns (Workspace::check_move())
       const steps = space ? space.steps : [], far = steps.reduce((best, v, i) => (v !== null && (best === null || v > steps[best]) ? i : best), null);
-      const places = far === null ? "" : "What is limited can move up to " + atLeast(mm(steps[far])) + " mm between two poses that are checked" +
+      const places = far === null ? "" : "On the way what is limited can be up to " + atLeast(mm(steps[far])) + " mm from the poses that are checked" +
         (steps.filter((v) => v !== null && v < steps[far] * 0.99).length ? " (for “" + (active[far].name || "a limit without a name") + "”, and less for the others)" : "") +
-        ": anything thinner than that can be passed unseen, so give it as much to keep.";
+        ": give every limit on places as much to keep, and draw nothing thinner than twice that.";
       const angles = space && space.valid && active.some((l) => l.type === "joint_range" || l.type === "joint_region") ? "A joint turns up to " + atLeast(1.5 * geometry.workspace.max_step * DEGREES) + "° between them, which is what a thin limit on angles needs." : "";
       els.moveStatus.replaceChildren(make("div", { textContent: "From " + at(moves.start) + " to " + at(pose.tool) + " mm" + (unreached ? ", the last pose: what was asked for is out of reach." : ":") }),
         ...(moves.line ? [say("Straight line", moves.line)] : []), say(isFour() ? "The crank turning" : "Joints together", moves.joints),

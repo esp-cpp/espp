@@ -826,7 +826,7 @@ protected:
   Config config_;
   // worked out once, since the configuration never changes
   bool valid_{false};
-  T size_{};      ///< its links' lengths added up
+  T size_{};      ///< its links' lengths added up, and the tool's offset
   Vector body_{}; ///< knee A to the tool, in distal A's frame (x along it)
   T reach_a_{};   ///< its length
   Inverse inverse_{};
