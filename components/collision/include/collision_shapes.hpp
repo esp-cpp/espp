@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <concepts>
@@ -133,7 +134,8 @@ template <std::floating_point T> struct Frame<Vector3d<T>> {
  *
  * `support(direction)` is the point of the core that is furthest in a direction, which is a unit
  * vector, but for rounding. It has to be the furthest one: with a nearer one the distance comes
- * out too large.
+ * out too large. If one of the points is not finite it has to be that one, whatever the direction:
+ * nothing is said of the shape then, where one without that point would be told to be apart.
  *
  * Ball, Capsule, Box, Hull and HullView are shapes. So is anything of your own that has the two:
  *
@@ -161,16 +163,17 @@ template <Vector V> struct Capsule {
   V to{};                ///< the other end
   ScalarOf<V> radius{0}; ///< >= 0
 
-  /// @brief The end of the line that is further in a direction.
+  /// @brief The end of the line that is further in a direction; one that is not finite, if any.
   V support(const V &direction) const {
-    return direction.dot(to) > direction.dot(from) ? to : from;
+    const ScalarOf<V> at_from = direction.dot(from), at_to = direction.dot(to);
+    return (at_to > at_from || !std::isfinite(at_to)) && std::isfinite(at_from) ? to : from;
   }
 };
 
 /// @brief A rectangle in the plane, a box in space, its sides along the body's axes.
 ///
-/// A floor or a wall goes first in distance() and are_apart(), as the larger shape, and is made as
-/// large as it has to be and not endless: see there.
+/// A floor or a wall goes first in distance() and are_apart(), as the larger shape, with a body
+/// that is not tilted, and is made as large as it has to be and not endless: see there.
 template <Vector V> struct Box {
   V center{};            ///< in the body's frame
   V half{};              ///< half of its size along each axis, >= 0
@@ -194,7 +197,8 @@ template <Vector V> struct HullView {
   std::span<const V> points{}; ///< in the body's frame, at least one
   ScalarOf<V> radius{0};       ///< added all round, >= 0
 
-  /// @brief The point furthest in a direction; not a number when there are none.
+  /// @brief The point furthest in a direction; one that is not finite, if any, and not a number
+  ///        when there are none.
   V support(const V &direction) const {
     using T = ScalarOf<V>;
     if (points.empty()) {
@@ -203,13 +207,21 @@ template <Vector V> struct HullView {
       return none;
     }
     const V *furthest = points.data();
-    T most = direction.dot(*furthest);
-    for (const V &p : points.subspan(1)) {
+    T most = -std::numeric_limits<T>::infinity(), sum = 0;
+    for (const V &p : points) {
       const T along = direction.dot(p);
+      sum += along;
       if (along > most) {
         most = along;
         furthest = &p;
       }
+    }
+    // to ask each one takes a third more time, and what is not finite shows in the sum
+    if (!std::isfinite(sum)) {
+      const auto lost = std::find_if(points.begin(), points.end(),
+                                     [&](const V &p) { return !std::isfinite(direction.dot(p)); });
+      if (lost != points.end())
+        return *lost;
     }
     return *furthest;
   }
@@ -220,7 +232,7 @@ template <Vector V> struct Hull {
   std::vector<V> points{}; ///< in the body's frame, at least one
   ScalarOf<V> radius{0};   ///< added all round, >= 0
 
-  /// @brief The point furthest in a direction; not a number when there are none.
+  /// @brief The point furthest in a direction, as a HullView's.
   V support(const V &direction) const { return HullView<V>{points, radius}.support(direction); }
 };
 

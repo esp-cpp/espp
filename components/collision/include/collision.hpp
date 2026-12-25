@@ -20,17 +20,19 @@ namespace collision {
  * It does not allocate, and the shapes and frames stay as they are, so any number of tasks may
  * use them. Only the hint is written: give each task its own.
  *
- * Everything is in one unit of length, whichever. In float the distance rounds by about a
+ * Everything is in one unit of length, whichever, if the shapes are from 1e-9 to 1e9 of it. In
+ * float the distance rounds by about a
  * millionth of the shapes' size, of how far they reach from their bodies' origins and of how far
  * they are apart. How far they are from the world's origin does not matter more than it does to
  * the frames themselves.
  *
- * Give the larger shape first where one is a lot larger, such as a floor. Its size does not make
- * a distance too large then. As the second one it does: what is up to a millimetre into a floor
- * of 1 km may be told to be apart from it. Either way more and more is refused that is apart when
- * a shape is made as large as that, so make none endless.
+ * Give the larger shape first where one is a lot larger, such as a floor, with its large sides
+ * along the axes of its body and that body not tilted. Its size does not make a distance too large
+ * then. As the second one, tilted, or as a Hull that slopes it does: what is up to 2 mm into a
+ * floor of 2 km may be told to be apart from it. Either way more and more is refused that is apart
+ * when a shape is made as large as that, so make none endless.
  *
- * In float, cores that are nearly touching, to about 1/2000 of their size, are now and then told
+ * In float, cores that are nearly touching, to about 1/10000 of their size, are now and then told
  * to be nearer than they are, which refuses a limit that they keep. The radii are not a part of
  * the core, so to give shapes one of about that much and make them smaller by it avoids that.
  *
@@ -104,10 +106,10 @@ template <Vector V, Shape<V> A, Shape<V> B>
 [[nodiscard]] bool are_apart(const A &a, const Frame<V> &frame_a, const B &b,
                              const Frame<V> &frame_b, ScalarOf<V> keep, Hint<V> &hint) {
   using T = ScalarOf<V>;
-  const T radius_a = a.radius, radius_b = b.radius, between = keep + radius_a + radius_b;
-  if (!(radius_a >= 0 && radius_b >= 0 && std::isfinite(between)))
+  const T radius_a = a.radius, radius_b = b.radius, cores = keep + radius_a + radius_b;
+  if (!(radius_a >= 0 && radius_b >= 0 && std::isfinite(cores)))
     return false;
-  const T enough = std::max(between, T(0));
+  const T enough = std::max(cores, T(0));
   const Distance<V> found =
       detail::between(a, frame_a, b, frame_b, hint.direction, enough, T(0), true);
   if (found.known == Known::Nothing)

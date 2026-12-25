@@ -53,7 +53,9 @@ template <std::floating_point T> Vector3d<T> square_to(const Vector3d<T> &v) {
  * Along any direction, the furthest point of the one and the nearest of the other tell how far
  * apart they are at the least. That is what it returns, so an error anywhere else only costs
  * steps. All the ways from a point of the one to a point of the other make a shape of their
- * own, and its point nearest to 0 is the shortest way there is. The points found so far are
+ * own (the Minkowski difference), and its point nearest to 0 is the shortest way there is. Its
+ * furthest point in a direction is one of each shape's (their support points), so that is all that
+ * is asked of them, and it is never worked out as a whole. The points found so far are
  * corners of it, and the nearest point between those says which direction to try next.
  *
  * So two things must not go wrong: every direction that is looked along is a unit vector, and

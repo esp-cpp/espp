@@ -32,9 +32,8 @@ template <Vector V> struct Simplex {
   std::array<T, kDimensions + 1>
       shares{}; ///< of each corner in the nearest point; they add up to 1
   size_t count{0};
-  V nearest{};        ///< the nearest point,
-  V way{};            ///< and the direction it is in, of any length: more exact when it is near 0
-  T squared{0};       ///< its distance from 0, squared
+  V way{};            ///< the direction the nearest point is in, of any length
+  T squared{0};       ///< and its distance from 0, squared
   bool around{false}; ///< whether 0 is well inside, so that the cores overlap
 
   /// Whether a corner is one of these already.
@@ -82,7 +81,8 @@ private:
     return point;
   }
 
-  /// Take a part of the simplex, if it is nearer than the last one.
+  /// Take a part of the simplex, if it is nearer than the last one. `direction` is the one that
+  /// `point` is in, and more exact when that is near 0.
   template <typename... Corners>
   void take(const V &point, const V &direction, const std::array<T, sizeof...(Corners)> &share,
             const Corners &...of) {
@@ -90,7 +90,6 @@ private:
     if (!(distance < squared))
       return;
     squared = distance;
-    nearest = point;
     way = direction;
     count = sizeof...(Corners);
     size_t i = 0;

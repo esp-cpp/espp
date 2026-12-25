@@ -69,10 +69,10 @@ measured well enough. `found.known` says what it is worth:
 
 | `Known` | |
 |---|---|
-| `Exactly` | they are that far apart, but for rounding. Less than 0: only their radii overlap, by that much |
+| `Exactly` | they are that far apart, but for rounding (and now and then a bit further, where a shape is as thin as a sliver). Less than 0: only their radii overlap, by that much |
 | `AtLeast` | that far or further: it was as far as had been asked for, or rounding or the steps did not let it find out more |
 | `Overlap` | they overlap by more than their radii, how deep is not known: the distance is minus infinity |
-| `Nothing` | a shape without points, or something that is not finite: it is not a number |
+| `Nothing` | a shape without points, or anything in it or its frame that is not finite: it is not a number |
 
 With `Options::tolerance` it stops sooner, and the distance may be too small by that
 much. That is for round shapes of your own, which have no last step.
@@ -107,20 +107,23 @@ does all of that.
 
 ## How exact it is
 
-The distance rounds by about a millionth of the shapes' size and of how far they are
-apart, in float (in double by about 1e-15 of that). That is all it can be too large by.
+The distance rounds by about a millionth of the shapes' size, of how far they reach from
+their bodies' origins and of how far they are apart, in float (in double by about 1e-15 of
+that). That is all it can be too large by.
 
-**Give the larger shape first** where one is a lot larger, such as a floor or a wall. Its
-size does not make a distance too large then:
+**Give the larger shape first** where one is a lot larger, such as a floor or a wall, with
+its large sides along the axes of its body and that body not tilted. Its size does not make
+a distance too large then:
 
-| Up to how deep a crate in a floor may be told to be apart from it, in float | the floor first | the floor second |
+| Up to how deep a crate in a floor may be told to be apart from it, in float | 20 m by 20 m | 2 km by 2 km |
 |---|---|---|
-| a floor of 20 m by 20 m | 0.0004 mm | 0.02 mm |
-| 2 km by 2 km | 0.0004 mm | 1.1 mm |
-| 2000 km by 2000 km | 0.0004 mm | 200 mm and more |
+| the floor first, a level `Box` or `Hull` | 0.0004 mm | 0.0004 mm |
+| first, its body tilted | 0.004 mm | 0.3 mm |
+| first, a ramp whose points slope | 0.02 mm | 1.4 mm |
+| the floor second | 0.02 mm | 1.7 mm |
 
-Too small a distance can be by more, which refuses what would have been allowed. Over the
-last of those floors that is nearly everything, so do not make one endless. In float two
+Too small a distance can be by more, which refuses what would have been allowed. Over a
+floor of 2000 km that is nearly everything, so do not make one endless. In float two
 boxes that are 1/10000 of their size apart are told to be nearer in about 1 of 3000
 poses, and hardly ever at 1/1000. The radii are not a part of this, so to make shapes
 smaller by a radius of that much and give them that radius avoids it.
@@ -129,18 +132,17 @@ smaller by a radius of that much and give them that radius avoids it.
 
 Two shapes take 3 to 6 steps mostly. Round ones, and ones with many corners that are
 nearly parallel, take more, and 32 at the most. A step looks at every point of a
-`Hull` once, so leave out those that do not matter. In float on an
-ESP32-S3, in instructions as an emulator counts them (on a board allow for about two
-cycles each):
+`Hull` once, so leave out those that do not matter. Measured in float on an ESP32-S3 at
+240 MHz, built with `-O2` and with 32 KB of instruction cache:
 
 | Two of each | `distance()`, the first time | `are_apart()`, with a hint |
 |---|---|---|
-| rectangles | 2000 | 370 |
-| polygons of 20 corners | 3300 | 650 |
-| capsules in space | 2400 | 590 |
-| boxes in space | 4400 | 660 |
-| hulls of 8 points | 4200 | 750 |
-| hulls of 40 points | 8000 | 1350 |
+| rectangles | 10 µs | 1.8 µs |
+| polygons of 20 corners | 21 µs | 4.5 µs |
+| capsules in space | 12 µs | 2.6 µs |
+| boxes in space | 22 µs | 3.0 µs |
+| hulls of 8 points | 23 µs | 4.2 µs |
+| hulls of 40 points | 53 µs | 9.5 µs |
 
 Each two types of shapes that are checked against each other take about 4 KB of flash,
 and the first ones in space 7 KB. A `HullView` for all of them takes that once. It

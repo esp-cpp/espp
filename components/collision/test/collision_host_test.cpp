@@ -1138,7 +1138,28 @@ TEST_CASE_TEMPLATE("nothing is said of what is not a shape or a place", T, float
   refused(Ball<V>{.center = V(nan, 0, 0)}, here, ball, there);
   refused(Ball<V>{.center = V(infinity, 0, 0)}, here, ball, there);
   refused(Ball<V>{.center = V(-infinity, 0, 0)}, here, ball, there);
-  refused(Hull<V>{.points = {V(nan, 0, 0), V(0, 0, 0)}}, here, ball, there);
+  // whichever point of a shape is not a place, and whichever way it is looked at: an arm to where
+  // it cannot reach, whose angle acos() did not find, is not one that ends at the shoulder
+  for (const T bad : {nan, infinity, -infinity}) {
+    for (const V &wrong : {V(bad, 0, 0), V(0, bad, 0), V(0, 0, bad), V(bad, bad, bad)}) {
+      for (const V &way : {V(1, 0, 0), V(-1, 0, 0), V(0, 1, 0), V(0, 0, -1), V(0, 0, 0)}) {
+        const auto by = at<T>(D3(way.x(), way.y(), way.z()));
+        refused(Capsule<V>{.from = V(0, 0, 0), .to = wrong}, here, ball, by);
+        refused(Capsule<V>{.from = wrong, .to = V(0, 0, 0)}, here, ball, by);
+        for (size_t which = 0; which < 4; which++) {
+          std::array<V, 4> points{V(0, 0, 0), V(T(0.1), 0, 0), V(0, T(0.1), 0), V(0, 0, T(0.1))};
+          points[which] = wrong;
+          refused(HullView<V>{.points = points}, here, ball, by);
+          refused(Hull<V>{.points = {points.begin(), points.end()}}, by, ball, here);
+        }
+      }
+    }
+    for (const W &way : {W(1, 0), W(-1, 0), W(0, 1), W(0, -1)}) {
+      const Frame<W> flat = at<T>(0, 0), by = at<T>(way.x(), way.y());
+      refused(Capsule<W>{.from = W(0, 0), .to = W(bad, 0)}, flat, Ball<W>{}, by);
+      refused(Hull<W>{.points = {W(0, 0), W(0, bad), W(T(0.1), 0)}}, flat, Ball<W>{}, by);
+    }
+  }
   refused(Box<V>{.half = V(infinity, 1, 1)}, here, ball, there);
   refused(Box<V>{.half = V(1, nan, 1)}, here, ball, there);
   Frame<V> nowhere = there;

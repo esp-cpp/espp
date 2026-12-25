@@ -144,7 +144,7 @@ def test_flat(s):
 def test_values(s):
     dims = int(s[0])
     zero = (0,) * dims
-    Ball, Hull, Frame = of("Ball", s), of("Hull", s), of("Frame", s)
+    Ball, Hull, Capsule, Frame = (of(n, s) for n in ("Ball", "Hull", "Capsule", "Frame"))
     ball = Ball(radius=0.1)
     check(raises(ValueError, lambda: Hull([])), f"{s}: a hull of nothing")
     check(raises(AttributeError, lambda: setattr(ball, "radius", 1.0)), f"{s}: a shape is final")
@@ -154,7 +154,9 @@ def test_values(s):
     check(raises(TypeError, lambda: collision.distance(ball, Frame(), of("Ball", other)(), Frame())),
           f"{s}: a shape of the other kind")
     check(raises(TypeError, lambda: collision.distance(None, Frame(), ball, Frame())), f"{s}: None")
-    for wrong in (Ball(radius=math.nan), Ball(radius=-1), Hull([(math.nan,) * dims])):
+    zero, lost = (0,) * dims, (0,) * (dims - 1) + (math.nan,)
+    for wrong in (Ball(radius=math.nan), Ball(radius=-1), Hull([lost]), Hull([zero, lost, zero]),
+                  Capsule(zero, lost), Capsule(lost, zero)):
         found = collision.distance(ball, Frame(), wrong, Frame((1,) * dims))
         check(found.known == Known.Nothing and math.isnan(found.distance), f"{s}: {wrong}: {found}")
         check(not collision.are_apart(ball, Frame(), wrong, Frame((1,) * dims)), f"{s}: {wrong}")
