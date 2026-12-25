@@ -81,9 +81,9 @@ template <std::floating_point T> struct Frame<Vector2d<T>> {
     return {.origin = other.to_body(origin), .along = other.turn_to_body(along)};
   }
   /// @brief A frame given in this one's, in the world: a body that is fixed to another. It rounds
-  ///        a little each time, so make frames from poses again now and then: composed over a
-  ///        hundred times on end in float one may no longer be a turn alone, and nothing is said of
-  ///        what is there.
+  ///        a little each time, so make frames from poses again now and then: composed, or
+  ///        seen from others, dozens of times on end in float one may no longer be a turn alone,
+  ///        and nothing is said of what is there.
   Frame compose(const Frame &inner) const {
     return {.origin = to_world(inner.origin), .along = turn_to_world(inner.along)};
   }
@@ -135,9 +135,9 @@ template <std::floating_point T> struct Frame<Vector3d<T>> {
                      other.turn_to_body(axes[2])}};
   }
   /// @brief A frame given in this one's, in the world: a body that is fixed to another. It rounds
-  ///        a little each time, so make frames from poses again now and then: composed over a
-  ///        hundred times on end in float one may no longer be a turn alone, and nothing is said of
-  ///        what is there.
+  ///        a little each time, so make frames from poses again now and then: composed, or
+  ///        seen from others, dozens of times on end in float one may no longer be a turn alone,
+  ///        and nothing is said of what is there.
   Frame compose(const Frame &inner) const {
     return {.origin = to_world(inner.origin),
             .axes = {turn_to_world(inner.axes[0]), turn_to_world(inner.axes[1]),

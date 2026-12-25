@@ -1224,7 +1224,7 @@ TEST_CASE_TEMPLATE("nothing is said of what is not a shape or a place", T, float
     refused(plate, here, ball, bent);
     refused(plate, bent, ball, here);
   }
-  // how much is let through for what is typed or rounded: a tenth of a millimetre on 2 m
+  // how much is let through for what is typed or rounded: 0.4 mm on 2 m
   for (int which = 0; which < 3; which++) {
     for (const T off : {T(2e-5), T(-2e-5), T(2e-4), T(-2e-4)}) {
       Frame<V> nearly = there, tilted = there;
@@ -1241,6 +1241,19 @@ TEST_CASE_TEMPLATE("nothing is said of what is not a shape or a place", T, float
     const auto known = distance(plate, here, ball, turned(size, 0, 0, 0)).known;
     CHECK((known == Known::Exactly) == (std::abs(size - 1) < T(0.1)));
   }
+  // two that are wrong in the same way, or that make up for each other, as well
+  const auto both = [&](const std::array<V, 3> &one, const std::array<V, 3> &other) {
+    Frame<V> first = here, second = there;
+    first.axes = one;
+    second.axes = other;
+    refused(plate, first, ball, second);
+    refused(plate, second, ball, first);
+  };
+  const std::array<V, 3> mirrored{V(1, 0, 0), V(0, 1, 0), V(0, 0, -1)};
+  both(mirrored, mirrored);
+  both({V(2, 0, 0), V(0, 2, 0), V(0, 0, 2)}, {V(T(0.5), 0, 0), V(0, T(0.5), 0), V(0, 0, T(0.5))});
+  refused(Box<W>{.half = W(T(0.1), T(0.1))}, Frame<W>{.origin = W(0, 0), .along = W(2, 0)},
+          Ball<W>{}, Frame<W>{.origin = W(1, 0), .along = W(T(0.5), 0)});
   // frames that are composed a hundred times on end are still ones
   auto far_on = at<T>(D3());
   const auto step = Frame<V>::from(V(), Quaternion<T>(T(0.9), T(0.3), T(-0.2), T(0.25)));

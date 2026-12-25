@@ -253,7 +253,7 @@ private:
 };
 
 /// How far off a frame may be from one that only turns things, which keep their size and shape
-/// then: what it rounds by, and no more than 0.1 mm on 2 m.
+/// then: what it rounds by, and no more than 0.4 mm on a part that reaches out 2 m.
 template <std::floating_point T> constexpr T kBent = T(1e-4);
 /// Whether a frame is one, so its axes are unit vectors that are square to each other and the right
 /// way round. (Not so are zeros, what is not a number, and what was typed off or left out.)
@@ -276,7 +276,7 @@ Distance<V> between(const A &a, const Frame<V> &frame_a, const B &b, const Frame
   using T = ScalarOf<V>;
   V direction = frame_a.turn_to_body(hint);
   const Frame<V> b_in_a = frame_b.seen_from(frame_a);
-  if (!only_turns(b_in_a))
+  if (!only_turns(frame_a) || !only_turns(frame_b)) // (b_in_a can hide what is wrong with both)
     return {};
   // one of ours has a length of 1, but for rounding. Any longer and it would tell too much
   if (!(std::abs(direction.magnitude_squared() - 1) <= 16 * std::numeric_limits<T>::epsilon())) {

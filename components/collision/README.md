@@ -47,8 +47,9 @@ the furthest one in a direction: see the wheel in the [example](./example).
 
 A `Frame` says where a body is, made from a `Pose2d`, or from a position and a
 `Quaternion`. `frame.compose(inner)` is a body that is fixed to another one. Make
-frames from poses again now and then: in float one that was composed over a hundred
-times on end may not quite be a turn any more, and nothing is said of what is there.
+frames from poses again now and then: in float one that was composed, or seen from
+others, dozens of times on end may not quite be a turn any more, and nothing is said
+of what is there.
 
 ## How far apart
 
@@ -152,9 +153,9 @@ nearly parallel, take more, and 32 at the most. A step looks at every point of a
 |---|---|---|
 | rectangles | 10 µs | 1.9 µs |
 | polygons of 20 corners | 21 µs | 4.6 µs |
-| capsules in space | 12 µs | 3.2 µs |
-| boxes in space | 23 µs | 3.4 µs |
-| hulls of 8 points | 24 µs | 4.7 µs |
+| capsules in space | 13 µs | 3.5 µs |
+| boxes in space | 23 µs | 3.8 µs |
+| hulls of 8 points | 24 µs | 5.0 µs |
 | hulls of 40 points | 53 µs | 10 µs |
 
 Each two types of shapes that are checked against each other take about 4 KB of flash,
