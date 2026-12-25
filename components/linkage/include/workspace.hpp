@@ -72,11 +72,13 @@ namespace espp {
  *
  * Beside a singular pose the joint, and the tool with it, can go out and come back within
  * a step: where a five-bar's distal links fold over each other or an arm is all but
- * straight, or a four-bar's links all but line up. The steps get shorter there until it
- * cannot have gone much further than that, so such a move takes longer to check; where no
- * step is short enough it is refused, as Reason::NoPose. In float, or on a line, it can
- * still go much further unseen in rare cases, where the knees all but meet or the distal
- * links fold over each other. linkage::Conditioning keeps a machine away from there.
+ * straight, or a four-bar's links all but line up. The steps get shorter there until the
+ * links' geometry shows that neither was further than one and a half times that from the
+ * poses that are looked at, so such a move takes longer to check. Where no step is short
+ * enough it is refused, as Reason::NoPose: a five-bar's knees, or a four-bar's crank pin and
+ * pivot B, that all but meet leave the joint free to go round them, and in float the solver
+ * cannot tell where it is once they are within about 1/10000 of the linkage's size.
+ * linkage::Conditioning keeps a machine away from there.
  *
  * Which way round a joint turns is its motor's business: set Config::center to each
  * JointMap::wrap_center, or the way that is checked may not be the way that is
@@ -327,10 +329,10 @@ public:
    *        no corner beyond kFarthest; joints, points and bodies this linkage
    *        has; a region's point one that moves; three points whose side can change;
    *        parts on different bodies, and not a point without a radius against a line or
-   *        another point, unless there is something to keep between them; finite numbers, none < 0
-   * that should not be; a max_step from 1e-5 to kMaxStep; at most kMaxLimits limits; a linkage
-   * whose size is from kSmallest to kLargest of its unit (in float 1e-5 to 1e6, so metres and
-   * millimetres do).
+   *        another point, unless there is something to keep between them; finite
+   *        numbers, none < 0 that should not be; a max_step from 1e-5 to kMaxStep; at
+   *        most kMaxLimits limits; a linkage whose size is from kSmallest to kLargest of
+   *        its unit (in float 1e-5 to 1e6, so metres and millimetres do).
    */
   bool is_valid() const { return valid_; }
   /// @brief What makes it not valid, for a log: the name of the first limit that is
@@ -467,11 +469,8 @@ public:
     };
     const Scalar steps = std::ceil(most / config_.max_step);
     const auto turns_of = [&](const Pose &pose, const Pose &last) {
-      std::optional<Turns> turns =
-          Traits::even_turns(linkage_, pose, last, config_.max_step, farthest_step_);
-      if (Traits::swings(linkage_, pose, last, *turns))
-        turns.reset();
-      return turns;
+      return std::optional<Turns>(
+          Traits::even_turns(linkage_, pose, last, config_.max_step, farthest_step_));
     };
     walk(move, way, 1 / steps, pose_at, too_far, turns_of);
     // angles too large to add up a step to do not get there
@@ -1003,7 +1002,7 @@ protected:
       // (one that closes only now comes from nowhere that is known)
       if (was < last.count && last.which[was] == next.which[i])
         jump = jumps(next.pose[i], last.pose[was]) ||
-               Traits::swings(linkage_, next.pose[i], last.pose[was], turns);
+               Traits::swings(linkage_, next.pose[i], last.pose[was], turns, true);
     }
     return jump;
   }
@@ -1048,7 +1047,7 @@ protected:
   template <typename TurnsOf>
   bool follows(const Pose &pose, const Pose &last, Way &way, const TurnsOf &turns_of) const {
     const std::optional<Turns> turns = turns_of(pose, last);
-    if (!turns)
+    if (!turns || Traits::swings(linkage_, pose, last, *turns, false))
       return false;
     const auto arms = Traits::arms_of(linkage_, pose);
     solve_around(pose, arms, way.next());

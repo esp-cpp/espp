@@ -101,145 +101,113 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     return five.inverse_.reach_a > 0 ? p : Point::KneeA;
   }
 
-  /// How the joints turn from one pose of a move to the next, also in the poses that a
-  /// joint error stands for.
+  /// What a step of a move leaves open about the poses in between.
   struct Turns {
-    Joints now{};    ///< how far, at the speed they have where that ends
-    Joints before{}; ///< and at the speed they have where it begins
-    Joints unseen{}; ///< how far they can have turned besides what the two poses show, >= 0
-    T step{0};       ///< how far the joint and the tool may go
-    T knees{0};      ///< how far the knees can have gone for `unseen`
-    // what no pose needs to be looked at for
-    T calm{0};       ///< neither goes further with the distal links' cross product this large
-    bool meet{true}; ///< whether the knees can be so near each other that the joint goes round
+    Joints stray{}; ///< how far the joints can be from turning evenly, rad
+    T most{0};      ///< the most that distal A may turn, rad
+    /// How far off they can be for rounding, and how large the distal links' cross product has
+    /// to be, squared, for it to turn no further: in the pose as commanded, and in the others
+    /// that a joint error stands for.
+    std::array<T, 2> rounding{}, calm_squared{};
   };
-  /// Both at a constant speed.
-  static Turns even_turns(const Linkage &five, const Pose &pose, const Pose &last, T turn, T step) {
-    Turns how;
-    how.now = how.before = pose.q - last.q;
-    how.step = step;
-    limit(five, turn, how);
-    return how;
+  /// Both joints at a constant speed.
+  static Turns even_turns(const Linkage &five, const Pose &pose, const Pose &last, T, T step) {
+    const auto &c = five.config();
+    return limit(five, std::abs(pose.q.x() - last.q.x()) * c.proximal_a,
+                 std::abs(pose.q.y() - last.q.y()) * c.proximal_b, Joints(), 0, step);
   }
-  /// With the tool on a line; nothing where a joint can have turned by more than twice
-  /// `turn`, or the joint gone further than `step`, and back.
+  /// With the tool on a line; nothing where a joint can turn by more than twice `turn`, or the
+  /// joint between the distal links go too far: there and back included.
   static std::optional<Turns> line_turns(const Linkage &five, const Pose &pose, const Pose &last,
                                          T turn, T step) {
-    using linkage::detail::chain_turns, linkage::detail::Turn;
+    using linkage::detail::chain_turns, linkage::detail::Span;
+    constexpr T infinity = std::numeric_limits<T>::infinity();
     const auto &c = five.config();
     const Vector way = pose.tool - last.tool;
-    const T offset = c.tool.magnitude();
-    std::array<Turn<T>, 2> a{}, b{}; // of each arm, the driven link first
-    a[0].most = b[0].most = 2 * turn;
-    a[1].most = step / offset; // the joint goes round the tool as distal A turns
-    b[1].most = std::numeric_limits<T>::infinity();
-    if (!chain_turns<T>({c.pivot_a, pose.knee_a, pose.tool, way},
-                        {c.pivot_a, last.knee_a, last.tool, way}, way.magnitude(), T(0),
-                        {c.proximal_a, five.reach_a_}, a))
+    const T goes = std::sqrt(way.magnitude_squared()), most = 2 * turn, offset = c.tool.magnitude(),
+            uncertain = rounding(five);
+    // (the joint goes round the tool as distal A turns)
+    const T swing = offset > 0 ? (kSeen * step - goes) / offset : infinity;
+    const auto a = chain_turns<T>({c.proximal_a, five.reach_a_},
+                                  {pose.knee_a - c.pivot_a, pose.tool - pose.knee_a},
+                                  {last.tool - c.pivot_a, pose.tool - c.pivot_a}, {way, goes},
+                                  pose.q.x() - last.q.x(), {most, swing}, uncertain);
+    if (!(a[0].most <= most) || !(a[1].most <= swing))
       return std::nullopt;
-    // (which it does not leave with the tool on it, however fast distal A turns)
-    const Vector now = offset > 0 ? way + (pose.joint - pose.tool).perpendicular() * a[1].now : way,
-                 before = offset > 0 ? way + (last.joint - last.tool).perpendicular() * a[1].before
-                                     : way;
-    const T joint_way = std::sqrt(std::max({now.magnitude_squared(), before.magnitude_squared(),
-                                            (pose.joint - last.joint).magnitude_squared()}));
-    if (!chain_turns<T>({c.pivot_b, pose.knee_b, pose.joint, now},
-                        {c.pivot_b, last.knee_b, last.joint, before}, joint_way,
-                        a[1].unseen * offset, {c.proximal_b, c.distal_b}, b))
+    Span<T> to_joint{last.joint - c.pivot_b, pose.joint - c.pivot_b};
+    linkage::detail::Speed<T> speed{way, goes};
+    T off = uncertain; // the joint, for rounding
+    if (offset > 0) {
+      off += offset * a[1].off;
+      to_joint.stray = to_joint.sideways = offset * (a[1].stray + a[1].most * a[1].most / 8);
+      speed = {way + (pose.joint - pose.tool).perpendicular() * a[1].now,
+               goes + offset * a[1].speed, offset * (a[1].change + a[1].speed * a[1].speed)};
+    }
+    const auto b = chain_turns<T>({c.proximal_b, c.distal_b},
+                                  {pose.knee_b - c.pivot_b, pose.joint - pose.knee_b}, to_joint,
+                                  speed, pose.q.y() - last.q.y(), {most, infinity}, off);
+    if (!(b[0].most <= most))
       return std::nullopt;
-    Turns how{Joints(a[0].now, b[0].now), Joints(a[0].before, b[0].before),
-              Joints(a[0].unseen, b[0].unseen), step};
-    limit(five, turn, how);
-    if (how.meet && may_go_round(five, pose, last, how))
-      return std::nullopt;
-    return how;
-  }
-  /// Work out what of a step can be left out for every pose.
-  static void limit(const Linkage &five, T turn, Turns &turns) {
-    const auto &c = five.config();
-    const T differ = std::abs(c.distal_a - c.distal_b), reach = std::max(c.distal_a, five.reach_a_);
-    const T go_a = std::max(std::abs(turns.now.x()), std::abs(turns.before.x())) * c.proximal_a,
-            go_b = std::max(std::abs(turns.now.y()), std::abs(turns.before.y())) * c.proximal_b;
-    const T room = turns.step - go_a; // (as in sweeps(), whose distances are up to 1.42 too long)
-    turns.calm =
-        room > 0 ? reach * c.distal_b * (go_a + go_b) / room : std::numeric_limits<T>::infinity();
-    turns.knees = turns.unseen.x() * c.proximal_a + turns.unseen.y() * c.proximal_b;
-    // the knees are never closer than the distal links differ by
-    turns.meet = differ <= 12 * turn * (c.proximal_a + c.proximal_b);
+    // (a tool on the line has the joint where that puts it, however far off its angles are
+    // where an arm is straight: only the poses with an error follow from those)
+    return limit(five, a[0].most * c.proximal_a, b[0].most * c.proximal_b,
+                 Joints(a[0].stray, b[0].stray), a[0].off * c.proximal_a + b[0].off * c.proximal_b,
+                 step);
   }
 
-  /// Whether the joint, or the tool, may have gone out by more than a step and come back
-  /// between two poses near each other. It is then fast at both, so that at either's speed
-  /// it would go further than that. (At one of them only it is where a move begins, or
-  /// ends, at the edge of the reach.)
-  static bool swings(const Linkage &five, const Pose &pose, const Pose &last, const Turns &turns) {
-    const T across_now = across(pose), across_before = across(last);
-    if (!(across_now >= turns.calm) && !(across_before >= turns.calm) &&
-        sweeps(five, pose, turns.now, turns.step) && sweeps(five, last, turns.before, turns.step) &&
-        may_swing(five, pose, last, knees_go(five, pose, last) + turns.knees, turns.step))
-      return true;
-    return turns.meet && may_go_round(five, pose, last, turns);
+  /// Whether the joint, or the tool, may be further than kSeen steps from either of two poses
+  /// near each other in between; `off` when they are ones with an error.
+  static bool swings(const Linkage &five, const Pose &pose, const Pose &last, const Turns &turns,
+                     bool off) {
+    const T across = (pose.joint - pose.knee_a).cross(pose.joint - pose.knee_b);
+    if (across * across >= turns.calm_squared[off])
+      return false;
+    // Each knee strays from an even way along its path, which turns the line between them by as
+    // much of that as is to a side of it. (Both turn a little themselves, by turns.most at most.)
+    const auto &c = five.config();
+    const Vector between = pose.knee_b - pose.knee_a, bend = knees_bend(five, pose, last),
+                 arm_a = pose.knee_a - c.pivot_a, arm_b = pose.knee_b - c.pivot_b;
+    const T stray = turns.stray.x() * c.proximal_a + turns.stray.y() * c.proximal_b +
+                    std::sqrt(bend.magnitude_squared()),
+            sideways = turns.stray.x() * std::abs(arm_a.dot(between)) +
+                       turns.stray.y() * std::abs(arm_b.dot(between)) +
+                       std::abs(bend.cross(between));
+    const linkage::detail::Span<T> span{
+        last.knee_b - last.knee_a, between, stray,
+        std::min(stray,
+                 sideways / std::sqrt(between.magnitude_squared()) + 2 * stray * turns.most)};
+    return !(linkage::detail::most_turned(c.distal_a, c.distal_b, span, turns.rounding[off],
+                                          turns.most) <= turns.most);
   }
 
-  /// The size of the distal links' cross product: 0 where they are in line.
-  static T across(const Pose &pose) {
-    return std::abs((pose.joint - pose.knee_a).cross(pose.joint - pose.knee_b));
+  /// How far the joint, or the tool, may be in between from a pose that is looked at, in steps,
+  /// for all that can be shown. (Nothing that was searched went further than 1.1 from both.)
+  static constexpr T kSeen{T(1.5)};
+  static T rounding(const Linkage &five) {
+    return linkage::detail::point_rounding(five.size_, five.config().pivot_a);
   }
-  /// Whether the joint, or the tool, goes further than about `step` at the speed it has in
-  /// a pose, while the joints turn by `turn`.
-  static bool sweeps(const Linkage &five, const Pose &pose, const Joints &turn, T step) {
+  /// What is left open where the knees go this far in a step. `off` is how far off they can be
+  /// besides where the solver's rounding puts any point.
+  static Turns limit(const Linkage &five, T go_a, T go_b, const Joints &stray, T off, T step) {
     const auto &c = five.config();
-    const Vector a = pose.joint - pose.knee_a, b = pose.joint - pose.knee_b;
-    const Vector go_a = (pose.knee_a - c.pivot_a).perpendicular() * turn.x(),
-                 go_b = (pose.knee_b - c.pivot_b).perpendicular() * turn.y();
-    // distal A turns by about / square to keep the joint a link's length from knee B
-    const T square = a.cross(b), about = (go_b - go_a).dot(b),
-            most = T(1.5) * std::abs(square) * step;
-    const auto further = [&](const Vector &arm) {
-      const Vector way = go_a * square + arm.perpendicular() * about;
-      return std::abs(way.x()) + std::abs(way.y()) > most;
-    };
-    return further(a) || further(pose.tool - pose.knee_a);
+    Turns turns{.stray = stray,
+                .most = (kSeen * step - go_a) / std::max(c.distal_a, five.reach_a_)};
+    turns.rounding = {rounding(five), rounding(five) + off};
+    for (size_t i = 0; i < 2; i++)
+      turns.calm_squared[i] = linkage::detail::calm_squared(c.distal_a, c.distal_b, go_a + go_b,
+                                                            turns.rounding[i], turns.most);
+    return turns;
   }
   /// What the paths of the knees bend by against each other between two poses: nothing
   /// where both go the same way round, as those of a leg with its motors on one axis do.
-  static T knees_bend(const Linkage &five, const Pose &pose, const Pose &last) {
+  static Vector knees_bend(const Linkage &five, const Pose &pose, const Pose &last) {
     const auto &c = five.config();
     const T a = (pose.knee_a - last.knee_a).magnitude_squared() * five.inverse_.proximal_a *
                 five.inverse_.proximal_a,
             b = (pose.knee_b - last.knee_b).magnitude_squared() * five.inverse_.proximal_b *
                 five.inverse_.proximal_b;
-    return ((pose.knee_b - c.pivot_b) * b - (pose.knee_a - c.pivot_a) * a).magnitude() / 8;
-  }
-  /// How far they go against each other between two poses, that included.
-  static T knees_go(const Linkage &five, const Pose &pose, const Pose &last) {
-    return ((pose.knee_b - last.knee_b) - (pose.knee_a - last.knee_a)).magnitude() +
-           knees_bend(five, pose, last);
-  }
-  static T knees_apart_squared(const Pose &pose, const Pose &last) {
-    return std::min((pose.knee_b - pose.knee_a).magnitude_squared(),
-                    (last.knee_b - last.knee_a).magnitude_squared());
-  }
-  /// Whether the joint, or the tool, can have gone further than `step` about knee A and back
-  /// while the knees went `go` nearer or further apart and back.
-  static bool may_swing(const Linkage &five, const Pose &pose, const Pose &last, T go, T step) {
-    const auto &c = five.config();
-    const T reach = std::max(c.distal_a, five.reach_a_);
-    const T turned = linkage::detail::turned_back_squared(c.distal_a, c.distal_b,
-                                                          knees_apart_squared(pose, last),
-                                                          std::min(across(pose), across(last)), go);
-    return reach * reach * turned > step * step;
-  }
-  /// Whether the joint can have gone round the knees, or half round and back: where these
-  /// go far, next to how far apart they are. Where they turn round they do not, over the
-  /// step as a whole, but what their paths bend by turns the line between them, and the
-  /// joint with it.
-  static bool may_go_round(const Linkage &five, const Pose &pose, const Pose &last,
-                           const Turns &turns) {
-    const T apart_squared = knees_apart_squared(pose, last),
-            go = 3 * (knees_go(five, pose, last) + turns.knees),
-            out = std::max(five.config().distal_a, five.reach_a_) * knees_bend(five, pose, last);
-    return apart_squared < go * go || out * out > turns.step * turns.step * apart_squared;
+    // an eighth of the turn squared, and a little for what comes after that
+    return ((pose.knee_b - c.pivot_b) * b - (pose.knee_a - c.pivot_a) * a) / T(7);
   }
 
   /// Whether a point is in one place whatever the joints do.
@@ -400,39 +368,48 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
     return on_rocker ? Point::PivotB : Point::CrankPin;
   }
 
+  /// What a step of a move leaves open about the poses in between, whichever of those that
+  /// a joint error stands for.
   struct Turns {
-    Joints turn{0}; ///< how far the crank turns in a step, all of it at the same speed
-    T step{0};      ///< how far the joint and the tool may go
+    T stray{0};        ///< what the path of the crank's pin bends by
+    T most{0};         ///< the most that the link with the tool may turn, rad
+    T calm_squared{0}; ///< with the coupler's and the rocker's cross product this large,
+                       ///< squared, it does not turn further
   };
-  static Turns even_turns(const Linkage &, const Pose &pose, const Pose &last, T, T step) {
-    return {pose.q - last.q, step};
+  /// The crank at a constant speed.
+  static Turns even_turns(const Linkage &four, const Pose &pose, const Pose &last, T, T step) {
+    const auto &c = four.config();
+    const T turn = pose.q - last.q, goes = std::abs(turn) * c.crank;
+    const bool on_rocker = c.tool_link == Link::Rocker;
+    // the joint is on that link too, and only the coupler goes along with the crank's pin
+    Turns turns{.stray = goes * std::abs(turn) / 7,
+                .most = (kSeen * step - (on_rocker ? T(0) : goes)) / four.reach_};
+    turns.calm_squared = linkage::detail::calm_squared(on_rocker ? c.rocker : c.coupler,
+                                                       on_rocker ? c.coupler : c.rocker, goes,
+                                                       rounding(four), turns.most);
+    return turns;
   }
-  /// Whether the joint, or the tool, may have gone out by more than a step and come back
-  /// between two poses near each other: where the links line up it is fast at both, and
-  /// FourBar::swing() says that it can have gone that far. (In float it can look fast in
-  /// any step, however short, which that does not.) And the joint of a crossed parallelogram with a
-  /// crank about as long as its base goes once round pivot B while the crank's pin passes it. That
-  /// of one that is not crossed goes as evenly as its crank.
-  static bool swings(const Linkage &four, const Pose &pose, const Pose &last, const Turns &turns) {
-    if (four.parallel())
+  /// Whether the joint, or the tool, may be further than kSeen steps from either of two poses
+  /// near each other in between.
+  static bool swings(const Linkage &four, const Pose &pose, const Pose &last, const Turns &turns,
+                     bool) {
+    if (four.parallel()) // its coupler does not turn, and its rocker as the crank does
       return false;
     const auto &c = four.config();
-    if ((pose.crank_pin - c.pivot_b).dot(last.crank_pin - c.pivot_b) < 0)
-      return true;
-    const T apart_squared = std::min((pose.crank_pin - c.pivot_b).magnitude_squared(),
-                                     (last.crank_pin - c.pivot_b).magnitude_squared()),
-            out = four.swing_ * turns.turn;
-    if (!(out * out > turns.step * turns.step * apart_squared))
+    const T across = (pose.joint - pose.crank_pin).cross(pose.joint - c.pivot_b);
+    if (across * across >= turns.calm_squared)
       return false;
-    const T turn = std::abs(turns.turn);
-    const auto fast = [&](const Pose &p) {
-      const auto motion = four.motion(p);
-      const T most = T(1.5) * std::abs(motion.sin_transmission) * turns.step,
-              joint = std::abs((p.crank_pin - c.pivot_a).cross(p.joint - p.crank_pin)) *
-                      four.inverse_.coupler;
-      return !(motion.tool.magnitude() * turn <= most) || !(joint * turn <= most);
-    };
-    return fast(pose) && fast(last);
+    const Span<T> span{c.pivot_b - last.crank_pin, c.pivot_b - pose.crank_pin, turns.stray,
+                       turns.stray};
+    const bool on_rocker = c.tool_link == Link::Rocker;
+    // (a crossed parallelogram's joint goes through the line where its links line up)
+    return !(linkage::detail::most_turned(on_rocker ? c.rocker : c.coupler,
+                                          on_rocker ? c.coupler : c.rocker, span, rounding(four),
+                                          turns.most, four.equal_) <= turns.most);
+  }
+  static constexpr T kSeen{T(1.5)}; ///< as a five-bar's
+  static T rounding(const Linkage &four) {
+    return linkage::detail::point_rounding(four.size_, four.config().pivot_b);
   }
 
   static bool stays(const Linkage &four, Point p) {

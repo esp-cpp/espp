@@ -192,7 +192,8 @@ if (auto check = seat.check(pose); !check.ok())
   limit that is thinner than the tool moves in a step can be missed, so leave that
   much as `keep`, and more for a part that reaches further out than the links. Beside
   a singular pose, where the joint can go out and back within a step, the steps are
-  shorter and the check takes longer. A `Conditioning` limit keeps a machine from there.
+  shorter and the check takes longer, and a move is refused where no step is short
+  enough to follow the joint. A `Conditioning` limit keeps a machine from there.
 - **Set `center`** to each `JointMap::wrap_center`. It is what says which way
   round a joint turns between two angles. Without it that is taken from a limit on
   the joint, or else guessed as the shorter way, and the way that was checked may
