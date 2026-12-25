@@ -373,6 +373,11 @@ they use types it registers, such as `Logger.Verbosity`, `UdpSocket` and
   and a four-bar, in double and float (`FiveBarWorkspace`, `FourBarWorkspace`,
   and the same with an `f`), with its limits and the parts they compare in
   `espp.linkage`. A limit's rule may be a python function of the pose.
+- [collision_bindings.cpp](./python_bindings/collision_bindings.cpp)
+  (`py_init_collision`): the `collision` component, in its own submodule
+  (`espp.collision`): the shapes and frames of the plane and of space in double
+  (`Box2d`, `Frame3d`, ...) and float (`Box2f`, `Frame3f`, ...), `distance()` and
+  `are_apart()`. Points are `(x, y)` or `(x, y, z)` tuples.
 
 `cdr` has no python bindings: python uses a pycdr2 dataclass with the same wire
 format (see components/cdr/README.md). Edit the hand-written files directly;

@@ -1,0 +1,85 @@
+#include <array>
+#include <cmath>
+#include <numbers>
+
+#include "collision.hpp"
+#include "logger.hpp"
+
+//! [collision own shape example]
+// A wheel: a disc of some thickness about its body's y axis, with a rounded edge. All a shape
+// has to say is which of its points is the furthest one in a direction (without the rounding,
+// which is its `radius`).
+struct Wheel {
+  float disc{0};   // the disc's radius
+  float half{0};   // half of its thickness
+  float radius{0}; // of its edge
+  espp::Vector3f support(const espp::Vector3f &d) const {
+    const float across = std::sqrt(d.x() * d.x() + d.z() * d.z());
+    const float out = across > 0 ? disc / across : 0;
+    return espp::Vector3f(d.x() * out, d.y() < 0 ? -half : half, d.z() * out);
+  }
+};
+//! [collision own shape example]
+
+extern "C" void app_main(void) {
+  espp::Logger logger({.tag = "Collision Example", .level = espp::Logger::Verbosity::INFO});
+  constexpr float deg = std::numbers::pi_v<float> / 180.0f;
+  namespace collision = espp::collision;
+
+  {
+    logger.info("=== In the plane ===");
+    //! [collision plane example]
+    using V = espp::Vector2f;
+    // the outline of a bracket, which can stay in flash, and an arm beside it. Lengths in m
+    static constexpr std::array<V, 5> outline{V(0.0f, 0.0f), V(0.2f, 0.0f), V(0.2f, 0.05f),
+                                              V(0.05f, 0.2f), V(0.0f, 0.2f)};
+    const collision::HullView2<float> bracket{.points = outline, .radius = 0.002f};
+    const collision::Capsule2<float> arm{.to = V(0.3f, 0.0f), .radius = 0.02f};
+    const collision::Frame2<float> fixed{};
+    // turn the arm over toward the bracket until they are less than 10 mm apart. The hint is
+    // what makes the next check cheap: keep one for each pair of shapes
+    collision::Hint<V> hint;
+    for (int angle = 90; angle < 270; angle++) {
+      const auto at = collision::Frame2<float>::from({0.4f, 0.2f, angle * deg});
+      if (collision::are_apart(bracket, fixed, arm, at, 0.010f, hint))
+        continue;
+      const auto found = collision::distance(bracket, fixed, arm, at);
+      logger.info("at {} deg they are {:.1f} mm apart", angle, found.distance * 1000);
+      logger.info("the nearest points: ({:.3f}, {:.3f}) and ({:.3f}, {:.3f})", found.on_a.x(),
+                  found.on_a.y(), found.on_b.x(), found.on_b.y());
+      break;
+    }
+    //! [collision plane example]
+  }
+
+  {
+    logger.info("=== In space ===");
+    //! [collision space example]
+    using V = espp::Vector3f;
+    using Frame = collision::Frame3<float>;
+    // a seat that swivels on a base that tilts, and a post beside it
+    const collision::Box3<float> seat{.half = V(0.20f, 0.20f, 0.02f), .radius = 0.01f};
+    const collision::Capsule3<float> post{
+        .from = V(0.28f, 0.0f, -0.5f), .to = V(0.28f, 0.0f, 0.5f), .radius = 0.015f};
+    const auto turned = [&](const V &axis, float angle) {
+      return Frame::from(V(), espp::Quaternion<float>::from_axis_angle(axis, angle * deg));
+    };
+    for (float swivel : {0.0f, 15.0f, 30.0f, 45.0f}) {
+      const Frame at = turned(V::unit_y(), 20.0f).compose(turned(V::unit_z(), swivel));
+      const auto found = collision::distance(seat, at, post, Frame{});
+      if (found.known == collision::Known::Exactly)
+        logger.info("swivelled {} deg: {:.1f} mm apart", swivel, found.distance * 1000);
+      else
+        logger.info("swivelled {} deg: the seat is in the post", swivel);
+    }
+    //! [collision space example]
+    // a wheel of one's own over a floor
+    const Wheel wheel{.disc = 0.15f, .half = 0.02f, .radius = 0.005f};
+    const collision::Box3<float> floor{.centre = V(0, 0, -0.1f), .half = V(5, 5, 0.1f)};
+    const auto over = collision::distance(wheel, Frame{.origin = V(0, 0, 0.165f)}, floor, Frame{},
+                                          {.tolerance = 0.0001f});
+    logger.info("the wheel is {:.1f} mm over the floor", over.distance * 1000);
+  }
+
+  logger.info("Collision example complete!");
+}

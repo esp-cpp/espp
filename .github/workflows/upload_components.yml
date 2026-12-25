@@ -95,6 +95,7 @@ jobs:
             components/cli
             components/cobs
             components/codec
+            components/collision
             components/color
             components/controller
             components/stream_frame

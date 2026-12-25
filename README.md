@@ -101,7 +101,7 @@ Other ways to start:
 | **Displays, LEDs & haptics** | `display` + `display_drivers` on LVGL, `led`, `led_strip`, `neopixel`, `drv2605`, `expressive_eyes` | [docs](https://esp-cpp.github.io/espp/api_reference.html#api-displays-leds-haptics) |
 | **Input & HID** | touch controllers, `button`, `joystick`, `usb_device` (CDC, HID, MSC, WebUSB, X-Input), `usb_host`, `hid-rp`, `gamepad_map`, `switch_pro`, `switch2_pro` | [docs](https://esp-cpp.github.io/espp/api_reference.html#api-input-hid) |
 | **Connectivity & protocols** | `wifi`, `ethernet`, `provisioning`, `socket`, `rtsp`, `rtps` (ROS 2 / DDS), `ble_gatt_server`, `ota`, `dispatcher` + `stream_frame`, `telemetry`, `ftp`, LoRa (`sx126x`, `meshtastic`), NFC | [docs](https://esp-cpp.github.io/espp/api_reference.html#api-connectivity-protocols) |
-| **Math & DSP** | `math`, `filters`, `esp-dsp` | [docs](https://esp-cpp.github.io/espp/api_reference.html#api-math-dsp) |
+| **Math & DSP** | `math`, `collision` (how far apart convex shapes are, in 2D and 3D), `filters`, `esp-dsp` | [docs](https://esp-cpp.github.io/espp/api_reference.html#api-math-dsp) |
 | **Data & serialization** | `serialization`, `cdr`, `cobs`, `csv`, `binary-log`, `reflect_cpp`, `format` | [docs](https://esp-cpp.github.io/espp/api_reference.html#api-data-serialization) |
 
 ## Highlights
