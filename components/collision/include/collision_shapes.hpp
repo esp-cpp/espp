@@ -28,6 +28,13 @@ template <std::floating_point T> struct VectorTraits<Vector3d<T>> {
   using Scalar = T;
   static constexpr size_t kDimensions = 3;
 };
+/// What stands for a point that is not known: nothing is said of a shape with one.
+template <typename V> constexpr V not_a_place() {
+  V nowhere{};
+  for (size_t i = 0; i < VectorTraits<V>::kDimensions; i++)
+    nowhere[i] = std::numeric_limits<typename VectorTraits<V>::Scalar>::quiet_NaN();
+  return nowhere;
+}
 } // namespace detail
 
 /// @brief A point or a direction: Vector2d or Vector3d, of float or double.
@@ -45,8 +52,10 @@ template <Vector V> struct Frame;
 
 /// @brief Where a body is in the plane.
 template <std::floating_point T> struct Frame<Vector2d<T>> {
-  Vector2d<T> origin{};                     ///< its origin
-  Vector2d<T> along{Vector2d<T>::unit_x()}; ///< its x axis, a unit vector (y is a quarter turn on)
+  Vector2d<T> origin{}; ///< its origin
+  /// Its x axis, a unit vector (y is a quarter turn on). With a longer or shorter one nothing is
+  /// said of what is there.
+  Vector2d<T> along{Vector2d<T>::unit_x()};
 
   /// @brief The frame at a pose.
   /// @param pose Where the body is.
@@ -82,16 +91,25 @@ template <std::floating_point T> struct Frame<Vector2d<T>> {
 /// @brief Where a body is in space.
 template <std::floating_point T> struct Frame<Vector3d<T>> {
   Vector3d<T> origin{}; ///< its origin
-  /// Its x, y and z axes: unit vectors, square to each other, right-handed.
+  /// Its x, y and z axes: unit vectors, square to each other, right-handed. With ones that are
+  /// longer or shorter nothing is said of what is there.
   std::array<Vector3d<T>, 3> axes{Vector3d<T>::unit_x(), Vector3d<T>::unit_y(),
                                   Vector3d<T>::unit_z()};
 
   /// @brief The frame at a place, turned.
   /// @param position Where the body's origin is.
   /// @param rotation The turn from the body's frame to the world's. One that is not quite a unit
-  ///        quaternion is made one: a frame that stretches things gives distances too large.
+  ///        quaternion is made one. One that is not nearly one, such as all zeros or not a number,
+  ///        is not a turn that is known: its axes are not a number, so that nothing is said of what
+  ///        is there.
   /// @return The frame; to turn a point takes it about half of what the quaternion does.
   static Frame from(const Vector3d<T> &position, const Quaternion<T> &rotation) {
+    const T w = rotation.w(), x = rotation.x(), y = rotation.y(), z = rotation.z(),
+            squared = w * w + x * x + y * y + z * z;
+    if (!(squared > T(0.81) && squared < T(1.21))) {
+      constexpr Vector3d<T> lost = detail::not_a_place<Vector3d<T>>();
+      return {.origin = position, .axes = {lost, lost, lost}};
+    }
     const Quaternion<T> turn = rotation.normalized();
     return {.origin = position,
             .axes = {turn.rotate(Vector3d<T>::unit_x()), turn.rotate(Vector3d<T>::unit_y()),
@@ -134,8 +152,9 @@ template <std::floating_point T> struct Frame<Vector3d<T>> {
  *
  * `support(direction)` is the point of the core that is furthest in a direction, which is a unit
  * vector, but for rounding. It has to be the furthest one: with a nearer one the distance comes
- * out too large. If one of the points is not finite it has to be that one, whatever the direction:
- * nothing is said of the shape then, where one without that point would be told to be apart.
+ * out too large. If a point that may be the furthest is not finite it has to be that one: nothing
+ * is said of the shape then, where without that point it would be told to be apart. Nor is anything
+ * checked of a shape of your own: one that is not convex is taken for less than it is.
  *
  * Ball, Capsule, Box, Hull and HullView are shapes. So is anything of your own that has the two:
  *
@@ -159,14 +178,17 @@ template <Vector V> struct Ball {
 /// @brief All that is within a radius of a line from one point to another: a bar with round
 ///        ends, or a leg. It costs hardly more than a Ball.
 template <Vector V> struct Capsule {
-  V from{};              ///< one end of the line, in the body's frame
-  V to{};                ///< the other end
-  ScalarOf<V> radius{0}; ///< >= 0
+  V from{};                       ///< one end of the line, in the body's frame
+  V to{detail::not_a_place<V>()}; ///< the other end, which has to be given
+  ScalarOf<V> radius{0};          ///< >= 0
 
-  /// @brief The end of the line that is further in a direction; one that is not finite, if any.
+  /// @brief The end of the line that is further in a direction; not a number if either end is not
+  ///        finite.
   V support(const V &direction) const {
     const ScalarOf<V> at_from = direction.dot(from), at_to = direction.dot(to);
-    return (at_to > at_from || !std::isfinite(at_to)) && std::isfinite(at_from) ? to : from;
+    if (!std::isfinite(at_from + at_to))
+      return detail::not_a_place<V>();
+    return at_to > at_from ? to : from;
   }
 };
 
@@ -175,9 +197,9 @@ template <Vector V> struct Capsule {
 /// A floor or a wall goes first in distance() and are_apart(), as the larger shape, with a body
 /// that is not tilted, and is made as large as it has to be and not endless: see there.
 template <Vector V> struct Box {
-  V center{};            ///< in the body's frame
-  V half{};              ///< half of its size along each axis, >= 0
-  ScalarOf<V> radius{0}; ///< added all round, >= 0
+  V half{detail::not_a_place<V>()}; ///< half of its size along each axis, >= 0: has to be given
+  V center{};                       ///< in the body's frame
+  ScalarOf<V> radius{0};            ///< added all round, >= 0
 
   /// @brief The corner furthest in a direction.
   V support(const V &direction) const {
@@ -192,38 +214,27 @@ template <Vector V> struct Box {
 ///        array, which a microcontroller leaves in its flash.
 ///
 /// The points can be in any order, and ones inside the hull do no harm but take time. A shape
-/// that is not convex can be given as several that are.
+/// that is not convex can be given as several that are. They have to outlive it: one of a vector
+/// that a function returned looks at memory that is gone.
 template <Vector V> struct HullView {
   std::span<const V> points{}; ///< in the body's frame, at least one
   ScalarOf<V> radius{0};       ///< added all round, >= 0
 
-  /// @brief The point furthest in a direction; one that is not finite, if any, and not a number
-  ///        when there are none.
+  /// @brief The point furthest in a direction; not a number when there are none, or any of them is
+  ///        not finite.
   V support(const V &direction) const {
     using T = ScalarOf<V>;
-    if (points.empty()) {
-      V none;
-      none[0] = std::numeric_limits<T>::quiet_NaN();
-      return none;
-    }
-    const V *furthest = points.data();
     T most = -std::numeric_limits<T>::infinity(), sum = 0;
+    const V *furthest = nullptr;
     for (const V &p : points) {
       const T along = direction.dot(p);
-      sum += along;
+      sum += along; // what is not finite shows in that: to ask each one takes a third more time
       if (along > most) {
         most = along;
         furthest = &p;
       }
     }
-    // to ask each one takes a third more time, and what is not finite shows in the sum
-    if (!std::isfinite(sum)) {
-      const auto lost = std::find_if(points.begin(), points.end(),
-                                     [&](const V &p) { return !std::isfinite(direction.dot(p)); });
-      if (lost != points.end())
-        return *lost;
-    }
-    return *furthest;
+    return furthest != nullptr && std::isfinite(sum) ? *furthest : detail::not_a_place<V>();
   }
 };
 

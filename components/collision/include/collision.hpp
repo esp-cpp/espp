@@ -20,17 +20,16 @@ namespace collision {
  * It does not allocate, and the shapes and frames stay as they are, so any number of tasks may
  * use them. Only the hint is written: give each task its own.
  *
- * Everything is in one unit of length, whichever, if the shapes are from 1e-9 to 1e9 of it. In
- * float the distance rounds by about a
- * millionth of the shapes' size, of how far they reach from their bodies' origins and of how far
- * they are apart. How far they are from the world's origin does not matter more than it does to
- * the frames themselves.
+ * Everything is in one unit of length, whichever (with shapes from 1e-9 to 1e9 of it). In float
+ * the distance rounds by about a millionth of the shapes' size, of how far they reach from their
+ * bodies' origins and of how far they are apart. How far they are from the world's origin does not
+ * matter more than it does to the frames themselves.
  *
  * Give the larger shape first where one is a lot larger, such as a floor, with its large sides
  * along the axes of its body and that body not tilted. Its size does not make a distance too large
  * then. As the second one, tilted, or as a Hull that slopes it does: what is up to 2 mm into a
- * floor of 2 km may be told to be apart from it. Either way more and more is refused that is apart
- * when a shape is made as large as that, so make none endless.
+ * floor of 2 km may be told to be apart from it, and an endless one lets anything through. So make
+ * none endless. As the first one it refuses more and more that is apart.
  *
  * In float, cores that are nearly touching, to about 1/10000 of their size, are now and then told
  * to be nearer than they are, which refuses a limit that they keep. The radii are not a part of
@@ -99,8 +98,8 @@ template <Vector V, Shape<V> A, Shape<V> B>
  * @param keep How far apart they have to be. With 0 they may touch, and with less what their
  *        radii add may overlap by that much, but never their cores.
  * @param hint The direction to try first; it is set to the one found.
- * @return Whether they are that far apart or further. False as well when a shape has no points
- *         or something is not finite: true is only said of what was shown.
+ * @return Whether they are that far apart or further. False as well when nothing is known
+ *         (Known::Nothing): true is only said of what was shown.
  */
 template <Vector V, Shape<V> A, Shape<V> B>
 [[nodiscard]] bool are_apart(const A &a, const Frame<V> &frame_a, const B &b,

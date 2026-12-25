@@ -72,7 +72,12 @@ measured well enough. `found.known` says what it is worth:
 | `Exactly` | they are that far apart, but for rounding (and now and then a bit further, where a shape is as thin as a sliver). Less than 0: only their radii overlap, by that much |
 | `AtLeast` | that far or further: it was as far as had been asked for, or rounding or the steps did not let it find out more |
 | `Overlap` | they overlap by more than their radii, how deep is not known: the distance is minus infinity |
-| `Nothing` | a shape without points, or anything in it or its frame that is not finite: it is not a number |
+| `Nothing` | a shape without points or a size, anything in it or its frame that is not finite, or a frame that does more than turn: the distance is minus infinity |
+
+Compare the distance, and not `known` alone. `distance < keep` is true as well when they
+overlap and when nothing is known, so it can stop a machine. `known == Known::Overlap` is
+not enough for that: two round bars that are into each other by less than their radii are
+`Exactly` that far, with a distance below 0.
 
 With `Options::tolerance` it stops sooner, and the distance may be too small by that
 much. That is for round shapes of your own, which have no last step.
@@ -93,14 +98,20 @@ harm.
 It is false for all that cannot be shown, also for a shape or a frame that is not
 finite.
 
+That needs a compiler that knows of infinity: with `-ffast-math`, `-Ofast` or
+`-ffinite-math-only` the component does not compile. Add `-fno-finite-math-only` after
+those to use the rest of them.
+
 ## Moving things
 
 All of this is about one pose. Two that are apart in one pose and in the next may
 have met on the way, so look in steps that are short enough: nothing can have
-touched as long as what both moved by, added up, is less than the distance they
-had. That also says how long a pair need not be looked at, and
-`distance()` with `Options::enough` tells how far they are apart without measuring
-more than that.
+touched as long as what both moved by, added up, is less than the distance they had.
+What a body moves by is the way of its point that goes furthest, along its path: one
+that turns by an angle about a point moves by the angle, in rad, times how far it
+reaches from there, also when its origin stays where it is. That also says how long
+a pair need not be looked at, and `distance()` with `Options::enough` tells how far
+they are apart without measuring more than that.
 
 For one planar linkage, `espp::Workspace` in the [linkage component](../linkage)
 does all of that.
@@ -122,10 +133,11 @@ a distance too large then:
 | first, a ramp whose points slope | 0.02 mm | 1.4 mm |
 | the floor second | 0.02 mm | 1.7 mm |
 
-Too small a distance can be by more, which refuses what would have been allowed. Over a
-floor of 2000 km that is nearly everything, so do not make one endless. In float two
-boxes that are 1/10000 of their size apart are told to be nearer in about 1 of 3000
-poses, and hardly ever at 1/1000. The radii are not a part of this, so to make shapes
+**Do not make one endless.** As the second shape an endless floor lets through what
+is deep in it. As the first one it does not, but refuses nearly everything over it.
+Too small a distance can be by more than one that is too large. In float two boxes
+that are 1/10000 of their size apart are told to be nearer in about 1 of 3000 poses,
+and hardly ever at 1/1000. The radii are not a part of this, so to make shapes
 smaller by a radius of that much and give them that radius avoids it.
 
 ## What it costs
@@ -137,12 +149,12 @@ nearly parallel, take more, and 32 at the most. A step looks at every point of a
 
 | Two of each | `distance()`, the first time | `are_apart()`, with a hint |
 |---|---|---|
-| rectangles | 10 µs | 1.8 µs |
-| polygons of 20 corners | 21 µs | 4.5 µs |
-| capsules in space | 12 µs | 2.6 µs |
-| boxes in space | 22 µs | 3.0 µs |
-| hulls of 8 points | 23 µs | 4.2 µs |
-| hulls of 40 points | 53 µs | 9.5 µs |
+| rectangles | 10 µs | 1.9 µs |
+| polygons of 20 corners | 21 µs | 4.6 µs |
+| capsules in space | 12 µs | 2.9 µs |
+| boxes in space | 22 µs | 3.2 µs |
+| hulls of 8 points | 23 µs | 4.4 µs |
+| hulls of 40 points | 53 µs | 9.8 µs |
 
 Each two types of shapes that are checked against each other take about 4 KB of flash,
 and the first ones in space 7 KB. A `HullView` for all of them takes that once. It

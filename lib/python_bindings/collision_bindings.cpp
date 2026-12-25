@@ -188,7 +188,7 @@ template <collision::Vector V> void bind(py::module &m, const std::string &suffi
                       "A rectangle in the plane, a box in space, its sides along the body's axes.");
   add_copy(box);
   box.def(py::init([](const Point &half, const Point &center, T radius) {
-            return Box{.center = P::from(center), .half = P::from(half), .radius = radius};
+            return Box{.half = P::from(half), .center = P::from(center), .radius = radius};
           }),
           py::arg("half"), py::kw_only(), py::arg("center") = Point{}, py::arg("radius") = T(0),
           "half: half of its size along each axis. radius: added all round.")
@@ -244,8 +244,9 @@ template <collision::Vector V> void bind(py::module &m, const std::string &suffi
   py::class_<Distance> found(m, name("Distance").c_str(), "How far apart two shapes are.");
   add_copy(found);
   found.def_readonly("known", &Distance::known, "What the distance is worth")
-      .def_readonly("distance", &Distance::distance,
-                    "Between their surfaces, and never more than it is")
+      .def_readonly(
+          "distance", &Distance::distance,
+          "Between their surfaces, and never more than it is; minus infinity when nothing is known")
       .def_property_readonly(
           "normal", [](const Distance &d) { return P::to(d.normal); },
           "From the first shape to the second, a unit vector")
@@ -298,7 +299,7 @@ void py_init_collision(py::module &m) {
   py::module c = m.def_submodule(
       "collision", "Convex shapes, in the plane and in space, and how far apart they are.");
   py::enum_<collision::Known>(c, "Known", "What a distance is worth.")
-      .value("Nothing", collision::Known::Nothing, "Something is not finite")
+      .value("Nothing", collision::Known::Nothing, "Something is not finite, or has no size")
       .value("Exactly", collision::Known::Exactly, "They are that far apart, but for rounding")
       .value("AtLeast", collision::Known::AtLeast, "They are that far apart or further")
       .value("Overlap", collision::Known::Overlap, "Their cores overlap; how deep is not known");

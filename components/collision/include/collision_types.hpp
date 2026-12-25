@@ -6,11 +6,18 @@
 
 #include "collision_shapes.hpp"
 
+// Those let the compiler take it that nothing is ever infinite or not a number, and leave out
+// what looks for it: then shapes that overlap are told to be apart.
+#if (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || defined(_M_FP_FAST)
+#error "collision needs NaN and infinity: put -fno-finite-math-only after -ffast-math or -Ofast"
+#endif
+
 namespace espp {
 namespace collision {
 /// @brief What a distance is worth.
 enum class Known : uint8_t {
-  Nothing = 0, ///< a shape has no points, or something is not finite. The distance is not a number
+  Nothing = 0, ///< a shape has no points, something is not finite, or a frame is not only a turn.
+               ///< The distance is minus infinity, so that no limit passes
   Exactly = 1, ///< they are that far apart, but for rounding and Options::tolerance. When it is
                ///< less than 0 only what their radii add overlaps, by that much
   AtLeast = 2, ///< they are that far apart or further: it was enough, or rounding or the steps
@@ -24,8 +31,10 @@ template <Vector V> struct Distance {
 
   Known known{Known::Nothing}; ///< what the distance is worth
   /// Between their surfaces. Never more than it is, but for rounding, whatever Distance::known
-  /// says: `distance >= keep` is only true when they are that far apart.
-  Scalar distance{std::numeric_limits<Scalar>::quiet_NaN()};
+  /// says: `distance >= keep` is only true when they are that far apart, and `distance < keep`
+  /// true when they are not or that is not known. Compare this, and not Distance::known alone:
+  /// round shapes that are into each other by less than their radii are Known::Exactly that far.
+  Scalar distance{-std::numeric_limits<Scalar>::infinity()};
   /// From the first shape to the second, a unit vector: along it they are that far apart. With
   /// Known::Exactly it is the direction between the nearest points.
   V normal{};

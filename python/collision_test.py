@@ -158,7 +158,8 @@ def test_values(s):
     for wrong in (Ball(radius=math.nan), Ball(radius=-1), Hull([lost]), Hull([zero, lost, zero]),
                   Capsule(zero, lost), Capsule(lost, zero)):
         found = collision.distance(ball, Frame(), wrong, Frame((1,) * dims))
-        check(found.known == Known.Nothing and math.isnan(found.distance), f"{s}: {wrong}: {found}")
+        check(found.known == Known.Nothing and found.distance == -math.inf, f"{s}: {wrong}: {found}")
+        check(min([0.5, found.distance]) < 0.01, f"{s}: {wrong}: the nearest of two")
         check(not collision.are_apart(ball, Frame(), wrong, Frame((1,) * dims)), f"{s}: {wrong}")
     hull = Hull([zero, (1,) * dims], radius=0.5)
     points = hull.points

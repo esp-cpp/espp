@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
@@ -15,7 +16,7 @@ struct Wheel {
   float radius{0}; // of its edge
   espp::Vector3f support(const espp::Vector3f &d) const {
     const float across = std::sqrt(d.x() * d.x() + d.z() * d.z());
-    const float out = across > 0 ? disc / across : 0;
+    const float out = disc / std::max(across, 1e-30f); // (a disc that is not a number shows)
     return espp::Vector3f(d.x() * out, d.y() < 0 ? -half : half, d.z() * out);
   }
 };
@@ -75,7 +76,7 @@ extern "C" void app_main(void) {
     //! [collision space example]
     // a wheel of one's own over a floor: that goes first, as the much larger one of the two
     const Wheel wheel{.disc = 0.15f, .half = 0.02f, .radius = 0.005f};
-    const collision::Box3<float> floor{.center = V(0, 0, -0.1f), .half = V(5, 5, 0.1f)};
+    const collision::Box3<float> floor{.half = V(5, 5, 0.1f), .center = V(0, 0, -0.1f)};
     const auto over = collision::distance(floor, Frame{}, wheel, Frame{.origin = V(0, 0, 0.165f)},
                                           {.tolerance = 0.0001f});
     logger.info("the wheel is {:.1f} mm over the floor", over.distance * 1000);

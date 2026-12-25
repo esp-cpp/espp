@@ -734,7 +734,8 @@ template <typename T> struct Wheel {
   T half{0};   ///< half of its thickness
   T radius{0}; ///< of its edge
   V3<T> support(const V3<T> &d) const {
-    const T across = std::sqrt(d.x() * d.x() + d.z() * d.z()), out = across > 0 ? disc / across : 0;
+    const T across = std::sqrt(d.x() * d.x() + d.z() * d.z()),
+            out = disc / std::max(across, T(1e-30));
     return V3<T>(d.x() * out, d.y() < 0 ? -half : half, d.z() * out);
   }
 };
@@ -754,7 +755,7 @@ TEST_CASE_TEMPLATE("a round shape of one's own", T, float, double) {
   using V = V3<T>;
   // by hand: a wheel standing on a floor that is 10 mm under it, and one beside another
   const Wheel<T> wheel{.disc = T(0.3), .half = T(0.03), .radius = T(0.01)};
-  const Box<V> floor{.center = V(0, 0, T(-0.1)), .half = V(3, 3, T(0.1))};
+  const Box<V> floor{.half = V(3, 3, T(0.1)), .center = V(0, 0, T(-0.1))};
   auto found = distance(wheel, at<T>(D3(0.4, 0.1, 0.32)), floor, at<T>(D3()));
   CHECK(found.known == Known::Exactly);
   CHECK(found.distance == doctest::Approx(0.01).epsilon(1e-4));
@@ -937,7 +938,7 @@ TEST_CASE_TEMPLATE("a floor far larger than what stands on it", T, float, double
   const Solid solid = Solid::box(exact(crate.half));
   int in = 0, over = 0, kept = 0;
   for (const double size : {1.0, 10.0, 100.0, 1e3, 1e4, 1e6}) {
-    const Box<V> floor{.center = cast<T>(D3(0, 0, -0.5)), .half = cast<T>(D3(size, size, 0.5))};
+    const Box<V> floor{.half = cast<T>(D3(size, size, 0.5)), .center = cast<T>(D3(0, 0, -0.5))};
     for (int i = 0; i < 1000; i++) {
       const auto turned = random.turn();
       const auto lowest = [&](const Frame<V> &frame) { // what counts over the floor's middle
@@ -977,7 +978,7 @@ TEST_CASE_TEMPLATE("a floor far larger than what stands on it", T, float, double
   // crate's frame what its corners round by is more than the crate)
   const T most = std::numeric_limits<T>::max(), root = std::sqrt(most);
   for (const T size : {root, root * 10, root * T(1e6), most / 4, most}) {
-    const Box<V> endless{.center = cast<T>(D3(0, 0, -0.1)), .half = V(size, size, T(0.1))};
+    const Box<V> endless{.half = V(size, size, T(0.1)), .center = cast<T>(D3(0, 0, -0.1))};
     for (const double z : {-0.1, 0.0, 0.03, 0.3}) {
       for (int i = 0; i < 20; i++) {
         const auto frame = at<T>(D3(0, 0, z), random.turn());
@@ -1124,7 +1125,11 @@ TEST_CASE_TEMPLATE("nothing is said of what is not a shape or a place", T, float
     const auto found = distance(a, frame_a, b, frame_b), back = distance(b, frame_b, a, frame_a);
     CHECK(found.known == Known::Nothing);
     CHECK(back.known == Known::Nothing);
-    CHECK(std::isnan(found.distance));
+    // (however it is compared: that they are too near, or the nearest of some pairs)
+    CHECK(found.distance < T(0.01));
+    CHECK_FALSE(found.distance >= T(-1000));
+    CHECK(std::min(T(0.5), found.distance) < T(0.01));
+    CHECK(std::max(found.distance, T(0)) == 0);
     CHECK_FALSE(are_apart(a, frame_a, b, frame_b));
     CHECK_FALSE(are_apart(b, frame_b, a, frame_a, -10));
     CHECK(are_apart(ball, here, ball, there, T(0.79))); // (which is what the others are not)
@@ -1168,6 +1173,52 @@ TEST_CASE_TEMPLATE("nothing is said of what is not a shape or a place", T, float
   nowhere = there;
   nowhere.axes[1].z(nan);
   refused(Box<V>{.half = V(1, 1, 1)}, here, ball, nowhere);
+  // a size that was forgotten is not a size of 0
+  refused(Box<V>{}, here, ball, there);
+  refused(Box<V>{.center = V(0, 0, T(-0.1))}, here, ball, there);
+  refused(Capsule<V>{.from = V(0, 0, T(0.1)), .radius = T(0.1)}, here, ball, there);
+  refused(Box<W>{.radius = T(0.1)}, at<T>(0, 0), Ball<W>{}, at<T>(1, 0));
+  CHECK(distance(Box<V>{V(T(0.2), T(0.1), T(0.1))}, here, ball, there).distance ==
+        doctest::Approx(0.7)); // (the first that is given is the size)
+  // a turn that was lost is not none, and a frame does no more than turn
+  const auto turned = [&](T w, T x, T y, T z) {
+    return Frame<V>::from(V(1, 0, 0), Quaternion<T>(w, x, y, z));
+  };
+  const Box<V> plate{.half = V(T(0.1), T(0.1), T(0.1))};
+  for (const Frame<V> &lost :
+       {turned(0, 0, 0, 0), turned(nan, 0, 0, 0), turned(0, nan, 0, 0), turned(0, nan, nan, nan),
+        turned(nan, nan, nan, nan), turned(infinity, 0, 0, 0), turned(T(1e-3), 0, 0, 0),
+        turned(30, 0, 0, 1)}) {
+    refused(ball, here, ball, lost);
+    refused(plate, lost, ball, here);
+  }
+  const T half_root = std::sqrt(T(0.5));
+  CHECK(are_apart(plate, here, plate, turned(half_root, 0, 0, half_root), T(0.79)));
+  CHECK(are_apart(plate, here, plate, turned(T(0.95), 0, 0, 0), T(0.79))); // (made one)
+  for (const T length : {T(0), T(0.5), T(0.999), T(1.001), T(2)}) {
+    Frame<V> stretched = there;
+    stretched.axes = {there.axes[0] * length, there.axes[1] * length, there.axes[2] * length};
+    refused(plate, here, ball, stretched);
+    refused(plate, stretched, ball, here);
+    refused(Ball<W>{}, at<T>(0, 0), Box<W>{.half = W(T(0.1), T(0.1))},
+            Frame<W>{.origin = W(1, 0), .along = W(length, 0)});
+  }
+  Frame<V> typed_off = there; // an eighth of a turn, to three digits
+  typed_off.axes = {V(T(0.707), T(0.707), 0), V(T(-0.707), T(0.707), 0), V(0, 0, 1)};
+  refused(plate, here, ball, typed_off);
+  // and what is too large to be multiplied is not less than it is
+  const T most = std::numeric_limits<T>::max();
+  const Ball<V> inside{.radius = most / 100};
+  const auto met = [&](const auto &shape) {
+    CHECK(distance(shape, here, inside, here).distance < 0);
+    CHECK(distance(inside, here, shape, here).distance < 0);
+    CHECK_FALSE(are_apart(shape, here, inside, here));
+    CHECK_FALSE(are_apart(inside, here, shape, here));
+  };
+  for (const V &corner : {V(most, most, 0), V(most, 0, most), V(-most, most, most)}) {
+    met(Capsule<V>{.from = V(0, 0, 0) - corner, .to = corner});
+    met(Hull<V>{.points = {corner, V(0, 0, 0) - corner, V(0, most, -most)}});
+  }
   // nor of a distance that is not one
   CHECK_FALSE(are_apart(ball, here, ball, there, nan));
   CHECK_FALSE(are_apart(ball, here, ball, there, infinity));

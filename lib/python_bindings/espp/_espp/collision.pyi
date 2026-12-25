@@ -11,7 +11,7 @@ class Known:
     
     Members:
     
-      Nothing : Something is not finite
+      Nothing : Something is not finite, or has no size
     
       Exactly : They are that far apart, but for rounding
     
@@ -226,7 +226,7 @@ class Distance2d:
     @property
     def distance(self) -> float:
         """
-        Between their surfaces, and never more than it is
+        Between their surfaces, and never more than it is; minus infinity when nothing is known
         """
     @property
     def known(self) -> Known:
@@ -421,7 +421,7 @@ class Distance3d:
     @property
     def distance(self) -> float:
         """
-        Between their surfaces, and never more than it is
+        Between their surfaces, and never more than it is; minus infinity when nothing is known
         """
     @property
     def known(self) -> Known:
@@ -616,7 +616,7 @@ class Distance2f:
     @property
     def distance(self) -> float:
         """
-        Between their surfaces, and never more than it is
+        Between their surfaces, and never more than it is; minus infinity when nothing is known
         """
     @property
     def known(self) -> Known:
@@ -811,7 +811,7 @@ class Distance3f:
     @property
     def distance(self) -> float:
         """
-        Between their surfaces, and never more than it is
+        Between their surfaces, and never more than it is; minus infinity when nothing is known
         """
     @property
     def known(self) -> Known:

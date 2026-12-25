@@ -252,6 +252,17 @@ private:
   bool finite_{true};
 };
 
+/// Whether a frame only turns things, so that they keep their size: its axes have a length of 1, in
+/// the middle. (Neither zeros nor what is not a number, nor numbers that were typed off.)
+template <std::floating_point T> bool only_turns(const Frame<Vector2d<T>> &frame) {
+  return std::abs(frame.along.magnitude_squared() - 1) <= T(1e-4);
+}
+template <std::floating_point T> bool only_turns(const Frame<Vector3d<T>> &frame) {
+  const T sum = frame.axes[0].magnitude_squared() + frame.axes[1].magnitude_squared() +
+                frame.axes[2].magnitude_squared();
+  return std::abs(sum - 3) <= T(3e-4);
+}
+
 /// How far apart two cores are, in the first one's frame. `hint` is in the world, and zero
 /// for none; the rest is as in Gjk.
 template <Vector V, Shape<V> A, Shape<V> B>
@@ -261,6 +272,8 @@ Distance<V> between(const A &a, const Frame<V> &frame_a, const B &b, const Frame
   using T = ScalarOf<V>;
   V direction = frame_a.turn_to_body(hint);
   const Frame<V> b_in_a = frame_b.seen_from(frame_a);
+  if (!only_turns(b_in_a))
+    return {};
   // one of ours has a length of 1, but for rounding. Any longer and it would tell too much
   if (!(std::abs(direction.magnitude_squared() - 1) <= 16 * std::numeric_limits<T>::epsilon())) {
     direction = unit(largest(direction) > 0 ? direction : b_in_a.origin);
