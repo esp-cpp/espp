@@ -133,12 +133,19 @@ template <std::floating_point T> struct PointSide {
  * when one is not convex (see linkage::gap()): then no move is allowed, not even out.
  * Where a machine may be found like that, give such a part as convex pieces, each in
  * a limit of its own.
+ *
+ * A pin without a Part::radius is a point, which is never in a line or another point: at most it
+ * touches them. So against a bar without a radius, or another such pin, it limits nothing, and a
+ * workspace does not take it unless there is something to keep. (To measure how far apart they
+ * are, ask linkage::gap().)
  */
 template <std::floating_point T> struct Clearance {
   Part<T> a{}; ///< one part
   Part<T> b{}; ///< the other, on another body
 
-  /// Two usable parts on different bodies (on one, the gap never changes).
+  /// Two usable parts on different bodies (on one, the gap never changes). (A workspace also
+  /// refuses a point without a radius against a line or another point, unless there is a
+  /// Limit::keep, which is not known here.)
   bool is_valid() const { return a.is_valid() && b.is_valid() && a.body != b.body; }
   /// @brief The same limit in another floating point type.
   template <std::floating_point U> Clearance<U> cast() const {

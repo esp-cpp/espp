@@ -326,10 +326,11 @@ public:
    *        limits of less than a whole turn, and no angle over kLargestAngle;
    *        no corner beyond kFarthest; joints, points and bodies this linkage
    *        has; a region's point one that moves; three points whose side can change;
-   *        parts on different bodies; finite numbers, none < 0 that should not be; a
-   *        max_step from 1e-5 to kMaxStep;
-   *        at most kMaxLimits limits; a linkage whose size is from kSmallest to
-   *        kLargest of its unit (in float 1e-5 to 1e6, so metres and millimetres do).
+   *        parts on different bodies, and not a point without a radius against a line or
+   *        another point, unless there is something to keep between them; finite numbers, none < 0
+   * that should not be; a max_step from 1e-5 to kMaxStep; at most kMaxLimits limits; a linkage
+   * whose size is from kSmallest to kLargest of its unit (in float 1e-5 to 1e6, so metres and
+   * millimetres do).
    */
   bool is_valid() const { return valid_; }
   /// @brief What makes it not valid, for a log: the name of the first limit that is
@@ -638,11 +639,28 @@ protected:
       return "center";
     const auto bad = std::find_if(config_.limits.begin(), config_.limits.end(), [&](const auto &l) {
       return !std::isfinite(l.keep) || l.keep < 0 ||
-             !std::visit([&](const auto &rule) { return usable_rule(rule); }, l.rule);
+             !std::visit([&](const auto &rule) { return usable_rule(rule); }, l.rule) ||
+             never_refuses(l);
     });
     if (bad == config_.limits.end())
       return {};
     return bad->name.empty() ? std::string("a limit without a name") : bad->name;
+  }
+  /// Whether no pose could be outside a limit: a Clearance of a point from a line or another point,
+  /// which it is never in, with no more to keep between them, their radii included, than what
+  /// check() allows for rounding.
+  bool never_refuses(const Limit &limit) const {
+    const auto *rule = std::get_if<linkage::Clearance<Scalar>>(&limit.rule);
+    if (rule == nullptr || limit.keep + rule->a.radius + rule->b.radius >
+                               linkage::detail::length_tolerance(Traits::size(linkage_)))
+      return false;
+    const auto is_line = [](const std::vector<Vector> &outline) { return outline.size() < 3; };
+    const auto is_point = [](const std::vector<Vector> &outline) {
+      return std::all_of(outline.begin(), outline.end(),
+                         [&](const Vector &p) { return p == outline.front(); });
+    };
+    return is_line(rule->a.outline) && is_line(rule->b.outline) &&
+           (is_point(rule->a.outline) || is_point(rule->b.outline));
   }
   /// Whether an angle could be in rad.
   static bool in_rad(const Scalar &angle) { return std::abs(angle) <= kLargestAngle; }

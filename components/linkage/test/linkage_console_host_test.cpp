@@ -764,6 +764,10 @@ TEST_CASE("limits_json: what is wrong with each limit, exactly when Workspace re
   CHECK(of_five(Clearance<double>{bar, bar}) ==
         "both parts are on one body, so the gap never changes");
   CHECK(of_five(Clearance<double>{bar, {Body::Ground, {}}}) == "part B: it has no corners");
+  const Clearance<double> thin{{Body::Tool, {V(0, 0)}}, {Body::Ground, {V(0, 0), V(1, 0)}}};
+  CHECK(of_five(thin) == "a point is never in a line or another point: give one a radius, or more "
+                         "to keep");
+  CHECK(of_five(thin, 0.001) == "");
   CHECK(of_five(Clearance<double>{{Body::Tool, bow}, post}) ==
         "part A: its outline crosses itself, or encloses no area");
   CHECK(of_five(Clearance<double>{{Body::Tool, {V(0, 0)}, -1}, post}) ==
@@ -916,7 +920,7 @@ TEST_CASE("limits_json: no more than the step can what is limited move between t
   CHECK(step_of(PointRegion<double>{.outline = square}, 0.01).value() == doctest::Approx(0.0112));
   CHECK(step_of(PointSide<double>{Point::PivotA, Point::KneeA, Point::KneeB, Side::Left}).value() ==
         doctest::Approx(tool));
-  const Part<double> pin{Body::Tool, {V(0.5, 0)}}, on_crank{Body::ProximalB, {V(0.27, 0)}},
+  const Part<double> pin{Body::Tool, {V(0.5, 0)}, 0.01}, on_crank{Body::ProximalB, {V(0.27, 0)}},
       frame{Body::Ground, {V(0, 0), V(1, 0)}};
   CHECK(step_of(Clearance<double>{pin, frame}).value() == doctest::Approx(tool));
   CHECK(step_of(Clearance<double>{pin, on_crank}).value() ==
