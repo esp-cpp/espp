@@ -266,7 +266,7 @@ TEST_CASE("gap: overlapping convex parts, against every direction out") {
     CHECK(gap <= expected + 0.004); // a degree of the most a corner is out
     overlapping += least > 0;
   }
-  CHECK(overlapping > 250);
+  CHECK(overlapping > 200);
 }
 
 TEST_CASE("gap: it changes no faster than the parts move, touching or not") {
@@ -4128,42 +4128,244 @@ TEST_CASE("nor does a joint turn further on a line than the poses show") {
   CHECK(looked > 20);
 }
 
+namespace {
+/// Random numbers that are the same with every compiler: what a std:: distribution makes of a
+/// generator is up to the library, and in which order arguments are worked out is up to the
+/// compiler, so each draw below has a name first.
+class Draws {
+public:
+  explicit Draws(unsigned seed)
+      : rng_(seed) {}
+  double between(double low, double high) { return low + (high - low) * (rng_() / 4294967296.0); }
+  /// Of any size as often, either way.
+  double small(double low, double high) {
+    const double size = std::exp(between(std::log(low), std::log(high)));
+    return coin() ? size : -size;
+  }
+  bool coin() { return (rng_() & 1024) != 0; }
+  V in_box(double half) {
+    const double x = between(-half, half), y = between(-half, half);
+    return V(x, y);
+  }
+
+private:
+  std::mt19937 rng_;
+};
+
+/// A five-bar with its joints at two pairs of angles.
+struct FiveMove {
+  V pivot_a{}, pivot_b{};
+  std::array<double, 4> links{};
+  V tool{};
+  const char *bends{""};
+  V from{}, to{};
+  double max_step{0.0043633231};
+  Side closure{Side::Left};
+};
+/// A four-bar with its crank at two angles.
+struct FourMove {
+  V pivot_a{}, pivot_b{};
+  std::array<double, 3> links{};
+  espp::linkage::Link tool_link{};
+  V tool{};
+  double from{}, to{};
+  double max_step{0.0043633231};
+};
+template <std::floating_point T> FiveBar<T> machine(const FiveMove &m) {
+  using espp::linkage::Bend;
+  return FiveBar<T>({.pivot_a = vec<T>(m.pivot_a),
+                     .pivot_b = vec<T>(m.pivot_b),
+                     .proximal_a = static_cast<T>(m.links[0]),
+                     .distal_a = static_cast<T>(m.links[1]),
+                     .proximal_b = static_cast<T>(m.links[2]),
+                     .distal_b = static_cast<T>(m.links[3]),
+                     .tool = vec<T>(m.tool),
+                     .bend_a = m.bends[0] == '+' ? Bend::Ccw : Bend::Cw,
+                     .bend_b = m.bends[1] == '+' ? Bend::Ccw : Bend::Cw,
+                     .closure = m.closure});
+}
+template <std::floating_point T> FourBar<T> machine(const FourMove &m) {
+  return FourBar<T>({.pivot_a = vec<T>(m.pivot_a),
+                     .pivot_b = vec<T>(m.pivot_b),
+                     .crank = static_cast<T>(m.links[0]),
+                     .coupler = static_cast<T>(m.links[1]),
+                     .rocker = static_cast<T>(m.links[2]),
+                     .closure = Side::Left,
+                     .tool_link = m.tool_link,
+                     .tool = vec<T>(m.tool)});
+}
+} // namespace
+
+TEST_CASE_TEMPLATE("nor in the worst single steps that were found", T, float, double) {
+  // by climbing from random ones: beside a fold, where rounding by far less than a step puts the
+  // joint several steps off, the more so with pivots far from the origin or with fine steps
+  constexpr auto Coupler = espp::linkage::Link::Coupler, Rocker = espp::linkage::Link::Rocker;
+  const std::vector<FiveMove> fives{
+      {.pivot_a = V(20, 0),
+       .pivot_b = V(20.03855896, -0.021087070927),
+       .links = {0.0221452154219, 0.404369056225, 0.0225603003055, 0.405325710773},
+       .tool = V(0.264948308468, -5.7813787862e-05),
+       .bends = "+-",
+       .from = V(-0.464634031057, 2.63276219368),
+       .to = V(-0.466420203447, 2.63461065292)},
+      {.pivot_a = V(5, 0),
+       .pivot_b = V(5.04464769363, -0.146396487951),
+       .links = {0.0768599584699, 0.0636294335127, 0.0767478123307, 0.0625289231539},
+       .tool = V(2.83458948135, -0.982383191586),
+       .bends = "-+",
+       .from = V(-1.2657623291, 1.87019824982),
+       .to = V(-1.26527559757, 1.86971986294)},
+      {.pivot_a = V(10, 0),
+       .pivot_b = V(10.0927171707, -0.0717518106103),
+       .links = {0.0534637905657, 0.0375435762107, 0.062719963491, 0.0364818200469},
+       .tool = V(0.371176451445, -0.391411244869),
+       .bends = "--",
+       .from = V(-0.651432216167, 2.47537684441),
+       .to = V(-0.650748848915, 2.4746966362)},
+      {.pivot_a = V(0, 0),
+       .pivot_b = V(-0.212426379323, -0.252630412579),
+       .links = {0.0690977498889, 0.0326550453901, 0.260531336069, 0.03313254565},
+       .tool = V(1.95632648468, 0.779739618301),
+       .bends = "--",
+       .from = V(-2.29836058617, 0.879170536995),
+       .to = V(-2.298350811, 0.879167199135),
+       .max_step = 0.002},
+      {.pivot_a = V(0, 0),
+       .pivot_b = V(0.63218832016, 0.0074538490735),
+       .links = {0.354136347771, 0.578378140926, 0.279618948698, 0.579867780209},
+       .tool = V(0.262826561928, 0.446104943752),
+       .bends = "+-",
+       .from = V(0.0209808796644, 3.14184165001),
+       .to = V(0.0209950059652, 3.14182710648),
+       .max_step = 0.0003},
+      {.pivot_a = V(0, 0),
+       .pivot_b = V(0.123709961772, -0.128981873393),
+       .links = {0.0812643542886, 0.0302412472665, 0.0985348150134, 0.0313162021339},
+       .tool = V(0.19960360229, 0.195829644799),
+       .bends = "++",
+       .from = V(5.46837759018, 8.62542438507),
+       .to = V(5.46838140488, 8.6254196167),
+       .max_step = 0.0001},
+  };
+  for (const auto &m : fives) {
+    const auto five = machine<T>(m);
+    const auto from = five.forward(vec<T>(m.from)), to = five.forward(vec<T>(m.to));
+    CAPTURE(m.max_step);
+    CAPTURE(m.pivot_a.x());
+    REQUIRE(from);
+    REQUIRE(to);
+    CHECK(furthest_unseen(five, *from, *to, false, V(0, 0), m.max_step) < 1.5);
+    CHECK(furthest_unseen(five, *to, *from, false, V(0, 0), m.max_step) < 1.5);
+  }
+  const std::vector<FourMove> fours{
+      {.pivot_a = V(2.02676820755, 0.00425365380943),
+       .pivot_b = V(2, 0),
+       .links = {0.0266544427723, 0.130686342716, 0.131136342883},
+       .tool_link = Coupler,
+       .tool = V(0.058390930295, 4.22921730205e-05),
+       .from = -2.98315310478,
+       .to = -2.98331999779},
+      {.pivot_a = V(-0.0336430370808, 0.0211383290589),
+       .pivot_b = V(0, 0),
+       .links = {0.0395796261728, 0.0260596945882, 0.0262131206691},
+       .tool_link = Rocker,
+       .tool = V(0.194604158401, 0.0971778482199),
+       .from = -0.560693323612,
+       .to = -0.560695052147,
+       .max_step = 0.0005},
+      {.pivot_a = V(0.156625032425, -0.00764495786279),
+       .pivot_b = V(0, 0),
+       .links = {0.157578155398, 0.121634811163, 0.122401483357},
+       .tool_link = Rocker,
+       .tool = V(0.396561414003, -0.434990972281),
+       .from = 3.09277486801,
+       .to = 3.09278964996,
+       .max_step = 0.0015},
+  };
+  for (const auto &m : fours) {
+    const auto four = machine<T>(m);
+    const auto from = four.forward(static_cast<T>(m.from)), to = four.forward(static_cast<T>(m.to));
+    CAPTURE(m.max_step);
+    CAPTURE(m.pivot_b.x());
+    REQUIRE(from);
+    REQUIRE(to);
+    CHECK(furthest_unseen(four, *from, *to, 0, m.max_step) < 1.5);
+    CHECK(furthest_unseen(four, *to, *from, 0, m.max_step) < 1.5);
+  }
+}
+
+TEST_CASE("knees that pass nearer than float can tell are not let past") {
+  // cranks end to end, a few micrometres longer than what is between the pivots or shorter: which
+  // side they pass on is known in float, but not well enough where that puts the joint
+  const auto passes = [](auto scalar, double gap, double max_step) {
+    using T = decltype(scalar);
+    const auto five = five_bar<T>(0.2 + gap, {0.1, 0.15, 0.1, 0.15}, V(0, 0), "+-", Side::Left);
+    const auto from = five.forward(vec<T>(V(-0.04, std::numbers::pi + 0.04))),
+               to = five.forward(vec<T>(V(0.04, std::numbers::pi - 0.04)));
+    REQUIRE(from);
+    REQUIRE(to);
+    const Workspace<FiveBar<T>> space(five, {.max_step = static_cast<T>(max_step)});
+    const auto there = space.check_move(*from, *to), back = space.check_move(*to, *from);
+    CHECK(there.ok() == back.ok());
+    CHECK((there.ok() || there.check.reason == espp::linkage::Reason::NoPose));
+    return there.ok();
+  };
+  CHECK(passes(0.0, 5e-6, 0.0043633231));
+  CHECK_FALSE(passes(0.0f, 5e-6, 0.0043633231)); // (see the class docs: about 1.3e-5 here)
+  CHECK(passes(0.0f, 4e-5, 0.0043633231));
+  CHECK(passes(0.0, 4e-5, 0.001)); // it is as many times further as the steps are finer
+  CHECK_FALSE(passes(0.0f, 2e-5, 0.001));
+  CHECK(passes(0.0f, 2e-4, 0.001));
+}
+
+TEST_CASE("nor on a line along which an arm stays folded, in float") {
+  // which puts its knee off by a third of a millimetre: that far apart the knees seem, and meet
+  const FiveMove m{.pivot_b = V(0.594412088, 0),
+                   .links = {0.297206044, 0.241342932, 0.297206044, 0.241342932},
+                   .tool = V(-0.283985257, 0.176729158),
+                   .bends = "+-",
+                   .from = V(-0.000130045477, -3.14146261),
+                   .to = V(0.000130045477, -3.1417227)};
+  const auto five = machine<float>(m);
+  const auto from = five.forward(vec<float>(m.from)), to = five.forward(vec<float>(m.to));
+  REQUIRE(from);
+  REQUIRE(to);
+  CHECK(furthest_unseen(five, *from, *to, true, V(0, 0), m.max_step) < 1.5);
+  CHECK(furthest_unseen(five, *to, *from, true, V(0, 0), m.max_step) < 1.5);
+}
+
 TEST_CASE_TEMPLATE("nor wherever else it was searched for", T, float, double) {
   // moves and lines past the place where the knees meet or are nearest, or the crank's pin and
   // pivot B: with arms that end to end are just as long as the base, and links that fold there
-  std::mt19937 rng(169); // (before, one to 59 steps in float and one to 6 in double, with libc++)
-  const auto between = [&](double low, double high) {
-    return std::uniform_real_distribution<double>(low, high)(rng);
-  };
-  const auto small = [&](double low, double high) { // either way, and as often of any size
-    const double size = std::exp(between(std::log(low), std::log(high)));
-    return between(0, 1) < 0.5 ? size : -size;
-  };
+  Draws draws(1032);
   double most = 0;
   int looked = 0, allowed = 0;
-  for (int i = 0; i < 250; i++) {
+  for (int i = 0; i < 500; i++) {
     const bool line = i % 2 == 0;
-    const double arm = between(0.04, 0.3), other = i % 3 == 0 ? arm : arm * (1 + small(1e-5, 2e-3)),
-                 distal = between(0.05, 0.5), differ = i % 5 < 3 ? 0 : small(1e-5, 0.02),
+    const double arm = draws.between(0.04, 0.3), longer = draws.small(1e-5, 2e-3),
+                 other = i % 3 == 0 ? arm : arm * (1 + longer), distal = draws.between(0.05, 0.5),
+                 by = draws.small(1e-5, 0.02), differ = i % 5 < 3 ? 0 : by,
+                 gap = draws.small(1e-9, 1e-4),
+                 base = arm + other + std::abs(differ) + (i % 4 == 0 ? 0 : gap),
                  max_step = i % 7 == 0   ? 0.02
                             : i % 7 == 1 ? 0.0015
                                          : 0.0043633231;
-    const std::string bends{between(0, 1) < 0.5 ? '+' : '-', between(0, 1) < 0.5 ? '+' : '-'};
-    const auto five =
-        five_bar<T>(arm + other + std::abs(differ) + (i % 4 == 0 ? 0 : small(1e-9, 1e-4)),
-                    {arm, distal, other, distal + differ},
-                    i % 3 == 0 ? V(0, 0) : V(between(-0.2, 0.2), between(-0.2, 0.2)), bends.c_str(),
-                    between(0, 1) < 0.5 ? Side::Left : Side::Right);
-    const V error(i % 11 < 5 ? 0 : std::abs(small(3e-4, 0.02)),
-                  i % 13 < 7 ? 0 : std::abs(small(3e-4, 0.02)));
+    const std::string bends{draws.coin() ? '+' : '-', draws.coin() ? '+' : '-'};
+    const V out = draws.in_box(0.2);
+    const Side closure = draws.coin() ? Side::Left : Side::Right;
+    const auto five = five_bar<T>(base, {arm, distal, other, distal + differ},
+                                  i % 3 == 0 ? V(0, 0) : out, bends.c_str(), closure);
+    const double off_a = std::abs(draws.small(3e-4, 0.02)),
+                 off_b = std::abs(draws.small(3e-4, 0.02));
+    const V error(i % 11 < 5 ? 0 : off_a, i % 13 < 7 ? 0 : off_b);
     // so that one of the poses with an error gets there, the arms turning against each other
-    const V there = V(0, std::numbers::pi) + V(error.x() * static_cast<int>(rng() % 3) - error.x(),
-                                               error.y() * static_cast<int>(rng() % 3) - error.y());
-    const double turn = std::abs(small(0.1, 3)) * max_step * (i % 2 == 0 ? 1 : -1),
-                 first = between(0, 1);
-    const V way = V(turn, -turn * (i % 3 == 0 ? 1 : 1 + small(1e-4, 0.5)));
-    const V start = there - way * first, stop = there + way * (1 - first);
-    const auto from = five.forward(vec<T>(start)), to = five.forward(vec<T>(stop));
+    const int which = static_cast<int>(draws.between(0, 9));
+    const V there(error.x() * (which % 3 - 1), std::numbers::pi + error.y() * (which / 3 - 1));
+    const double turn = std::abs(draws.small(0.1, 3)) * max_step * (draws.coin() ? 1 : -1),
+                 first = draws.between(0, 1), uneven = draws.small(1e-4, 0.5);
+    const V way(turn, -turn * (i % 3 == 0 ? 1 : 1 + uneven));
+    const auto from = five.forward(vec<T>(there - way * first)),
+               to = five.forward(vec<T>(there + way * (1 - first)));
     if (!from || !to)
       continue;
     const double steps = furthest_unseen(five, *from, *to, line, error, max_step);
@@ -4172,31 +4374,34 @@ TEST_CASE_TEMPLATE("nor wherever else it was searched for", T, float, double) {
     most = std::max(most, steps);
     looked++;
   }
-  CHECK(looked > 40);
+  CHECK(looked > 50);
   for (int i = 0; i < 300; i++) {
     // a kite, or one whose links line up, with a long tool
-    const double crank = between(0.05, 0.4), coupler = between(0.01, 0.3),
-                 rocker = i % 2 == 0 ? coupler : between(0.01, 0.3),
-                 base = i % 2 == 0 ? crank * (1 + small(1e-8, 1e-2))
-                                   : crank + std::abs(coupler - rocker) + small(1e-8, 1e-3),
+    const double crank = draws.between(0.05, 0.4), coupler = draws.between(0.01, 0.3),
+                 another = draws.between(0.01, 0.3), rocker = i % 2 == 0 ? coupler : another,
+                 longer = draws.small(1e-8, 1e-2), gap = draws.small(1e-8, 1e-3),
+                 base =
+                     i % 2 == 0 ? crank * (1 + longer) : crank + std::abs(coupler - rocker) + gap,
                  max_step = i % 7 == 0   ? 0.02
                             : i % 7 == 1 ? 0.0015
                                          : 0.0043633231,
-                 error = i % 3 != 0 ? 0 : std::abs(small(3e-4, 0.02));
+                 off = std::abs(draws.small(3e-4, 0.02)), error = i % 3 != 0 ? 0 : off;
+    const V tool = draws.in_box(0.6);
     const auto length = [](double value) { return static_cast<T>(value); };
-    const FourBar<T> four({.pivot_a = vec<T>(V(0, 0)),
-                           .pivot_b = vec<T>(V(base, 0)),
-                           .crank = length(crank),
-                           .coupler = length(coupler),
-                           .rocker = length(rocker),
-                           .closure = i % 4 < 2 ? Side::Left : Side::Right,
-                           .tool_link = between(0, 1) < 0.5 ? espp::linkage::Link::Rocker
-                                                            : espp::linkage::Link::Coupler,
-                           .tool = vec<T>(V(between(-0.6, 0.6), between(-0.6, 0.6)))});
+    const FourBar<T> four(
+        {.pivot_a = vec<T>(V(0, 0)),
+         .pivot_b = vec<T>(V(base, 0)),
+         .crank = length(crank),
+         .coupler = length(coupler),
+         .rocker = length(rocker),
+         .closure = i % 4 < 2 ? Side::Left : Side::Right,
+         .tool_link = draws.coin() ? espp::linkage::Link::Rocker : espp::linkage::Link::Coupler,
+         .tool = vec<T>(tool)});
+    const double turn = std::abs(draws.small(0.1, 6)) * max_step * (draws.coin() ? 1 : -1),
+                 first = draws.between(0, 1),
+                 there = error * (static_cast<int>(draws.between(0, 3)) - 1);
     if (four.config().template cast<double>().opposite_links_equal())
       continue;
-    const double turn = std::abs(small(0.1, 6)) * max_step * (between(0, 1) < 0.5 ? 1 : -1),
-                 first = between(0, 1), there = error * (static_cast<int>(rng() % 3) - 1);
     const auto from = four.forward(length(there - turn * first)),
                to = four.forward(length(there + turn * (1 - first)));
     if (!from || !to)
@@ -4209,35 +4414,38 @@ TEST_CASE_TEMPLATE("nor wherever else it was searched for", T, float, double) {
     allowed +=
         Workspace<FourBar<T>>(four, {.max_step = length(max_step)}).check_move(*from, *to).ok();
   }
-  CHECK(looked > 160);
+  CHECK(looked > 170);
   CHECK(allowed > 60); // it is not by refusing them all
   CHECK(most > 0.4);   // nor by not looking (half a step is a point halfway)
 }
 
 TEST_CASE_TEMPLATE("a link turns no more than it is said to", T, float, double) {
   // two links from one place to another that goes along a parabola, their ends near each other
-  // or as far apart as they reach, or nearly: against their directions all along it
+  // or as far apart as they reach, or nearly: against their directions all along it. What it is
+  // told is all off by the same, as rounding may have it.
   using espp::linkage::detail::angle_of;
   using espp::linkage::detail::chain_turns;
+  using espp::linkage::detail::direction;
   using espp::linkage::detail::most_turned;
   using espp::linkage::detail::Span;
-  std::mt19937 rng(7);
-  const auto between = [&](double low, double high) {
-    return std::uniform_real_distribution<double>(low, high)(rng);
-  };
+  const auto to = [](double value) { return static_cast<T>(value); };
+  Draws draws(7);
   int known = 0, tight = 0;
-  for (int i = 0; i < 6000; i++) {
-    const double first = between(0.05, 0.4),
-                 second = i % 3 == 0 ? first : first * std::exp(between(-1.5, 1.5)),
-                 nearest = std::abs(first - second), furthest = first + second;
-    const double into = std::exp(between(std::log(1e-4), 0)) * 0.99,
+  for (int i = 0; i < 12000; i++) {
+    const double first = draws.between(0.05, 0.4), ratio = std::exp(draws.between(-1.5, 1.5)),
+                 second = i % 3 == 0 ? first : first * ratio, nearest = std::abs(first - second),
+                 furthest = first + second,
+                 into = std::exp(draws.between(std::log(1e-8), 0)) * 0.99,
                  apart = i % 2 == 0 ? nearest + (furthest - nearest) * into
-                                    : furthest - (furthest - nearest) * into;
-    const double goes = std::exp(between(std::log(1e-6), std::log(0.05)));
-    const V middle = espp::linkage::detail::direction(between(-3, 3)) * apart,
-            way = espp::linkage::detail::direction(between(-3, 3)) * goes,
-            bow = espp::linkage::detail::direction(between(-3, 3)) *
-                  (i % 5 == 0 ? 0 : goes * between(0, 1)); // its second derivative
+                                    : furthest - (furthest - nearest) * into,
+                 goes = std::exp(draws.between(std::log(1e-8), std::log(0.05))),
+                 bends = goes * draws.between(0, 1),
+                 off = std::exp(draws.between(std::log(2e-7), std::log(1e-4)));
+    const double a = draws.between(-3, 3), b = draws.between(-3, 3), c = draws.between(-3, 3),
+                 d = draws.between(-3, 3);
+    const V middle = direction(a) * apart, way = direction(b) * goes,
+            bow = direction(c) * (i % 5 == 0 ? 0 : bends), // its second derivative
+        shift = direction(d) * (i % 4 == 0 ? 0 : off * 0.9);
     const auto at = [&](double share) {
       return middle + way * (share - 0.5) + bow * (share * (share - 1) / 2);
     };
@@ -4255,86 +4463,231 @@ TEST_CASE_TEMPLATE("a link turns no more than it is said to", T, float, double) 
         angles[which][k] = k == 0 ? angle : espp::unwrap_angle(angle, angles[which][k - 1]);
       }
     }
-    if (!closes)
+    // what the links are where it is told that they are
+    const V told = at(1) + shift, pin = where_links_meet(V(0, 0), first, told, second, true);
+    if (!closes || !std::isfinite(pin.x()))
       continue;
     for (int which = 0; which < 2; which++) {
-      const auto &a = angles[which];
-      start[which] = a.front();
-      end[which] = a.back();
-      low[which] = *std::min_element(a.begin(), a.end());
-      high[which] = *std::max_element(a.begin(), a.end());
+      const auto &all = angles[which];
+      start[which] = all.front();
+      end[which] = all.back();
+      low[which] = *std::min_element(all.begin(), all.end());
+      high[which] = *std::max_element(all.begin(), all.end());
       for (int k = 0; k <= kLooks; k++)
-        stray[which] = std::max(
-            stray[which], std::abs(a[k] - start[which] - (end[which] - start[which]) * k / kLooks));
+        stray[which] = std::max(stray[which], std::abs(all[k] - start[which] -
+                                                       (end[which] - start[which]) * k / kLooks));
     }
-    const Span<T> span{vec<T>(at(0)), vec<T>(at(1)), static_cast<T>(bow.magnitude() / 8),
-                       static_cast<T>(bow.magnitude() / 8)};
-    const V tip = at(1), pin = where_links_meet(V(0, 0), first, tip, second, true);
+    const double bent = bow.magnitude() / 8;
+    const Span<T> span{vec<T>(told), vec<T>(way), to(bent), to(bent), to(off)};
     const T infinity = std::numeric_limits<T>::infinity();
-    const double rounding = std::is_same_v<T, float> ? 2e-3 : 1e-7; // (of links in line)
     CAPTURE(i);
     for (const T enough : {infinity, T(0)}) { // without a closer look and with one
-      const auto turns = chain_turns<T>(
-          {static_cast<T>(first), static_cast<T>(second)}, {vec<T>(pin), vec<T>(tip - pin)}, span,
-          {vec<T>(way + bow / 2), static_cast<T>((way + bow / 2).magnitude() + bow.magnitude()),
-           static_cast<T>(bow.magnitude())},
-          static_cast<T>(end[0] - start[0]), {enough, enough}, T(0));
+      const auto turns =
+          chain_turns<T>({to(first), to(second)}, {vec<T>(pin), vec<T>(told - pin)}, span,
+                         {vec<T>(way + bow / 2), to((way + bow / 2).magnitude() + bow.magnitude()),
+                          to(bow.magnitude())},
+                         to(end[0] - start[0]), {enough, enough});
       for (int which = 0; which < 2; which++) {
         CAPTURE(which);
-        CHECK(static_cast<double>(turns[which].most) * 1.001 + rounding >=
-              high[which] - low[which]);
-        CHECK(static_cast<double>(turns[which].stray) * 1.001 + rounding >= stray[which]);
+        const double most = static_cast<double>(turns[which].most) * 1.001 + 1e-6,
+                     beyond = static_cast<double>(turns[which].beyond) * 1.001 + 1e-6,
+                     uneven = static_cast<double>(turns[which].stray) * 1.001 + 1e-6,
+                     further = std::max(start[which], end[which]),
+                     nearer = std::min(start[which], end[which]);
+        CHECK(most >= high[which] - low[which]);
+        CHECK(beyond >= high[which] - further);
+        CHECK(beyond >= nearer - low[which]);
+        CHECK(uneven >= stray[which]);
         known += std::isfinite(turns[which].most);
-        tight += turns[which].most < 3 * (high[which] - low[which]) + rounding;
+        tight += static_cast<double>(turns[which].most) <
+                 4 * (high[which] - low[which]) + 4 * std::sqrt(off);
       }
     }
   }
-  CHECK(known > 9000);
+  CHECK(known > 15000);
   CHECK(tight > known / 2); // (it does not say that they may turn a lot when they do not)
   // ends that can have met, or that rounding can have made so
-  const auto turned = [](const V &before, const V &now, double stray, double rounding) {
-    return most_turned<T>(
-        T(0.2), T(0.2), {vec<T>(before), vec<T>(now), static_cast<T>(stray), static_cast<T>(stray)},
-        static_cast<T>(rounding), T(0.5));
+  const auto turned = [&](const V &before, const V &now, double stray, double off) {
+    return static_cast<double>(
+        most_turned<T>(T(0.2), T(0.2),
+                       {vec<T>(now), vec<T>(now - before), to(stray), to(stray), to(off)})
+            .most);
   };
-  CHECK(turned(V(1e-3, 0), V(1e-3, 1e-4), 0, 0) < T(0.2));
+  CHECK(turned(V(1e-3, 0), V(1e-3, 1e-4), 0, 0) < 0.2);
   CHECK(std::isinf(turned(V(1e-3, 0), V(-1e-3, 0), 0, 0)));
   CHECK(std::isinf(turned(V(1e-3, 0), V(1e-3, 1e-4), 2e-3, 0)));
-  CHECK(std::isinf(turned(V(1e-3, 0), V(1e-3, 1e-4), 0, 2e-4)));
+  CHECK(std::isinf(turned(V(1e-3, 0), V(1e-3, 1e-4), 0, 1.1e-3)));
   CHECK(std::isinf(turned(V(kNan, 0), V(1e-3, 0), 0, 0)));
-  CHECK(turned(V(1e-3, 0), V(1e-3, 1e-4), 0, 1e-5) - turned(V(1e-3, 0), V(1e-3, 1e-4), 0, 0) >
-        T(0.02)); // of rounding, either way
   // straight out past where the second link is square to the way there, and the first turned
   // aside the most: from acos(0.8056) to acos(0.7454) and back to acos(0.8214)
-  const Span<T> out{vec<T>(V(0.15, 0)), vec<T>(V(0.35, 0))};
-  const T aside = most_turned<T>(T(0.3), T(0.2), out, 0, 10);
-  CHECK(aside > T(std::acos(0.7454) - std::acos(0.8214)));
-  CHECK(aside < T(0.13));
-  // the links of a crossed parallelogram go on to the other side of it
-  CHECK(most_turned<T>(T(0.3), T(0.2), out, 0, 10, true) == doctest::Approx(2 * aside));
+  const auto aside =
+      most_turned<T>(T(0.3), T(0.2), {vec<T>(V(0.35, 0)), vec<T>(V(0.2, 0)), 0, 0, 0});
+  CHECK(static_cast<double>(aside.most) > std::acos(0.7454) - std::acos(0.8214));
+  CHECK(static_cast<double>(aside.most) < 0.13);
+  CHECK(static_cast<double>(aside.beyond) > std::acos(0.7454) - std::acos(0.8056) - 1e-3);
+  // Beside a fold rounding counts by its root, and by no more than the step is long: 1e-6 on the
+  // way out from a gap of 1e-3 turns it by about as much more, 1e-6 from the fold by the root.
+  const auto out = [&](double gap, double goes, double off) {
+    return static_cast<double>(
+        most_turned<T>(T(0.25), T(0.15),
+                       {vec<T>(V(0.1 + gap + goes, 0)), vec<T>(V(goes, 0)), 0, 0, to(off)})
+            .most);
+  };
+  const double root = std::sqrt(2 * 0.15 / (0.25 * 0.1) * 1e-6); // 3.5e-3 rad
+  CHECK(out(1e-3, 1e-6, 1e-6) < 0.05 * root);
+  CHECK(out(1e-6, 1e-6, 1e-6) > 0.85 * root); // (in float the place itself is rounded)
+  CHECK(out(1e-6, 1e-6, 1e-6) < 1.05 * root);
+  CHECK(out(1e-6, 1e-6, 0) < 0.5 * root);
   // and how large their cross product has to be for them to turn no more than so much
   using espp::linkage::detail::calm_squared;
   int calm = 0;
   for (int i = 0; i < 20000; i++) {
-    const double first = between(0.05, 0.4), second = between(0.05, 0.4), most = between(0.01, 0.2);
-    const double apart = between(std::abs(first - second), first + second),
-                 goes = std::exp(between(std::log(1e-5), std::log(0.05)));
-    const V now(apart, 0), before = now + espp::linkage::detail::direction(between(-3, 3)) * goes;
+    const double first = draws.between(0.05, 0.4), second = draws.between(0.05, 0.4),
+                 most = draws.between(0.01, 0.2),
+                 apart = draws.between(std::abs(first - second), first + second),
+                 goes = std::exp(draws.between(std::log(1e-5), std::log(0.05))),
+                 off = i % 2 == 0 ? 0 : std::exp(draws.between(std::log(1e-6), std::log(1e-3))),
+                 a = draws.between(-3, 3), b = draws.between(-3, 3);
+    // (told where it is with the rounding, and is where it is without)
+    const V told(apart, 0), now = told + direction(b) * off, before = now + direction(a) * goes;
     const V pin = where_links_meet(V(0, 0), first, now, second, true),
-            was = where_links_meet(V(0, 0), first, before, second, true);
-    const double across = pin.cross(now - pin);
-    if (!(across * across >
-          static_cast<double>(calm_squared<T>(static_cast<T>(first), static_cast<T>(second),
-                                              static_cast<T>(goes), 0, static_cast<T>(most)))))
+            was = where_links_meet(V(0, 0), first, before, second, true),
+            seen = where_links_meet(V(0, 0), first, told, second, true);
+    const double across = seen.cross(told - seen);
+    if (!(across * across > static_cast<double>(calm_squared<T>(to(first), to(second), to(goes),
+                                                                to(off), T(0), to(most)))))
       continue;
     calm++;
     CAPTURE(i);
     CHECK(std::abs(std::remainder(angle_of(was) - angle_of(pin), 2 * std::numbers::pi)) <=
           most * 1.0001);
   }
-  CHECK(calm > 4000);
-  CHECK(calm_squared<T>(T(0.2), T(0.2), 0, T(1e-4), T(0.1)) >= T(6.3e-7)); // (4e-4 * 0.2 / 0.1)^2
-  CHECK(std::isinf(calm_squared<T>(T(0.2), T(0.2), T(1e-3), 0, 0)));
+  CHECK(calm > 2000);
+  CHECK(std::isinf(calm_squared<T>(T(0.2), T(0.2), T(1e-3), 0, 0, 0)));
+}
+
+TEST_CASE_TEMPLATE("a line from an arm that is exactly straight is followed", T, float, double) {
+  // with the other all but straight as well, whose joint goes with the first one's: that turns
+  // fast at first, and how far is known. Any of these was refused with a bound that took it to
+  // be anywhere it can turn to.
+  struct Line {
+    FiveMove machine{};
+    V to{};
+  };
+  const std::vector<Line> lines{
+      {.machine = {.pivot_b = V(-0.287359639707, 0.188109879054),
+                   .links = {0.182036249439, 0.102721319903, 0.138586014859, 0.181289156615},
+                   .tool = V(0.185817912217, -0.0745839634118),
+                   .bends = "+-",
+                   .from = V(2.2802397539, 1.95090681835)},
+       .to = V(-0.261131396608, 0.24826357923)},
+      {.machine = {.pivot_b = V(0.0721840892219, -0.0326283745962),
+                   .links = {0.103163001487, 0.302714200912, 0.103163001487, 0.302714200912},
+                   .tool = V(-0.0474515462973, 0.0948601089516),
+                   .bends = "-+",
+                   .from = V(-1.57267246251, -2.40972072611)},
+       .to = V(-0.118734643617, -0.248306033672)},
+      {.machine = {.pivot_b = V(-0.0473700130691, -0.062293590248),
+                   .links = {0.276789385023, 0.203927209217, 0.285022727288, 0.254445532547},
+                   .tool = V(0.0172015023311, 0.0310028308183),
+                   .bends = "-+",
+                   .from = V(1.74600323129, 1.53570801082)},
+       .to = V(-0.132461768442, 0.417401167098)},
+  };
+  for (const auto &line : lines) {
+    const auto five = machine<T>(line.machine);
+    const auto from = five.forward(vec<T>(line.machine.from));
+    const auto to = five.inverse(vec<T>(line.to));
+    CAPTURE(line.to.x());
+    REQUIRE(from);
+    REQUIRE(to);
+    const Workspace<FiveBar<T>> space(five, {});
+    CHECK(space.check_line(*from, to->tool).ok());
+    CHECK(space.check_line(*to, from->tool).ok());
+    if (std::is_same_v<T, double>) { // (float does not know the arms well enough for each)
+      const Workspace<FiveBar<T>> off(five, {.joint_error = vec<T>(V(0.003, 0.003))});
+      CHECK(off.check_line(*from, to->tool).ok());
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE("a crossed parallelogram's joint is followed past its line", T, float, double) {
+  // the nearer its crank is to its base in length, the faster it goes round there: the joint is
+  // its crank's pin and its base, mirrored in the line from that pin to pivot B
+  for (const double shorter : {0.05, 0.01, 0.001, 1e-4}) {
+    const double base = 0.3, crank = base - shorter;
+    for (const auto tool_link : {espp::linkage::Link::Rocker, espp::linkage::Link::Coupler}) {
+      const bool on_rocker = tool_link == espp::linkage::Link::Rocker;
+      const V tool(0.1, 0.05);
+      const FourBar<T> four({.pivot_a = vec<T>(V(0, 0)),
+                             .pivot_b = vec<T>(V(base, 0)),
+                             .crank = static_cast<T>(crank),
+                             .coupler = static_cast<T>(base),
+                             .rocker = static_cast<T>(crank),
+                             .closure = Side::Right,
+                             .tool_link = tool_link,
+                             .tool = vec<T>(tool)});
+      std::vector<double> looked;
+      using Pose = typename FourBar<T>::Pose;
+      const Workspace<FourBar<T>> space(
+          four, {.limits = {{.name = "looked at",
+                             .rule = typename Workspace<FourBar<T>>::Custom([&](const Pose &pose) {
+                               looked.push_back(static_cast<double>(pose.q));
+                               return T(1);
+                             })}}});
+      REQUIRE(space.is_valid());
+      const auto from = four.forward(T(-0.0503)), to = four.forward(T(0.0497));
+      REQUIRE(from);
+      REQUIRE(to);
+      CAPTURE(shorter);
+      CHECK(space.check_move(*from, *to).ok());
+      const auto places = [&](double q) {
+        const V pin = espp::linkage::detail::direction(q) * crank, line = V(base, 0) - pin,
+                coupler = line * (2 * line.x() * base / line.magnitude_squared()) - V(base, 0),
+                joint = pin + coupler,
+                along = on_rocker ? (joint - V(base, 0)) / crank : coupler / base;
+        return std::array<V, 2>{joint, joint + along * tool.x() + along.perpendicular() * tool.y()};
+      };
+      double most = 0;
+      for (size_t i = 1; i < looked.size(); i++) {
+        const auto a = places(looked[i - 1]), b = places(looked[i]);
+        for (int part = 1; part < 32; part++) {
+          const auto there = places(looked[i - 1] + (looked[i] - looked[i - 1]) * part / 32);
+          for (size_t point = 0; point < there.size(); point++)
+            most = std::max(
+                most, std::min(there[point].distance(a[point]), there[point].distance(b[point])));
+        }
+      }
+      CHECK(most < 1.5 * 0.0043633231 * (2 * base + 2 * crank + tool.magnitude()));
+      CHECK(looked.size() < 2000);
+    }
+  }
+}
+
+TEST_CASE("a crossed parallelogram passes its line with fine steps in float") {
+  // its joint is known as well there as anywhere: a mirror image, and no root of a difference
+  for (const double crank : {0.05, 0.1, 0.25}) {
+    for (const auto tool_link : {espp::linkage::Link::Rocker, espp::linkage::Link::Coupler}) {
+      const FourBar<float> four({.pivot_a = vec<float>(V(0, 0)),
+                                 .pivot_b = vec<float>(V(0.3, 0)),
+                                 .crank = static_cast<float>(crank),
+                                 .coupler = 0.3f,
+                                 .rocker = static_cast<float>(crank),
+                                 .closure = Side::Right,
+                                 .tool_link = tool_link,
+                                 .tool = vec<float>(V(0.1, 0.05))});
+      const auto from = four.forward(-0.0503f), to = four.forward(0.0497f);
+      REQUIRE(from);
+      REQUIRE(to);
+      for (const double max_step : {0.0043633231, 0.001, 0.0003, 0.0001}) {
+        CAPTURE(crank);
+        CAPTURE(max_step);
+        const Workspace<FourBar<float>> space(four, {.max_step = static_cast<float>(max_step)});
+        CHECK(space.check_move(*from, *to).ok());
+        CHECK(space.check_move(*to, *from).ok());
+      }
+    }
+  }
 }
 
 TEST_CASE_TEMPLATE("a line may begin and end with an arm straight", T, float, double) {

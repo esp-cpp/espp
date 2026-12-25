@@ -73,12 +73,19 @@ namespace espp {
  * Beside a singular pose the joint, and the tool with it, can go out and come back within
  * a step: where a five-bar's distal links fold over each other or an arm is all but
  * straight, or a four-bar's links all but line up. The steps get shorter there until the
- * links' geometry shows that neither was further than one and a half times that from the
- * poses that are looked at, so such a move takes longer to check. Where no step is short
- * enough it is refused, as Reason::NoPose: a five-bar's knees, or a four-bar's crank pin and
- * pivot B, that all but meet leave the joint free to go round them, and in float the solver
- * cannot tell where it is once they are within about 1/10000 of the linkage's size.
- * linkage::Conditioning keeps a machine away from there.
+ * links' geometry shows that neither was further than one and a half times that from both
+ * of the poses that are looked at, so such a move takes longer to check. Where no step is
+ * short enough it is refused, as Reason::NoPose: a five-bar's knees, or a four-bar's crank
+ * pin and pivot B, that all but meet leave the joint free to go round them.
+ *
+ * In float the solver does not know where it is when they are nearer than about 1.3e-7 /
+ * Config::max_step of the linkage's size and its pivot's distance from the origin, added up:
+ * 1/30000 of the size with the default step and a pivot near the origin, a hundred times that
+ * with one a hundred sizes away. Moves are refused there, out of it as well: a machine found
+ * that near has to be moved by other means, or checked in double. And beside a pose in which
+ * links fold over each other float puts the joint itself some steps off, for check() too, if
+ * the steps are much finer than the default or the pivots many sizes from the origin.
+ * linkage::Conditioning keeps a machine away from all of these.
  *
  * Which way round a joint turns is its motor's business: set Config::center to each
  * JointMap::wrap_center, or the way that is checked may not be the way that is
@@ -468,7 +475,7 @@ public:
       return jumps(pose, last) || turned(pose, last) > Scalar(1.5) * config_.max_step;
     };
     const Scalar steps = std::ceil(most / config_.max_step);
-    const auto turns_of = [&](const Pose &pose, const Pose &last) {
+    const auto turns_of = [&](const Pose &pose, const Pose &last, const Scalar &) {
       return std::optional<Turns>(
           Traits::even_turns(linkage_, pose, last, config_.max_step, farthest_step_));
     };
@@ -523,8 +530,9 @@ public:
     };
     // a step of the tool that turns the joints by about max_step
     const Scalar tool_step = config_.max_step * Traits::size(linkage_) / 4;
-    const auto turns_of = [&](const Pose &pose, const Pose &last) {
-      return Traits::line_turns(linkage_, pose, last, config_.max_step, farthest_step_);
+    const auto turns_of = [&](const Pose &pose, const Pose &last, const Scalar &share) {
+      return Traits::line_turns(linkage_, pose, last, along * share, config_.max_step,
+                                farthest_step_);
     };
     walk(move, way, length > tool_step ? tool_step / length : Scalar(1), pose_at, too_far,
          turns_of);
@@ -1002,7 +1010,7 @@ protected:
       // (one that closes only now comes from nowhere that is known)
       if (was < last.count && last.which[was] == next.which[i])
         jump = jumps(next.pose[i], last.pose[was]) ||
-               Traits::swings(linkage_, next.pose[i], last.pose[was], turns, true);
+               Traits::swings(linkage_, next.pose[i], turns, true);
     }
     return jump;
   }
@@ -1013,8 +1021,13 @@ protected:
   void walk(Move &move, Way &way, Scalar longest, const PoseAt &pose_at, const TooFar &too_far,
             const TurnsOf &turns_of) const {
     longest = std::max(longest, std::numeric_limits<Scalar>::min()); // > 0
-    // at the edge of the reach a joint turns with the root of the way that is left
+    // at the edge of the reach a joint turns with the root of the way that is left: a move may
+    // begin or end there, so near either end steps may be as much shorter
     const Scalar shortest = longest * std::min(Scalar(1) / 4096, config_.max_step / 64);
+    const auto short_enough = [&](const Scalar &from, const Scalar &to) {
+      const Scalar ends = std::max(std::min(from, 1 - to) / 8, shortest * Scalar(1e-6));
+      return to - from <= std::min(shortest, ends);
+    };
     Scalar done = 0, step = longest;
     while (done < 1) {
       while (!(done + step > done)) // too short to add anything, which would never end
@@ -1023,9 +1036,10 @@ protected:
       std::optional<Pose> pose = pose_at(next);
       if (pose && !Traits::finite(*pose))
         pose.reset();
-      if (pose && (too_far(*pose, move.pose) || !follows(*pose, move.pose, way, turns_of))) {
+      if (pose &&
+          (too_far(*pose, move.pose) || !follows(*pose, move.pose, next - done, way, turns_of))) {
         const Scalar half = step / 2;
-        if (step > shortest && done + half > done) {
+        if (!short_enough(done, next) && done + half > done) {
           step = half;
           continue;
         }
@@ -1045,9 +1059,10 @@ protected:
   /// Solve the poses a joint error makes of the next pose of a move. Whether none of
   /// them jumps from where it was.
   template <typename TurnsOf>
-  bool follows(const Pose &pose, const Pose &last, Way &way, const TurnsOf &turns_of) const {
-    const std::optional<Turns> turns = turns_of(pose, last);
-    if (!turns || Traits::swings(linkage_, pose, last, *turns, false))
+  bool follows(const Pose &pose, const Pose &last, const Scalar &share, Way &way,
+               const TurnsOf &turns_of) const {
+    const std::optional<Turns> turns = turns_of(pose, last, share);
+    if (!turns || Traits::swings(linkage_, pose, *turns, false))
       return false;
     const auto arms = Traits::arms_of(linkage_, pose);
     solve_around(pose, arms, way.next());

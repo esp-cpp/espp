@@ -134,75 +134,137 @@ template <std::floating_point T> T point_rounding(T scale, const Vector2d<T> &pi
   return std::numeric_limits<T>::epsilon() * (scale + std::abs(pivot.x()) + std::abs(pivot.y()));
 }
 
-/// How one end of a chain of two links goes in a step, seen from the other.
+/// How the end of a chain of two links goes in a step, seen from its start.
 template <std::floating_point T> struct Span {
-  Vector2d<T> before{}; ///< where it is as the step begins
-  Vector2d<T> now{};    ///< and as it ends
-  T stray{0};           ///< how far it can have been from going straight and evenly between them
-  T sideways{0};        ///< and by how much of that to a side of the line to the other end
+  Vector2d<T> now{}; ///< where it is as the step ends
+  Vector2d<T> way{}; ///< how far it went in it
+  T stray{0};        ///< how far it can have been from the straight line of that
+  T sideways{0};     ///< and by how much of that to a side of the line to the start
+  T off{0};          ///< how far off all of that can be for rounding, by the same all along
 };
 
+/// How near the end of a chain comes to its start in a step.
+template <std::floating_point T> struct Approach {
+  T nearest{0}; ///< on the straight line of its way
+  T wide{0};    ///< how much further it is where it is furthest
+  T dip{0};     ///< and at the nearer end of the way
+  T clear{0};   ///< the nearest that it can be, > 0 when it cannot have met the start
+  /// How far the line between the two turns, rad; infinite when they can have met.
+  T turn{std::numeric_limits<T>::infinity()};
+};
+template <std::floating_point T> Approach<T> approach(const Span<T> &span) {
+  const Vector2d<T> &now = span.now, &way = span.way, before = now - way;
+  // from the way itself, which is known better than the difference of two places
+  const T ends = now.dot(way), begins = before.dot(way), now_squared = now.magnitude_squared(),
+          before_squared = before.magnitude_squared(), ahead = now_squared - ends;
+  Approach<T> how;
+  if (!(ahead > 0)) // more than a quarter of a turn, or not finite
+    return how;
+  const T nearer = std::min(now_squared, before_squared),
+          furthest = std::sqrt(std::max(now_squared, before_squared));
+  if (begins < 0 && ends > 0) { // nearest on the way, not at an end of it
+    const T inverse = 1 / way.magnitude_squared(), a = begins * begins * inverse,
+            b = ends * ends * inverse;
+    how.nearest = std::sqrt(std::max(nearer - std::min(a, b), T(0)));
+    how.wide = std::max(a, b) / (furthest + how.nearest);
+    how.dip = std::min(a, b) / (2 * how.nearest);
+  } else {
+    how.nearest = std::sqrt(nearer);
+    how.wide = std::abs(ends + begins) / (furthest + how.nearest);
+  }
+  how.clear = how.nearest - span.stray - span.off;
+  if (!(how.clear > 0))
+    return how;
+  const T nearer_by = how.nearest / how.clear,
+          across = std::abs(now.cross(way)) + span.off * (std::abs(way.x()) + std::abs(way.y()));
+  how.turn = across * nearer_by * nearer_by / ahead + 2 * span.sideways / how.clear;
+  return how;
+}
+
+/// Whether the ends of a chain are so near each other that being off by `solver` alone turns the
+/// line between them by a quarter of `most`: where its links are is not known well enough then,
+/// however short the step.
+template <std::floating_point T> bool too_near(const Vector2d<T> &between, T solver, T most) {
+  return !(4 * solver <= most * (std::sqrt(between.magnitude_squared()) - solver));
+}
+
+/// How far a link can turn in a step, rad; infinite where there is no telling.
+template <std::floating_point T> struct Range {
+  T most{std::numeric_limits<T>::infinity()};   ///< there and back included
+  T beyond{std::numeric_limits<T>::infinity()}; ///< past where it is at the ends of the step
+};
 /**
- * The most that the first link of a chain can turn in a step, there and back included, rad:
- * by how much the line between the ends can turn, and by how much the angle between that line
- * and the link can change with their distance. Infinite when the ends can have met, for the
- * link may have pointed anywhere then, or when they are too near each other for the solver's
- * rounding to tell.
+ * The most that the first link of a chain can turn in a step: by how much the line between the
+ * ends can turn, and by how much the angle between that line and the link can change with their
+ * distance. Where rounding can have the links nearer to being in line it is taken to: they
+ * turn most there, and no further than the step is long.
  * @param first The first link, and
  * @param second the second.
  * @param span The ends of the chain.
- * @param rounding How far off the ends can be for rounding: point_rounding().
- * @param most More than this is too far.
- * @param through Whether the links go on to the other side of the line where they are in line
- *        with it, and not back.
  */
-template <std::floating_point T>
-T most_turned(T first, T second, const Span<T> &span, T rounding, T most, bool through = false) {
-  constexpr T infinity = std::numeric_limits<T>::infinity();
-  const Vector2d<T> &a = span.before, &b = span.now, way = b - a;
-  const T ahead = a.dot(b), across = std::abs(a.cross(b));
-  if (!(ahead > 0)) // more than a quarter of a turn, or not finite
-    return infinity;
-  const T a_squared = a.magnitude_squared(), b_squared = b.magnitude_squared();
-  const bool between = a.dot(way) < 0 && b.dot(way) > 0; // nearest on the way, not at an end of it
-  const T nearest = between ? across / std::sqrt(way.magnitude_squared())
-                            : std::sqrt(std::min(a_squared, b_squared)),
-          clear = nearest - span.stray - rounding;
-  // (half of it for the rounding at most: no step is short enough to make up for that, and
-  // with little left for the rest they would be ever so short all the way there)
-  if (!(clear > 0) || !(4 * rounding <= most * clear))
-    return infinity;
-  const T line = across / ahead + 2 * (span.sideways + rounding) / clear;
-  // the cosine of the angle between the line and the link, at a distance (0 or a half turn
-  // where the links are in line: they do not reach further)
-  const T differ = (first - second) * (first + second);
-  const auto cosine = [&](T distance) {
-    return std::clamp((distance + differ / distance) / (2 * first), T(-1), T(1));
+template <std::floating_point T> Range<T> most_turned(T first, T second, const Span<T> &span) {
+  const Approach<T> how = approach(span);
+  if (!(how.clear > 0))
+    return {};
+  const T sum = first + second, differ = std::abs(first - second), all = sum - differ;
+  // by how much the ends are further than folded, or nearer than stretched: the nearer of those
+  const bool folded = how.nearest * how.nearest < first * first + second * second;
+  const T high = how.nearest + how.wide + span.stray, low = how.nearest - span.stray;
+  const T inner = folded ? low - differ : sum - high, outer = folded ? high - differ : sum - low;
+  const T from = std::clamp(inner - span.off, T(0), all), wide = how.wide + 2 * span.stray,
+          to = std::clamp(std::max(std::min(from + wide, outer + span.off), wide / 2), from, all);
+  // half the angle between the line and the link there, as its cosine and sine: from products
+  // of lengths that are 0 with the links in line, to lose nothing there
+  const auto half = [&](T by) {
+    const T distance = folded ? differ + by : sum - by, past_fold = folded ? by : all - by,
+            to_stretch = folded ? all - by : by;
+    const T inverse = 1 / (4 * first * distance);
+    const bool longer = first >= second;
+    const T cosine = (longer ? distance + differ : past_fold) * (distance + sum),
+            sine = (longer ? past_fold : distance + differ) * to_stretch;
+    return Vector2d<T>(std::sqrt(cosine * inverse), std::sqrt(sine * inverse));
   };
-  const T low = nearest - span.stray, high = std::sqrt(std::max(a_squared, b_squared)) + span.stray;
-  const T at_low = cosine(low), at_high = cosine(high), greatest = std::max(at_low, at_high);
-  T least = std::min(at_low, at_high);
-  if (differ > low * low && differ < high * high) // widest where the second is square to the line
-    least = std::sqrt(differ) / first;
-  // the angle from its chord, which it is at most 1 + chord^2 / 7 times as long as
-  const T sines = std::sqrt((1 - least) * (1 + least)) - std::sqrt((1 - greatest) * (1 + greatest));
-  const T chord_squared = (greatest - least) * (greatest - least) + sines * sines,
-          angle = std::sqrt(chord_squared) * (1 + chord_squared / 7);
-  return line + (through ? 2 * angle : angle);
+  const auto between = [](const Vector2d<T> &a, const Vector2d<T> &b) {
+    const T sine = std::abs(a.cross(b));
+    return 2 * sine * (1 + T(0.571) * sine * sine); // (no less than the angle)
+  };
+  const Vector2d<T> near = half(from), far = half(to);
+  T angle = between(near, far);
+  bool monotone = span.stray == 0 && how.dip == 0;
+  if (first > second) { // widest where the second link is square to the line
+    const T widest = std::sqrt(differ * sum), at = folded ? widest - differ : sum - widest;
+    if (at > from && at < to) {
+      const Vector2d<T> there = half(at);
+      angle = std::max(between(near, there), between(there, far));
+      monotone = false;
+    }
+  }
+  T ends = angle; // between the two ends of the step
+  if (!monotone) {
+    const T a = from + (folded ? span.stray + how.dip : span.stray),
+            b = to - (folded ? span.stray : span.stray + how.dip);
+    ends = inner > span.off && b > a ? std::min(between(half(a), half(b)), angle) : T(0);
+  }
+  const T unsure = 2 * span.sideways / how.clear;
+  return {how.turn + angle, std::min(how.turn - unsure, ends) + (angle - ends) + unsure};
 }
 
 /**
  * How large the cross product of a chain's links has to be, squared, for the first one to turn
  * by no more than `most` in a step, however its ends go: it turns by the second's length over
  * that product for each unit they go, and the square of the product changes by
- * 2 l1 l2 (l1 + l2) at the most. The same is allowed for rounding as in most_turned().
+ * 2 l1 l2 (l1 + l2) at the most.
  * @param goes How far one end goes from the other.
+ * @param off How far off that can be for rounding, and
+ * @param solver what of it counts as in too_near().
+ * @param most What it may turn by.
  */
-template <std::floating_point T> T calm_squared(T first, T second, T goes, T rounding, T most) {
+template <std::floating_point T>
+T calm_squared(T first, T second, T goes, T off, T solver, T most) {
   if (!(most > 0))
     return std::numeric_limits<T>::infinity();
-  const T least = (2 * rounding + std::max(goes, 2 * rounding)) * second / most;
-  return least * least + 2 * first * second * (first + second) * goes;
+  const T least = std::max(goes * second, 4 * solver * std::max(first, second)) / most;
+  return least * least + 2 * first * second * (first + second) * (goes + 2 * off);
 }
 
 /// How fast the end of a chain goes from its start, for a whole step.
@@ -214,6 +276,7 @@ template <std::floating_point T> struct Speed {
 /// What a link does in a step, for a whole step where that is a speed.
 template <std::floating_point T> struct Turn {
   T most{0};   ///< the most it turns by, there and back included, rad
+  T beyond{0}; ///< how far past where it is at the ends of the step, rad
   T stray{0};  ///< how far it is from turning evenly at the most, rad
   T off{0};    ///< and how far off it can be for rounding, rad
   T now{0};    ///< its speed as the step ends, rad
@@ -230,20 +293,18 @@ template <std::floating_point T> struct Turn {
  * @param turned How far the first link turned from the one pose to the other, rad.
  * @param enough To turn by less than this is good enough: a closer look, which costs more, is
  *        only taken at a link that can turn further.
- * @param rounding As most_turned().
  */
 template <std::floating_point T>
-std::array<Turn<T>, 2> chain_turns(const std::array<T, 2> &lengths,
-                                   const std::array<Vector2d<T>, 2> &links, const Span<T> &span,
-                                   const Speed<T> &speed, T turned, const std::array<T, 2> &enough,
-                                   T rounding) {
+std::array<Turn<T>, 2>
+chain_turns(const std::array<T, 2> &lengths, const std::array<Vector2d<T>, 2> &links,
+            const Span<T> &span, const Speed<T> &speed, T turned, const std::array<T, 2> &enough) {
   constexpr T infinity = std::numeric_limits<T>::infinity();
-  const T goes = std::sqrt((span.now - span.before).magnitude_squared()) + span.stray;
+  const T goes = std::sqrt(span.way.magnitude_squared()) + span.stray;
   // a link turns by the other's length over their cross product for each unit the end goes
   // (see calm_squared()), or less, by which way it goes
   const T across = links[0].cross(links[1]), product = lengths[0] * lengths[1],
           sum = lengths[0] + lengths[1], longer = std::max(lengths[0], lengths[1]),
-          least_squared = across * across - 2 * product * sum * goes;
+          least_squared = across * across - 2 * product * sum * (goes + 2 * span.off);
   std::array<Turn<T>, 2> how{}; // (seen from its end, the second link is the first)
   if (least_squared > 0) {
     const T inverse = std::sqrt(1 / least_squared), slower = 1 / across;
@@ -265,30 +326,36 @@ std::array<Turn<T>, 2> chain_turns(const std::array<T, 2> &lengths,
       how[i].change = change(i, how[i].speed, how[1 - i].speed);
       const T stray = how[i].change / 8;                        // of a parabola from its chord
       how[i].stray = stray < how[i].most ? stray : how[i].most; // (or not a number)
-      how[i].off = rounding * longer * inverse;
+      how[i].beyond = how[i].stray;
+      how[i].off = span.off * longer * inverse;
     }
   } else {
-    how[0] = how[1] = {infinity, infinity, infinity, infinity, infinity, infinity};
+    how[0] = how[1] = {infinity, infinity, infinity, infinity, infinity, infinity, infinity};
   }
-  // (there and back is no more than it strays to either side of that)
-  if (const T most = std::abs(turned) + 2 * how[0].stray; most < how[0].most)
-    how[0].most = most;
   // Rounding puts a link as far off as if the ends were off by it times the longer link over the
   // other one. In line, or as good as, that is a lot.
-  const bool in_line = !(least_squared > 8 * longer * longer * sum * rounding);
-  for (size_t i = 0; i < 2; i++) {
-    const auto closer = [&](const Span<T> &ends, T uncertain) {
-      return most_turned(lengths[i], lengths[1 - i], ends, uncertain, enough[i]);
-    };
-    if (!(how[i].most < enough[i])) {
-      how[i].most = std::min(how[i].most, closer(span, rounding));
-      how[i].stray = std::min(how[i].stray, how[i].most);
-    }
-    if (in_line) {
-      const T off = rounding * longer / lengths[1 - i];
-      how[i].off = closer({span.now, span.now, off, off}, T(0));
-    }
+  const bool in_line = !(least_squared > 8 * longer * longer * sum * span.off);
+  for (size_t i = 0; i < 2 && in_line; i++) {
+    const T off = span.off * longer / lengths[1 - i];
+    how[i].off = most_turned<T>(lengths[i], lengths[1 - i], {span.now, {}, off, off, 0}).most;
   }
+  // (there and back is no more than it goes past the ends of the step on either side)
+  const auto there_and_back = [&] {
+    const T most = std::abs(turned) + 2 * (how[0].beyond + how[0].off);
+    if (most < how[0].most)
+      how[0].most = most;
+  };
+  there_and_back();
+  for (size_t i = 0; i < 2; i++) {
+    // (nor at one that turns about evenly)
+    if (how[i].most < enough[i] && 4 * how[i].stray < how[i].most)
+      continue;
+    const Range<T> closer = most_turned(lengths[i], lengths[1 - i], span);
+    how[i].most = std::min(how[i].most, closer.most);
+    how[i].beyond = std::min(how[i].beyond, closer.beyond);
+    how[i].stray = std::min(how[i].stray, how[i].most);
+  }
+  there_and_back();
   return how;
 }
 
