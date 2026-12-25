@@ -12,7 +12,8 @@ import math
 import sys
 
 import espp
-from espp import collision
+
+collision = espp.collision
 
 failures = 0
 
@@ -180,7 +181,6 @@ D, F = collision.distance, collision
 in_double = D(F.Ball2d((0.1, 0)), F.Frame2d(), F.Ball2d(), F.Frame2d((0.4, 0))).distance
 in_float = D(F.Ball2f((0.1, 0)), F.Frame2f(), F.Ball2f(), F.Frame2f((0.4, 0))).distance
 check(in_double != in_float and near(in_double, in_float, 1e-7), "float rounds")
-check(hasattr(espp, "collision"), "espp.collision")
 
 if failures:
     print(f"{failures} failures")

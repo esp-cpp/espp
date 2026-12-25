@@ -75,7 +75,7 @@ extern "C" void app_main(void) {
     //! [collision space example]
     // a wheel of one's own over a floor
     const Wheel wheel{.disc = 0.15f, .half = 0.02f, .radius = 0.005f};
-    const collision::Box3<float> floor{.centre = V(0, 0, -0.1f), .half = V(5, 5, 0.1f)};
+    const collision::Box3<float> floor{.center = V(0, 0, -0.1f), .half = V(5, 5, 0.1f)};
     const auto over = collision::distance(wheel, Frame{.origin = V(0, 0, 0.165f)}, floor, Frame{},
                                           {.tolerance = 0.0001f});
     logger.info("the wheel is {:.1f} mm over the floor", over.distance * 1000);

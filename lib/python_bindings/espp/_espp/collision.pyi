@@ -106,12 +106,12 @@ class Ball2d:
         ...
     def __deepcopy__(self, memo: dict) -> Ball2d:
         ...
-    def __init__(self, centre: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), *, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+    def __init__(self, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), *, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         ...
     def __repr__(self) -> str:
         ...
     @property
-    def centre(self) -> tuple[float, float]:
+    def center(self) -> tuple[float, float]:
         """
         In the body's frame
         """
@@ -151,14 +151,14 @@ class Box2d:
         ...
     def __deepcopy__(self, memo: dict) -> Box2d:
         ...
-    def __init__(self, half: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, centre: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+    def __init__(self, half: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         """
         half: half of its size along each axis. radius: added all round.
         """
     def __repr__(self) -> str:
         ...
     @property
-    def centre(self) -> tuple[float, float]:
+    def center(self) -> tuple[float, float]:
         """
         In the body's frame
         """
@@ -301,12 +301,12 @@ class Ball3d:
         ...
     def __deepcopy__(self, memo: dict) -> Ball3d:
         ...
-    def __init__(self, centre: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), *, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+    def __init__(self, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), *, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         ...
     def __repr__(self) -> str:
         ...
     @property
-    def centre(self) -> tuple[float, float, float]:
+    def center(self) -> tuple[float, float, float]:
         """
         In the body's frame
         """
@@ -346,14 +346,14 @@ class Box3d:
         ...
     def __deepcopy__(self, memo: dict) -> Box3d:
         ...
-    def __init__(self, half: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, centre: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+    def __init__(self, half: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         """
         half: half of its size along each axis. radius: added all round.
         """
     def __repr__(self) -> str:
         ...
     @property
-    def centre(self) -> tuple[float, float, float]:
+    def center(self) -> tuple[float, float, float]:
         """
         In the body's frame
         """
@@ -496,12 +496,12 @@ class Ball2f:
         ...
     def __deepcopy__(self, memo: dict) -> Ball2f:
         ...
-    def __init__(self, centre: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), *, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+    def __init__(self, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), *, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         ...
     def __repr__(self) -> str:
         ...
     @property
-    def centre(self) -> tuple[float, float]:
+    def center(self) -> tuple[float, float]:
         """
         In the body's frame
         """
@@ -541,14 +541,14 @@ class Box2f:
         ...
     def __deepcopy__(self, memo: dict) -> Box2f:
         ...
-    def __init__(self, half: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, centre: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+    def __init__(self, half: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0), radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         """
         half: half of its size along each axis. radius: added all round.
         """
     def __repr__(self) -> str:
         ...
     @property
-    def centre(self) -> tuple[float, float]:
+    def center(self) -> tuple[float, float]:
         """
         In the body's frame
         """
@@ -691,12 +691,12 @@ class Ball3f:
         ...
     def __deepcopy__(self, memo: dict) -> Ball3f:
         ...
-    def __init__(self, centre: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), *, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+    def __init__(self, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), *, radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         ...
     def __repr__(self) -> str:
         ...
     @property
-    def centre(self) -> tuple[float, float, float]:
+    def center(self) -> tuple[float, float, float]:
         """
         In the body's frame
         """
@@ -736,14 +736,14 @@ class Box3f:
         ...
     def __deepcopy__(self, memo: dict) -> Box3f:
         ...
-    def __init__(self, half: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, centre: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+    def __init__(self, half: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), radius: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         """
         half: half of its size along each axis. radius: added all round.
         """
     def __repr__(self) -> str:
         ...
     @property
-    def centre(self) -> tuple[float, float, float]:
+    def center(self) -> tuple[float, float, float]:
         """
         In the body's frame
         """

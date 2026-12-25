@@ -20,10 +20,15 @@ namespace collision {
  * It does not allocate, and the shapes and frames stay as they are, so any number of tasks may
  * use them. Only the hint is written: give each task its own.
  *
- * Everything is in one unit of length, whichever. In float the shapes should be from about
- * 1e-6 to 1e6 of it in size, and the distance rounds by about a millionth of their size and of
- * how far they reach from their bodies' origins. How far those are from the world's origin does
- * not matter more than it does to the frames themselves.
+ * Everything is in one unit of length, whichever. In float the distance rounds by about a
+ * millionth of the shapes' size and of how far they reach from their bodies' origins. It is the
+ * larger shape that counts: a floor of 1 km rounds what stands on it by up to a millimetre, so
+ * make none endless. How far the bodies are from the world's origin does not matter more than it
+ * does to the frames themselves.
+ *
+ * In float, cores that are nearly touching, to about 1/2000 of their size, are now and then told
+ * to be nearer than they are, which refuses a limit that they keep. The radii are not a part of
+ * the core, so to give shapes one of about that much and make them smaller by it avoids that.
  *
  * \section collision_ex1 In the plane
  * \snippet collision_example.cpp collision plane example
@@ -41,8 +46,9 @@ namespace collision {
  * @return How far apart they are, and what that is worth.
  */
 template <Vector V, Shape<V> A, Shape<V> B>
-Distance<V> distance(const A &a, const Frame<V> &frame_a, const B &b, const Frame<V> &frame_b,
-                     const Options<ScalarOf<V>> &options, Hint<V> &hint) {
+[[nodiscard]] Distance<V> distance(const A &a, const Frame<V> &frame_a, const B &b,
+                                   const Frame<V> &frame_b, const Options<ScalarOf<V>> &options,
+                                   Hint<V> &hint) {
   using T = ScalarOf<V>;
   const T radius_a = a.radius, radius_b = b.radius, radii = radius_a + radius_b;
   if (!(radius_a >= 0 && radius_b >= 0 && std::isfinite(radii)))
@@ -69,16 +75,17 @@ Distance<V> distance(const A &a, const Frame<V> &frame_a, const B &b, const Fram
 /// @param options When to stop.
 /// @return How far apart they are, and what that is worth.
 template <Vector V, Shape<V> A, Shape<V> B>
-Distance<V> distance(const A &a, const Frame<V> &frame_a, const B &b, const Frame<V> &frame_b,
-                     const Options<ScalarOf<V>> &options = {}) {
+[[nodiscard]] Distance<V> distance(const A &a, const Frame<V> &frame_a, const B &b,
+                                   const Frame<V> &frame_b,
+                                   const Options<ScalarOf<V>> &options = {}) {
   Hint<V> none;
   return distance(a, frame_a, b, frame_b, options, none);
 }
 
 /**
  * @brief Whether two convex shapes keep their distance: the fastest way to check a limit. It
- *        stops as soon as it is certain either way, which for shapes that are well apart, or
- *        were apart the last time, is in one step and without a root or a division.
+ *        stops as soon as it is certain either way. For shapes that were apart the last time,
+ *        and are along the hint still, that is in one step and without a root or a division.
  * @param a One shape.
  * @param frame_a Where its body is.
  * @param b The other shape.
@@ -90,8 +97,8 @@ Distance<V> distance(const A &a, const Frame<V> &frame_a, const B &b, const Fram
  *         or something is not finite: true is only said of what was shown.
  */
 template <Vector V, Shape<V> A, Shape<V> B>
-bool are_apart(const A &a, const Frame<V> &frame_a, const B &b, const Frame<V> &frame_b,
-               ScalarOf<V> keep, Hint<V> &hint) {
+[[nodiscard]] bool are_apart(const A &a, const Frame<V> &frame_a, const B &b,
+                             const Frame<V> &frame_b, ScalarOf<V> keep, Hint<V> &hint) {
   using T = ScalarOf<V>;
   const T radius_a = a.radius, radius_b = b.radius, between = keep + radius_a + radius_b;
   if (!(radius_a >= 0 && radius_b >= 0 && std::isfinite(between)))
@@ -113,8 +120,8 @@ bool are_apart(const A &a, const Frame<V> &frame_a, const B &b, const Frame<V> &
 /// @param keep How far apart they have to be, as above.
 /// @return Whether they are that far apart or further.
 template <Vector V, Shape<V> A, Shape<V> B>
-bool are_apart(const A &a, const Frame<V> &frame_a, const B &b, const Frame<V> &frame_b,
-               ScalarOf<V> keep = 0) {
+[[nodiscard]] bool are_apart(const A &a, const Frame<V> &frame_a, const B &b,
+                             const Frame<V> &frame_b, ScalarOf<V> keep = 0) {
   Hint<V> none;
   return are_apart(a, frame_a, b, frame_b, keep, none);
 }

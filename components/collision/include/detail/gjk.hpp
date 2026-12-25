@@ -35,6 +35,9 @@ template <Vector V> V unit(const V &v) {
   return v * (1 / std::sqrt(squared));
 }
 
+/// Whether that made a direction: of zero, or of what is not finite, there is none.
+template <Vector V> bool is_unit(const V &v) { return v.magnitude_squared() > ScalarOf<V>(0.5); }
+
 /// A direction square to another one, a unit vector.
 template <std::floating_point T> Vector3d<T> square_to(const Vector3d<T> &v) {
   const T x = std::abs(v.x()), y = std::abs(v.y()), z = std::abs(v.z());
@@ -53,12 +56,15 @@ template <std::floating_point T> Vector3d<T> square_to(const Vector3d<T> &v) {
  * own, and its point nearest to 0 is the shortest way there is. The points found so far are
  * corners of it, and the nearest point between those says which direction to try next.
  *
+ * So two things must not go wrong: every direction that is looked along is a unit vector, and
+ * a distance is only rounded up to 0 when they were shown to touch.
+ *
  * All of it is in the first shape's frame.
  */
 template <Vector V, Shape<V> A, Shape<V> B> class Gjk {
 public:
   using T = ScalarOf<V>;
-  /// The most steps. Shapes with corners take 3 to 6, and seldom more than 10.
+  /// The most steps. Boxes and the like take 3 to 6.
   static constexpr uint8_t kMostSteps = 32;
 
   Gjk(const A &a, const B &b, const Frame<V> &b_in_a)
@@ -70,23 +76,26 @@ public:
   /// @param enough Further apart than this is not measured.
   /// @param tolerance How far off the distance may be.
   /// @param decide Whether to stop as well once they are nearer than `enough` for certain.
-  Distance<V> operator()(V direction, T enough, T tolerance, bool decide) {
+  Distance<V> operator()(V direction, const T &enough, const T &tolerance, bool decide) {
     Simplex<V> simplex;
     T nearest = kInfinity;
     while (best_.steps < kMostSteps) {
       const Corner<V> corner = look(direction);
       if (!finite_)
-        return {.steps = best_.steps};
+        return nothing();
       if (best_.distance >= enough)
         return best_; // where a limit mostly ends, so nothing more is worked out before
       round_as(corner);
-      if (nearest - best_.distance <= tolerance + rounding_)
+      if (is_near(nearest, tolerance, rounding_))
         return measured(simplex);
       if (simplex.has(corner))
         break; // there is nothing nearer
       const Simplex<V> next = simplex.with(corner, rounding_);
-      if (next.around)
-        return overlap();
+      if (next.around) {
+        if (best_.distance < -rounding_)
+          return overlap();
+        break; // they were shown not to: it is so thin that 0 only seems to be in it
+      }
       // (nearly there a step still turns the direction, when what it gets nearer by is too
       // little to show)
       const T nearer = std::sqrt(next.squared);
@@ -95,12 +104,17 @@ public:
       simplex = next;
       nearest = nearer;
       if (nearest <= rounding_)
-        return touches(simplex) ? measured(simplex) : overlap();
+        return at_zero(simplex);
       if (decide && nearest < enough)
         return best_;
       direction = unit(simplex.way);
+      if (!is_unit(direction))
+        break; // too large to be squared: no simplex came out, and what was shown is all there is
     }
-    return nearest - best_.distance <= tolerance + 4 * rounding_ ? measured(simplex) : best_;
+    // it gets no nearer, so what is left is mostly rounding
+    if (nearest <= 4 * rounding_)
+      return at_zero(simplex);
+    return is_near(nearest, tolerance, 4 * rounding_) ? measured(simplex) : best_;
   }
 
 private:
@@ -124,60 +138,86 @@ private:
   }
   /// Allow for the rounding of a corner as well.
   void round_as(const Corner<V> &corner) {
-    rounding_ = std::max(rounding_, T(8) * std::numeric_limits<T>::epsilon() *
-                                        (largest(corner.on_a) + largest(corner.on_b)));
+    constexpr T kOf = 8 * std::numeric_limits<T>::epsilon();
+    rounding_ = std::max(rounding_, kOf * largest(corner.on_a) + kOf * largest(corner.on_b));
+  }
+  /// Whether the distance is known well enough: it is between the best that was shown and the
+  /// nearest that was found. While the best is less than 0 they may overlap, by as much as that,
+  /// and no tolerance makes them touch.
+  bool is_near(const T &nearest, const T &tolerance, const T &rounding) const {
+    const T off = nearest - best_.distance;
+    return off < kInfinity && off <= rounding + (best_.distance < -rounding_ ? T(0) : tolerance);
   }
 
-  /// Whether the cores are no nearer than touching along a direction.
-  bool touch_along(const V &direction) {
-    look(direction);
-    return finite_ && apart_ >= -rounding_;
+  /// What there is to say when 0 is on the simplex: the cores touch, or they overlap. They touch
+  /// if there is a plane (in the plane, a line) through 0 with all of the ways from the one to
+  /// the other on one side of it.
+  Distance<V> at_zero(const Simplex<V> &simplex) {
+    // (when they were seen to be no nearer already, the last direction was square to it)
+    const bool touch = best_.distance >= -rounding_ || touches(simplex);
+    if (!finite_)
+      return nothing();
+    if (touch)
+      return measured(simplex);
+    return best_.steps < kMostSteps ? overlap() : best_;
   }
-
-  /// Whether the cores only touch, where 0 is on the simplex: there is a plane (in the plane, a
-  /// line) through 0 then with all of the ways from the one to the other on one side of it.
   bool touches(const Simplex<V> &simplex) {
-    if (best_.distance >= -rounding_)
-      return true; // the last direction was square to it
-    if constexpr (VectorTraits<V>::kDimensions == 3) {
+    const V square = unit(simplex.way);
+    if constexpr (VectorTraits<V>::kDimensions == 2) {
+      return touch_along(square) || touch_along(-square);
+    } else {
       // if 0 is on a line between two corners, which way that plane is turned about it is not
       // known. (A third corner may be there for rounding only)
+      V longest;
       for (size_t i = 0; i < simplex.count; i++) {
         for (size_t j = i + 1; j < simplex.count; j++) {
           const V &from = simplex.corners[i].between, &to = simplex.corners[j].between;
           const V line = to - from;
-          if (from.cross(to).magnitude_squared() <=
-              4 * rounding_ * rounding_ * line.magnitude_squared())
+          const T length = line.magnitude_squared();
+          if (from.cross(to).magnitude_squared() <= 4 * rounding_ * rounding_ * length)
             return touch_about(unit(line));
+          if (length > longest.magnitude_squared())
+            longest = line;
         }
       }
+      // and if it is a thin triangle that is not known well either
+      return touch_along(square) || touch_along(-square) || touch_about(unit(longest));
     }
-    const V square = unit(simplex.way);
-    return touch_along(square) || touch_along(-square);
+  }
+
+  /// Whether the cores are no nearer than touching along a direction.
+  bool touch_along(const V &direction) {
+    if (!is_unit(direction) || best_.steps >= kMostSteps)
+      return false;
+    look(direction);
+    return finite_ && apart_ >= -rounding_;
   }
 
   /// Whether there is such a plane through a line. It is turned about that, from one point to
   /// the next that is behind it, until there is none; or until it turned by more than half,
   /// so that there are points all round the line.
   bool touch_about(const V &line) requires(VectorTraits<V>::kDimensions == 3) {
-    // the next point, as it is seen along the line
-    const auto beside = [&](const V &direction) {
-      const V point = look(direction).between;
-      return point - line * line.dot(point);
-    };
-    const V first = beside(square_to(line));
-    V last = first;
-    while (finite_ && apart_ < -rounding_ && best_.steps < kMostSteps) {
+    if (!is_unit(line))
+      return false;
+    V first, last;
+    const uint8_t before = best_.steps;
+    for (V direction = square_to(line); is_unit(direction) && best_.steps < kMostSteps;
+         direction = unit(line.cross(last))) {
+      // the next point, as it is seen along the line
+      const V point = look(direction).between, beside = point - line * line.dot(point);
+      if (!finite_ || apart_ >= -rounding_)
+        return finite_;
+      if (best_.steps == before + 1)
+        first = beside;
       if (line.dot(last.cross(first)) < -rounding_ * (largest(last) + largest(first)))
         return false;
-      last = beside(unit(line.cross(last)));
+      last = beside;
     }
-    return finite_ && apart_ >= -rounding_;
+    return false;
   }
 
+  Distance<V> nothing() const { return {.steps = best_.steps}; }
   Distance<V> measured(const Simplex<V> &simplex) {
-    if (!finite_)
-      return {.steps = best_.steps};
     best_.known = Known::Exactly;
     best_.distance = std::max(best_.distance, T(0)); // two cores are not nearer than that
     best_.on_a = simplex.on_a();
@@ -185,8 +225,8 @@ private:
     return best_;
   }
   Distance<V> overlap() {
-    best_.known = finite_ ? Known::Overlap : Known::Nothing;
-    best_.distance = finite_ ? -kInfinity : std::numeric_limits<T>::quiet_NaN();
+    best_.known = Known::Overlap;
+    best_.distance = -kInfinity;
     return best_;
   }
 
@@ -203,14 +243,15 @@ private:
 /// for none; the rest is as in Gjk.
 template <Vector V, Shape<V> A, Shape<V> B>
 Distance<V> between(const A &a, const Frame<V> &frame_a, const B &b, const Frame<V> &frame_b,
-                    const V &hint, ScalarOf<V> enough, ScalarOf<V> tolerance, bool decide) {
+                    const V &hint, const ScalarOf<V> &enough, const ScalarOf<V> &tolerance,
+                    bool decide) {
   using T = ScalarOf<V>;
   V direction = frame_a.turn_to_body(hint);
   const Frame<V> b_in_a = frame_b.seen_from(frame_a);
   // one of ours has a length of 1, but for rounding. Any longer and it would tell too much
   if (!(std::abs(direction.magnitude_squared() - 1) <= 16 * std::numeric_limits<T>::epsilon())) {
     direction = unit(largest(direction) > 0 ? direction : b_in_a.origin);
-    if (!(direction.magnitude_squared() > T(0.5)))
+    if (!is_unit(direction))
       direction = V::unit_x();
   }
   return Gjk<V, A, B>(a, b, b_in_a)(direction, enough, tolerance, decide);

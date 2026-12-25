@@ -154,15 +154,15 @@ template <collision::Vector V> void bind(py::module &m, const std::string &suffi
   py::class_<Ball> ball(m, name("Ball").c_str(),
                         "A circle in the plane, a sphere in space; with no radius, a point.");
   add_copy(ball);
-  ball.def(py::init([](const Point &centre, T radius) {
-             return Ball{P::from(centre), radius};
+  ball.def(py::init([](const Point &center, T radius) {
+             return Ball{P::from(center), radius};
            }),
-           py::arg("centre") = Point{}, py::kw_only(), py::arg("radius") = T(0))
+           py::arg("center") = Point{}, py::kw_only(), py::arg("radius") = T(0))
       .def_property_readonly(
-          "centre", [](const Ball &b) { return P::to(b.centre); }, "In the body's frame")
+          "center", [](const Ball &b) { return P::to(b.center); }, "In the body's frame")
       .def_readonly("radius", &Ball::radius)
       .def("__repr__", [n = name("Ball")](const Ball &b) {
-        return fmt::format("collision.{}({}, radius={})", n, P::text(b.centre), b.radius);
+        return fmt::format("collision.{}({}, radius={})", n, P::text(b.center), b.radius);
       });
 
   py::class_<Capsule> capsule(m, name("Capsule").c_str(),
@@ -187,19 +187,19 @@ template <collision::Vector V> void bind(py::module &m, const std::string &suffi
   py::class_<Box> box(m, name("Box").c_str(),
                       "A rectangle in the plane, a box in space, its sides along the body's axes.");
   add_copy(box);
-  box.def(py::init([](const Point &half, const Point &centre, T radius) {
-            return Box{.centre = P::from(centre), .half = P::from(half), .radius = radius};
+  box.def(py::init([](const Point &half, const Point &center, T radius) {
+            return Box{.center = P::from(center), .half = P::from(half), .radius = radius};
           }),
-          py::arg("half"), py::kw_only(), py::arg("centre") = Point{}, py::arg("radius") = T(0),
+          py::arg("half"), py::kw_only(), py::arg("center") = Point{}, py::arg("radius") = T(0),
           "half: half of its size along each axis. radius: added all round.")
       .def_property_readonly(
           "half", [](const Box &b) { return P::to(b.half); }, "Half of its size along each axis")
       .def_property_readonly(
-          "centre", [](const Box &b) { return P::to(b.centre); }, "In the body's frame")
+          "center", [](const Box &b) { return P::to(b.center); }, "In the body's frame")
       .def_readonly("radius", &Box::radius, "Added all round")
       .def("__repr__", [n = name("Box")](const Box &b) {
-        return fmt::format("collision.{}({}, centre={}, radius={})", n, P::text(b.half),
-                           P::text(b.centre), b.radius);
+        return fmt::format("collision.{}({}, center={}, radius={})", n, P::text(b.half),
+                           P::text(b.center), b.radius);
       });
 
   py::class_<Hull> hull(m, name("Hull").c_str(),

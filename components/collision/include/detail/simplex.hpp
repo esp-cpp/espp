@@ -3,6 +3,7 @@
 // The part of the shape between two others that is nearest to nothing: what the GJK
 // algorithm of collision.hpp keeps from step to step. Not an interface of its own.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <concepts>
@@ -38,16 +39,13 @@ template <Vector V> struct Simplex {
 
   /// Whether a corner is one of these already.
   bool has(const Corner<V> &corner) const {
-    for (size_t i = 0; i < count; i++) {
-      if (corners[i].between == corner.between)
-        return true;
-    }
-    return false;
+    return std::any_of(corners.begin(), corners.begin() + count,
+                       [&](const Corner<V> &c) { return c.between == corner.between; });
   }
 
   /// With one corner more, and without those that the nearest point does not need. Nearer than
   /// `rounding` to a side, 0 is on it and not inside.
-  Simplex with(const Corner<V> &corner, T rounding) const {
+  Simplex with(const Corner<V> &corner, const T &rounding) const {
     std::array<Corner<V>, kDimensions + 1> all = corners;
     all[count] = corner;
     const size_t last = count;
@@ -139,7 +137,7 @@ private:
   }
 
   /// Whether 0 is inside all of the corners, further than `rounding` from every side.
-  static bool surrounded(const std::array<Corner<V>, kDimensions + 1> &all, T rounding) {
+  static bool surrounded(const std::array<Corner<V>, kDimensions + 1> &all, const T &rounding) {
     for (size_t i = 0; i <= kDimensions; i++) {
       // on the same side of each as the corner that is not on it
       const V &a = all[(i + 1) % (kDimensions + 1)].between,

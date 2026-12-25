@@ -70,7 +70,9 @@ template <std::floating_point T> struct Frame<Vector2d<T>> {
   Frame seen_from(const Frame &other) const {
     return {.origin = other.to_body(origin), .along = other.turn_to_body(along)};
   }
-  /// @brief A frame given in this one's, in the world: a body that is fixed to another.
+  /// @brief A frame given in this one's, in the world: a body that is fixed to another. It rounds
+  ///        a little each time, so make frames from poses again now and then: composed thousands of
+  ///        times on end one is no longer a turn alone, and gives distances too large.
   Frame compose(const Frame &inner) const {
     return {.origin = to_world(inner.origin), .along = turn_to_world(inner.along)};
   }
@@ -85,12 +87,14 @@ template <std::floating_point T> struct Frame<Vector3d<T>> {
 
   /// @brief The frame at a place, turned.
   /// @param position Where the body's origin is.
-  /// @param rotation The turn from the body's frame to the world's, a unit quaternion.
+  /// @param rotation The turn from the body's frame to the world's. One that is not quite a unit
+  ///        quaternion is made one: a frame that stretches things gives distances too large.
   /// @return The frame; to turn a point takes it about half of what the quaternion does.
   static Frame from(const Vector3d<T> &position, const Quaternion<T> &rotation) {
+    const Quaternion<T> turn = rotation.normalized();
     return {.origin = position,
-            .axes = {rotation.rotate(Vector3d<T>::unit_x()), rotation.rotate(Vector3d<T>::unit_y()),
-                     rotation.rotate(Vector3d<T>::unit_z())}};
+            .axes = {turn.rotate(Vector3d<T>::unit_x()), turn.rotate(Vector3d<T>::unit_y()),
+                     turn.rotate(Vector3d<T>::unit_z())}};
   }
   /// @brief A direction of the body, in the world.
   Vector3d<T> turn_to_world(const Vector3d<T> &v) const {
@@ -110,7 +114,9 @@ template <std::floating_point T> struct Frame<Vector3d<T>> {
             .axes = {other.turn_to_body(axes[0]), other.turn_to_body(axes[1]),
                      other.turn_to_body(axes[2])}};
   }
-  /// @brief A frame given in this one's, in the world: a body that is fixed to another.
+  /// @brief A frame given in this one's, in the world: a body that is fixed to another. It rounds
+  ///        a little each time, so make frames from poses again now and then: composed thousands of
+  ///        times on end one is no longer a turn alone, and gives distances too large.
   Frame compose(const Frame &inner) const {
     return {.origin = to_world(inner.origin),
             .axes = {turn_to_world(inner.axes[0]), turn_to_world(inner.axes[1]),
@@ -141,11 +147,11 @@ concept Shape = Vector<V> && requires(const S &shape, const V &direction) {
 
 /// @brief A circle in the plane, a sphere in space. With no radius it is a point.
 template <Vector V> struct Ball {
-  V centre{};            ///< in the body's frame
+  V center{};            ///< in the body's frame
   ScalarOf<V> radius{0}; ///< >= 0
 
   /// @brief The point of its core furthest in a direction: there is only the one.
-  V support(const V &) const { return centre; }
+  V support(const V &) const { return center; }
 };
 
 /// @brief All that is within a radius of a line from one point to another: a bar with round
@@ -162,14 +168,18 @@ template <Vector V> struct Capsule {
 };
 
 /// @brief A rectangle in the plane, a box in space, its sides along the body's axes.
+///
+/// Make a floor or a wall as large as it has to be, not endless: distances round by its size, in
+/// float by up to a millimetre for 1 km. What stands far enough into an endless one may be told to
+/// be apart from it.
 template <Vector V> struct Box {
-  V centre{};            ///< in the body's frame
+  V center{};            ///< in the body's frame
   V half{};              ///< half of its size along each axis, >= 0
   ScalarOf<V> radius{0}; ///< added all round, >= 0
 
   /// @brief The corner furthest in a direction.
   V support(const V &direction) const {
-    V corner = centre;
+    V corner = center;
     for (size_t i = 0; i < detail::VectorTraits<V>::kDimensions; i++)
       corner[i] += std::copysign(half[i], direction[i]);
     return corner;

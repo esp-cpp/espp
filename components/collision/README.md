@@ -16,6 +16,7 @@ allocate.
   - [How far apart](#how-far-apart)
   - [Checking a limit](#checking-a-limit)
   - [Moving things](#moving-things)
+  - [How exact it is](#how-exact-it-is)
   - [What it costs](#what-it-costs)
   - [Python](#python)
   - [Example](#example)
@@ -27,7 +28,8 @@ allocate.
 A shape is given in the frame of the body it is a part of, so it stays as it is
 while that moves. Each has a `radius` that is added all round (a tube's, or a
 rounded edge); it costs nothing. Give lines and flat things one: with no thickness
-at all, two that lie in each other only touch.
+at all, two that lie in each other only touch. A little of it helps any shape that
+may nearly touch another: see [How exact it is](#how-exact-it-is).
 
 | Shape | In the plane | In space |
 |---|---|---|
@@ -44,7 +46,9 @@ Anything else that is convex is a shape too if it can say which of its points is
 the furthest one in a direction: see the wheel in the [example](./example).
 
 A `Frame` says where a body is, made from a `Pose2d`, or from a position and a
-`Quaternion`. `frame.compose(inner)` is a body that is fixed to another one.
+`Quaternion`. `frame.compose(inner)` is a body that is fixed to another one. Make
+frames from poses again now and then: one that was composed thousands of times on
+end is not quite a turn any more, and gives distances that are too large.
 
 ## How far apart
 
@@ -66,9 +70,12 @@ measured well enough. `found.known` says what it is worth:
 | `Known` | |
 |---|---|
 | `Exactly` | they are that far apart, but for rounding. Less than 0: only their radii overlap, by that much |
-| `AtLeast` | that far or further: it was as far as had been asked for |
+| `AtLeast` | that far or further: it was as far as had been asked for, or rounding or the steps did not let it find out more |
 | `Overlap` | they overlap by more than their radii, how deep is not known: the distance is minus infinity |
 | `Nothing` | a shape without points, or something that is not finite: it is not a number |
+
+With `Options::tolerance` it stops sooner, and the distance may be too small by that
+much. That is for round shapes of your own, which have no last step.
 
 ## Checking a limit
 
@@ -98,21 +105,38 @@ more than that.
 For one planar linkage, `espp::Workspace` in the [linkage component](../linkage)
 does all of that.
 
+## How exact it is
+
+The distance rounds by about a millionth of the shapes' size in float (1e-15 in
+double), and that is all it can be too large by. It is the larger shape that counts, so
+do not make a floor "endless": one of 1 km rounds by up to a millimetre, and of
+something a third of a metre into one of 1000 km it is told that they are apart.
+
+Too small it can be by more, which refuses what would have been allowed. In float two
+boxes that are 1/10000 of their size apart are told to be nearer in about 1 of 3000
+poses, and none was at 1/1000. The radii are not a part of this, so to make shapes
+smaller by a radius of that much and give them that radius avoids it.
+
 ## What it costs
 
-Two shapes take about 4 steps, and with corners hardly ever more than 12. A step looks at
-every point of a `Hull` once, so leave out those that do not matter. In float on an
+Two shapes take 3 to 6 steps mostly. Round ones, and ones with many corners that are
+nearly parallel, take more, and 32 at the most. A step looks at every point of a
+`Hull` once, so leave out those that do not matter. In float on an
 ESP32-S3, in instructions as an emulator counts them (on a board allow for about two
 cycles each):
 
 | Two of each | `distance()`, the first time | `are_apart()`, with a hint |
 |---|---|---|
-| rectangles | 1900 | 360 |
-| polygons of 20 corners | 3100 | 630 |
-| capsules in space | 2300 | 580 |
-| boxes in space | 4300 | 630 |
-| hulls of 8 points | 4100 | 750 |
-| hulls of 40 points | 7800 | 1300 |
+| rectangles | 2000 | 370 |
+| polygons of 20 corners | 3300 | 650 |
+| capsules in space | 2400 | 590 |
+| boxes in space | 4400 | 660 |
+| hulls of 8 points | 4200 | 750 |
+| hulls of 40 points | 8000 | 1350 |
+
+Each two types of shapes that are checked against each other take about 4 KB of flash,
+and the first ones in space 7 KB. A `HullView` for all of them takes that once. The
+stack needs a little less than 1 KB.
 
 A circle or a sphere round each shape, checked first, is cheaper still when there are
 many pairs.
