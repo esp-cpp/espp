@@ -326,11 +326,11 @@ public:
    *        limits of less than a whole turn, and no angle over kLargestAngle;
    *        no corner beyond kFarthest; joints, points and bodies this linkage
    *        has; a region's point one that moves; three points whose side can change;
-   *        parts on different bodies that can be in each other, or something to keep
-   *        between them; finite numbers, none < 0 that should not be; a
-   *        max_step from 1e-5 to kMaxStep;
-   *        at most kMaxLimits limits; a linkage whose size is from kSmallest to
-   *        kLargest of its unit (in float 1e-5 to 1e6, so metres and millimetres do).
+   *        parts on different bodies, and not a point without a radius against a line or
+   *        another point, unless there is something to keep between them; finite numbers, none < 0
+   * that should not be; a max_step from 1e-5 to kMaxStep; at most kMaxLimits limits; a linkage
+   * whose size is from kSmallest to kLargest of its unit (in float 1e-5 to 1e6, so metres and
+   * millimetres do).
    */
   bool is_valid() const { return valid_; }
   /// @brief What makes it not valid, for a log: the name of the first limit that is
@@ -646,11 +646,13 @@ protected:
       return {};
     return bad->name.empty() ? std::string("a limit without a name") : bad->name;
   }
-  /// Whether no pose could be outside a limit: a Clearance of a point, with nothing to keep, from a
-  /// line or another point, which it is never in.
-  static bool never_refuses(const Limit &limit) {
+  /// Whether no pose could be outside a limit: a Clearance of a point from a line or another point,
+  /// which it is never in, with no more to keep between them, their radii included, than what
+  /// check() allows for rounding.
+  bool never_refuses(const Limit &limit) const {
     const auto *rule = std::get_if<linkage::Clearance<Scalar>>(&limit.rule);
-    if (rule == nullptr || limit.keep > 0 || rule->a.radius > 0 || rule->b.radius > 0)
+    if (rule == nullptr || limit.keep + rule->a.radius + rule->b.radius >
+                               linkage::detail::length_tolerance(Traits::size(linkage_)))
       return false;
     const auto is_line = [](const std::vector<Vector> &outline) { return outline.size() < 3; };
     const auto is_point = [](const std::vector<Vector> &outline) {

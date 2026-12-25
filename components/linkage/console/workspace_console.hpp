@@ -543,7 +543,7 @@ template <typename Linkage> struct RuleReason {
     if (rule.a.body == rule.b.body)
       return "both parts are on one body, so the gap never changes";
     // nothing else is wrong with it
-    return "a point is never in a line or another point: give one a radius, or a distance to keep";
+    return "a point is never in a line or another point: give one a radius, or more to keep";
   }
   std::string operator()(const linkage::Conditioning<T> &) const {
     return "both must be from 0 to less than 1, and one of them more than 0";

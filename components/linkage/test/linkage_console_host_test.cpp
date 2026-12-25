@@ -765,8 +765,8 @@ TEST_CASE("limits_json: what is wrong with each limit, exactly when Workspace re
         "both parts are on one body, so the gap never changes");
   CHECK(of_five(Clearance<double>{bar, {Body::Ground, {}}}) == "part B: it has no corners");
   const Clearance<double> thin{{Body::Tool, {V(0, 0)}}, {Body::Ground, {V(0, 0), V(1, 0)}}};
-  CHECK(of_five(thin) == "a point is never in a line or another point: give one a radius, or a "
-                         "distance to keep");
+  CHECK(of_five(thin) == "a point is never in a line or another point: give one a radius, or more "
+                         "to keep");
   CHECK(of_five(thin, 0.001) == "");
   CHECK(of_five(Clearance<double>{{Body::Tool, bow}, post}) ==
         "part A: its outline crosses itself, or encloses no area");

@@ -906,7 +906,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set(labelled("Part A's corners (mm)"), "250, 0"); await page.set(labelled("Part A's radius (mm)"), "0");
       assert.doesNotMatch(await checks(), /Not usable/);
       await page.set(labelled("Part B's corners (mm)"), "0, -300\n200, -300");
-      assert.strictEqual(await checks(), "Not usable: a point is never in a line or another point: give one a radius, or a distance to keep.");
+      assert.strictEqual(await checks(), "Not usable: a point is never in a line or another point: give one a radius, or more to keep.");
       assert.match(await status(), /^limits not usable/);
       // (two thin bars do refuse, where they cross)
       await page.set(labelled("Part A's corners (mm)"), "0, 0\n250, 0");

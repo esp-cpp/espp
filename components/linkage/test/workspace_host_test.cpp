@@ -829,8 +829,9 @@ TEST_CASE("keep: how far inside to stay, whatever the limit") {
     }
     CHECK(inside > 20);
     CHECK(only_plain > 5);
-    // (a pin on nothing is never inside it)
+    // (few of these poses have the pin in the post, which is small, or a knee on the wrong side)
     CHECK((outside > 20 || limit.name == "post" || limit.name == "side"));
+    CHECK((outside > 0 || limit.name == "side"));
   }
 }
 
@@ -1058,7 +1059,8 @@ TEST_CASE("limits that make no sense: the workspace refuses everything") {
   const auto rule = [&](SeatSpace::Rule r) {
     CHECK(refuses({.limits = {{.name = "?", .rule = std::move(r)}}}) == "?");
   };
-  const Part<double> pin{.body = Body::ProximalA, .outline = {V(0.3, 0)}};
+  // (with a radius: a point against a bar would not be usable whatever else is wrong)
+  const Part<double> pin{.body = Body::ProximalA, .outline = {V(0.3, 0)}, .radius = 0.01};
   // one that limits nothing is one that was not set, or not in rad
   rule({});
   rule(JointRange<double>{});
@@ -1085,7 +1087,7 @@ TEST_CASE("limits that make no sense: the workspace refuses everything") {
   rule(PointSide<double>{.start = Point::Tool, .end = Point::KneeA, .point = Point::Joint});
   rule(Clearance<double>{pin, pin}); // on one body
   rule(Clearance<double>{pin, {}});
-  rule(Clearance<double>{pin, {.outline = {V(0, 0)}, .radius = -1}});
+  rule(Clearance<double>{pin, {.outline = rectangle(0, 0, 1, 1), .radius = -1}});
   rule(Clearance<double>{pin, {.body = Body::Rocker, .outline = {V(0, 0)}}});
   rule(Conditioning<double>{});
   rule(Conditioning<double>{.holding = 1});
@@ -2063,6 +2065,31 @@ TEST_CASE("a clearance that no pose could be outside is not usable") {
   CHECK_FALSE(problem(pin, part(Body::Ground, rectangle(0, 0.4, 0.3, 0.41))));
   // and so there is where two lines cross
   CHECK_FALSE(problem(bar, wall));
+  // what is to be kept has to be more than check() allows for rounding: with less no pose is
+  // refused, not even one with the point in the middle of the line
+  const auto refuses = [&]<typename Linkage>(const Linkage &machine, double keep, double radius) {
+    using T = typename Workspace<Linkage>::Scalar;
+    using Point2 = espp::Vector2d<T>;
+    const auto pose = machine.forward(Point2(T(0.7), T(2.5)));
+    REQUIRE(pose.has_value());
+    const Part<T> on_tool{.body = Body::Tool, .outline = {Point2()}, .radius = T(radius)};
+    const Part<T> through{.outline = {pose->tool - Point2(1, 0), pose->tool + Point2(1, 0)}};
+    const Workspace<Linkage> space(
+        machine,
+        {.limits = {{.name = "?", .rule = Clearance<T>{on_tool, through}, .keep = T(keep)}}});
+    CHECK_FALSE(space.check(*pose).ok()); // by the limit, or by all of it not being usable
+    return space.is_valid();
+  };
+  const FiveBar<float> small(five.config().cast<float>());
+  const double fine = 256 * std::numeric_limits<double>::epsilon() * 1.12;
+  const double coarse = 256 * static_cast<double>(std::numeric_limits<float>::epsilon()) * 1.12;
+  for (const double much : {0.0, 0.5, 0.9, 1.1, 2.0, 1000.0}) {
+    CAPTURE(much);
+    CHECK(refuses(five, much * fine, 0) == (much > 1));
+    CHECK(refuses(five, 0, much * fine) == (much > 1));
+    CHECK(refuses(small, much * coarse, 0) == (much > 1));
+    CHECK(refuses(small, much * coarse / 2, much * coarse / 2) == (much > 1));
+  }
 
   // it is so: none of the poses is outside what is not usable, by the gap itself, and some are
   // outside the rest
@@ -2095,7 +2122,8 @@ TEST_CASE("limits in another unit, or drawn wrong") {
   const Part<double> pin{.body = Body::ProximalA, .outline = {V(0.3, 0)}, .radius = 0.01};
   CHECK(wants(Clearance<double>{pin, {.outline = {V(0, 0), V(1, 0)}}}));
   CHECK_FALSE(wants(Clearance<double>{pin, {.outline = {V(0, 0), V(170, 0)}}}));
-  CHECK_FALSE(wants(Clearance<double>{{.body = Body::ProximalA, .outline = {V(310, 0)}}, pin}));
+  CHECK(wants(Clearance<double>{{.body = Body::DistalA, .outline = {V(0.31, 0)}}, pin}));
+  CHECK_FALSE(wants(Clearance<double>{{.body = Body::DistalA, .outline = {V(310, 0)}}, pin}));
   CHECK(wants(JointRange<double>{0, {-7, -6}}));
   CHECK_FALSE(wants(JointRange<double>{0, {88, 92}})); // deg
   CHECK_FALSE(wants(JointRegion<double>{rectangle(0, 88, 1, 92)}));
