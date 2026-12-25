@@ -186,6 +186,42 @@ TEST_CASE_TEMPLATE("gap: nothing is told of a part or a place that is not one", 
   }
   lost({.outline = triangle, .radius = T(-0.01)}, here);
   lost({}, here);
+  // bounds that were not worked out say nothing of a part: here one is right in the other
+  const Part<T> plate{
+      .outline = {P(T(-0.3), T(-0.1)), P(T(0.3), T(-0.1)), P(T(0.3), T(0.1)), P(T(-0.3), T(0.1))}},
+      dot{.outline = {P(T(0.25), 0)}, .radius = T(0.02)};
+  const auto of_plate = Bounds<T>::of(plate), of_dot = Bounds<T>::of(dot);
+  CHECK(gap(plate, here, of_plate, dot, here, of_dot, T(0.01)) < T(-0.05));
+  for (const T enough : {T(0), T(0.01), infinity}) {
+    CHECK(gap(plate, here, {}, dot, here, {}, enough) == -infinity);
+    CHECK(gap(plate, here, of_plate, dot, here, {}, enough) == -infinity);
+    CHECK(gap(plate, here, {}, dot, here, of_dot, enough) == -infinity);
+  }
+  // nor is what is too large to be multiplied apart, or too small, when it is not: two wheels
+  // that are half into each other, and a plate and a wheel
+  constexpr int most = std::numeric_limits<T>::max_exponent10 - 2;
+  for (int tens = -most; tens < most; tens += sizeof(T) == 4 ? 1 : 7) {
+    const T much = std::pow(T(10), T(tens));
+    CAPTURE(tens);
+    for (int i = 0; i < 40; i++) {
+      const T turn = T(i) / 6;
+      const Part<T> wheel{.outline = {P(much * T(0.3), 0)}, .radius = much},
+          sheet{.outline = {P(-much, -much), P(much, -much), P(much, much), P(-much, much)}};
+      const Frame<T> at{.origin = P(much * std::cos(turn) * T(0.5), much * std::sin(turn) * T(0.5)),
+                        .along = P(std::cos(turn), std::sin(turn))};
+      const auto into = [&](const Part<T> &a, const Part<T> &b) {
+        for (const T enough : {T(0), much / 100, infinity})
+          CHECK(gap(a, here, Bounds<T>::of(a), b, at, Bounds<T>::of(b), enough) < 0);
+      };
+      into(wheel, wheel);
+      into(wheel, sheet);
+      into(sheet, wheel);
+      into(sheet, sheet);
+    }
+  }
+  // a link's frame rounds where its machine is far from the origin of the plane
+  CHECK(std::isfinite(gap(plate, {.along = P(T(1.0002), 0)}, pin, there)));
+  CHECK(gap(plate, {.along = P(T(1.001), 0)}, pin, there) == -infinity);
   // which side of it is in cannot be told of one that crosses itself
   lost({.outline = {P(0, 0), P(2, 1), P(2, 0), P(0, 1)}}, here);
   // nor how large a part is in a frame that does more than turn
