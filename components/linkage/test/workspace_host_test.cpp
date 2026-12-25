@@ -4374,6 +4374,47 @@ TEST_CASE("nor with a link far shorter than the one it is pinned to, in float") 
   }
 }
 
+TEST_CASE("how long it looks grows with the way, however hard that is to follow") {
+  int looked = 0;
+  const auto check = [&](const FiveMove &m) {
+    using Space = Workspace<FiveBar<float>>;
+    const auto five = machine<float>(m);
+    const auto from = five.forward(vec<float>(m.from));
+    REQUIRE(from);
+    looked = 0;
+    const Space space(
+        five, {.limits = {{.name = "looked at", .rule = Space::Custom([&](const Space::Pose &) {
+                                                  looked++;
+                                                  return 1.0f;
+                                                })}},
+               .max_step = static_cast<float>(m.max_step)});
+    REQUIRE(space.is_valid());
+    return space.check_line(*from, vec<float>(m.to)).ok();
+  };
+  // knees that pass a few micrometres apart, with the tool on the joint and half a metre off:
+  // every one of 130 steps has to be about as short as they get, which was 1.8 million poses
+  CHECK_FALSE(check(
+      {.pivot_a = V(-73.791473388671875, 180.78485107421875),
+       .pivot_b = V(-73.792449951171875, 180.783447265625),
+       .links = {455.85623168945312, 507.8309326171875, 455.85623168945312, 507.83163452148438},
+       .tool = V(0, 0),
+       .bends = "--",
+       .from = V(-0.17395751178264618, -0.17394819855690002),
+       .to = V(1246.8883056640625, -69.334800720214844)})); // the tool
+  CHECK(looked > 500);
+  CHECK(looked < 1024 * 150);
+  // but the line of an ordinary machine that took the most for its length, past the end of an
+  // arm's reach, may take them
+  CHECK(check({.pivot_b = V(-0.14964748919010162, 0.18668140470981598),
+               .links = {0.85473930835723877, 0.96151334047317505, 0.85473930835723877,
+                         0.96151334047317505},
+               .tool = V(-0.12100712954998016, 0.098653711378574371),
+               .bends = "+-",
+               .from = V(0.39473387598991394, 1.2127760648727417),
+               .to = V(0.0035397913306951523, 0.013225644826889038)}));
+  CHECK(looked > 600);
+}
+
 TEST_CASE_TEMPLATE("nor wherever else it was searched for", T, float, double) {
   // moves and lines past the place where the knees meet or are nearest, or the crank's pin and
   // pivot B: with arms that end to end are just as long as the base, and links that fold there

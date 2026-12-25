@@ -76,7 +76,9 @@ namespace espp {
  * links' geometry shows that neither was further than one and a half times that from both
  * of the poses that are looked at, so such a move takes longer to check. Where no step is
  * short enough it is refused, as Reason::NoPose: a five-bar's knees, or a four-bar's crank
- * pin and pivot B, that all but meet leave the joint free to go round them.
+ * pin and pivot B, that all but meet leave the joint free to go round them. So is one that
+ * takes more than about a thousand poses for each step of its length, which no move of an
+ * ordinary machine was found to.
  *
  * In float the solver does not know where it is when they are nearer than about 1.3e-7 /
  * Config::max_step of the linkage's size and its pivot's distance from the origin, added up:
@@ -1017,6 +1019,10 @@ protected:
     return jump;
   }
 
+  /// How many poses to look at for each whole step of a move so far, and two more. Of 660000
+  /// moves of ordinary machines none that is allowed takes over 461; beside a singular pose one
+  /// may take the shortest steps all the way, which would be minutes for a few hundred steps.
+  static constexpr size_t kMostLooks{1024};
   /// Go along a move that has begun, in steps of `longest` of it, halved where the
   /// next pose is too far from the last.
   template <typename PoseAt, typename TooFar, typename TurnsOf>
@@ -1031,11 +1037,15 @@ protected:
       return to - from <= std::min(shortest, ends);
     };
     Scalar done = 0, step = longest;
+    size_t looked = 0;
     while (done < 1) {
       while (!(done + step > done)) // too short to add anything, which would never end
         step *= 2;
       const Scalar next = done + step >= 1 ? Scalar(1) : done + step;
       std::optional<Pose> pose = pose_at(next);
+      if (++looked % kMostLooks == 0 &&
+          static_cast<Scalar>(looked / kMostLooks) > 2 + done / longest)
+        pose.reset();
       if (pose && !Traits::finite(*pose))
         pose.reset();
       if (pose &&
