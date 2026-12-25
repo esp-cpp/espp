@@ -185,16 +185,16 @@ if (auto check = seat.check(pose); !check.ok())
 - **It refuses, and says why.** `check()` names the first limit a pose is outside
   and by how much, and `margin()` measures any one of them. Nothing is clamped,
   and whatever cannot be worked out is refused.
-- **Moves.** Two allowed poses may have a refused one between them.
-  `check_move()` checks the way with the joints moving together and
-  `check_line()` with the tool on a straight line, every `max_step` of joint
-  travel (0.25 degrees; it is set in rad), and they say how far the move may go. A
-  limit that is thinner than the tool moves in a step can be missed, so leave that
-  much as `keep`, and more for a part that reaches further out than the links. Beside
-  a singular pose, where the joint can go out and back within a step, the steps are
-  shorter and the check takes longer, and a move is refused where no step is short
-  enough to follow the joint, or where the check would take more than 16384 poses
-  plus 128 for each step of its length. A `Conditioning` limit keeps a machine from there.
+- **Moves.** Two allowed poses may have a refused one between them. `check_move()`
+  checks the way with the joints moving together and `check_line()` with the tool on a
+  straight line, every `max_step` of joint travel (0.25 degrees; it is set in rad),
+  and they say how far the move may go. A limit that is thinner than the tool moves in
+  a step can be missed, so leave one and a half times that much as `keep`, and more
+  for a part that reaches further out than the links. Beside a singular pose, where
+  the joint can go out and back within a step, the steps are shorter and the check
+  takes longer, and a move is refused where no step is short enough to follow the
+  joint, or where the check would take more than 16384 poses plus 128 for each step of
+  its length. A `Conditioning` limit keeps a machine from there.
 - **Set `center`** to each `JointMap::wrap_center`. It is what says which way
   round a joint turns between two angles. Without it that is taken from a limit on
   the joint, or else guessed as the shorter way, and the way that was checked may

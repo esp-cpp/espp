@@ -4375,37 +4375,42 @@ TEST_CASE("nor with a link far shorter than the one it is pinned to, in float") 
 }
 
 TEST_CASE("how long it looks grows with the way, however hard that is to follow") {
-  int looked = 0;
-  const auto check = [&](const FiveMove &m, bool back = false) {
-    using Space = Workspace<FiveBar<float>>;
-    const auto five = machine<float>(m);
-    const auto from = five.forward(vec<float>(m.from));
+  int looked = 0; // at the poses that are allowed: about half of all
+  const auto check = [&]<typename T>(T, const FiveMove &m, bool back = false) {
+    using Space = Workspace<FiveBar<T>>;
+    const auto five = machine<T>(m);
+    const auto from = five.forward(vec<T>(m.from));
     REQUIRE(from);
     looked = 0;
-    const Space space(
-        five, {.limits = {{.name = "looked at", .rule = Space::Custom([&](const Space::Pose &) {
-                                                  looked++;
-                                                  return 1.0f;
-                                                })}},
-               .max_step = static_cast<float>(m.max_step)});
+    typename Space::Custom count([&](const typename Space::Pose &) {
+      looked++;
+      return T(1);
+    });
+    const Space space(five, {.limits = {{.name = "looked at", .rule = count}},
+                             .max_step = static_cast<T>(m.max_step)});
     REQUIRE(space.is_valid());
     if (!back)
-      return space.check_line(*from, vec<float>(m.to)).ok();
-    const auto end = five.inverse(vec<float>(m.to));
+      return space.check_line(*from, vec<T>(m.to)).ok(); // (m.to is the tool here)
+    const auto end = five.inverse(vec<T>(m.to));
     return end && space.check_line(*end, from->tool).ok();
   };
   // knees that pass a few micrometres apart, with the tool on the joint and half a metre off:
   // every one of its 643 steps has to be about as short as they get, which was 1.8 million poses
-  CHECK_FALSE(check(
-      {.pivot_a = V(-73.791473388671875, 180.78485107421875),
-       .pivot_b = V(-73.792449951171875, 180.783447265625),
-       .links = {455.85623168945312, 507.8309326171875, 455.85623168945312, 507.83163452148438},
-       .tool = V(0, 0),
-       .bends = "--",
-       .from = V(-0.17395751178264618, -0.17394819855690002),
-       .to = V(1246.8883056640625, -69.334800720214844)})); // the tool
+  FiveMove slow{
+      .pivot_a = V(-73.791473388671875, 180.78485107421875),
+      .pivot_b = V(-73.792449951171875, 180.783447265625),
+      .links = {455.85623168945312, 507.8309326171875, 455.85623168945312, 507.83163452148438},
+      .tool = V(0, 0),
+      .bends = "--",
+      .from = V(-0.17395751178264618, -0.17394819855690002),
+      .to = V(1246.8883056640625, -69.334800720214844)};
+  CHECK_FALSE(check(0.0f, slow));
   CHECK(looked > 500);
   CHECK(looked < 16384 + 128 * 643);
+  // nor is it for longer than the links could reach when the target is a lot further
+  slow.to = slow.to * 1000;
+  CHECK_FALSE(check(0.0f, slow));
+  CHECK(looked < 16384 + 128 * 8 / slow.max_step);
   // but one that is hard to follow only where it begins, or where it ends, may take a few
   // thousand poses there
   const FiveMove hard{
@@ -4414,21 +4419,43 @@ TEST_CASE("how long it looks grows with the way, however hard that is to follow"
       .tool = V(-0.033234730362892151, -0.51011145114898682),
       .bends = "+-",
       .from = V(-0.7835465669631958, 1.3353842496871948),
-      .to = V(0.090926229953765869, 0.10111837834119797), // the tool
+      .to = V(0.090926229953765869, 0.10111837834119797),
       .closure = Side::Right};
-  CHECK(check(hard));
+  CHECK(check(0.0f, hard));
   CHECK(looked > 3000);
-  CHECK(check(hard, true));
+  CHECK(check(0.0f, hard, true));
   CHECK(looked > 3000);
-  // and so may the line of an ordinary machine that took the most for its length
-  CHECK(check({.pivot_b = V(-0.14964748919010162, 0.18668140470981598),
-               .links = {0.85473930835723877, 0.96151334047317505, 0.85473930835723877,
-                         0.96151334047317505},
-               .tool = V(-0.12100712954998016, 0.098653711378574371),
-               .bends = "+-",
-               .from = V(0.39473387598991394, 1.2127760648727417),
-               .to = V(0.0035397913306951523, 0.013225644826889038)}));
+  // even one of a single step
+  CHECK(check(0.0, {.pivot_a = V(0.011436941842385138, 0.00015222646262818743),
+                    .pivot_b = V(0.014772630308697649, -0.00437401168727144),
+                    .links = {0.00057769470570122447, 0.0073186391137369583, 0.0050449002034863282,
+                              0.0073186323318687376},
+                    .tool = V(0, 0),
+                    .bends = "+-",
+                    .from = V(-0.93568234465137656, 8.4890843311926965),
+                    .to = V(0.016129691577286043, -0.0061983782202343967),
+                    .closure = Side::Right}));
+  CHECK(looked > 4500);
+  // and so may the lines of ordinary machines that took the most for their length: 1346 poses for
+  // 2 steps, and 42000 for 592 fine ones
+  CHECK(check(0.0f, {.pivot_b = V(-0.14964748919010162, 0.18668140470981598),
+                     .links = {0.85473930835723877, 0.96151334047317505, 0.85473930835723877,
+                               0.96151334047317505},
+                     .tool = V(-0.12100712954998016, 0.098653711378574371),
+                     .bends = "+-",
+                     .from = V(0.39473387598991394, 1.2127760648727417),
+                     .to = V(0.0035397913306951523, 0.013225644826889038)}));
   CHECK(looked > 600);
+  CHECK(check(0.0, {.pivot_b = V(0.10899773086755071, -0.0038583835205036518),
+                    .links = {0.98396110522301328, 0.96093104346012859, 0.98396110522301328,
+                              0.96093104346012859},
+                    .tool = V(0, 0),
+                    .bends = "++",
+                    .from = V(-1.5715153751282638, -1.8897256528730546),
+                    .to = V(-0.058521708428309061, -0.023518793746432842),
+                    .max_step = 0.0003,
+                    .closure = Side::Right}));
+  CHECK(looked > 18000);
 }
 
 TEST_CASE_TEMPLATE("nor wherever else it was searched for", T, float, double) {

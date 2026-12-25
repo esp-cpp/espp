@@ -191,6 +191,12 @@ template <std::floating_point T> bool too_near(const Vector2d<T> &between, T sol
   return !(4 * solver <= most * (std::sqrt(between.magnitude_squared()) - solver));
 }
 
+/// How far the end of a turning link came in a step, from where it is as the step ends: along the
+/// chord of its arc, to the second order.
+template <std::floating_point T> Vector2d<T> came_by(const Vector2d<T> &link, T turn) {
+  return link.perpendicular() * turn + link * (turn * turn / 2);
+}
+
 /// How far a link can turn in a step, rad; infinite where there is no telling.
 template <std::floating_point T> struct Range {
   T most{std::numeric_limits<T>::infinity()};   ///< there and back included
@@ -257,6 +263,9 @@ template <std::floating_point T> Range<T> most_turned(T first, T second, const S
             b = to - (folded ? span.stray : span.stray + how.dip);
     ends = inner > span.off && b > a ? std::min(between(half(a), half(b)), angle) : T(0);
   }
+  // The line between the ends turns by how.turn, and the link against it by `angle`. If they go
+  // opposite ways it is past the ends of the step by the lesser of the two at the most, and by
+  // what either does there and back.
   const T unsure = 2 * span.sideways / how.clear;
   return {how.turn + angle, std::min(how.turn - unsure, ends) + (angle - ends) + unsure};
 }
@@ -309,7 +318,8 @@ template <std::floating_point T> struct Turn {
 };
 
 /**
- * What both links of a chain do in a step.
+ * What both links of a chain do in a step. With one end going at v from the other, link l1 turns
+ * at v . l2 / (l1 x l2) and l2 at -v . l1 / (l1 x l2).
  * @param lengths Of the first link and the second.
  * @param links Both, as the step ends.
  * @param span The ends of the chain, and
@@ -359,7 +369,8 @@ chain_turns(const std::array<T, 2> &lengths, const std::array<Vector2d<T>, 2> &l
   } else {
     how[0] = how[1] = {infinity, infinity, infinity, infinity, infinity, infinity, infinity};
   }
-  // in line, or as good as, that turns them by a lot
+  // Where the product is not more than twice what rounding changes it by, how far that turns them
+  // goes by the root, as most_turned() has it: in line, or as good as, that is a lot.
   const bool lined_up = !(least_squared > 8 * longer * longer * sum * span.off);
   for (size_t i = 0; i < 2 && lined_up; i++) {
     const Span<T> nowhere{span.now, {}, solver_off, solver_off, 0};

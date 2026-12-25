@@ -21,7 +21,8 @@ namespace linkage {
 enum class Reason : uint8_t {
   Inside = 0,  ///< nothing: it is in the workspace
   Invalid = 1, ///< the linkage or the limits are not usable (Workspace::is_valid())
-  NoPose = 2,  ///< the links cannot get there (or not with every joint error)
+  NoPose = 2,  ///< the links cannot get there (or not with every joint error), or a move there
+               ///< cannot be followed closely enough
   Stops = 3,   ///< past the linkage's own stops: its knee ranges or its travel
   Limit = 4,   ///< outside one of the limits
   /// Nothing, but only for a move: it starts outside, never gets further out and

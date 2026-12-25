@@ -66,9 +66,9 @@ namespace espp {
  * other, not in between: the joints at most Config::max_step apart, and the tool and
  * the joint at most that (in rad) times the linkage's size, its links' lengths added
  * up, in each of the poses a joint error stands for. With 0.25 degrees and 1 m of links
- * that is 4 mm, a quarter of it on a line. Where a limit is thinner than that, leave as
- * much as Limit::keep. A part that reaches out past the links' ends moves further, by
- * as many times as it is further out: leave that much more.
+ * that is 4 mm, a quarter of it on a line. Where a limit is thinner than that, leave one and
+ * a half times as much as Limit::keep. A part that reaches out past the links' ends moves
+ * further, by as many times as it is further out: leave that much more.
  *
  * Beside a singular pose the joint, and the tool with it, can go out and come back within
  * a step: where a five-bar's distal links fold over each other or an arm is all but
@@ -78,14 +78,16 @@ namespace espp {
  * short enough it is refused, as Reason::NoPose: a five-bar's knees, or a four-bar's crank
  * pin and pivot B, that all but meet leave the joint free to go round them. So is one that
  * takes more than 16384 poses plus 128 for each step of its length, which hardly any move of
- * an ordinary machine does.
+ * an ordinary machine does. (Of a line to a far target no more counts than the links reach.)
  *
  * In float the solver does not know where it is when they are nearer than about 1.3e-7 /
  * Config::max_step of the linkage's size and its pivot's distance from the origin, added up:
  * 1/30000 of the size with the default step and a pivot near the origin, a hundred times that
  * with one a hundred sizes away. Moves are refused there, out of it as well: a machine found
- * that near has to be moved by other means, or checked in double. Lines are also refused with
- * a five-bar's distal links in line and an arm straight to about 1/1000 at once. And beside a
+ * that near has to be moved by other means, or checked in double. Lines, but not moves, are
+ * also refused near two singular poses of a five-bar at once, such as with one arm straight to
+ * about 1/1000 and the other one, or the distal links, to 1/100, and now and then with the tool
+ * as near to knee A as 1/300 of the size but not on it. And beside a
  * pose in which links fold over each other float puts the joint itself off, for check() too: by
  * up to a few of the default steps, and by more of finer ones, with pivots many sizes from the
  * origin, a link far shorter than the one it is pinned to, or a Config::center turns away.
@@ -480,8 +482,7 @@ public:
     };
     const Scalar steps = std::ceil(most / config_.max_step);
     const auto turns_of = [&](const Pose &pose, const Pose &last, const Scalar &) {
-      return std::optional<Turns>(
-          Traits::even_turns(linkage_, pose, last, config_.max_step, farthest_step_));
+      return std::optional<Turns>(Traits::even_turns(linkage_, pose, last, farthest_step_));
     };
     walk(move, way, 1 / steps, pose_at, too_far, turns_of);
     // angles too large to add up a step to do not get there
@@ -1038,8 +1039,10 @@ protected:
       return to - from <= std::min(shortest, ends);
     };
     Scalar done = 0, step = longest;
-    // (the same there as back)
-    const auto most = static_cast<size_t>(std::min(Scalar(4e9), kLooks + kLooksForStep / longest));
+    // (The same there as back. The tool goes no further than twice the linkage's size, in steps of
+    // a quarter of max_step of that, and a joint no more than once round.)
+    const Scalar steps = std::min(1 / longest, 8 / config_.max_step);
+    const auto most = static_cast<size_t>(std::min(Scalar(4e9), kLooks + kLooksForStep * steps));
     size_t looked = 0;
     while (done < 1) {
       while (!(done + step > done)) // too short to add anything, which would never end

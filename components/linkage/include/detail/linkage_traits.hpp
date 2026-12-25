@@ -113,7 +113,7 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
                        ///< does not turn further
   };
   /// Both joints at a constant speed.
-  static Turns even_turns(const Linkage &five, const Pose &pose, const Pose &last, T, T step) {
+  static Turns even_turns(const Linkage &five, const Pose &pose, const Pose &last, T step) {
     const auto &c = five.config();
     const Joints turn = pose.q - last.q;
     return limit(five, turn, std::abs(turn.x()) * c.proximal_a, std::abs(turn.y()) * c.proximal_b,
@@ -166,8 +166,11 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
                                   speed, turned.y(), {most, infinity});
     if (!(b[0].most <= most))
       return std::nullopt;
-    // The knees' ways, in the same three ways, or anywhere along the shorter of the two and
-    // along the other as well.
+    // How far each knee can be from going evenly, in the way that leaves least open: from the one
+    // pose to the other (`turned`), or at its speed as the step ends (`now`), if that changes
+    // little; or from being nowhere in particular (`anywhere`). `apart` is for arms that turn one
+    // after the other. It goes by how far the one that goes further has got, at whatever time that
+    // is, and has the other one anywhere on its way meanwhile.
     const auto go = [&](const Joints &by) { return by.x() * c.proximal_a + by.y() * c.proximal_b; };
     const Joints off(a[0].off, b[0].off);
     Joints turns_by = turned, stray(std::min(a[0].stray + 2 * a[0].off, a[0].change / 2),
@@ -190,7 +193,7 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
       turns_by = {};
     }
     Turns open = limit(five, turns_by, a[0].most * c.proximal_a, b[0].most * c.proximal_b,
-                       stray * T(1.1), go(off), step);
+                       stray * T(1.1), go(off), step); // (1.1: for the higher orders of its arc)
     // The tool on the line has the joint where that puts it, however near the knees are, unless
     // the distal links can have gone through being in line, to the other assembly. (Rounding may
     // take half of the room for that: with less, steps would be ever so short all the way.)
@@ -214,8 +217,7 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
     const Vector between = pose.knee_b - pose.knee_a, arm_a = pose.knee_a - c.pivot_a,
                  arm_b = pose.knee_b - c.pivot_b;
     const T a = turns.turn.x(), b = turns.turn.y();
-    const Vector way = (arm_b.perpendicular() * b + arm_b * (b * b / 2)) -
-                       (arm_a.perpendicular() * a + arm_a * (a * a / 2)),
+    const Vector way = linkage::detail::came_by(arm_b, b) - linkage::detail::came_by(arm_a, a),
                  bend = (arm_b * (b * b) - arm_a * (a * a)) / T(7);
     const T stray = turns.stray.x() * c.proximal_a + turns.stray.y() * c.proximal_b +
                     std::sqrt(bend.magnitude_squared()),
@@ -232,7 +234,8 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
 
   /// How far the joint, or the tool, may be in between from both of the poses that are looked
   /// at, in steps. (Rounding is an estimate, not a bound: climbing from the worst of many random
-  /// moves and lines, of links down to 1/2000 of each other, found up to 1.34.)
+  /// moves and lines found up to 1.4995, for links down to 1/5000 of each other, and 0.75 down to
+  /// 1/10.)
   static constexpr T kSeen{T(1.5)};
   static T rounding(const Linkage &five) {
     return linkage::detail::point_rounding(five.size_, five.config().pivot_a);
@@ -246,7 +249,9 @@ template <std::floating_point T> struct Traits<FiveBar<T>> {
                .stray = stray,
                .most = (kSeen * step - go_a) / std::max(c.distal_a, five.reach_a_)};
     open.rounding = rounding(five) + off;
-    open.solver = rounding(five) + off / 4; // (off along the path of the knee only)
+    // (`off` is along the paths of the knees, where they still are in a pose of the machine: so
+    // that may turn the line between them by all of `most`, not a quarter, see too_near())
+    open.solver = rounding(five) + off / 4;
     open.calm_squared = linkage::detail::calm_squared(c.distal_a, c.distal_b, go_a + go_b,
                                                       open.rounding, open.solver, open.most);
     return open;
@@ -419,7 +424,7 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
                        ///< squared, it does not turn further
   };
   /// The crank at a constant speed.
-  static Turns even_turns(const Linkage &four, const Pose &pose, const Pose &last, T, T step) {
+  static Turns even_turns(const Linkage &four, const Pose &pose, const Pose &last, T step) {
     const auto &c = four.config();
     const T turn = pose.q - last.q, goes = std::abs(turn) * c.crank;
     const bool on_rocker = c.tool_link == Link::Rocker;
@@ -442,7 +447,7 @@ template <std::floating_point T> struct Traits<FourBar<T>> {
     const Vector crank = pose.crank_pin - c.pivot_a, between = c.pivot_b - pose.crank_pin;
     const T turn = turns.turn, bend = turn * turn / 7, stray = bend * c.crank; // (as a knee's)
     const linkage::detail::Span<T> span{
-        between, -(crank.perpendicular() * turn + crank * (turn * turn / 2)), stray,
+        between, -linkage::detail::came_by(crank, turn), stray,
         std::min(stray,
                  bend * std::abs(crank.cross(between)) / std::sqrt(between.magnitude_squared()) +
                      2 * stray * std::abs(turn)),
