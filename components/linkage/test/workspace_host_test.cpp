@@ -4376,7 +4376,7 @@ TEST_CASE("nor with a link far shorter than the one it is pinned to, in float") 
 
 TEST_CASE("how long it looks grows with the way, however hard that is to follow") {
   int looked = 0;
-  const auto check = [&](const FiveMove &m) {
+  const auto check = [&](const FiveMove &m, bool back = false) {
     using Space = Workspace<FiveBar<float>>;
     const auto five = machine<float>(m);
     const auto from = five.forward(vec<float>(m.from));
@@ -4389,10 +4389,13 @@ TEST_CASE("how long it looks grows with the way, however hard that is to follow"
                                                 })}},
                .max_step = static_cast<float>(m.max_step)});
     REQUIRE(space.is_valid());
-    return space.check_line(*from, vec<float>(m.to)).ok();
+    if (!back)
+      return space.check_line(*from, vec<float>(m.to)).ok();
+    const auto end = five.inverse(vec<float>(m.to));
+    return end && space.check_line(*end, from->tool).ok();
   };
   // knees that pass a few micrometres apart, with the tool on the joint and half a metre off:
-  // every one of 130 steps has to be about as short as they get, which was 1.8 million poses
+  // every one of its 643 steps has to be about as short as they get, which was 1.8 million poses
   CHECK_FALSE(check(
       {.pivot_a = V(-73.791473388671875, 180.78485107421875),
        .pivot_b = V(-73.792449951171875, 180.783447265625),
@@ -4402,9 +4405,22 @@ TEST_CASE("how long it looks grows with the way, however hard that is to follow"
        .from = V(-0.17395751178264618, -0.17394819855690002),
        .to = V(1246.8883056640625, -69.334800720214844)})); // the tool
   CHECK(looked > 500);
-  CHECK(looked < 1024 * 150);
-  // but the line of an ordinary machine that took the most for its length, past the end of an
-  // arm's reach, may take them
+  CHECK(looked < 16384 + 128 * 643);
+  // but one that is hard to follow only where it begins, or where it ends, may take a few
+  // thousand poses there
+  const FiveMove hard{
+      .pivot_b = V(-0.62934637069702148, -1.1980658769607544),
+      .links = {0.70880657434463501, 0.5351213812828064, 0.70754098892211914, 0.43137401342391968},
+      .tool = V(-0.033234730362892151, -0.51011145114898682),
+      .bends = "+-",
+      .from = V(-0.7835465669631958, 1.3353842496871948),
+      .to = V(0.090926229953765869, 0.10111837834119797), // the tool
+      .closure = Side::Right};
+  CHECK(check(hard));
+  CHECK(looked > 3000);
+  CHECK(check(hard, true));
+  CHECK(looked > 3000);
+  // and so may the line of an ordinary machine that took the most for its length
   CHECK(check({.pivot_b = V(-0.14964748919010162, 0.18668140470981598),
                .links = {0.85473930835723877, 0.96151334047317505, 0.85473930835723877,
                          0.96151334047317505},
