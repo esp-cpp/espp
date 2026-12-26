@@ -11,7 +11,7 @@ namespace {
 constexpr int kFraction = 10;
 /// The most of a texture that a triangle can have on it, in either direction, as whole number of
 /// those: more would not fit into 31 bits.
-constexpr float kMostFixed = 1 << 30;
+constexpr float kMostFixed = 1073741824.0f; // 2^30
 /// The most pixels from one that is worked out exactly on a texture to the next, 2 to this power.
 constexpr int kLongRun = 4;
 /// Where a corner is further from the middle than this, its triangles are cut: pixels.
@@ -544,7 +544,7 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     };
     const float u0 = from(std::min({a->u, b->u, c->u}), texture.log2_width);
     const float v0 = from(std::min({a->v, b->v, c->v}), texture.log2_height);
-    constexpr float kU = 1 << kFraction;
+    constexpr auto kU = static_cast<float>(1 << kFraction);
     const float kV = static_cast<float>(1 << (kFraction + texture.log2_width));
     const auto part = [](float value, float first, float fixed) {
       return std::min((value - first) * fixed, kMostFixed);
@@ -570,7 +570,7 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   } else {
     shaded = true;
     for (size_t i = 0; i < 3; i++) {
-      const float most = i == 1 ? 63 : 31;
+      const float most = i == 1 ? 63.0f : 31.0f;
       shade[i] = slope(to_steps(a->shade[i], most), to_steps(b->shade[i], most),
                        to_steps(c->shade[i], most));
       run.shade_step[i] = static_cast<uint32_t>(to_fixed(shade[i].right));
