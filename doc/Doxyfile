@@ -314,6 +314,7 @@ INPUT = \
   $(PROJECT_PATH)/components/cobs/include/cobs.hpp \
   $(PROJECT_PATH)/components/cobs/include/cobs_stream.hpp \
   $(PROJECT_PATH)/components/collision/include/collision.hpp \
+  $(PROJECT_PATH)/components/collision/include/collision_contacts.hpp \
   $(PROJECT_PATH)/components/collision/include/collision_shapes.hpp \
   $(PROJECT_PATH)/components/collision/include/collision_types.hpp \
   $(PROJECT_PATH)/components/color/include/color.hpp \
