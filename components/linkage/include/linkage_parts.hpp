@@ -205,25 +205,43 @@ protected:
 
   /// The gap as far as the hulls of the two tell, and the direction it is along: `enough` where
   /// those are that far apart, as what is in them is then too, whatever its shape, and that of
-  /// two convex ones. Nothing for others, and where rounding leaves it open: when they all but
-  /// touch, or are hardly in each other, collision says 0, which would pass for apart.
+  /// two convex ones. Nothing for others, and where collision would not tell it well enough.
   std::optional<T> between_hulls(const Frame<T> &frame_a, const Frame<T> &frame_b) {
-    const collision::HullView2<T> a{a_.outline}, b{b_.outline};
-    const collision::Frame2<T> at_a{frame_a.origin, frame_a.along},
-        at_b{frame_b.origin, frame_b.along};
-    const T apart = std::max(strip_, std::numeric_limits<T>::min()); // more than 0
-    collision::Hint<Vector2d<T>> hint{axis_};
+    // It stops at what it rounds by, which goes by how far the corners are from the origin of the
+    // first one's body. So the one that is nearer to its own is the first. If that is too much as
+    // well, a machine found outside a limit could seem to be further out than it is, and be let
+    // go further.
+    const T far_a = bounds_a_.centre.magnitude(), far_b = bounds_b_.centre.magnitude();
+    const T sizes = bounds_a_.radius + bounds_b_.radius;
+    const T between =
+        frame_a.to_plane(bounds_a_.centre).distance(frame_b.to_plane(bounds_b_.centre));
+    const T reach = 2 * std::min(far_a, far_b) + between + sizes;
+    const T allowed = rounding_ > 0 ? rounding_ : length_tolerance(between + sizes);
+    if (!(T(32) * std::numeric_limits<T>::epsilon() * reach <= allowed / 2))
+      return std::nullopt;
+    return far_a <= far_b ? between_hulls(a_, frame_a, b_, frame_b, T(1))
+                          : between_hulls(b_, frame_b, a_, frame_a, T(-1));
+  }
+  /// The same with the first one given first: `side` is 1 when that is a, and -1 when it is b.
+  std::optional<T> between_hulls(const Part<T> &first, const Frame<T> &frame_first,
+                                 const Part<T> &second, const Frame<T> &frame_second,
+                                 const T &side) {
+    const collision::HullView2<T> hull_a{first.outline}, hull_b{second.outline};
+    const collision::Frame2<T> at_a{frame_first.origin, frame_first.along},
+        at_b{frame_second.origin, frame_second.along};
+    collision::Hint<Vector2d<T>> hint{axis_ * side};
     if (!bounds_a_.convex || !bounds_b_.convex) {
-      if (!collision::are_apart(a, at_a, b, at_b, apart, hint))
+      if (!collision::are_apart(hull_a, at_a, hull_b, at_b, strip_, hint))
         return std::nullopt;
-      axis_ = hint.direction;
+      axis_ = hint.direction * side;
       return enough_;
     }
-    const auto found = collision::signed_distance(a, at_a, b, at_b, {.enough = apart}, hint);
-    const bool is_far = found.distance >= apart;
-    if (!is_far && (found.known != collision::Known::Exactly || found.distance == 0))
+    const auto found =
+        collision::signed_distance(hull_a, at_a, hull_b, at_b, {.enough = strip_}, hint);
+    const bool is_far = found.distance >= strip_;
+    if (!is_far && found.known != collision::Known::Exactly)
       return std::nullopt;
-    axis_ = found.normal;
+    axis_ = found.normal * side;
     return is_far ? enough_ : found.distance - a_.radius - b_.radius;
   }
 

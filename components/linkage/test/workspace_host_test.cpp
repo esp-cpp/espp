@@ -2853,6 +2853,190 @@ TEST_CASE("parts of many corners: checks and moves as with every pair of edges l
   CHECK(returning > 2);
 }
 
+TEST_CASE("gap, in float: parts drawn far from the origin are as deep in each other as they are") {
+  // collision knows less there than a workspace allows for
+  using F = espp::Vector2d<float>;
+  const Part<float> ground{.outline = {F(10.051f, 0.045f), F(10.024f, 0.124f), F(9.982f, 0.13f),
+                                       F(9.952f, 0.06f), F(9.949f, -0.045f), F(9.976f, -0.124f),
+                                       F(10.018f, -0.13f), F(10.048f, -0.06f)}};
+  const Part<float> tool{.body = Body::Tool,
+                         .outline = {F(0.085f, -0.053f), F(0.088f, 0.047f), F(0.003f, 0.1f),
+                                     F(-0.085f, 0.053f), F(-0.088f, -0.047f), F(-0.003f, -0.1f)}};
+  REQUIRE(ground.outline.size() * tool.outline.size() >= BothWays<float>::kManyPairs);
+  const Frame<float> at{.origin = F(9.879f, -0.088f)};
+  CHECK(std::abs(espp::linkage::gap(ground, {}, tool, at) + 0.0178778f) < 2e-6f);
+  CHECK(std::abs(espp::linkage::gap(tool, at, ground, {}) + 0.0178778f) < 2e-6f);
+}
+
+TEST_CASE("gap: a frame that is not quite a turn is allowed for with many corners as with few") {
+  // up to 0.5 mm for each metre, which is more than collision takes
+  const auto round = [](Body body, size_t corners) {
+    Part<double> part{.body = body};
+    for (size_t i = 0; i < corners; i++) {
+      const double angle = deg(360.0 * i / corners);
+      part.outline.push_back(V(0.1 * std::cos(angle), 0.1 * std::sin(angle)));
+    }
+    return part;
+  };
+  for (const double stretched : {1.0, 1.00015, 0.99985, 1.0004}) {
+    const Frame<double> at_a{.along = V(stretched, 0)}, at_b = placed(0.25, 0);
+    const double few = gap_of(round(Body::Ground, 4), at_a, round(Body::Tool, 4), at_b);
+    const double many = gap_of(round(Body::Ground, 40), at_a, round(Body::Tool, 40), at_b);
+    CHECK(few == doctest::Approx(0.05).epsilon(0.001));
+    CHECK(many == doctest::Approx(few));
+  }
+}
+
+TEST_CASE("found outside a limit, in float and far from the origin: no further in, but out") {
+  // The machine of the seat, and the plane drawn from nearby to 100 times its size away. The
+  // judge is the same workspace in double.
+  using FiveF = FiveBar<float>;
+  using F = espp::Vector2d<float>;
+  std::mt19937 random(24);
+  std::uniform_real_distribution<double> u(-1, 1);
+  const double size = 1.12, allowed = 256 * double(std::numeric_limits<float>::epsilon()) * size;
+  int moved = 0, out = 0, refused = 0, on_limit = 0, wrong_side = 0;
+  double off = 0, further_in = 0;
+  for (int n = 0; n < 240; n++) {
+    const double far = std::array{0.0, 2.0, 10.0, 100.0}[n % 4] * size, to = 3.2 * u(random);
+    const FiveF five({.pivot_a = F(float(far * std::cos(to)), float(far * std::sin(to))),
+                      .pivot_b = F(float(far * std::cos(to) + 0.17), float(far * std::sin(to))),
+                      .proximal_a = 0.31f,
+                      .distal_a = 0.17f,
+                      .proximal_b = 0.27f,
+                      .distal_b = 0.27f,
+                      .tool = F(0.1f, 0)});
+    const V pivot(five.config().pivot_a.x(), five.config().pivot_a.y());
+    const V middle = pivot + V(0.1 + 0.1 * u(random), 0.35 + 0.1 * u(random));
+    const auto shape = [&](Body body, const V &centre) {
+      Part<float> part{.body = body};
+      const size_t corners = 7 + random() % 14;
+      const double wide = 0.08 + 0.04 * u(random), high = 0.08 + 0.04 * u(random);
+      for (size_t i = 0; i < corners; i++) {
+        const double angle = deg(360.0 * i / corners);
+        part.outline.push_back(F(float(centre.x() + wide * std::cos(angle)),
+                                 float(centre.y() + high * std::sin(angle))));
+      }
+      return part;
+    };
+    auto a = shape(Body::Ground, middle + V(0.1, 0.05)), b = shape(Body::Tool, V(0, 0));
+    if (n % 8 < 4)
+      std::swap(a, b);
+    const Workspace<FiveF> space(
+        five, {.limits = {{.name = "x", .rule = Clearance<float>{.a = a, .b = b}, .keep = 0.03f}}});
+    REQUIRE(space.is_valid());
+    const Five exact(five.config().cast<double>());
+    const SeatSpace judge(exact, space.config().cast<Five>());
+    const auto true_margin = [&](const F &tool) {
+      const auto pose = exact.inverse(V(tool.x(), tool.y()));
+      return pose ? judge.margin(0, *pose) : kNan;
+    };
+    for (int k = 0; k < 25; k++) {
+      const auto start =
+          five.inverse(F(float(middle.x() + 0.1 * u(random)), float(middle.y() + 0.1 * u(random))));
+      if (!start)
+        continue;
+      const double margin = true_margin(start->tool);
+      if (!(margin < 0.05)) // further off it need not be exact
+        continue;
+      off = std::max(off, std::abs(double(space.margin(0, *start)) - margin));
+      if (margin > 0) {
+        on_limit++;
+        wrong_side += !space.check(*start).ok();
+      }
+      if (margin > -0.0001)
+        continue;
+      for (int i = 0; i < 12; i++) {
+        const double length = i % 2 ? 0.03 : 0.0002, angle = deg(30 * i + 7);
+        const F end(float(start->tool.x() + length * std::cos(angle)),
+                    float(start->tool.y() + length * std::sin(angle)));
+        const auto move = space.check_line(*start, end);
+        const double after = true_margin(move.pose.tool);
+        if (move.fraction > 0) {
+          moved++;
+          further_in = std::max(further_in, margin - after);
+        }
+        // a way that leads out from its first step on is let go
+        const auto judged = judge.check_line(*exact.inverse(V(start->tool.x(), start->tool.y())),
+                                             V(end.x(), end.y()));
+        if (judged.ok() && true_margin(end) > margin + 1e-4) {
+          out++;
+          refused += !move.ok();
+        }
+      }
+    }
+  }
+  CHECK(moved > 1000);
+  CHECK(out > 1000);
+  CHECK(on_limit > 50);
+  CHECK(off < allowed / 4); // and most of that is the solver's and the coordinates'
+  CHECK(further_in < 1.5 * allowed);
+  CHECK(refused == 0);
+  CHECK(wrong_side == 0);
+}
+
+TEST_CASE("in float: how far a part is into a wide floor") {
+  // whichever goes first, collision has large corners to round by
+  const auto five = stem();
+  const FiveBar<float> narrow(five.config().cast<float>());
+  const double allowed = 256 * double(std::numeric_limits<float>::epsilon()) * 1.12;
+  std::mt19937 random(25);
+  std::uniform_real_distribution<double> u(-1, 1);
+  double off = 0;
+  for (int n = 0; n < 1500; n++) {
+    const size_t corners = 12 + random() % 13;
+    const double wide = 0.055 + 0.025 * u(random), high = 0.055 + 0.025 * u(random);
+    const V along(std::cos(u(random)), std::sin(u(random)));
+    Part<double> foot{.body = Body::Tool};
+    for (size_t i = 0; i < corners; i++) {
+      const double angle = deg(360.0 * i / corners);
+      foot.outline.push_back(along.normalized() * (wide * std::cos(angle)) +
+                             along.normalized().perpendicular() * (high * std::sin(angle)));
+    }
+    const Part<double> floor{.outline = rectangle(-50, -0.3, 50, 0.2)};
+    const SeatSpace judge(five, {.limits = {{.name = "floor",
+                                             .rule = Clearance<double>{.a = floor, .b = foot},
+                                             .keep = 0.01}}});
+    const Workspace<FiveBar<float>> space(narrow, judge.config().cast<FiveBar<float>>());
+    REQUIRE(space.is_valid());
+    const auto pose = narrow.inverse(
+        espp::Vector2d<float>(float(0.1 + 0.05 * u(random)), float(0.24 + 0.04 * u(random))));
+    REQUIRE(pose);
+    const auto truly = five.inverse(V(pose->tool.x(), pose->tool.y()));
+    REQUIRE(truly);
+    off = std::max(off, std::abs(double(space.margin(0, *pose)) - judge.margin(0, *truly)));
+  }
+  CHECK(off < allowed / 4);
+}
+
+TEST_CASE("a part with dents that do not count slides along another as a straight one does") {
+  // by its hull or by its edges, but not by turns: 0.001 mm deeper by one than by the other is no
+  // further in
+  const auto five = stem();
+  const auto home = five.inverse(V(0.1, 0.3));
+  REQUIRE(home);
+  const double x = home->tool.x(), y = home->tool.y();
+  for (const double dent : {0.0, 1e-7, 1e-6}) {
+    const Part<double> seat{.body = Body::Tool,
+                            .outline = {V(-0.1, 0), V(-0.05, dent), V(0.05, dent), V(0.1, 0),
+                                        V(0.1, 0.05), V(0.05, 0.05), V(0, 0.05), V(-0.05, 0.05),
+                                        V(-0.1, 0.05)}};
+    const Part<double> post{.outline = {V(x - 0.01, y - 0.1), V(x + 0.01, y - 0.1),
+                                        V(x + 0.01, y - 0.05), V(x + 0.01, y), V(x - 0.01, y),
+                                        V(x - 0.01, y - 0.05)}};
+    REQUIRE(Bounds<double>::of(seat).convex);
+    const SeatSpace space(
+        five, {.limits = {
+                   {.name = "x", .rule = Clearance<double>{.a = seat, .b = post}, .keep = 0.005}}});
+    for (const V &way : {V(0.03, 0), V(-0.03, 0), V(0.03, 1e-6), V(0, 5e-7), V(0, 0.03)}) {
+      CAPTURE(dent);
+      CAPTURE(way.x());
+      CAPTURE(way.y());
+      CHECK(space.check_line(*home, home->tool + way).ok());
+    }
+  }
+}
+
 TEST_CASE("the joint error: the poses looked at are the ones at those angles") {
   // a limit of your own sees each pose whole, with the angles that nothing else needs
   std::vector<Five::Pose> seen;
