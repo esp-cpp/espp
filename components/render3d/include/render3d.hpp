@@ -126,8 +126,9 @@ public:
   const Counts &counts() const { return counts_; }
 
 private:
-  /// A corner on the screen. `inverse` is 1 / how far ahead it is, and 0 where it is not in view,
-  /// or so far beside it that it is not known well enough: then its triangles have to be cut.
+  /// A corner on the screen. `inverse` is the nearest that is drawn / how far ahead it is, and 0
+  /// where it is not in view, or so far beside it that it is not known well enough: then its
+  /// triangles have to be cut.
   struct Point {
     float x{0}, y{0}, inverse{0};
     float u{0}, v{0};               ///< in pixels of the texture
@@ -155,7 +156,8 @@ private:
   };
   struct Drawing; ///< what draw() works with
   struct Strip;   ///< and render()
-  struct Run;
+  struct Surface;
+  struct Start;
 
   void set_up(std::span<std::byte> memory);
   Corner corner(const Drawing &drawing, size_t vertex) const;
@@ -163,8 +165,10 @@ private:
   void cut(const Drawing &drawing, const std::array<uint16_t, 3> &triangle);
   void put(const Drawing &drawing, const std::array<uint16_t, 3> &points);
   void fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const;
-  template <bool kTextured, bool kShaded, bool kTransparent>
-  static void draw_run(const Run &start, int count);
+  template <bool kShaded>
+  static void draw_colored(const Surface &surface, const Start &start, int count);
+  template <bool kShaded, bool kTransparent>
+  static void draw_textured(const Surface &surface, const Start &start, int count);
 
   Config config_;
   bool valid_{false};
@@ -184,7 +188,6 @@ private:
   float slope_x_{0}, slope_y_{0}; ///< the sides of the view: x <= slope * z
   float across_x_{0},
       across_y_{0}; ///< and how far something is beyond them, for each x - slope * z
-  int32_t low_{0};  ///< of a depth
   Vector light_{};
   float ambient_{0};
 };
