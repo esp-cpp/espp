@@ -1,0 +1,135 @@
+#include "room.hpp"
+
+#include <cmath>
+
+using namespace crates;
+namespace render3d = espp::render3d;
+
+namespace {
+/// Half its size, m. The picture is as wide as high as this is.
+const Vector kHalf(1.6f, 1.2f, 1.2f);
+constexpr size_t kWalls = 6;
+
+/// Textures of 32 x 32 pixels, made when they are compiled.
+constexpr int kSize = 32;
+using Texels = std::array<uint16_t, kSize * kSize>;
+constexpr uint16_t color(int red, int green, int blue) {
+  const auto fit = [](int v) { return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v)); };
+  return render3d::rgb565(fit(red), fit(green), fit(blue));
+}
+template <typename F> constexpr Texels painted(const F &color_at) {
+  Texels texels{};
+  for (int y = 0; y < kSize; y++) {
+    for (int x = 0; x < kSize; x++)
+      texels[static_cast<size_t>(y * kSize + x)] = color_at(x, y);
+  }
+  return texels;
+}
+constexpr Texels kWood = painted([](int x, int y) {
+  const bool rim = x < 3 || x > 28 || y < 3 || y > 28, brace = x - y < 3 && y - x < 3;
+  const bool gap = !rim && !brace && y % 6 == 0;
+  const int shade = (gap ? 82 : (rim ? 215 : (brace ? 200 : 165))) + (x * 7 + y * 13) % 11 * 2;
+  return color(shade, shade * 72 / 100, shade * 42 / 100);
+});
+constexpr Texels kBricks = painted([](int x, int y) {
+  const int row = y / 8, along = (x + row % 2 * 8) % 16;
+  const int shade = 88 + (x * 31 + row * 57 + y * 3) % 17;
+  return y % 8 == 0 || along == 0 ? color(70, 70, 74)
+                                  : color(shade * 105 / 100, shade * 80 / 100, shade * 75 / 100);
+});
+constexpr Texels kTiles = painted([](int x, int y) {
+  const int shade = ((x < 16) == (y < 16) ? 95 : 140) + (x * 5 + y * 11) % 7;
+  return x % 16 == 0 || y % 16 == 0 ? color(60, 62, 66)
+                                    : color(shade * 92 / 100, shade, shade * 108 / 100);
+});
+constexpr render3d::Texture kWoodTexture{kWood.data(), 5, 5}, kBrickTexture{kBricks.data(), 5, 5},
+    kTileTexture{kTiles.data(), 5, 5};
+constexpr std::array<uint16_t, Room::kBalls> kColors{color(230, 70, 60), color(70, 160, 230),
+                                                     color(240, 190, 50), color(110, 200, 100)};
+} // namespace
+
+Room::Room()
+    : world_(kWalls + kCrates + kBalls) {
+  // walls half a meter thick, so that nothing gets through them in a step
+  constexpr float kThick = 0.5f;
+  for (size_t axis = 0; axis < 3; axis++) {
+    for (const float side : {-1.0f, 1.0f}) {
+      Vector half = kHalf + Vector(kThick, kThick, kThick), at(0, kHalf.y(), 0);
+      half[axis] = kThick;
+      at[axis] += side * (kHalf[axis] + kThick);
+      world_.add(Body::box(half, at, 0));
+    }
+  }
+  // a pyramid of six, and the others that fall in
+  for (size_t i = 0; i < kCrates; i++) {
+    const auto n = static_cast<float>(i);
+    if (i < 6) {
+      const float level = i < 3 ? 0 : (i < 5 ? 1 : 2), place = i < 3 ? n : (i < 5 ? n - 3 : 0);
+      world_.add(Body::box(
+          Vector(0.2f, 0.2f, 0.2f),
+          Vector(-0.5f + 0.42f * place + 0.21f * level, 0.2f + 0.4f * level, -0.5f), 200));
+      continue;
+    }
+    Body crate = Body::box(Vector(0.16f, 0.16f, 0.16f),
+                           Vector(-1.1f + 0.7f * (n - 6), 1.0f + 0.3f * (n - 6), 0.4f), 200);
+    crate.turn = Turn::from_axis_angle(Vector(0.6f, 0.0f, 0.8f), 0.7f * n);
+    crate.frame = Frame::from(crate.position, crate.turn);
+    world_.add(crate);
+  }
+  for (size_t i = 0; i < kBalls; i++) {
+    const auto n = static_cast<float>(i);
+    world_.add(Body::ball(0.13f + 0.03f * n, Vector(0.9f - 0.6f * n, 1.4f + 0.2f * n, 0.6f), 150));
+  }
+
+  looks_.resize(kCrates + kBalls);
+  for (size_t i = 0; i < looks_.size(); i++) {
+    Look &look = looks_[i];
+    look.body = kWalls + i;
+    look.shape = std::visit([](const auto &shape) { return render3d::make_shape(shape); },
+                            world_.bodies()[look.body].shape);
+    look.mesh = look.shape.mesh();
+    if (i < kCrates)
+      look.material.texture = &kWoodTexture;
+    else
+      look.material.color = kColors[i - kCrates];
+  }
+  // the room is a box that is seen from inside, so its triangles go round the other way
+  room_ = render3d::make_box(kHalf, Vector(0, kHalf.y(), 0), 3);
+  for (size_t i = 0; i < room_.triangles.size(); i += 3) {
+    const bool level = i / 12 == 1; // the sides along y
+    inward_[level ? 1 : 0].insert(
+        inward_[level ? 1 : 0].end(),
+        {room_.triangles[i], room_.triangles[i + 2], room_.triangles[i + 1]});
+  }
+  for (size_t i = 0; i < 2; i++)
+    room_meshes_[i] = render3d::Mesh::of(room_.vertices, inward_[i]);
+  camera_ = render3d::Camera::looking(Vector(0, 1.45f, 3.3f), Vector(0, 1.0f, 0));
+  camera_.field_of_view = 0.78f;
+}
+
+void Room::draw(render3d::Renderer &renderer) const {
+  renderer.begin(camera_, {.direction = Vector(0.3f, 0.9f, 0.5f), .ambient = 0.4f});
+  for (const auto &look : looks_)
+    renderer.draw(look.mesh, world_.bodies()[look.body].frame, look.material);
+  renderer.draw(room_meshes_[0], {}, {.texture = &kBrickTexture, .lit = false});
+  renderer.draw(room_meshes_[1], {}, {.texture = &kTileTexture, .lit = false});
+}
+
+void Room::throw_ball(float x, float y) {
+  Body &ball = world_.bodies()[kWalls + kCrates + next_ball_];
+  next_ball_ = (next_ball_ + 1) % kBalls;
+  // where the touched point's line of sight comes into the room
+  const float high = std::tan(camera_.field_of_view / 2), wide = high * kHalf.x() / kHalf.y();
+  const auto &[right, down, ahead] = camera_.frame.axes;
+  const Vector way = (ahead + right * (x * wide) + down * (y * high)).normalized();
+  const float front = kHalf.z() - ball.reach - 0.02f;
+  Vector from = camera_.frame.origin + way * ((front - camera_.frame.origin.z()) / way.z());
+  const float beside = kHalf.x() - ball.reach - 0.02f;
+  from.x(std::clamp(from.x(), -beside, beside));
+  from.y(std::clamp(from.y(), ball.reach + 0.02f, 2 * kHalf.y() - ball.reach - 0.02f));
+  ball.position = from;
+  ball.frame.origin = from;
+  ball.velocity = way * 8;
+  ball.spin = {};
+  ball.wake();
+}

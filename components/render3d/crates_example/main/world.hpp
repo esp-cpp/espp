@@ -1,0 +1,108 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <variant>
+#include <vector>
+
+#include "collision_contacts.hpp"
+
+/// A small simulation of things that fall, slide, roll and lie on each other, on top of the
+/// collision component. It is a part of this example, and not of espp.
+///
+/// Once a step it looks for where things touch. Then it goes through a few shorter steps: gravity
+/// speeds things up, and at each contact they push each other apart, and rub against each other.
+/// Contacts are a little soft and are let go of what they add to the speed (as in Box2D's soft step
+/// solver), so that piles are calm. What lies still for a while falls asleep and takes no time.
+namespace crates {
+using Vector = espp::Vector3f;
+using Turn = espp::Quaternion<float>;
+using Frame = espp::collision::Frame3<float>;
+using Shape = std::variant<espp::collision::Box3<float>, espp::collision::Ball3<float>>;
+
+/// A thing. Without a mass it is a wall: nothing moves it.
+struct Body {
+  Shape shape{espp::collision::Ball3<float>{}};
+  Vector position{}; ///< of its middle, m
+  Turn turn{Turn::identity()};
+  Vector velocity{}; ///< m/s
+  Vector spin{};     ///< rad/s
+  float inverse_mass{0};
+  Vector inverse_inertia{}; ///< about its own axes
+  float reach{0};           ///< how far it reaches out from its middle; 0 for a wall
+  float friction{0.5f};
+  float bounce{0}; ///< how much of its speed it has after it hit something, 0 to 1
+  bool asleep{false};
+  float calm{0}; ///< for how long it has hardly moved, s
+  Frame frame{}; ///< the same as position and turn
+
+  /// A box, or a wall when it weighs nothing.
+  static Body box(const Vector &half, const Vector &position, float density);
+  static Body ball(float radius, const Vector &position, float density);
+
+  bool moves() const { return inverse_mass > 0 && !asleep; }
+  void wake() {
+    asleep = false;
+    calm = 0;
+  }
+};
+
+class World {
+public:
+  /// What there was to do in the last step.
+  struct Counts {
+    size_t awake{0}, pairs{0}, contacts{0};
+  };
+
+  Vector gravity{0, -9.81f, 0}; ///< m/s^2
+
+  /// Make room for so many bodies, so that nothing is allocated later on.
+  explicit World(size_t bodies);
+  /// Put something in. What it returns stays valid.
+  Body &add(const Body &body);
+  std::vector<Body> &bodies() { return bodies_; }
+  const std::vector<Body> &bodies() const { return bodies_; }
+  /// Let time go on.
+  void step(float seconds);
+  const Counts &counts() const { return counts_; }
+
+private:
+  /// A place where two things touch.
+  struct Contact {
+    Vector on_a{}, on_b{};         ///< from the middle of each, in its own frame
+    float apart{0};                ///< at the beginning of the step, less than 0 in each other
+    float push{0};                 ///< the impulse that keeps them apart
+    std::array<float, 2> rub{};    ///< and those of the friction
+    float mass{0};                 ///< how much they resist a push there
+    std::array<float, 2> masses{}; ///< and a rub
+    float closing{0};              ///< how fast they came together
+  };
+  struct Pair {
+    uint16_t a{0}, b{0};
+    bool touching{false};
+    espp::collision::Hint<Vector> hint{};
+    Vector normal{};
+    std::array<Vector, 2> along{}; ///< square to the normal
+    float friction{0}, bounce{0};
+    std::array<Contact, 4> contacts{};
+    size_t count{0};
+  };
+
+  void find_contacts();
+  bool may_touch(const Body &a, const Body &b) const;
+  void look_at(Pair &pair);
+  Pair *pair_of(size_t a, size_t b);
+  void solve(float seconds);
+  void solve_contacts(float seconds, bool soft);
+  void bounce_off();
+  void move(float seconds);
+  void fall_asleep(float seconds);
+
+  std::vector<Body> bodies_;
+  std::vector<Pair> pairs_;
+  std::vector<uint16_t> piles_; ///< which things touch each other, for falling asleep
+  std::vector<float> calm_;
+  Counts counts_{};
+};
+} // namespace crates
