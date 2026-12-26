@@ -168,7 +168,7 @@ private:
   template <bool kShaded>
   static void draw_colored(const Surface &surface, const Start &start, int count);
   template <bool kShaded, bool kTransparent>
-  static void draw_textured(const Surface &surface, const Start &start, int count);
+  static void draw_textured(const Surface &surface, const Start &start, int left);
 
   Config config_;
   bool valid_{false};
