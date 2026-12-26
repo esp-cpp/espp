@@ -18,11 +18,12 @@ namespace collision {
 enum class Known : uint8_t {
   Nothing = 0, ///< a shape has no points, something is not finite, or a frame is not only a turn.
                ///< The distance is minus infinity, so that no limit passes
-  Exactly = 1, ///< they are that far apart, but for rounding and Options::tolerance. When it is
-               ///< less than 0 only what their radii add overlaps, by that much
+  Exactly = 1, ///< they are that far apart, but for rounding and Options::tolerance. Less than 0:
+               ///< they overlap by that much (from distance() only what their radii add does)
   AtLeast = 2, ///< they are that far apart or further: it was enough, or rounding or the steps
                ///< did not let it find out more. It can be less than 0 then
-  Overlap = 3, ///< their cores overlap, how deep is not known. The distance is minus infinity
+  Overlap = 3, ///< their cores overlap, how deep was not asked for: signed_distance() tells. The
+               ///< distance is minus infinity
 };
 
 /// @brief How far apart two shapes are.
@@ -38,14 +39,16 @@ template <Vector V> struct Distance {
   /// From the first shape to the second, a unit vector: along it they are that far apart. With
   /// Known::Exactly it is the direction between the nearest points.
   V normal{};
-  /// The nearest point of the first shape's surface, with Known::Exactly. It is less exact than
-  /// the distance, and where the two are nearly parallel it is one of many.
+  /// The nearest point of the first shape's surface, with Known::Exactly: when they overlap, the
+  /// one that is furthest in the second shape along the normal. It is less exact than the distance,
+  /// and where the two are nearly parallel it is one of many. (From signed_distance() with
+  /// Known::AtLeast it is a point that is furthest along the normal, or near to one.)
   V on_a{};
   V on_b{};         ///< and of the second's
   uint8_t steps{0}; ///< how many steps that took: what it costs
 };
 
-/// @brief What distance() has to find out.
+/// @brief What distance() and signed_distance() have to find out.
 template <std::floating_point T> struct Options {
   /// Further apart than this they need not be measured. A limit asks for what it wants to keep,
   /// and that is told a lot faster: mostly in one step.

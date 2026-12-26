@@ -1,10 +1,10 @@
 """
-Convex shapes, in the plane and in space, and how far apart they are.
+Convex shapes, in the plane and in space, and how far apart they are or how deep in each other.
 """
 from __future__ import annotations
 import collections.abc
 import typing
-__all__: list[str] = ['Ball2d', 'Ball2f', 'Ball3d', 'Ball3f', 'Box2d', 'Box2f', 'Box3d', 'Box3f', 'Capsule2d', 'Capsule2f', 'Capsule3d', 'Capsule3f', 'Distance2d', 'Distance2f', 'Distance3d', 'Distance3f', 'Frame2d', 'Frame2f', 'Frame3d', 'Frame3f', 'Hint2d', 'Hint2f', 'Hint3d', 'Hint3f', 'Hull2d', 'Hull2f', 'Hull3d', 'Hull3f', 'Known', 'are_apart', 'distance']
+__all__: list[str] = ['Ball2d', 'Ball2f', 'Ball3d', 'Ball3f', 'Box2d', 'Box2f', 'Box3d', 'Box3f', 'Capsule2d', 'Capsule2f', 'Capsule3d', 'Capsule3f', 'Distance2d', 'Distance2f', 'Distance3d', 'Distance3f', 'Frame2d', 'Frame2f', 'Frame3d', 'Frame3f', 'Hint2d', 'Hint2f', 'Hint3d', 'Hint3f', 'Hull2d', 'Hull2f', 'Hull3d', 'Hull3f', 'Known', 'are_apart', 'distance', 'signed_distance']
 class Known:
     """
     What a distance is worth.
@@ -17,7 +17,7 @@ class Known:
     
       AtLeast : They are that far apart or further
     
-      Overlap : Their cores overlap; how deep is not known
+      Overlap : Their cores overlap; how deep signed_distance() tells
     """
     AtLeast: typing.ClassVar[Known]
     Exactly: typing.ClassVar[Known]
@@ -241,7 +241,7 @@ class Distance2d:
     @property
     def on_a(self) -> tuple[float, float]:
         """
-        The nearest point of the first shape, with Known.Exactly
+        The nearest point of the first shape, with Known.Exactly; when they overlap, the one that is furthest in the second
         """
     @property
     def on_b(self) -> tuple[float, float]:
@@ -436,7 +436,7 @@ class Distance3d:
     @property
     def on_a(self) -> tuple[float, float, float]:
         """
-        The nearest point of the first shape, with Known.Exactly
+        The nearest point of the first shape, with Known.Exactly; when they overlap, the one that is furthest in the second
         """
     @property
     def on_b(self) -> tuple[float, float, float]:
@@ -631,7 +631,7 @@ class Distance2f:
     @property
     def on_a(self) -> tuple[float, float]:
         """
-        The nearest point of the first shape, with Known.Exactly
+        The nearest point of the first shape, with Known.Exactly; when they overlap, the one that is furthest in the second
         """
     @property
     def on_b(self) -> tuple[float, float]:
@@ -826,7 +826,7 @@ class Distance3f:
     @property
     def on_a(self) -> tuple[float, float, float]:
         """
-        The nearest point of the first shape, with Known.Exactly
+        The nearest point of the first shape, with Known.Exactly; when they overlap, the one that is furthest in the second
         """
     @property
     def on_b(self) -> tuple[float, float, float]:
@@ -877,4 +877,24 @@ def distance(a: Ball2f | Capsule2f | Box2f | Hull2f, frame_a: Frame2f, b: Ball2f
 def distance(a: Ball3f | Capsule3f | Box3f | Hull3f, frame_a: Frame3f, b: Ball3f | Capsule3f | Box3f | Hull3f, frame_b: Frame3f, *, enough: typing.SupportsFloat | typing.SupportsIndex = ..., tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint3f | None = None) -> Distance3f:
     """
     How far apart two convex shapes are. Further than `enough` they need not be measured.
+    """
+@typing.overload
+def signed_distance(a: Ball2d | Capsule2d | Box2d | Hull2d, frame_a: Frame2d, b: Ball2d | Capsule2d | Box2d | Hull2d, frame_b: Frame2d, *, enough: typing.SupportsFloat | typing.SupportsIndex = ..., tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint2d | None = None) -> Distance2d:
+    """
+    As distance(), and when they overlap how deep, as a distance below 0: to move the second one by -distance along the normal takes them apart.
+    """
+@typing.overload
+def signed_distance(a: Ball3d | Capsule3d | Box3d | Hull3d, frame_a: Frame3d, b: Ball3d | Capsule3d | Box3d | Hull3d, frame_b: Frame3d, *, enough: typing.SupportsFloat | typing.SupportsIndex = ..., tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint3d | None = None) -> Distance3d:
+    """
+    As distance(), and when they overlap how deep, as a distance below 0: to move the second one by -distance along the normal takes them apart.
+    """
+@typing.overload
+def signed_distance(a: Ball2f | Capsule2f | Box2f | Hull2f, frame_a: Frame2f, b: Ball2f | Capsule2f | Box2f | Hull2f, frame_b: Frame2f, *, enough: typing.SupportsFloat | typing.SupportsIndex = ..., tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint2f | None = None) -> Distance2f:
+    """
+    As distance(), and when they overlap how deep, as a distance below 0: to move the second one by -distance along the normal takes them apart.
+    """
+@typing.overload
+def signed_distance(a: Ball3f | Capsule3f | Box3f | Hull3f, frame_a: Frame3f, b: Ball3f | Capsule3f | Box3f | Hull3f, frame_b: Frame3f, *, enough: typing.SupportsFloat | typing.SupportsIndex = ..., tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint3f | None = None) -> Distance3f:
+    """
+    As distance(), and when they overlap how deep, as a distance below 0: to move the second one by -distance along the normal takes them apart.
     """

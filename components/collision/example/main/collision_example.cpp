@@ -82,5 +82,25 @@ extern "C" void app_main(void) {
     logger.info("the wheel is {:.1f} mm over the floor", over.distance * 1000);
   }
 
+  {
+    logger.info("=== In each other ===");
+    //! [collision depth example]
+    using V = espp::Vector2f;
+    // the ground of a game, and a crate that fell into it in the last step
+    const collision::Box2<float> ground{.half = V(4.0f, 0.5f), .center = V(0.0f, -0.5f)};
+    const collision::Box2<float> crate{.half = V(0.25f, 0.25f)};
+    const collision::Frame2<float> fixed{};
+    auto at = collision::Frame2<float>::from({0.5f, 0.3f, 30.0f * deg});
+    const auto found = collision::signed_distance(ground, fixed, crate, at);
+    logger.info("the crate is {:.1f} mm in the ground, at ({:.3f}, {:.3f})", found.distance * -1000,
+                found.on_a.x(), found.on_a.y());
+    // take it out again the shortest way (a game would stop its fall there as well)
+    if (found.distance < 0)
+      at.origin -= found.normal * found.distance;
+    logger.info("moved to a height of {:.3f} m: {:.1f} mm apart", at.origin.y(),
+                collision::distance(ground, fixed, crate, at).distance * 1000);
+    //! [collision depth example]
+  }
+
   logger.info("Collision example complete!");
 }

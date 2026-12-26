@@ -1,7 +1,8 @@
 // Host tests of collision. The distance is checked against another way to find it, written
 // out here in double: along every direction that can separate two shapes with corners, and
-// between every pair of their corners, edges and faces. Then what a limit relies on: that it
-// is never told too much, whatever the hint, the size, the turn or the rounding.
+// between every pair of their corners, edges and faces; and how deep they are in each other
+// along every direction that can take them apart. Then what a limit relies on: that it is never
+// told too much, whatever the hint, the size, the turn or the rounding.
 
 #include <algorithm>
 #include <array>
@@ -11,6 +12,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <random>
 #include <span>
 #include <vector>
@@ -37,6 +39,7 @@ using espp::collision::Known;
 using espp::collision::Options;
 using espp::collision::ScalarOf;
 using espp::collision::Shape;
+using espp::collision::signed_distance;
 
 namespace {
 template <typename T> using V2 = Vector2d<T>;
@@ -1007,6 +1010,15 @@ template <typename T> struct Egg {
 };
 } // namespace
 
+namespace {
+/// A circle whose size is in its core.
+template <typename T> struct Coin {
+  T size{0};
+  T radius{0};
+  V2<T> support(const V2<T> &d) const { return d * size; }
+};
+} // namespace
+
 TEST_CASE("when the steps run out it says so") {
   using V = D3;
   Random random(11);
@@ -1115,6 +1127,538 @@ TEST_CASE_TEMPLATE("any unit of length, and far from the origin", T, float, doub
   CHECK(others <= 2); // of 2500
 }
 
+namespace {
+/// How far off a point may be where two shapes are nearly parallel. It is mostly 100 times less.
+template <typename T> constexpr double slack() { return sizeof(T) == 4 ? 1e-3 : 1e-9; }
+
+/// How far out of a solid a point is, or a point out of a polygon with its corners in order; less
+/// than 0 inside.
+double out_of(const Solid &s, const D3 &p) {
+  const D3 middle = std::accumulate(s.corners.begin(), s.corners.end(), D3()) /
+                    static_cast<double>(s.corners.size());
+  double most = -kInfinity;
+  for (const auto &f : s.faces) {
+    D3 normal = (s.corners[f[1]] - s.corners[f[0]]).cross(s.corners[f[2]] - s.corners[f[0]]);
+    normal = normal / normal.magnitude();
+    const double off = normal.dot(p - s.corners[f[0]]);
+    most = std::max(most, normal.dot(middle - s.corners[f[0]]) > 0 ? -off : off);
+  }
+  return most;
+}
+double out_of(const std::vector<D2> &corners, const D2 &p) {
+  double most = -kInfinity;
+  for (size_t i = 0; i < corners.size(); i++) {
+    const D2 edge = corners[(i + 1) % corners.size()] - corners[i];
+    if (edge.magnitude() > 1e-4) // (a shorter one's direction is rounding)
+      most = std::max(most, -edge.perpendicular().dot(p - corners[i]) / edge.magnitude());
+  }
+  return most;
+}
+
+/// What is always true of two shapes that overlap, whatever they are: how deep is never told too
+/// little of, and to move the one by it takes them apart, and by less does not.
+template <typename V, typename A, typename B>
+void check_depth(const Distance<V> &found, const A &a, const Frame<V> &frame_a, const B &b,
+                 const Frame<V> &frame_b, double tolerance) {
+  using T = ScalarOf<V>;
+  CHECK((found.known == Known::Exactly || found.known == Known::AtLeast));
+  CHECK(static_cast<double>(found.normal.magnitude()) == doctest::Approx(1).epsilon(1e-5));
+  const double shown = shown_by(found, a, frame_a, b, frame_b);
+  CHECK(std::abs(static_cast<double>(found.distance) - shown) <= tolerance);
+  // the point is as far out of the first one as there is
+  const auto furthest = exact(frame_a.to_world(a.support(frame_a.turn_to_body(found.normal))));
+  CHECK(std::abs(exact(found.normal).dot(exact(found.on_a) - furthest) -
+                 static_cast<double>(a.radius)) <= 4 * tolerance);
+  CHECK((exact(found.on_b) - exact(found.on_a) -
+         exact(found.normal) * static_cast<double>(found.distance))
+            .magnitude() <= tolerance);
+  auto apart = frame_b;
+  apart.origin = frame_b.origin - found.normal * (found.distance - static_cast<T>(2 * tolerance));
+  CHECK(static_cast<double>(signed_distance(a, frame_a, b, apart).distance) >= -tolerance);
+}
+} // namespace
+
+TEST_CASE_TEMPLATE("how deep shapes are in each other, by hand", T, float, double) {
+  using V = V3<T>;
+  using W = V2<T>;
+  const T tenth = T(0.1);
+  const auto here = at<T>(D3());
+  const auto flat = at<T>(0, 0);
+  const auto deep = [&](const auto &a, const auto &frame_a, const auto &b, const auto &frame_b,
+                        double real) {
+    CAPTURE(real);
+    const auto found = signed_distance(a, frame_a, b, frame_b);
+    CHECK(found.known == Known::Exactly);
+    CHECK(std::abs(static_cast<double>(found.distance) + real) <= rounding<T>());
+    check_depth(found, a, frame_a, b, frame_b, 2 * rounding<T>());
+    CHECK(std::abs(static_cast<double>(signed_distance(b, frame_b, a, frame_a).distance) + real) <=
+          rounding<T>());
+    return found;
+  };
+  const Box<V> cube{.half = V(1, 1, 1)}, round_cube{.half = V(1, 1, 1), .radius = tenth};
+  const Box<W> square{.half = W(1, 1)};
+  // one in the other by its side
+  auto found = deep(cube, here, cube, at<T>(D3(1.75, 0.5, 0.25)), 0.25);
+  CHECK(found.normal.is_near(V(1, 0, 0), T(1e-5)));
+  CHECK(std::abs(static_cast<double>(found.on_a.x()) - 1) <= rounding<T>());
+  CHECK(std::abs(static_cast<double>(found.on_b.x()) - 0.75) <= rounding<T>());
+  CHECK((found.on_a.y() >= T(-0.5001) && found.on_a.y() <= T(1.0001)));
+  CHECK((found.on_a.z() >= T(-0.7501) && found.on_a.z() <= T(1.0001)));
+  deep(round_cube, here, round_cube, at<T>(D3(1.75, 0.5, 0.25)), 0.45);
+  // all of the ways out are as long, or it is in the middle, or well inside
+  deep(cube, here, cube, here, 2);
+  deep(round_cube, here, round_cube, here, 2.2);
+  deep(square, flat, square, flat, 2);
+  deep(cube, here, Box<V>{.half = V(tenth, tenth, tenth)}, at<T>(D3(0.5, 0, 0)), 0.6);
+  deep(square, flat, Box<W>{.half = W(tenth, tenth)}, at<T>(0.5, 0), 0.6);
+  // points and balls: where they come out is straight out from them
+  found = deep(cube, here, Ball<V>{}, at<T>(D3(0.5, 0.125, -0.25)), 0.5);
+  CHECK(found.on_a.is_near(V(1, T(0.125), T(-0.25)), T(1e-5)));
+  CHECK(found.on_b.is_near(V(T(0.5), T(0.125), T(-0.25)), T(1e-5)));
+  found = deep(cube, here, Ball<V>{.radius = tenth}, at<T>(D3(0.125, 0.5, -0.25)), 0.6);
+  CHECK(found.on_b.is_near(V(T(0.125), T(0.4), T(-0.25)), T(1e-5)));
+  deep(cube, here, Ball<V>{}, here, 1);
+  auto in_plane = deep(square, flat, Ball<W>{.radius = tenth}, at<T>(0.5, 0.125), 0.6);
+  CHECK(in_plane.on_a.is_near(W(1, T(0.125)), T(1e-5)));
+  CHECK(in_plane.on_b.is_near(W(T(0.4), T(0.125)), T(1e-5)));
+  deep(square, flat, Ball<W>{}, flat, 1);
+  deep(Ball<V>{.radius = 1}, here, Ball<V>{.radius = tenth}, here, 1.1);
+  // bars: through a box, and through each other
+  deep(cube, here, Capsule<V>{.from = V(0, 0, -3), .to = V(0, 0, 3)}, here, 1);
+  deep(cube, here, Capsule<V>{.from = V(0, 0, -tenth), .to = V(0, 0, tenth)}, here, 1);
+  const Capsule<V> bar{.from = V(-1, 0, 0), .to = V(1, 0, 0), .radius = tenth};
+  deep(bar, here, Capsule<V>{.from = V(0, 0, -1), .to = V(0, 0, 1), .radius = tenth}, here, 0.2);
+  deep(bar, here, bar, here, 0.2);
+  deep(Capsule<W>{.from = W(-1, 0), .to = W(1, 0)}, flat,
+       Capsule<W>{.from = W(T(0.75), -1), .to = W(T(0.75), 1)}, flat, 0.25);
+  // plates with no thickness: across each other, and the one in the other, which only touch
+  const Box<V> plate{.half = V(1, 1, 0)};
+  deep(plate, here, Box<V>{.half = V(1, 0, 1)}, here, 1);
+  deep(plate, here, plate, here, 0);
+  deep(cube, here, cube, at<T>(D3(2, 0.5, 0.5)), 0);
+  // a point that is there many times over, and a hull with points inside
+  deep(cube, here, Hull<V>{.points = std::vector<V>(20, V(tenth, 0, 0))}, here, 0.9);
+  Hull<V> stuffed;
+  for (int i = 0; i < 27; i++)
+    stuffed.points.push_back(V(T(i % 3 - 1), T(i / 3 % 3 - 1), T(i / 9 - 1)));
+  deep(stuffed, here, cube, at<T>(D3(1.5, 0, 0)), 0.5);
+  deep(stuffed, here, stuffed, here, 2);
+}
+
+TEST_CASE_TEMPLATE("how deep polygons are in each other, against every edge", T, float, double) {
+  using V = V2<T>;
+  Random random(21);
+  int over = 0, steps = 0, most = 0;
+  double out = 0;
+  for (int i = 0; i < 15000; i++) {
+    Hull<V> a{.points = cast_all<V>(polygon(random, 1))},
+        b{.points = cast_all<V>(polygon(random, random.size(0.05, 1)))};
+    const auto frame_a = at<T>(0.1, -0.2, random.between(0, 360));
+    auto frame_b = at<T>(0.1 + random.between(-0.5, 0.5), -0.2 + random.between(-0.5, 0.5),
+                         i % 4 == 0 ? 0 : random.between(0, 360));
+    if (i % 50 == 0) { // the same one again
+      b = a;
+      frame_b = frame_a;
+    }
+    const auto real_a = placed(a.points, exact(frame_a)), real_b = placed(b.points, exact(frame_b));
+    const double real = real_distance(real_a, real_b);
+    const auto found = signed_distance(a, frame_a, b, frame_b);
+    CAPTURE(i);
+    CAPTURE(real);
+    CAPTURE(found.distance);
+    CHECK(static_cast<double>(found.distance) <= real + 2 * rounding<T>());
+    if (real > rounding<T>()) { // as distance() has it
+      CHECK(found.distance == distance(a, frame_a, b, frame_b).distance);
+      check_answer(found, a, frame_a, b, frame_b, rounding<T>());
+    }
+    if (real > -1e-4)
+      continue;
+    over++;
+    steps += found.steps;
+    most = std::max<int>(most, found.steps);
+    CHECK(found.known == Known::Exactly);
+    CHECK(std::abs(static_cast<double>(found.distance) - real) <= 5 * rounding<T>());
+    check_depth(found, a, frame_a, b, frame_b, 2 * rounding<T>());
+    out = std::max({out, out_of(real_a, exact(found.on_a)), out_of(real_b, exact(found.on_b))});
+  }
+  CHECK(over > 7000);
+  CHECK(out <= slack<T>()); // the two points are on the two shapes
+  CHECK(steps < 8 * over);
+  CHECK(most <= 24);
+}
+
+TEST_CASE_TEMPLATE("how deep solids are in each other, against every face and pair of edges", T,
+                   float, double) {
+  using V = V3<T>;
+  Random random(22);
+  int over = 0, steps = 0, most = 0, exactly = 0;
+  double out = 0;
+  for (int i = 0; i < 6000; i++) {
+    // turned any way, by quarters, or about one axis, as things on a floor are
+    const int turns = i % 3;
+    const auto turn = [&]() {
+      const double angle = turns == 1 ? random.below(4) * kPi / 2 : random.between(-kPi, kPi);
+      return turns == 0 ? random.turn() : Quaternion<double>::from_axis_angle(D3(0, 0, 1), angle);
+    };
+    const auto side = [&] { return random.size(0.02, 1); };
+    const D3 half_a(side(), side(), side()), half_b(side(), side(), side());
+    const D3 from(0.1, 0.2, -0.1);
+    const auto frame_a = at<T>(from, turn());
+    const auto frame_b =
+        at<T>(i % 40 == 0 ? from : from + random.direction() * random.between(0, 0.6), turn());
+    const Box<V> as_box_a{.half = cast<T>(half_a)}, as_box_b{.half = cast<T>(half_b)};
+    const bool box_a = i % 2 == 0, box_b = i % 4 < 2;
+    Solid solid_a = box_a ? Solid::box(exact(as_box_a.half)) : Solid::tetrahedron(random, 1),
+          solid_b = box_b ? Solid::box(exact(as_box_b.half))
+                          : Solid::tetrahedron(random, random.size(0.1, 1));
+    const Hull<V> a{.points = cast_all<V>(solid_a.corners)},
+        b{.points = cast_all<V>(solid_b.corners)};
+    std::transform(a.points.begin(), a.points.end(), solid_a.corners.begin(),
+                   [](const V &p) { return exact(p); });
+    std::transform(b.points.begin(), b.points.end(), solid_b.corners.begin(),
+                   [](const V &p) { return exact(p); });
+    solid_a = solid_a.placed(exact(frame_a));
+    solid_b = solid_b.placed(exact(frame_b));
+    const double real = real_distance(solid_a, solid_b);
+    const auto check = [&](const auto &shape_a, const auto &shape_b) {
+      const auto found = signed_distance(shape_a, frame_a, shape_b, frame_b);
+      CAPTURE(i);
+      CAPTURE(real);
+      CAPTURE(found.distance);
+      CHECK(static_cast<double>(found.distance) <= real + rounding<T>());
+      if (real > -1e-4)
+        return;
+      over++;
+      steps += found.steps;
+      most = std::max<int>(most, found.steps);
+      exactly += found.known == Known::Exactly &&
+                 static_cast<double>(found.distance) >= real - 10 * rounding<T>();
+      check_depth(found, shape_a, frame_a, shape_b, frame_b, 2 * rounding<T>());
+      if (found.known == Known::Exactly)
+        out =
+            std::max({out, out_of(solid_a, exact(found.on_a)), out_of(solid_b, exact(found.on_b))});
+    };
+    check(a, b);
+    if (box_a && box_b)
+      check(as_box_a, as_box_b);
+  }
+  CHECK(over > 3500);
+  CHECK(exactly >= over - 1);
+  CHECK(out <= slack<T>());
+  CHECK(steps < 11 * over);
+  CHECK(most <= 40);
+}
+
+TEST_CASE_TEMPLATE("boxes in each other that random ones hardly ever come upon", T, float, double) {
+  using V = V3<T>;
+  // found by a search for what goes wrong in float: sides so thin that which way they face is only
+  // rounding, one that is better than the last, and two that are in each other by 1e-6
+  struct Case {
+    D3 half_a, half_b, to;
+    Quaternion<double> turn_a, turn_b;
+  };
+  using Turn = Quaternion<double>;
+  const std::array<Case, 5> cases{{
+      {D3(0.105518437, 0.00110760059, 0.21905507), D3(0.292159373, 0.209897431, 0.14265722),
+       D3(-0.11889389, 0.181479066, -0.024519428),
+       Turn(0.0622596832, -0.326677818, -0.796664521, 0.504708803),
+       Turn(0.0688710818, -0.335374989, -0.804405769, 0.485501544)},
+      {D3(0.105444825, 0.00103287464, 0.219133347), D3(0.292162921, 0.209799816, 0.14261223),
+       D3(-0.11889389, 0.181479066, -0.024519428),
+       Turn(0.0624107338, -0.326712396, -0.796524687, 0.504888436),
+       Turn(0.0688710818, -0.335374989, -0.804405769, 0.485501544)},
+      {D3(0.256876002, 0.410987763, 0.244253096), D3(0.995744455, 0.209338402, 0.971875057),
+       D3(0.220352433, -0.159246012, 0.68262395),
+       Turn(0.996971508, -0.025692981, 0.00685463012, -0.0730800676),
+       Turn(0.996971433, -0.0257243428, 0.00685917752, -0.0730696316)},
+      {D3(0.001, 0.001, 0.802037097), D3(0.0943561789, 0.435688587, 0.001),
+       D3(0.153653089, -0.430308602, 0.172533904),
+       Turn(0.992124197, 0.0455665857, -0.00557379209, 0.116542682),
+       Turn(0.993116205, 0.0326825474, -0.0158919454, 0.111353049)},
+      {D3(0.252700253, 0.001, 0.192984703), D3(0.189062436, 0.297705217, 0.150799634),
+       D3(0.150923362, 0.111923677, 0.182913882),
+       Turn(0.623564942, 0.465685175, -0.041612138, 0.626556071),
+       Turn(0.623266786, 0.460297559, -0.0369998749, 0.63110671)},
+  }};
+  for (const auto &c : cases) {
+    const Box<V> a{.half = cast<T>(c.half_a)}, b{.half = cast<T>(c.half_b)};
+    const auto frame_a = at<T>(D3(), c.turn_a), frame_b = at<T>(c.to, c.turn_b);
+    const Solid solid_a = Solid::box(exact(a.half)).placed(exact(frame_a)),
+                solid_b = Solid::box(exact(b.half)).placed(exact(frame_b));
+    const double real = real_distance(solid_a, solid_b);
+    const auto found = signed_distance(a, frame_a, b, frame_b);
+    CAPTURE(real);
+    CAPTURE(found.distance);
+    CHECK(real < 0);
+    CHECK(static_cast<double>(found.distance) <= real + rounding<T>());
+    CHECK(static_cast<double>(found.distance) >= real - 3 * rounding<T>());
+    check_depth(found, a, frame_a, b, frame_b, 2 * rounding<T>());
+    CHECK(out_of(solid_a, exact(found.on_a)) <= slack<T>());
+    CHECK(out_of(solid_b, exact(found.on_b)) <= slack<T>());
+  }
+}
+
+TEST_CASE_TEMPLATE("the body that grows stays closed and convex", T, float, double) {
+  using V = V3<T>;
+  using espp::collision::detail::Corner;
+  using espp::collision::detail::Polytope;
+  Random random(26);
+  int gone = 0;
+  for (int i = 0; i < 500; i++) {
+    // any points, not only such as are on the outside: then corners go inside again
+    std::vector<V> points;
+    for (int k = 0; k < 20; k++)
+      points.push_back(cast<T>(random.direction() * random.between(0.1, 1)));
+    std::array<Corner<V>, 4> first;
+    for (size_t k = 0; k < 4; k++)
+      first[k] = {.on_a = points[k], .between = points[k]};
+    const V way = points[1] - points[0];
+    if (std::abs(way.cross(points[2] - points[0]).dot(points[3] - points[0])) < T(1e-3))
+      continue;
+    Polytope<V> body;
+    body.begin(first);
+    const auto least = static_cast<T>(rounding<T>());
+    for (const V &p : points) {
+      for (size_t side = 0; side < body.sides(); side++) {
+        if (body[side].gone || body[side].out.dot(p) - body[side].offset <= T(1e-3))
+          continue;
+        CHECK(body.grow(side, {.on_a = p, .between = p}, least));
+        break;
+      }
+    }
+    std::vector<uint8_t> used;
+    size_t sides = 0;
+    for (size_t side = 0; side < body.sides(); side++) {
+      if (body[side].gone) {
+        gone++;
+        CHECK(body[side].offset == std::numeric_limits<T>::infinity());
+        continue;
+      }
+      sides++;
+      used.insert(used.end(), body[side].corners.begin(), body[side].corners.end());
+      CHECK(static_cast<double>(body[side].out.magnitude()) == doctest::Approx(1).epsilon(1e-5));
+      for (const V &p : points)
+        CHECK(body[side].out.dot(p) - body[side].offset <= T(0.02));
+      for (size_t k = 0; k < 3; k++) { // the one beside it has the same edge, the other way
+        const auto &over = body[body[side].beside[k]];
+        const uint8_t from = body[side].corners[k], to = body[side].corners[(k + 1) % 3];
+        CHECK_FALSE(over.gone);
+        CHECK(((over.corners[0] == to && over.corners[1] == from) ||
+               (over.corners[1] == to && over.corners[2] == from) ||
+               (over.corners[2] == to && over.corners[0] == from)));
+      }
+    }
+    std::sort(used.begin(), used.end());
+    used.erase(std::unique(used.begin(), used.end()), used.end());
+    CHECK(sides == 2 * used.size() - 4); // (Euler: so it is one body with no holes)
+    CHECK_FALSE(body[body.nearest()].gone);
+  }
+  CHECK(gone > 10);
+}
+
+TEST_CASE_TEMPLATE("a side with no size is never the nearest", T, float, double) {
+  // it has no direction, and along that everything is 0 apart, however deep it is
+  using espp::collision::detail::Corner;
+  using espp::collision::detail::Polytope;
+  const T infinity = std::numeric_limits<T>::infinity();
+  const auto corner = []<typename V>(const V &p) { return Corner<V>{.on_a = p, .between = p}; };
+  using W = V2<T>;
+  Polytope<W> flat;
+  flat.begin({corner(W(-1, -1)), corner(W(1, -1)), corner(W(0, 1))});
+  CHECK(flat.grow(flat.nearest(), corner(W(1, -1)), T(0))); // a corner it has already
+  using V = V3<T>;
+  Polytope<V> body;
+  body.begin(
+      {corner(V(-1, -1, -1)), corner(V(1, -1, -1)), corner(V(0, 1, -1)), corner(V(0, 0, 2))});
+  body.grow(0, corner(V(1, -1, -1)), T(0));
+  const auto check = [&](const auto &any) {
+    int none = 0;
+    for (size_t i = 0; i < any.sides(); i++) {
+      if (any[i].out.magnitude() < T(0.5)) {
+        CHECK(any[i].offset == infinity);
+        none++;
+      }
+    }
+    CHECK(none > 0);
+    CHECK(any[any.nearest()].out.magnitude() > T(0.5));
+    CHECK(any[any.nearest()].offset > 0);
+  };
+  check(flat);
+  check(body);
+}
+
+TEST_CASE_TEMPLATE("shapes that are hardly in each other", T, float, double) {
+  using V = V3<T>;
+  Random random(23);
+  int over = 0;
+  for (int i = 0; i < 4000; i++) {
+    const auto points = [&](int count) {
+      std::vector<V> all;
+      for (int k = 0; k < count; k++)
+        all.push_back(cast<T>(random.direction() * random.between(0.2, 1)));
+      return all;
+    };
+    const Hull<V> a{.points = points(5 + random.below(20))},
+        b{.points = points(5 + random.below(20))};
+    const auto frame_a = at<T>(D3(), random.turn());
+    auto frame_b = at<T>(random.direction() * 3, random.turn());
+    const auto far = distance(a, frame_a, b, frame_b);
+    if (far.known != Known::Exactly) // (one in millions)
+      continue;
+    // moved along their normal: the way back is no longer than that
+    const double in = random.size(1e-5, 0.1);
+    frame_b.origin = frame_b.origin - far.normal * (far.distance + static_cast<T>(in));
+    const auto found = signed_distance(a, frame_a, b, frame_b);
+    CAPTURE(i);
+    CAPTURE(in);
+    CHECK(static_cast<double>(found.distance) >= -in - 5 * rounding<T>());
+    over += found.distance < 0;
+    if (found.distance < 0)
+      check_depth(found, a, frame_a, b, frame_b, 2 * rounding<T>());
+  }
+  CHECK(over > 3800); // (two corners can go past each other)
+}
+
+TEST_CASE_TEMPLATE("how deep, with a hint, a limit, and in any unit", T, float, double) {
+  using V = V3<T>;
+  Random random(24);
+  int early = 0, deep_steps = 0, part_steps = 0;
+  for (int i = 0; i < 4000; i++) {
+    const auto side = [&] { return random.size(0.05, 1); };
+    const D3 half_a(side(), side(), side()), half_b(side(), side(), side());
+    const Box<V> a{.half = cast<T>(half_a), .radius = i % 2 == 0 ? T(0.05) : T(0)},
+        b{.half = cast<T>(half_b)};
+    const D3 to = random.direction() * random.between(0, 1.5);
+    const auto turn_a = random.turn(), turn_b = random.turn();
+    const auto frame_a = at<T>(D3(), turn_a), frame_b = at<T>(to, turn_b);
+    const auto found = signed_distance(a, frame_a, b, frame_b);
+    CAPTURE(i);
+    CAPTURE(found.distance);
+    Hint<V> hint{.direction = cast<T>(random.direction())};
+    const auto again = signed_distance(a, frame_a, b, frame_b, {}, hint);
+    CHECK(std::abs(static_cast<double>(again.distance - found.distance)) <= 5 * rounding<T>());
+    CHECK(hint.direction == again.normal);
+    // what distance() says of it, and are_apart()
+    const auto cores = distance(a, frame_a, b, frame_b);
+    if (cores.known == Known::Overlap)
+      CHECK(found.distance <= -a.radius);
+    else
+      CHECK(std::abs(static_cast<double>(cores.distance - found.distance)) <= rounding<T>());
+    if (std::abs(static_cast<double>(found.distance)) > rounding<T>())
+      CHECK(are_apart(a, frame_a, b, frame_b) == (found.distance > 0));
+    // when less will do it stops at that, on either side of 0
+    const T enough = static_cast<T>(random.between(-0.3, 0.3));
+    const auto less = signed_distance(a, frame_a, b, frame_b, {.enough = enough});
+    CHECK(less.distance <= found.distance + static_cast<T>(rounding<T>()));
+    if (std::abs(static_cast<double>(found.distance - enough)) > 2 * rounding<T>())
+      CHECK((less.distance >= enough) == (found.distance >= enough));
+    CHECK((less.on_b - less.on_a - less.normal * less.distance).magnitude() <=
+          static_cast<T>(less.known == Known::Exactly ? 1e-3 : 2 * rounding<T>()));
+    early += less.steps < found.steps;
+    if (found.distance < T(-0.1)) { // and when only a part of how deep they are matters
+      const auto part =
+          signed_distance(a, frame_a, b, frame_b, {.enough = found.distance - T(0.05)});
+      CHECK(part.distance >= found.distance - T(0.05));
+      CHECK(part.distance <= found.distance + static_cast<T>(5 * rounding<T>()));
+      deep_steps += found.steps;
+      part_steps += part.steps;
+    }
+    for (const double unit : {1e-6, 1e6}) {
+      const Box<V> scaled_a{.half = cast<T>(half_a * unit),
+                            .radius = a.radius * static_cast<T>(unit)},
+          scaled_b{.half = cast<T>(half_b * unit)};
+      const auto scaled = signed_distance(scaled_a, frame_a, scaled_b, at<T>(to * unit, turn_b));
+      CHECK(std::abs(static_cast<double>(scaled.distance) / unit -
+                     static_cast<double>(found.distance)) <= 10 * rounding<T>());
+    }
+  }
+  CHECK(early > 1000);
+  CHECK(part_steps < 0.9 * deep_steps);
+}
+
+TEST_CASE_TEMPLATE("how deep shapes with round cores are is never told too little of", T, float,
+                   double) {
+  using V = V3<T>;
+  Random random(25);
+  // a wheel that has sunk into the floor
+  int steps = 0, fewer = 0;
+  const Box<V> floor{.half = V(5, 5, 1), .center = V(0, 0, -1)};
+  for (int i = 0; i < 1000; i++) {
+    const double disc = random.between(0.1, 0.4), in = random.size(1e-4, 0.05);
+    const Wheel<T> wheel{.disc = static_cast<T>(disc), .half = T(0.03)};
+    const auto stands =
+        at<T>(D3(random.between(-1, 1), random.between(-1, 1), disc - in),
+              Quaternion<double>::from_axis_angle(D3(0, 0, 1), random.between(-kPi, kPi)));
+    std::array<int, 2> took{};
+    for (const double tolerance : {0.0, 1e-3}) {
+      const auto found = signed_distance(floor, at<T>(D3()), wheel, stands,
+                                         {.tolerance = static_cast<T>(tolerance)});
+      CAPTURE(tolerance);
+      CAPTURE(in);
+      CHECK(found.known == Known::Exactly);
+      CHECK(static_cast<double>(found.distance) <= -in + 2 * rounding<T>());
+      CHECK(static_cast<double>(found.distance) >= -in - tolerance - 1e-4);
+      took[tolerance > 0] = found.steps;
+    }
+    CHECK(took[1] <= took[0]);
+    steps += took[0];
+    fewer += took[1];
+  }
+  CHECK(fewer < 0.95 * steps);
+  // balls whose size is in their core, which nobody should make: they have no last step
+  int at_least = 0;
+  for (int i = 0; i < 1000; i++) {
+    const double size_a = random.size(0.1, 1), size_b = random.size(0.1, 1);
+    const auto ball = [](double size) { return Egg<T>{.half = cast<T>(D3(size, size, size))}; };
+    const double away = (size_a + size_b) * random.between(0, 0.99);
+    const auto frame_a = at<T>(D3(), random.turn()),
+               frame_b = at<T>(random.direction() * away, random.turn());
+    Hint<V> hint{.direction = cast<T>(random.direction())};
+    const auto found = signed_distance(ball(size_a), frame_a, ball(size_b), frame_b, {}, hint);
+    const double real = away - size_a - size_b;
+    CAPTURE(real);
+    CHECK(static_cast<double>(found.distance) <= real + 2 * rounding<T>());
+    CHECK(static_cast<double>(found.distance) >= real - 0.05);
+    check_depth(found, ball(size_a), frame_a, ball(size_b), frame_b, 4 * rounding<T>());
+    CHECK(found.steps <= 96);
+    at_least += found.known == Known::AtLeast;
+  }
+  CHECK(at_least > 100);
+  // and in the plane
+  for (int i = 0; i < 2000; i++) {
+    const Coin<T> a{.size = static_cast<T>(random.size(0.1, 1))},
+        b{.size = static_cast<T>(random.size(0.1, 1))};
+    const double sizes = static_cast<double>(a.size) + static_cast<double>(b.size),
+                 away = sizes * random.between(0, 0.99), way = random.between(-kPi, kPi);
+    const auto frame_a = at<T>(0, 0, random.between(0, 360)),
+               frame_b = at<T>(away * std::cos(way), away * std::sin(way));
+    const auto found = signed_distance(a, frame_a, b, frame_b);
+    CAPTURE(away);
+    CAPTURE(sizes);
+    CHECK(static_cast<double>(found.distance) <= away - sizes + 2 * rounding<T>());
+    CHECK(static_cast<double>(found.distance) >= away - sizes - 0.002 * sizes);
+    check_depth(found, a, frame_a, b, frame_b, 4 * rounding<T>());
+    CHECK(found.steps <= 96);
+  }
+  // cores that are apart, but not their radii, with steps that ran out: the points are there too
+  int unsure = 0;
+  for (int i = 0; i < 3000; i++) {
+    const auto side = [&] { return static_cast<T>(random.size(0.001, 1)); };
+    const Egg<T> a{.half = V(side(), side(), 1), .radius = T(0.5)},
+        b{.half = V(side(), 1, side()), .radius = T(0.5)};
+    const auto frame_a = at<T>(D3()), frame_b = at<T>(random.direction() * 1.5, random.turn());
+    const auto found = signed_distance(a, frame_a, b, frame_b);
+    if (found.known == Known::Exactly || found.distance <= T(-1) || found.distance >= 0)
+      continue;
+    unsure++;
+    CHECK((exact(found.on_b) - exact(found.on_a) -
+           exact(found.normal) * static_cast<double>(found.distance))
+              .magnitude() <= 4 * rounding<T>());
+    CHECK(static_cast<double>(found.on_a.magnitude()) > 0.1);
+  }
+  CHECK(unsure > (sizeof(T) == 4 ? -1 : 10)); // (in float they get as near as it can tell first)
+}
+
 TEST_CASE_TEMPLATE("nothing is said of what is not a shape or a place", T, float, double) {
   using V = V3<T>;
   using W = V2<T>;
@@ -1130,6 +1674,11 @@ TEST_CASE_TEMPLATE("nothing is said of what is not a shape or a place", T, float
     CHECK_FALSE(found.distance >= T(-1000));
     CHECK(std::min(T(0.5), found.distance) < T(0.01));
     CHECK(std::max(found.distance, T(0)) == 0);
+    for (const auto &deep :
+         {signed_distance(a, frame_a, b, frame_b), signed_distance(b, frame_b, a, frame_a)}) {
+      CHECK(deep.known == Known::Nothing);
+      CHECK(deep.distance == -infinity);
+    }
     CHECK_FALSE(are_apart(a, frame_a, b, frame_b));
     CHECK_FALSE(are_apart(b, frame_b, a, frame_a, -10));
     CHECK(are_apart(ball, here, ball, there, T(0.79))); // (which is what the others are not)
