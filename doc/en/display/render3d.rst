@@ -1,0 +1,33 @@
+Render3D APIs
+*************
+
+Render3D
+--------
+
+The `render3d` component is a small 3D renderer: things with textures, colors and
+light, on any display. It needs no frame buffer and no external memory. The picture is
+made in strips of a few lines that fit into a microcontroller's internal memory, and
+each can go to the display as soon as it is done.
+
+* `Renderer`: `begin()` a picture with a `Camera` and a `Light`, `draw()` the things in
+  it, and `render()` one strip after another. Two tasks, one on each core, can share
+  the strips.
+* `Mesh`, `Vertex`, `Material` and `Texture` are what a thing is: triangles, which can
+  stay in flash, with a texture, one color, or a color for each vertex.
+* `Shape`: a box, a ball, a bar with round ends or a floor, and what a shape of the
+  :doc:`collision <../math/collision>` component looks like.
+* `Frame` is where a thing is. It is the one that `collision` uses, so what is drawn at
+  one collides there as well.
+
+.. toctree::
+
+   render3d_example
+
+.. ---------------------------- API Reference ----------------------------------
+
+API Reference
+-------------
+
+.. include-build-file:: inc/render3d.inc
+.. include-build-file:: inc/render3d_shapes.inc
+.. include-build-file:: inc/render3d_types.inc

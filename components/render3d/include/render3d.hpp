@@ -1,0 +1,192 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+
+#include "render3d_types.hpp"
+
+namespace espp {
+namespace render3d {
+/**
+ * @brief Draws meshes, with textures and light, in strips of a few lines at a time.
+ *
+ * A picture of 320 x 240 with its depths takes 300 KB, which a microcontroller has only in slow
+ * external memory. A strip of 40 lines with its depths takes 50 KB, which fits into its internal
+ * memory, and can go to the display as soon as it is done. So it needs no frame buffer, and is a
+ * lot faster than with one.
+ *
+ * For each picture call begin(), then draw() for each thing in it, and then render() for each of
+ * the strips, into the same buffers again and again or into two by turns, one of which is on its
+ * way to the display meanwhile. render() changes nothing of the renderer: two tasks, one on
+ * each core, can each do some of the strips, with buffers of their own, which takes little more
+ * than half the time.
+ *
+ * What is nearer hides what is further away, whatever the order they are drawn in. Things that
+ * reach out of the picture or behind the camera are cut off where they do.
+ *
+ * It allocates only when it is made, and takes the memory that Config says, or what it is given.
+ * What does not fit into that is left out, and counted in Counts::left_out.
+ *
+ * \section render3d_ex1 Example
+ * \snippet render3d_example.cpp render3d example
+ */
+class Renderer {
+public:
+  /// What a renderer is made for.
+  struct Config {
+    int width{320};            ///< of the picture, pixels, up to 2048
+    int height{240};           ///< of the picture, pixels, up to 2048
+    int strip_height{40};      ///< lines in a strip; the last one may have fewer
+    size_t max_vertices{2048}; ///< of all that is in view, 24 bytes each, up to 65536
+    /// Of all that is in view and faces the camera, 8 bytes each.
+    size_t max_triangles{2048};
+    size_t max_meshes{128}; ///< how many things there are in view, 48 bytes each
+    /// The color where there is nothing. Without one the strip is drawn over what is in it, with
+    /// the low byte of a pixel first.
+    std::optional<uint16_t> background{0};
+    /// Whether the display wants the high byte of a pixel first, as most of those on SPI do.
+    bool swap_bytes{false};
+  };
+
+  /// What there was to do for a picture.
+  struct Counts {
+    size_t meshes{0};          ///< the calls of draw()
+    size_t meshes_drawn{0};    ///< those of things that are at least partly in view
+    size_t triangles{0};       ///< how many triangles those have
+    size_t triangles_drawn{0}; ///< those that are in view and face the camera
+    size_t vertices{0};        ///< how many vertices they took
+    size_t left_out{0};        ///< the meshes and triangles for which there was no room
+  };
+
+  /// @brief Make a renderer, which allocates the memory it needs.
+  /// @param config What it is made for.
+  explicit Renderer(const Config &config);
+  /// @brief Make a renderer in memory of your own: internal memory, for which it is worth it.
+  /// @param config What it is made for.
+  /// @param memory memory_needed() bytes, which have to outlive it.
+  Renderer(const Config &config, std::span<std::byte> memory);
+  ~Renderer();
+  Renderer(const Renderer &) = delete;
+  Renderer &operator=(const Renderer &) = delete;
+
+  /// @brief How much memory a renderer takes.
+  /// @param config What it is made for.
+  /// @return Bytes.
+  static size_t memory_needed(const Config &config);
+
+  /// @brief Whether it can draw: the sizes make sense, and the memory is enough.
+  bool is_valid() const { return valid_; }
+  /// @brief What it was made for.
+  const Config &config() const { return config_; }
+  /// @brief How many strips there are to a picture.
+  size_t strips() const {
+    return valid_ ? static_cast<size_t>((config_.height + config_.strip_height - 1) /
+                                        config_.strip_height)
+                  : 0;
+  }
+  /// @brief How many pixels there are in a full strip: the size of the buffers that render() takes.
+  size_t strip_pixels() const {
+    return valid_ ? static_cast<size_t>(config_.width) * static_cast<size_t>(config_.strip_height)
+                  : 0;
+  }
+  /// @brief The first line of a strip.
+  /// @param strip Which one, from 0 at the top.
+  int first_line(size_t strip) const { return static_cast<int>(strip) * config_.strip_height; }
+  /// @brief How many lines there are in a strip.
+  /// @param strip Which one.
+  int lines(size_t strip) const {
+    return std::clamp(config_.height - first_line(strip), 0, config_.strip_height);
+  }
+
+  /// @brief Begin a new picture: nothing is in it.
+  /// @param camera Where it is seen from. With one that is not valid nothing is drawn.
+  /// @param light The light that falls on it.
+  void begin(const Camera &camera, const Light &light = {});
+
+  /// @brief Put a thing into the picture.
+  /// @param mesh Its surface.
+  /// @param frame Where it is.
+  /// @param material What it looks like. It is copied, but its texture has to stay where it is.
+  /// @return Whether any of it is in view.
+  bool draw(const Mesh &mesh, const Frame &frame, const Material &material = {});
+
+  /// @brief Make one strip of the picture.
+  /// @param strip Which one, from 0 at the top.
+  /// @param pixels Where to: strip_pixels() of them, line by line.
+  /// @param depths As many, for its own use.
+  /// @return Whether it did: not when a buffer is too small or there is no such strip.
+  bool render(size_t strip, std::span<uint16_t> pixels, std::span<uint16_t> depths) const;
+
+  /// @brief What there was to do since begin().
+  const Counts &counts() const { return counts_; }
+
+private:
+  /// A corner on the screen. `inverse` is 1 / how far ahead it is, and 0 where it is not in view,
+  /// or so far beside it that it is not known well enough: then its triangles have to be cut.
+  struct Point {
+    float x{0}, y{0}, inverse{0};
+    float u{0}, v{0};               ///< in pixels of the texture
+    std::array<uint8_t, 4> shade{}; ///< how bright, or red, green and blue
+  };
+  /// The same in the camera's frame, for what has to be cut.
+  struct Corner {
+    Vector at{};
+    float u{0}, v{0};
+    std::array<float, 3> shade{};
+  };
+  struct Triangle {
+    std::array<uint16_t, 3> points{};
+    uint8_t first{0}, last{0}; ///< the strips it is in
+  };
+  /// What the pixels of a triangle are made of.
+  enum class Look : uint8_t { Colored, Textured };
+  /// What a call of draw() put in.
+  struct Batch {
+    Texture texture{};
+    Look look{Look::Colored};
+    uint8_t first{255}, last{0}; ///< the strips it is in
+    float nearest{0};            ///< how far away it is at the least
+    uint32_t triangles{0}, count{0};
+  };
+  struct Drawing; ///< what draw() works with
+  struct Strip;   ///< and render()
+  struct Run;
+
+  void set_up(std::span<std::byte> memory);
+  Corner corner(const Drawing &drawing, size_t vertex) const;
+  Point project(const Corner &from, float most_beside) const;
+  void cut(const Drawing &drawing, const std::array<uint16_t, 3> &triangle);
+  void put(const Drawing &drawing, const std::array<uint16_t, 3> &points);
+  void fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const;
+  template <bool kTextured, bool kShaded, bool kTransparent>
+  static void draw_run(const Run &start, int count);
+
+  Config config_;
+  bool valid_{false};
+  std::unique_ptr<std::byte[]> own_{};
+  Point *points_{nullptr};
+  Triangle *triangles_{nullptr};
+  Batch *batches_{nullptr};
+  uint16_t *order_{nullptr}; ///< the batches, the nearest first
+  size_t points_used_{0}, triangles_used_{0}, batches_used_{0};
+  Counts counts_{};
+
+  bool seeing_{false}; ///< whether the camera is valid
+  Frame camera_{};
+  float nearest_{0}, furthest_{0};
+  float scale_{0}; ///< how large something of 1 is on the screen, 1 ahead
+  float middle_x_{0}, middle_y_{0};
+  float slope_x_{0}, slope_y_{0}; ///< the sides of the view: x <= slope * z
+  float across_x_{0},
+      across_y_{0}; ///< and how far something is beyond them, for each x - slope * z
+  int32_t low_{0};  ///< of a depth
+  Vector light_{};
+  float ambient_{0};
+};
+} // namespace render3d
+} // namespace espp

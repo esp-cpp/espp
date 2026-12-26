@@ -1,0 +1,147 @@
+# Render3D Component
+
+[![Badge](https://components.espressif.com/components/espp/render3d/badge.svg)](https://components.espressif.com/components/espp/render3d)
+
+The `render3d` component is a small 3D renderer: things with textures, colors and
+light, on any display. It needs no frame buffer and no external memory. The picture
+is made in strips of a few lines that fit into a microcontroller's internal memory,
+and each can go to the display as soon as it is done.
+
+![A crate, a ball and a bar on a tiled floor](./example/picture.png)
+
+<!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
+**Table of Contents**
+
+- [Render3D Component](#render3d-component)
+  - [A picture](#a-picture)
+  - [Things](#things)
+  - [Where they are](#where-they-are)
+  - [On a display](#on-a-display)
+  - [On two cores](#on-two-cores)
+  - [What it costs](#what-it-costs)
+  - [What it does not do](#what-it-does-not-do)
+  - [Example](#example)
+
+<!-- markdown-toc end -->
+
+## A picture
+
+```cpp
+using namespace espp::render3d;
+Renderer renderer({.width = 320, .height = 240, .strip_height = 40});
+std::vector<uint16_t> pixels(renderer.strip_pixels()), depths(renderer.strip_pixels());
+
+renderer.begin(Camera::looking(eye, target));
+renderer.draw(crate_mesh, crate_frame, {.texture = &boards});
+renderer.draw(ball_mesh, ball_frame, {.color = rgb565(230, 80, 60)});
+for (size_t strip = 0; strip < renderer.strips(); strip++) {
+  renderer.render(strip, pixels, depths);
+  // send `pixels` to the display: renderer.lines(strip) lines from renderer.first_line(strip) on
+}
+```
+
+- **`begin()`** takes the `Camera` (where it is, how wide it sees, how near and how far)
+  and the `Light` (a direction, and how bright it is where that does not reach).
+- **`draw()`** puts a thing into the picture. The order does not matter: what is nearer
+  hides what is behind it. What is out of view is left out at once.
+- **`render()`** makes one strip, in RGB565. `Config::swap_bytes` gives the pixels the
+  way that most displays on SPI want them.
+
+A renderer allocates when it is made and never again, or takes memory that you give it
+(`memory_needed()`). It has room for as many vertices, triangles and things as its `Config`
+says. What does not fit is left out, and `counts()` tells.
+
+## Things
+
+A `Mesh` is a list of `Vertex` and three of them for each triangle, counter-clockwise when
+seen from outside. It only looks at them, so they can be `constexpr` arrays in flash. What
+it looks like is its `Material`: a `Texture`, one color, or a color for each vertex
+(`Mesh::colors`), lit or not.
+
+- **Textures** are RGB565 and up to 256 x 256 pixels, a power of two each way. They repeat
+  beyond their edges, up to 16 times in one triangle. `Texture::transparent` is a color that is
+  left out, for a leaf or a fence.
+- **Only the front** of a triangle is drawn. For a sheet that is seen from both sides
+  set `Material::two_sided`.
+
+`render3d_shapes.hpp` makes simple ones: `make_box()`, `make_ball()`, `make_capsule()` and
+`make_floor()`. `make_shape()` makes what a `Box`, a `Ball` or a `Capsule` of the
+[`collision`](../collision) component looks like.
+
+## Where they are
+
+The `Frame` of a thing is the one that `collision` uses: made from a position and a
+`Quaternion`, and used for both, what is seen is what collides.
+
+The world has no up of its own; `Camera::looking()` takes y to be up unless it is told
+something else. A camera's own frame has x to the right in the picture, y down and z
+ahead.
+
+## On a display
+
+With two buffers for the pixels one can be sent while the next strip is made in the
+other. For a display on SPI they have to be in memory that DMA reaches:
+
+```cpp
+uint16_t *pixels[2]; // each heap_caps_malloc(renderer.strip_pixels() * 2, MALLOC_CAP_DMA)
+for (size_t strip = 0; strip < renderer.strips(); strip++) {
+  uint16_t *to = pixels[strip % 2];
+  renderer.render(strip, {to, renderer.strip_pixels()}, depths);
+  const int y = renderer.first_line(strip), lines = renderer.lines(strip);
+  board.write_lcd_lines(0, y, 319, y + lines - 1, reinterpret_cast<uint8_t *>(to), 0);
+}
+```
+
+(`write_lcd_lines()` waits until the strip before is sent, and returns while this one is on
+its way.)
+
+## On two cores
+
+`render()` changes nothing of the renderer. So two tasks, one on each core, can take one
+strip after another until there are none left, each with buffers of its own. The
+[example](./example) shows how.
+
+## What it costs
+
+**Time** for a picture of 320 x 240 on a QT Py ESP32-S3 at 240 MHz, with the meshes in
+external memory, until its last strip is made:
+
+| What there is to see | triangles | on one core | on two | on two, lit |
+|---|---|---|---|---|
+| a room and a crate, textures all over the picture | 36 | 21 ms | 13 ms | 18 ms |
+| a room full of furniture | 972 | 25 ms | 17 ms | 20 ms |
+| a thing near by | 108 | 13 ms | 9 ms | 11 ms |
+| a figure | 352 | 10 ms | 6 ms | 8 ms |
+| a more detailed one | 628 | 12 ms | 8 ms | 10 ms |
+
+It takes 2 ms more on one core to give the pixels to the display the other way round
+(`Config::swap_bytes`), and 1 ms on two. A display on SPI may take longer than all of that:
+one at 40 MHz takes 31 ms for as many pixels.
+
+**Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
+lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
+for each triangle and 48 for each thing in view. `render()` takes about 1 KB of stack.
+**Flash:** 9 KB.
+
+What makes a difference:
+
+- **How much of the picture is covered**, and how often. Most of the time is in the pixels.
+- **Internal memory** for the buffers of a strip, always. For the renderer itself it is worth
+  2 or 3 ms with 1800 vertices: give it some from `heap_caps_malloc(..., MALLOC_CAP_INTERNAL)`
+  where the allocator would take external memory for as much.
+- **The larger caches** of an ESP32-S3 (`CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB`,
+  `CONFIG_ESP32S3_DATA_CACHE_64KB`). The component itself is always optimized for speed.
+- **Where textures are** makes none, up to 128 x 128 pixels: flash is as good as memory.
+
+## What it does not do
+
+- **No shadows, mirrors or fog,** one light, and nothing half transparent.
+- **Pixels of a texture stay pixels** from near by, and from far away it may flicker.
+- **It loads no files.** Meshes and textures are arrays.
+- The depth is known to 1/4096 of itself, so what is nearer together than that may show
+  through.
+
+## Example
+
+The [example](./example) draws the scene above, tells how long that takes on one core and on
+two, and prints the picture as text, so that it runs on any board.

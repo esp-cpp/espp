@@ -1,0 +1,146 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+
+#include "collision_shapes.hpp"
+#include "vector3d.hpp"
+
+namespace espp {
+/// A small 3D renderer that needs no frame buffer.
+namespace render3d {
+using Vector = Vector3d<float>; ///< a point or a direction
+/// Where a thing is, and how it is turned. It is the type that collision uses, so what is drawn at
+/// a frame collides there as well.
+using Frame = collision::Frame3<float>;
+
+/// @brief A color as displays take it: 5 bits of red, 6 of green and 5 of blue.
+/// @param red Red, 0 to 255.
+/// @param green Green, 0 to 255.
+/// @param blue Blue, 0 to 255.
+/// @return The color, RGB565.
+constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
+  return static_cast<uint16_t>((red >> 3) << 11 | (green >> 2) << 5 | blue >> 3);
+}
+
+/// @brief A picture to put on a mesh. Its width and height are powers of two, up to 256 each, and
+///        it repeats beyond its edges.
+///
+/// The pixels stay where they are, such as in flash.
+struct Texture {
+  const uint16_t *texels{nullptr}; ///< RGB565, row by row from the top
+  uint8_t log2_width{0};           ///< 6 for 64 pixels
+  uint8_t log2_height{0};          ///< 6 for 64 pixels
+  /// Pixels of this color are left out: for a leaf, a fence, or a sprite.
+  std::optional<uint16_t> transparent{};
+
+  /// @brief How wide it is, pixels.
+  int width() const { return 1 << log2_width; }
+  /// @brief How high it is, pixels.
+  int height() const { return 1 << log2_height; }
+  /// @brief Whether there are pixels, and not too many each way.
+  bool is_valid() const { return texels != nullptr && log2_width <= 8 && log2_height <= 8; }
+};
+
+/// @brief A corner of a mesh.
+struct Vertex {
+  Vector position{}; ///< in the mesh's own frame
+  Vector normal{};   ///< out of the surface, a unit vector: how it is lit
+  float u{0};        ///< where it is on the texture, 0 at its left edge and 1 at its right one
+  float v{0};        ///< and 0 at the top, 1 at the bottom
+};
+
+/**
+ * @brief The surface of a thing: triangles between its vertices. It only looks at them, so they
+ *        can be in flash, and have to stay where they are while it is drawn.
+ *
+ * The corners of a triangle go counter-clockwise when it is seen from outside.
+ */
+struct Mesh {
+  std::span<const Vertex> vertices{};    ///< up to 65536
+  std::span<const uint16_t> triangles{}; ///< three vertices for each
+  /// The color of each vertex, or none: then Material::color is that of all of them. It counts
+  /// only where there is no texture.
+  std::span<const uint16_t> colors{};
+  Vector center{}; ///< the middle of a sphere round it
+  float radius{0}; ///< that sphere's radius: what is out of view is told by it
+
+  /// @brief A mesh, with the sphere round it worked out.
+  /// @param vertices Its vertices.
+  /// @param triangles Three of them for each triangle.
+  /// @param colors A color for each vertex, or none.
+  /// @return The mesh.
+  static Mesh of(std::span<const Vertex> vertices, std::span<const uint16_t> triangles,
+                 std::span<const uint16_t> colors = {}) {
+    Mesh mesh{.vertices = vertices, .triangles = triangles, .colors = colors};
+    if (vertices.empty())
+      return mesh;
+    Vector low = vertices[0].position, high = low;
+    for (const auto &vertex : vertices) {
+      for (size_t i = 0; i < 3; i++) {
+        low[i] = std::min(low[i], vertex.position[i]);
+        high[i] = std::max(high[i], vertex.position[i]);
+      }
+    }
+    mesh.center = (low + high) * 0.5f;
+    const auto away = [&](const Vertex &vertex) {
+      return (vertex.position - mesh.center).magnitude_squared();
+    };
+    mesh.radius = std::sqrt(away(
+        *std::max_element(vertices.begin(), vertices.end(),
+                          [&](const Vertex &a, const Vertex &b) { return away(a) < away(b); })));
+    return mesh;
+  }
+};
+
+/// @brief What a mesh looks like.
+struct Material {
+  const Texture *texture{nullptr}; ///< a picture on it, or none
+  uint16_t color{0xffff};          ///< the color of it all, without a texture or Mesh::colors
+  bool lit{true};                  ///< whether the light counts, or it is as bright everywhere
+  /// Whether its triangles are seen from behind as well. A closed thing has no need of that, and
+  /// takes half as long without it.
+  bool two_sided{false};
+};
+
+/// @brief The light: from far away, so the same direction everywhere, and some from all round.
+struct Light {
+  Vector direction{0.4f, 0.8f, 0.45f}; ///< toward the light, of any length
+  float ambient{0.35f};                ///< how bright what it does not reach is, 0 to 1
+};
+
+/// @brief Where the scene is seen from.
+struct Camera {
+  /// Where it is: x is to the right in the picture, y down and z ahead.
+  Frame frame{};
+  float field_of_view{1.0f}; ///< from the top of the picture to the bottom, rad, less than pi
+  float nearest{0.1f};       ///< nothing nearer than this is drawn, > 0
+  float furthest{1000.0f};   ///< and nothing further away, up to 16384 times `nearest`
+
+  /// @brief A camera at a place that looks at another.
+  /// @param from Where it is.
+  /// @param at What is in the middle of the picture.
+  /// @param up The direction that is up in it. If it looks that way, any other is taken.
+  /// @return The camera, with the other values as they are by default.
+  static Camera looking(const Vector &from, const Vector &at, const Vector &up = Vector(0, 1, 0)) {
+    const Vector ahead = (at - from).normalized();
+    Vector right = ahead.cross(up).normalized();
+    if (!(right.magnitude_squared() > 0.5f))
+      right = ahead.cross(std::abs(ahead.x()) < 0.7f ? Vector::unit_x() : Vector::unit_z())
+                  .normalized();
+    return {.frame = {.origin = from, .axes = {right, ahead.cross(right), ahead}}};
+  }
+
+  /// @brief Whether a picture can be made with it.
+  bool is_valid() const {
+    return field_of_view > 0.01f && field_of_view < 3.1f && nearest > 0 && furthest > nearest &&
+           furthest <= 16384 * nearest;
+  }
+};
+} // namespace render3d
+} // namespace espp
