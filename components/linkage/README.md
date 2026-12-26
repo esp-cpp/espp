@@ -275,10 +275,17 @@ their turn in a task of low priority. What makes a difference:
 - **The build.** With ESP-IDF's defaults (160 MHz, `-Og`) everything takes two to
   five times as long.
 - **The limits.** An outline costs by its corners, so list those with many last.
+- **Parts with many corners.** Mostly one look tells that two parts are still apart, in
+  1 to 5 µs. When it does not, the [`collision`](../collision) component measures those
+  with 48 pairs of corners or more (8 on one and 6 on the other). With two limits on
+  parts of 20 corners each and a joint error a `check()` takes 0.2 ms on average and 0.9
+  ms at the most, and with 40 corners each 0.3 and 1.3 ms. Only where one that is not
+  convex may be touched is every pair of edges looked at: 0.3 ms for 20 corners each and
+  1.2 ms for 40, for each limit and in each of the nine poses. Convex pieces save that too.
 
-The task that checks moves needs about 4.5 kB of stack for it. Checking does not
-allocate, and tasks on both cores can share a workspace, if a `Custom` function in it
-can be called from each.
+The task that checks moves needs about 4.5 kB of stack for it, and 6.5 kB with parts of
+that many corners. Checking does not allocate, and tasks on both cores can share a
+workspace, if a `Custom` function in it can be called from each.
 
 ## Golden poses
 

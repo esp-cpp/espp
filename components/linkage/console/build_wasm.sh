@@ -23,9 +23,9 @@ out="${1:-$components/linkage/web/linkage_solver.js}"
 mkdir -p "$(dirname "$out")"
 fmt="$components/format/detail/fmt/include"
 [ -f "$fmt/fmt/format.h" ] || { echo "missing $fmt/fmt/format.h: git submodule update --init components/format/detail/fmt" >&2; exit 1; }
-# header-only: the solver and the math it builds on (whose formatters need fmt)
+# header-only: the solver and what it builds on (math's formatters need fmt)
 em++ -std=c++23 -Oz -fno-exceptions -flto -I"$here" -I"$components/linkage/include" \
-  -I"$components/math/include" -I"$components/format/include" -isystem "$fmt" \
+  -I"$components/collision/include" -I"$components/math/include" -I"$components/format/include" -isystem "$fmt" \
   "$here/linkage_console_wasm.cpp" \
   -sMODULARIZE -sEXPORT_NAME=LinkageSolverModule -sENVIRONMENT=web,node -sSINGLE_FILE=1 \
   -sALLOW_MEMORY_GROWTH -sFILESYSTEM=0 -sASSERTIONS=0 \

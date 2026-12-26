@@ -6,9 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include "collision.hpp"
 #include "detail/linkage_math.hpp"
 #include "detail/outline.hpp"
 #include "vector2d.hpp"
@@ -187,10 +189,44 @@ public:
                     frame_b.turn_to_body(axis_), axis_.dot(frame_b.origin - frame_a.origin),
                     strip_))
       return enough_;
+    // they may still be, along another direction
+    if (a_.outline.size() * b_.outline.size() >= kManyPairs) {
+      if (const auto known = between_hulls(frame_a, frame_b))
+        return *known;
+    }
     return measure(frame_a, frame_b);
   }
 
 protected:
+  /// From how many pairs of their corners on it is quicker to ask collision first: measure() looks
+  /// at each pair of edges. (On an ESP32-S3 6 corners each took a little longer so, 8 each 4/5 of
+  /// the time and 20 each 1/4.)
+  static constexpr size_t kManyPairs = 48;
+
+  /// The gap as far as the hulls of the two tell, and the direction it is along: `enough` where
+  /// those are that far apart, as what is in them is then too, whatever its shape, and that of
+  /// two convex ones. Nothing for others, and where rounding leaves it open: when they all but
+  /// touch, or are hardly in each other, collision says 0, which would pass for apart.
+  std::optional<T> between_hulls(const Frame<T> &frame_a, const Frame<T> &frame_b) {
+    const collision::HullView2<T> a{a_.outline}, b{b_.outline};
+    const collision::Frame2<T> at_a{frame_a.origin, frame_a.along},
+        at_b{frame_b.origin, frame_b.along};
+    const T apart = std::max(strip_, std::numeric_limits<T>::min()); // more than 0
+    collision::Hint<Vector2d<T>> hint{axis_};
+    if (!bounds_a_.convex || !bounds_b_.convex) {
+      if (!collision::are_apart(a, at_a, b, at_b, apart, hint))
+        return std::nullopt;
+      axis_ = hint.direction;
+      return enough_;
+    }
+    const auto found = collision::signed_distance(a, at_a, b, at_b, {.enough = apart}, hint);
+    const bool is_far = found.distance >= apart;
+    if (!is_far && (found.known != collision::Known::Exactly || found.distance == 0))
+      return std::nullopt;
+    axis_ = found.normal;
+    return is_far ? enough_ : found.distance - a_.radius - b_.radius;
+  }
+
   /// The gap itself, and the direction it is along.
   T measure(const Frame<T> &frame_a, const Frame<T> &frame_b) {
     // everything in a's frame: only b's points need moving
