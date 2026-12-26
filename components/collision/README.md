@@ -105,10 +105,19 @@ the last few steps for that.
 The distance is still **never more than it really is**, so they may be told to be deeper in
 each other than they are, but not less deep, and the move always takes them apart. The shapes
 of this component nearly always come out `Known::Exactly`, to a few millionths of their size
-in float. Shapes of your own whose cores are round have no last step. They come out as
-`Known::AtLeast` when it ran out of steps, up to about 1 % of their size too deep; with
-`Options::tolerance` it stops sooner. Two round cores are the worst, so give a shape its
-roundness as a `radius` where you can.
+in float. What is `Known::AtLeast` is mostly less than 1 % of their size too deep, and 2 or 3 %
+at the worst that was found:
+
+- Shapes of your own whose cores are round, which have no last step. Two of them are the
+  worst, so give a shape its roundness as a `radius` where you can. `Options::tolerance` ends
+  them sooner.
+- Now and then hulls of many corners: 1 of 2000 pairs with 40 points each, 1 of 30 with 200.
+  It keeps no more than 32 corners of what it looks at.
+- Hardly ever others, such as boxes that are nearly parallel, when it did not find the point
+  that they are in each other at.
+
+On a ground that is a lot larger than what stands on it, that is told to be too deep by up to
+2 millionths of the ground's size: 0.02 mm on 20 m, 0.3 mm on 200 m and 4 mm on 2 km.
 
 It needs more stack than a `Task` has when it is not told, which is 4 KB: see
 [What it costs](#what-it-costs).
@@ -192,10 +201,21 @@ Each two types of shapes that are checked against each other take about 4 KB of 
 and the first ones in space 7 KB. A `HullView` for all of them takes that once. It
 needs up to 1.7 KB of stack.
 
-`signed_distance()` takes as long as `distance()` for shapes that are apart, and 2 to 5
-times that when they overlap: the more the deeper they are in each other. It takes 3 to 6 KB
-more flash for each two types of shapes, and none where it is not called. It needs up to
-4.2 KB of stack in space, and 2.2 KB in the plane.
+`signed_distance()` takes as long as `distance()` for shapes that are apart, and longer when
+they overlap: the more the deeper they are in each other. Measured in the same way, for shapes
+that are 0.1 to 0.6 m in size:
+
+| Two of each | up to 5 cm in each other | deeper |
+|---|---|---|
+| rectangles | 33 µs | 36 µs |
+| polygons of 20 corners | 65 µs | 81 µs |
+| boxes in space | 95 µs | 145 µs |
+| hulls of 8 points | 110 µs | 148 µs |
+| hulls of 40 points | 194 µs | 406 µs |
+
+Two shapes of your own with round cores can take 25 times as long as `distance()`. It takes 4
+to 7 KB more flash for each two types of shapes, and none where it is not called. It needs up to
+4.6 KB of stack in space, and 2.4 KB in the plane.
 
 A circle or a sphere round each shape, checked first, is cheaper still when there are
 many pairs.

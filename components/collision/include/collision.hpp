@@ -119,7 +119,7 @@ template <Vector V, Shape<V> A, Shape<V> B>
  *
  * It never returns Known::Overlap. While shapes are apart it takes as long as distance(), and
  * when they overlap mostly 2 to 6 times that, and more for two round cores. It needs more stack,
- * up to 4.2 KB in space and 2.3 KB in the plane, in float: the 4 KB that a Task has when it is not
+ * up to 4.6 KB in space and 2.4 KB in the plane, in float: the 4 KB that a Task has when it is not
  * told are not enough. Code that does not call it does not have it in its flash either.
  *
  * \section collision_ex4 Shapes that overlap
