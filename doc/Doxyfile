@@ -187,6 +187,7 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/qmi8658/example/main/qmi8658_example.cpp \
   $(PROJECT_PATH)/components/qwiicnes/example/main/qwiicnes_example.cpp \
   $(PROJECT_PATH)/components/remote_debug/example/main/remote_debug_example.cpp \
+  $(PROJECT_PATH)/components/render3d/example/main/render3d_example.cpp \
   $(PROJECT_PATH)/components/rmt/example/main/rmt_example.cpp \
   $(PROJECT_PATH)/components/rtps/example/main/rtps_example.cpp \
   $(PROJECT_PATH)/components/rtsp/example/main/rtsp_example.cpp \
@@ -498,6 +499,9 @@ INPUT = \
   $(PROJECT_PATH)/components/qtpy/include/qtpy.hpp \
   $(PROJECT_PATH)/components/qwiicnes/include/qwiicnes.hpp \
   $(PROJECT_PATH)/components/remote_debug/include/remote_debug.hpp \
+  $(PROJECT_PATH)/components/render3d/include/render3d.hpp \
+  $(PROJECT_PATH)/components/render3d/include/render3d_shapes.hpp \
+  $(PROJECT_PATH)/components/render3d/include/render3d_types.hpp \
   $(PROJECT_PATH)/components/rmt/include/rmt.hpp \
   $(PROJECT_PATH)/components/rmt/include/rmt_encoder.hpp \
   $(PROJECT_PATH)/components/rtps/include/rtps_participant.hpp \

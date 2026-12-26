@@ -1,0 +1,1029 @@
+// Host tests of the renderer. The judge shares nothing with it: for the middle of each pixel it
+// follows the line of sight in double, looks for the nearest triangle on it, and works out what
+// is to be seen there. A pixel may also be what is to be seen a hair beside its middle, as at the
+// edges, and between two pixels of a texture, either is right.
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <iterator>
+#include <limits>
+#include <map>
+#include <new>
+#include <numbers>
+#include <numeric>
+#include <random>
+#include <thread>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "render3d.hpp"
+#include "render3d_shapes.hpp"
+
+using espp::Quaternion;
+using espp::render3d::Camera;
+using espp::render3d::Frame;
+using espp::render3d::Light;
+using espp::render3d::Material;
+using espp::render3d::Mesh;
+using espp::render3d::Renderer;
+using espp::render3d::rgb565;
+using espp::render3d::Shape;
+using espp::render3d::Texture;
+using espp::render3d::Vertex;
+using V = espp::Vector3d<float>;
+using D = espp::Vector3d<double>;
+
+namespace {
+std::atomic<size_t> g_allocations{0};
+} // namespace
+
+// count what the test allocates, to check that drawing does not
+void *operator new(std::size_t size) {
+  g_allocations++;
+  if (void *p = std::malloc(size > 0 ? size : 1))
+    return p;
+  throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, std::size_t) noexcept { std::free(p); }
+
+namespace {
+constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
+constexpr float kInfinity = std::numeric_limits<float>::infinity();
+constexpr uint16_t kNothing = 0x0821; // a background that nothing else has
+
+struct Thing {
+  Mesh mesh{};
+  Frame frame{};
+  Material material{};
+};
+struct Scene {
+  Camera camera{};
+  Light light{};
+  std::vector<Thing> things{};
+};
+
+/// A whole picture, with a margin round its buffers that nothing may write to.
+struct Picture {
+  int width{0}, height{0};
+  std::vector<uint16_t> pixels{};
+  Renderer::Counts counts{};
+  uint16_t at(int x, int y) const { return pixels[static_cast<size_t>(y * width + x)]; }
+};
+Picture draw(const Scene &scene, Renderer &renderer) {
+  constexpr size_t kMargin = 64;
+  constexpr uint16_t kMark = 0xa55a;
+  const auto &config = renderer.config();
+  Picture picture{.width = config.width, .height = config.height};
+  picture.pixels.resize(static_cast<size_t>(config.width * config.height));
+  std::vector<uint16_t> pixels(renderer.strip_pixels() + 2 * kMargin, kMark), depths = pixels;
+  const size_t allocated = g_allocations;
+  renderer.begin(scene.camera, scene.light);
+  for (const auto &thing : scene.things)
+    renderer.draw(thing.mesh, thing.frame, thing.material);
+  bool good = true;
+  for (size_t strip = 0; strip < renderer.strips(); strip++) {
+    const size_t count =
+        static_cast<size_t>(renderer.lines(strip)) * static_cast<size_t>(config.width);
+    good = good && renderer.render(strip, std::span(pixels).subspan(kMargin, count),
+                                   std::span(depths).subspan(kMargin, count));
+    std::copy_n(pixels.begin() + kMargin, count,
+                picture.pixels.begin() + renderer.first_line(strip) * config.width);
+    for (const auto *buffer : {&pixels, &depths}) {
+      good =
+          good &&
+          std::all_of(buffer->begin(), buffer->begin() + kMargin,
+                      [&](uint16_t v) { return v == kMark; }) &&
+          std::all_of(buffer->begin() + static_cast<std::ptrdiff_t>(kMargin + count), buffer->end(),
+                      [&](uint16_t v) { return v == kMark || strip + 1 == renderer.strips(); });
+    }
+  }
+  CHECK(g_allocations == allocated);
+  CHECK(good);
+  picture.counts = renderer.counts();
+  return picture;
+}
+Renderer::Config config_of(int width = 80, int height = 60, int strip_height = 16) {
+  return {.width = width,
+          .height = height,
+          .strip_height = strip_height,
+          .max_vertices = 20000,
+          .max_triangles = 20000,
+          .background = kNothing};
+}
+Picture draw(const Scene &scene, const Renderer::Config &config = config_of()) {
+  Renderer renderer(config);
+  REQUIRE(renderer.is_valid());
+  return draw(scene, renderer);
+}
+
+/// How many pixels are not the same in both.
+size_t differing(const std::vector<uint16_t> &a, const std::vector<uint16_t> &b) {
+  if (a.size() != b.size())
+    return std::max(a.size(), b.size());
+  size_t count = 0;
+  for (size_t i = 0; i < a.size(); i++)
+    count += a[i] != b[i];
+  return count;
+}
+size_t differing(const Picture &a, const Picture &b) { return differing(a.pixels, b.pixels); }
+
+D exact(const V &v) { return D(v.x(), v.y(), v.z()); }
+
+/// What the judge sees along a line through a point of the picture: colors that are right there,
+/// how far away it is, and what is behind it if that is about as near.
+struct Seen {
+  double z{std::numeric_limits<double>::infinity()};
+  std::array<double, 3> low{}, high{}; ///< the color, 0 to 1 each, is from one to the other
+};
+std::array<double, 3> channels(uint16_t c) {
+  return {(c >> 11) / 31.0, ((c >> 5) & 63) / 63.0, (c & 31) / 31.0};
+}
+/// A triangle as the camera sees it.
+struct Facet {
+  const Thing *thing{nullptr};
+  std::array<const Vertex *, 3> vertices{};
+  std::array<D, 3> at{};            ///< its corners, x to the right, y down and z ahead
+  std::array<double, 3> bright{};   ///< and how much light falls on them
+  std::array<uint16_t, 3> colors{}; ///< without a texture
+};
+std::vector<Facet> facets_of(const Scene &scene) {
+  const auto turned = [](const Frame &f, const D &v) {
+    return exact(f.axes[0]) * v.x() + exact(f.axes[1]) * v.y() + exact(f.axes[2]) * v.z();
+  };
+  const Frame &camera = scene.camera.frame;
+  const D toward = exact(scene.light.direction).normalized();
+  const double ambient = std::clamp(double(scene.light.ambient), 0.0, 1.0);
+  std::vector<Facet> facets;
+  for (const auto &thing : scene.things) {
+    const auto &of = thing.mesh.triangles;
+    for (size_t t = 0; t + 2 < of.size(); t += 3) {
+      Facet facet{.thing = &thing};
+      for (size_t i = 0; i < 3; i++) {
+        const Vertex &vertex = thing.mesh.vertices[of[t + i]];
+        const D way = exact(thing.frame.origin) + turned(thing.frame, exact(vertex.position)) -
+                      exact(camera.origin);
+        facet.vertices[i] = &vertex;
+        facet.at[i] = D(exact(camera.axes[0]).dot(way), exact(camera.axes[1]).dot(way),
+                        exact(camera.axes[2]).dot(way));
+        const double facing = turned(thing.frame, exact(vertex.normal)).dot(toward);
+        facet.bright[i] =
+            thing.material.lit ? ambient + (1 - ambient) * std::clamp(facing, 0.0, 1.0) : 1.0;
+        facet.colors[i] =
+            thing.mesh.colors.empty() ? thing.material.color : thing.mesh.colors[of[t + i]];
+      }
+      facets.push_back(facet);
+    }
+  }
+  return facets;
+}
+std::vector<Seen> look(const std::vector<Facet> &facets, const Camera &camera, int width,
+                       int height, double px, double py) {
+  const double slope = std::tan(double(camera.field_of_view) / 2) / (height / 2.0);
+  const D way((px - width / 2.0) * slope, (py - height / 2.0) * slope, 1);
+  std::vector<Seen> all;
+  for (const auto &facet : facets) {
+    const auto &[a, b, c] = facet.at;
+    const Material &material = facet.thing->material;
+    const D ab = b - a, ac = c - a, across = way.cross(ac);
+    const double volume = ab.dot(across);
+    // (against the way is seen from outside)
+    if (!(std::abs(volume) > 0) || (volume < 0 && !material.two_sided))
+      continue;
+    const D from = a * -1.0;
+    const double s = from.dot(across) / volume;
+    if (!(s >= 0 && s <= 1))
+      continue;
+    const D q = from.cross(ab);
+    const double r = way.dot(q) / volume, z = ac.dot(q) / volume;
+    if (!(r >= 0 && s + r <= 1 && z >= double(camera.nearest) && z <= double(camera.furthest)))
+      continue;
+    const auto mix = [&](double at_a, double at_b, double at_c) {
+      return at_a + (at_b - at_a) * s + (at_c - at_a) * r;
+    };
+    // Light and colors go evenly over the picture, not over the surface. In a triangle that has
+    // to be cut they do in each of its parts, so all there is to say is that they are between
+    // those of its corners
+    const double pa = (1 - s - r) * a.z() / z, pb = s * b.z() / z, pc = r * c.z() / z;
+    const bool in_parts = std::any_of(facet.at.begin(), facet.at.end(), [&](const D &p) {
+      return !(p.z() >= double(camera.nearest) && p.z() <= double(camera.furthest) &&
+               std::abs(p.x()) < 4095 * slope * p.z() && std::abs(p.y()) < 4095 * slope * p.z());
+    });
+    const auto even = [&](double at_a, double at_b, double at_c) {
+      if (in_parts)
+        return std::array{std::min({at_a, at_b, at_c}), std::max({at_a, at_b, at_c})};
+      const double at = at_a * pa + at_b * pb + at_c * pc;
+      return std::array{at, at};
+    };
+    Seen seen{.z = z};
+    const auto &v = facet.vertices;
+    const auto &bright = facet.bright;
+    if (const auto *texture = material.texture) {
+      const auto texel = [](double share, int size) {
+        const auto i = static_cast<int64_t>(std::floor(share * size));
+        return static_cast<size_t>(((i % size) + size) % size);
+      };
+      const size_t x = texel(mix(v[0]->u, v[1]->u, v[2]->u), texture->width());
+      const size_t y = texel(mix(v[0]->v, v[1]->v, v[2]->v), texture->height());
+      const uint16_t color = texture->texels[y * static_cast<size_t>(texture->width()) + x];
+      if (texture->transparent && color == *texture->transparent)
+        continue;
+      const auto light = even(bright[0], bright[1], bright[2]);
+      const auto full = channels(color);
+      for (size_t i = 0; i < 3; i++) { // (and how bright is one of 1/32 to 32/32)
+        seen.low[i] = full[i] * (light[0] - 1 / 32.0);
+        seen.high[i] = full[i] * (light[1] + 1 / 32.0);
+      }
+    } else {
+      const std::array full{channels(facet.colors[0]), channels(facet.colors[1]),
+                            channels(facet.colors[2])};
+      for (size_t i = 0; i < 3; i++) {
+        const auto from_to =
+            even(full[0][i] * bright[0], full[1][i] * bright[1], full[2][i] * bright[2]);
+        seen.low[i] = from_to[0];
+        seen.high[i] = from_to[1];
+      }
+    }
+    all.push_back(seen);
+  }
+  std::sort(all.begin(), all.end(), [](const Seen &a, const Seen &b) { return a.z < b.z; });
+  // what is as near as makes no difference to a depth
+  if (!all.empty()) {
+    const double least = all.front().z;
+    std::erase_if(all, [&](const Seen &s) { return s.z > least * (1 + 1.0 / 1500); });
+  }
+  return all;
+}
+
+/// How many pixels are not what the judge sees at their middle or `beside` it.
+struct Judged {
+  int wrong{0}, seen{0};
+  int x{-1}, y{-1}; ///< the first that is wrong
+};
+Judged judge(const Scene &scene, const Picture &picture) {
+  Judged judged;
+  const auto facets = facets_of(scene);
+  for (int y = 0; y < picture.height; y++) {
+    for (int x = 0; x < picture.width; x++) {
+      const uint16_t pixel = picture.at(x, y);
+      const auto is = channels(pixel);
+      const auto fits = [&](double dx, double dy) {
+        const auto all =
+            look(facets, scene.camera, picture.width, picture.height, x + 0.5 + dx, y + 0.5 + dy);
+        if (all.empty())
+          return pixel == kNothing;
+        return std::any_of(all.begin(), all.end(), [&](const Seen &seen) {
+          // (rounded to 8 bits, and then to 5 or 6: dark ones down and bright ones up)
+          for (size_t i = 0; i < 3; i++) {
+            const double step = i == 1 ? 1 / 63.0 : 1 / 31.0;
+            if (is[i] > seen.high[i] + (seen.high[i] + 0.1) * step + 0.003 ||
+                is[i] < seen.low[i] - (1.1 - seen.low[i]) * step - 0.003)
+              return false;
+          }
+          return true;
+        });
+      };
+      judged.seen += pixel != kNothing;
+      bool good = fits(0, 0);
+      // (what is on a texture may be off by up to 1/4 of a pixel along a line, but not where it
+      // ends)
+      for (const double far : {0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3}) {
+        for (const double x_off : {-far, 0.0, far}) {
+          for (const double y_off : {-std::min(far, 0.02), 0.0, std::min(far, 0.02)})
+            good = good || fits(x_off, y_off);
+        }
+      }
+      if (good)
+        continue;
+      if (judged.wrong++ == 0) {
+        judged.x = x;
+        judged.y = y;
+      }
+    }
+  }
+  return judged;
+}
+
+class Random {
+public:
+  explicit Random(uint32_t seed)
+      : engine_(seed) {}
+  float operator()(float low = -1, float high = 1) {
+    return low + (high - low) * static_cast<float>(engine_() >> 8) / 16777216.0f;
+  }
+  size_t below(size_t n) { return engine_() % n; }
+  V vector(float most = 1) { return V((*this)(), (*this)(), (*this)()) * most; }
+  Frame frame(const V &at) {
+    V axis = vector();
+    if (!(axis.magnitude_squared() > 0.01f))
+      axis = V::unit_x();
+    return Frame::from(at, Quaternion<float>::from_axis_angle(axis.normalized(), (*this)(-3, 3)));
+  }
+
+private:
+  std::mt19937 engine_;
+};
+
+/// A texture of 2^log2 pixels each way, each of them unlike those beside it.
+std::vector<uint16_t> pattern(int log2_width, int log2_height, uint32_t seed = 3) {
+  Random random(seed);
+  std::vector<uint16_t> texels(size_t(1) << (log2_width + log2_height));
+  std::generate(texels.begin(), texels.end(),
+                [&] { return static_cast<uint16_t>(random.below(65536)); });
+  return texels;
+}
+Camera camera_at(const V &from, const V &at = {}) {
+  Camera camera = Camera::looking(from, at);
+  camera.nearest = 0.1f;
+  camera.furthest = 200;
+  return camera;
+}
+} // namespace
+
+TEST_CASE("a box is where it should be, as large and as bright") {
+  const Shape box = espp::render3d::make_box(V(1, 1, 1));
+  Scene scene{.camera = camera_at(V(0, 0, 5)),
+              .light = {.direction = V(0, 0, 1), .ambient = 0.2f},
+              .things = {{.mesh = box.mesh(), .material = {.color = rgb565(255, 0, 0)}}}};
+  scene.camera.field_of_view = 2 * std::atan(0.5f); // 1 high at a distance of 1
+  const auto picture = draw(scene, config_of(100, 100));
+  // its near side is 4 away and 2 high: 50 of the 100 lines
+  int across = 0, down = 0;
+  for (int i = 0; i < 100; i++) {
+    across += picture.at(i, 50) != kNothing;
+    down += picture.at(50, i) != kNothing;
+  }
+  CHECK(across == 50);
+  CHECK(down == 50);
+  CHECK(picture.at(25, 50) == rgb565(255, 0, 0)); // full in the light
+  CHECK(picture.at(24, 50) == kNothing);
+  CHECK(picture.at(50, 25) == rgb565(255, 0, 0));
+  CHECK(picture.at(50, 24) == kNothing);
+  CHECK(picture.counts.triangles == 12);
+  CHECK(picture.counts.triangles_drawn == 2);
+  // turned away from the light only the ambient is left, 1/5
+  scene.light.direction = V(0, 0, -1);
+  CHECK((draw(scene, config_of(100, 100)).at(50, 50) >> 11) == 6);
+  scene.things[0].material.lit = false;
+  CHECK(draw(scene, config_of(100, 100)).at(50, 50) == rgb565(255, 0, 0));
+}
+
+TEST_CASE("up is up, right is right, and what is nearer hides what is behind it") {
+  const Shape box = espp::render3d::make_box(V(0.2f, 0.2f, 0.2f));
+  const auto thing = [&](const V &at, uint16_t color) {
+    return Thing{box.mesh(), {.origin = at}, {.color = color, .lit = false}};
+  };
+  constexpr uint16_t kRed = 0xf800, kGreen = 0x07e0, kBlue = 0x001f, kWhite = 0xffff;
+  // seen from +z, x is to the right and y up
+  Scene scene{.camera = camera_at(V(0, 0, 4)),
+              .things = {thing(V(1, 0, 0), kRed), thing(V(0, 1, 0), kGreen),
+                         thing(V(0, 0, 0), kBlue), thing(V(0, 0, -1), kWhite)}};
+  for (int order = 0; order < 2; order++) {
+    const auto picture = draw(scene);
+    const auto where = [&](uint16_t color) {
+      double x = 0, y = 0;
+      int count = 0;
+      for (int i = 0; i < picture.height; i++) {
+        for (int j = 0; j < picture.width; j++) {
+          if (picture.at(j, i) != color)
+            continue;
+          x += j - (picture.width - 1) / 2.0;
+          y += i - (picture.height - 1) / 2.0;
+          count++;
+        }
+      }
+      return std::array{x / count, y / count, double(count)};
+    };
+    CHECK(where(kRed)[0] > 10);
+    CHECK(std::abs(where(kRed)[1]) < 1);
+    CHECK(where(kGreen)[1] < -10);
+    CHECK(std::abs(where(kGreen)[0]) < 1);
+    CHECK(std::abs(where(kBlue)[0]) < 1);
+    CHECK(where(kWhite)[2] == 0); // right behind the blue one
+    std::reverse(scene.things.begin(), scene.things.end());
+  }
+}
+
+TEST_CASE("random scenes are what the judge sees") {
+  const auto small = pattern(3, 2), large = pattern(5, 6), leaf = pattern(4, 4, 9);
+  const Texture textures[] = {{small.data(), 3, 2}, {large.data(), 5, 6}, {leaf.data(), 4, 4}};
+  int seen = 0, wrong = 0;
+  for (uint32_t seed = 0; seed < 40; seed++) {
+    Random random(seed);
+    std::vector<Shape> shapes;
+    std::vector<std::vector<uint16_t>> colors;
+    std::vector<Texture> cut_out;
+    shapes.reserve(16);
+    colors.reserve(16);
+    cut_out.reserve(16);
+    Scene scene{.camera = camera_at(random.vector(3) + V(0, 0, 5), random.vector()),
+                .light = {.direction = random.vector(), .ambient = random(0, 1)}};
+    scene.camera.field_of_view = random(0.3f, 2.2f);
+    scene.camera.nearest = random(0.05f, 1);
+    if (random.below(3) == 0)
+      scene.camera.furthest = random(4, 9);
+    const size_t things = 1 + random.below(8);
+    for (size_t i = 0; i < things; i++) {
+      switch (random.below(4)) {
+      case 0:
+        shapes.push_back(
+            espp::render3d::make_box(V(random(0.1f, 2), random(0.1f, 2), random(0.1f, 2)),
+                                     random.vector(), random(0.2f, 3)));
+        break;
+      case 1:
+        shapes.push_back(espp::render3d::make_ball(random(0.2f, 1.5f), random.vector(),
+                                                   4 + int(random.below(20))));
+        break;
+      case 2:
+        shapes.push_back(espp::render3d::make_floor(random(1, 20), random(1, 20), random(0.5f, 12),
+                                                    1 + int(random.below(6))));
+        break;
+      default: { // triangles anywhere, near the camera and behind it as well
+        Shape soup;
+        for (uint16_t k = 0; k < 12; k++) {
+          soup.vertices.push_back({.position = random.vector(6),
+                                   .normal = random.vector().normalized(),
+                                   .u = random(-2, 2),
+                                   .v = random(-2, 2)});
+          soup.triangles.push_back(k);
+        }
+        shapes.push_back(soup);
+      }
+      }
+      Thing thing{.mesh = shapes.back().mesh(),
+                  .frame = random.frame(random.vector(2)),
+                  .material = {.color = static_cast<uint16_t>(random.below(65536)),
+                               .lit = random.below(3) > 0,
+                               .two_sided = random.below(3) == 0}};
+      const size_t look = random.below(5);
+      if (look < 3) {
+        thing.material.texture = &textures[look];
+        if (random.below(3) == 0) { // without one of its colors
+          cut_out.push_back(textures[look]);
+          cut_out.back().transparent = textures[look].texels[random.below(16)];
+          thing.material.texture = &cut_out.back();
+        }
+      } else if (look == 3) {
+        colors.emplace_back();
+        for (size_t k = 0; k < shapes.back().vertices.size(); k++)
+          colors.back().push_back(static_cast<uint16_t>(random.below(65536)));
+        thing.mesh.colors = colors.back();
+      }
+      scene.things.push_back(thing);
+    }
+    const auto picture = draw(scene, config_of(64, 48, 1 + int(random.below(48))));
+    CHECK(picture.counts.left_out == 0);
+    const auto judged = judge(scene, picture);
+    CAPTURE(seed);
+    CAPTURE(judged.x);
+    CAPTURE(judged.y);
+    // (a few, where dozens of a texture's pixels are in one of the picture's: any may be seen)
+    CHECK(judged.wrong <= 12);
+    wrong += judged.wrong;
+    seen += judged.seen;
+  }
+  CHECK(seen > 40000);
+  CHECK(wrong < seen / 3000);
+}
+
+namespace {
+/// A room with a few things in it, seen from inside.
+struct Room {
+  std::vector<uint16_t> texels = pattern(4, 4);
+  Texture texture{texels.data(), 4, 4};
+  Shape walls = espp::render3d::make_box(V(6, 3, 6), {}, 4), ball = espp::render3d::make_ball(0.8f),
+        crate = espp::render3d::make_box(V(0.7f, 0.7f, 0.7f)),
+        bar = espp::render3d::make_capsule(V(-1, 0, 0), V(1, 0.5f, 0), 0.2f);
+  std::vector<uint16_t> inward{};
+  Scene scene{};
+  explicit Room(uint32_t seed) {
+    for (size_t i = 0; i + 2 < walls.triangles.size(); i += 3)
+      inward.insert(inward.end(),
+                    {walls.triangles[i], walls.triangles[i + 2], walls.triangles[i + 1]});
+    Random random(seed);
+    scene.camera = camera_at(random.vector(2.5f), random.vector(2));
+    scene.things.push_back(
+        {Mesh::of(walls.vertices, inward), {}, {.texture = &texture, .lit = false}});
+    for (int i = 0; i < 6; i++) {
+      const Shape &shape = i % 3 == 0 ? ball : (i % 3 == 1 ? crate : bar);
+      scene.things.push_back({shape.mesh(),
+                              random.frame(random.vector(3)),
+                              {.texture = i % 2 ? &texture : nullptr,
+                               .color = static_cast<uint16_t>(random.below(65536))}});
+    }
+  }
+};
+} // namespace
+
+TEST_CASE("a picture is the same in strips of any height, and by two tasks at once") {
+  for (uint32_t seed = 0; seed < 6; seed++) {
+    const Room room(seed);
+    const auto whole = draw(room.scene, config_of(120, 90, 90));
+    CHECK(std::none_of(whole.pixels.begin(), whole.pixels.end(),
+                       [](uint16_t p) { return p == kNothing; })); // there is a wall everywhere
+    for (const int height : {1, 7, 32, 89, 500}) {
+      CAPTURE(height);
+      CHECK(differing(draw(room.scene, config_of(120, 90, height)), whole) == 0);
+    }
+    Renderer renderer(config_of(120, 90, 8));
+    renderer.begin(room.scene.camera, room.scene.light);
+    for (const auto &thing : room.scene.things)
+      renderer.draw(thing.mesh, thing.frame, thing.material);
+    std::vector<uint16_t> pixels(120 * 96);
+    std::atomic<size_t> next{0};
+    const auto work = [&] {
+      std::vector<uint16_t> depths(renderer.strip_pixels());
+      for (size_t strip; (strip = next++) < renderer.strips();)
+        renderer.render(strip, std::span(pixels).subspan(strip * 120 * 8, 120 * 8), depths);
+    };
+    std::thread other(work);
+    work();
+    other.join();
+    pixels.resize(whole.pixels.size());
+    CHECK(differing(pixels, whole.pixels) == 0);
+  }
+}
+
+TEST_CASE("the order that things are drawn in makes no difference") {
+  for (uint32_t seed = 10; seed < 20; seed++) {
+    Room room(seed);
+    const auto one = draw(room.scene);
+    std::reverse(room.scene.things.begin(), room.scene.things.end());
+    CHECK(differing(draw(room.scene), one) == 0);
+    std::rotate(room.scene.things.begin(), room.scene.things.begin() + 3, room.scene.things.end());
+    CHECK(differing(draw(room.scene), one) == 0);
+  }
+}
+
+TEST_CASE("triangles that share an edge leave no gap and do not overlap") {
+  // A bumpy sheet over the whole picture, each of its triangles in a color of its own, and not so
+  // bumpy that any of it is behind another. Every second time so near that many of them are cut
+  constexpr int kSide = 24;
+  // (the last few are ones in which it showed that an edge was not cut at the same point twice)
+  std::vector<uint32_t> seeds(40);
+  std::iota(seeds.begin(), seeds.end(), 0);
+  seeds.insert(seeds.end(), {1317, 12113, 14533, 15231, 15931, 30375});
+  for (const uint32_t seed : seeds) {
+    Random random(seed);
+    std::vector<Vertex> vertices;
+    std::vector<uint16_t> triangles, colors;
+    std::vector<std::array<V, 3>> pieces;
+    const bool close = seed % 2;
+    std::array<std::array<V, kSide + 1>, kSide + 1> corners;
+    for (int y = 0; y <= kSide; y++) {
+      for (int x = 0; x <= kSide; x++) {
+        const bool rim = x == 0 || y == 0 || x == kSide || y == kSide;
+        const float move = rim ? 0 : 0.2f;
+        corners[size_t(y)][size_t(x)] =
+            V(float(x) - kSide / 2 + move * random(), float(y) - kSide / 2 + move * random(),
+              random(-0.1f, 0.1f));
+      }
+    }
+    for (int y = 0; y < kSide; y++) {
+      for (int x = 0; x < kSide; x++) {
+        const auto at = [&](int i, int j) { return corners[size_t(y + j)][size_t(x + i)]; };
+        pieces.push_back({at(0, 0), at(1, 0), at(1, 1)});
+        pieces.push_back({at(0, 0), at(1, 1), at(0, 1)});
+      }
+    }
+    for (const auto &piece : pieces) {
+      const auto color = static_cast<uint16_t>(0x1000 + pieces.size() - triangles.size() / 3);
+      for (const V &corner : piece) {
+        triangles.push_back(static_cast<uint16_t>(vertices.size()));
+        vertices.push_back({.position = corner, .normal = V::unit_z()});
+        colors.push_back(color);
+      }
+    }
+    const V below(random(), random(), 0), beside = random.vector(close ? 0.08f : 1);
+    Scene scene{
+        .camera = camera_at(below + V(beside.x(), beside.y(), close ? 0.35f : 4), below),
+        .things = {{Mesh::of(vertices, triangles, colors), {}, {.lit = false, .two_sided = true}}}};
+    scene.camera.nearest = close ? 0.3f : 0.1f;
+    scene.camera.field_of_view = 1.0f;
+    const auto picture = draw(scene, config_of(160, 120, 40));
+    CAPTURE(seed);
+    if (!close) // (from near by one looks through it)
+      CHECK(std::count(picture.pixels.begin(), picture.pixels.end(), kNothing) == 0);
+    // each pixel is of one triangle: whichever is drawn first, it is the same one
+    for (size_t i = 0; i < triangles.size() / 2; i += 3) {
+      for (size_t k = 0; k < 3; k++)
+        std::swap(triangles[i + k], triangles[triangles.size() - 3 - i + k]);
+    }
+    CHECK(differing(draw(scene, config_of(160, 120, 40)), picture) == 0);
+  }
+}
+
+TEST_CASE("what is behind the camera, beside the picture or too far away is not drawn") {
+  const Shape ball = espp::render3d::make_ball(1);
+  Scene scene{.camera = camera_at(V(0, 0, 0), V(0, 0, 1)), .things = {{.mesh = ball.mesh()}}};
+  scene.camera.furthest = 50;
+  const auto drawn = [&](const V &at) {
+    scene.things[0].frame.origin = at;
+    const auto picture = draw(scene);
+    const auto pixels = std::count_if(picture.pixels.begin(), picture.pixels.end(),
+                                      [](uint16_t p) { return p != kNothing; });
+    CHECK((picture.counts.meshes_drawn == 1) == (pixels > 0));
+    return pixels;
+  };
+  CHECK(drawn(V(0, 0, 5)) > 100);
+  CHECK(drawn(V(0, 0, -5)) == 0);
+  CHECK(drawn(V(0, 0, 60)) == 0);
+  CHECK(drawn(V(0, 0, 50)) > 0); // half of it is in reach
+  CHECK(drawn(V(20, 0, 5)) == 0);
+  CHECK(drawn(V(0, -20, 5)) == 0);
+  // from inside there is nothing to see of it, but with both sides all round
+  CHECK(drawn(V(0, 0, 0)) == 0);
+  scene.things[0].material.two_sided = true;
+  CHECK(drawn(V(0, 0, 0)) == 80 * 60);
+}
+
+TEST_CASE("a thing at the rim of the view is drawn as far as it is in view") {
+  Random random(8);
+  int partly = 0;
+  for (int n = 0; n < 400; n++) {
+    const Shape ball = espp::render3d::make_ball(random(0.1f, 2), random.vector(), 8);
+    Scene scene{.camera = camera_at(V(), random.vector()), .things = {{.mesh = ball.mesh()}}};
+    scene.camera.furthest = 6;
+    scene.camera.nearest = 0.5f;
+    scene.things[0].frame = random.frame(random.vector(7));
+    scene.things[0].material.two_sided = true;
+    const auto picture = draw(scene);
+    scene.things[0].mesh.radius = 100; // now it is looked at in any case
+    CHECK(differing(draw(scene), picture) == 0);
+    const auto seen =
+        picture.pixels.size() -
+        static_cast<size_t>(std::count(picture.pixels.begin(), picture.pixels.end(), kNothing));
+    partly += seen > 0 && seen < 200;
+  }
+  CHECK(partly > 20);
+}
+
+TEST_CASE("a texture is upright, repeats, and may leave pixels out") {
+  constexpr uint16_t kRed = 0xf800, kGreen = 0x07e0, kBlue = 0x001f, kWhite = 0xffff;
+  const std::array<uint16_t, 4> texels{kRed, kGreen, kBlue, kWhite};
+  Texture texture{texels.data(), 1, 1};
+  const Shape box = espp::render3d::make_box(V(1, 1, 1));
+  Scene scene{.camera = camera_at(V(0, 0, 4)),
+              .things = {{.mesh = box.mesh(), .material = {.texture = &texture, .lit = false}}}};
+  auto picture = draw(scene);
+  CHECK(picture.at(30, 20) == kRed);
+  CHECK(picture.at(50, 20) == kGreen);
+  CHECK(picture.at(30, 40) == kBlue);
+  CHECK(picture.at(50, 40) == kWhite);
+  texture.transparent = kGreen;
+  picture = draw(scene);
+  CHECK(picture.at(30, 20) == kRed);
+  CHECK(picture.at(50, 20) == kNothing); // (the far side is seen from behind)
+  constexpr uint16_t kYellow = 0xffe0;
+  scene.things.push_back({.mesh = box.mesh(),
+                          .frame = {.origin = V(0, 0, -4)},
+                          .material = {.color = kYellow, .lit = false}});
+  picture = draw(scene);
+  CHECK(picture.at(30, 20) == kRed);
+  CHECK(picture.at(45, 25) == kYellow); // what is behind it shows there
+  scene.things.pop_back();
+  // the same three times across and down
+  texture.transparent.reset();
+  const Shape thrice = espp::render3d::make_box(V(1, 1, 1), {}, 3);
+  scene.things[0].mesh = thrice.mesh();
+  picture = draw(scene, config_of(240, 240));
+  int changes = 0;
+  for (int x = 60; x < 180; x++)
+    changes += picture.at(x, 90) != picture.at(x + 1, 90) && picture.at(x + 1, 90) != kNothing &&
+               picture.at(x, 90) != kNothing;
+  CHECK(changes == 5);
+  // and a long way on it is the same again, also a large one
+  const auto many = pattern(8, 8);
+  const Texture large{many.data(), 8, 8};
+  scene.things[0].material.texture = &large;
+  Shape beyond = box;
+  for (auto &vertex : beyond.vertices) {
+    vertex.u += 300;
+    vertex.v -= 500;
+  }
+  scene.things[0].mesh = box.mesh();
+  picture = draw(scene);
+  scene.things[0].mesh = beyond.mesh();
+  CHECK(differing(draw(scene), picture) < 30); // (300.1 is not as exact as 0.1)
+}
+
+TEST_CASE("each vertex can have a color of its own") {
+  constexpr uint16_t kRed = 0xf800, kBlue = 0x001f;
+  const Shape box = espp::render3d::make_box(V(1, 1, 1));
+  std::vector<uint16_t> colors;
+  std::transform(box.vertices.begin(), box.vertices.end(), std::back_inserter(colors),
+                 [](const Vertex &vertex) { return vertex.position.x() < 0 ? kRed : kBlue; });
+  Scene scene{.camera = camera_at(V(0, 0, 4)),
+              .things = {{.mesh = Mesh::of(box.vertices, box.triangles, colors),
+                          .material = {.lit = false}}}};
+  const auto picture = draw(scene, config_of(240, 180));
+  int last = 32, first = 0;
+  for (int x = 0; x < 240; x++) {
+    const uint16_t pixel = picture.at(x, 90);
+    if (pixel == kNothing)
+      continue;
+    const int red = pixel >> 11, blue = pixel & 31;
+    CHECK(((pixel >> 5) & 63) == 0);
+    CHECK(red <= last);
+    CHECK(std::abs(red + blue - 31) <= 1);
+    first = last == 32 ? red : first;
+    last = red;
+  }
+  CHECK(first == 31);
+  CHECK(last == 0);
+}
+
+TEST_CASE("the display's byte order, and a picture that is drawn on") {
+  const Room room(3);
+  Scene scene = room.scene;
+  scene.things.erase(scene.things.begin()); // without the walls
+  auto config = config_of(75, 50, 11);
+  const auto plain = draw(scene, config);
+  config.swap_bytes = true;
+  const auto swapped = draw(scene, config);
+  bool same = true;
+  for (size_t i = 0; i < plain.pixels.size(); i++)
+    same = same && swapped.pixels[i] == uint16_t(plain.pixels[i] << 8 | plain.pixels[i] >> 8);
+  CHECK(same);
+  config = config_of(75, 50, 50);
+  config.background.reset();
+  Renderer renderer(config);
+  std::vector<uint16_t> pixels(75 * 50), depths(75 * 50);
+  for (size_t i = 0; i < pixels.size(); i++)
+    pixels[i] = static_cast<uint16_t>(i);
+  renderer.begin(scene.camera, scene.light);
+  for (const auto &thing : scene.things)
+    renderer.draw(thing.mesh, thing.frame, thing.material);
+  REQUIRE(renderer.render(0, pixels, depths));
+  int kept = 0;
+  for (size_t i = 0; i < pixels.size(); i++) {
+    CHECK(pixels[i] == (plain.pixels[i] == kNothing ? uint16_t(i) : plain.pixels[i]));
+    kept += plain.pixels[i] == kNothing;
+  }
+  CHECK(kept > 100);
+}
+
+TEST_CASE("what does not fit is left out, and counted") {
+  const Shape ball = espp::render3d::make_ball(1);
+  Scene scene{.camera = camera_at(V(0, 0, 5)), .things = {}};
+  for (int i = 0; i < 10; i++)
+    scene.things.push_back({.mesh = ball.mesh(), .frame = {.origin = V(0.1f * float(i), 0, 0)}});
+  const size_t vertices = ball.vertices.size();
+  auto config = config_of();
+  config.max_vertices = 4 * vertices;
+  auto counts = draw(scene, config).counts;
+  CHECK(counts.meshes == 10);
+  CHECK(counts.meshes_drawn == 4);
+  CHECK(counts.left_out == 6);
+  CHECK(counts.vertices == 4 * vertices);
+  config = config_of();
+  config.max_meshes = 3;
+  counts = draw(scene, config).counts;
+  CHECK(counts.meshes_drawn == 3);
+  CHECK(counts.left_out == 7);
+  config = config_of();
+  config.max_triangles = 50;
+  counts = draw(scene, config).counts;
+  CHECK(counts.triangles_drawn == 50);
+  CHECK(counts.left_out > 0);
+  CHECK(draw(scene, config_of()).counts.left_out == 0);
+  // a triangle that is cut takes a few vertices more, for which there may be no room either
+  const Shape floor = espp::render3d::make_floor(50, 50, 1, 2);
+  const Scene from_above{.camera = camera_at(V(0, 1, 0), V(0, 0, 3)),
+                         .things = {{.mesh = floor.mesh()}}};
+  const size_t all = draw(from_above, config_of()).counts.vertices;
+  CHECK(all > floor.vertices.size() + 10);
+  for (size_t room = floor.vertices.size(); room <= all; room++) {
+    auto tight = config_of();
+    tight.max_vertices = room;
+    const auto found = draw(from_above, tight).counts;
+    CHECK(found.vertices <= room);
+    CHECK((found.left_out == 0) == (room == all));
+  }
+  // it begins anew each time
+  Renderer renderer(config);
+  for (int i = 0; i < 3; i++)
+    CHECK(draw(scene, renderer).counts.triangles_drawn == 50);
+}
+
+TEST_CASE("a renderer in memory of one's own") {
+  const Room room(1);
+  const auto config = config_of(64, 48, 12);
+  const size_t needed = Renderer::memory_needed(config);
+  CHECK(needed > config.max_vertices * 24);
+  CHECK(needed < config.max_vertices * 24 + config.max_triangles * 8 + config.max_meshes * 64);
+  std::vector<std::byte> memory(needed + 64, std::byte{0x5a});
+  for (size_t off = 0; off < 9; off++) { // however it is aligned
+    Renderer renderer(config, std::span(memory).subspan(off, needed));
+    REQUIRE(renderer.is_valid());
+    CHECK(differing(draw(room.scene, renderer), draw(room.scene, config)) == 0);
+    CHECK(std::all_of(memory.begin() + static_cast<std::ptrdiff_t>(off + needed), memory.end(),
+                      [](std::byte b) { return b == std::byte{0x5a}; }));
+    std::fill(memory.begin(), memory.end(), std::byte{0x5a});
+  }
+  CHECK(!Renderer(config, std::span(memory).first(needed - 1)).is_valid());
+  CHECK(!Renderer(config, {}).is_valid());
+}
+
+TEST_CASE("what makes no sense draws nothing, and does no harm") {
+  const Room room(2);
+  for (const auto &config :
+       {Renderer::Config{.width = 0}, Renderer::Config{.height = -5},
+        Renderer::Config{.width = 5000}, Renderer::Config{.strip_height = 0},
+        Renderer::Config{.height = 2000, .strip_height = 2}, Renderer::Config{.max_vertices = 0},
+        Renderer::Config{.max_vertices = 100000}, Renderer::Config{.max_triangles = 0},
+        Renderer::Config{.max_meshes = 0}}) {
+    CHECK(Renderer::memory_needed(config) == 0);
+    Renderer renderer(config);
+    CHECK(!renderer.is_valid());
+    CHECK(renderer.strips() == 0);
+    renderer.begin(room.scene.camera);
+    CHECK(!renderer.draw(room.ball.mesh(), {}));
+    std::vector<uint16_t> pixels(400000), depths(400000);
+    CHECK(!renderer.render(0, pixels, depths));
+  }
+  Renderer renderer(config_of());
+  std::vector<uint16_t> pixels(renderer.strip_pixels()), depths = pixels;
+  CHECK(!renderer.draw(room.ball.mesh(), {})); // before begin()
+  renderer.begin(room.scene.camera);
+  CHECK(!renderer.render(renderer.strips(), pixels, depths));
+  CHECK(!renderer.render(0, std::span(pixels).first(pixels.size() - 1), depths));
+  CHECK(!renderer.render(0, pixels, std::span(depths).first(depths.size() - 1)));
+  CHECK(renderer.render(0, pixels, depths));
+
+  // cameras
+  std::vector<Camera> cameras(9, room.scene.camera);
+  cameras[0].nearest = 0;
+  cameras[1].nearest = -1;
+  cameras[2].furthest = cameras[2].nearest;
+  cameras[3].furthest = cameras[3].nearest * 20000;
+  cameras[4].field_of_view = 0;
+  cameras[5].field_of_view = 3.2f;
+  cameras[6].field_of_view = kNan;
+  cameras[7].nearest = kNan;
+  cameras[8].furthest = kInfinity;
+  for (const auto &camera : cameras) {
+    CHECK(!camera.is_valid());
+    Scene scene = room.scene;
+    scene.camera = camera;
+    CHECK(draw(scene).counts.triangles_drawn == 0);
+  }
+  // a triangle with a vertex that there is not
+  for (const uint16_t which : {uint16_t(24), uint16_t(25), uint16_t(65535)}) {
+    Shape shape = espp::render3d::make_box(V(1, 1, 1));
+    shape.triangles[7] = which;
+    CHECK(draw({.camera = camera_at(V(3, 3, 3)), .things = {{.mesh = shape.mesh()}}})
+              .counts.triangles == 11);
+  }
+  // numbers that are none, or endless, or huge, anywhere
+  Random random(5);
+  int drawn = 0;
+  for (int n = 0; n < 1500; n++) {
+    Shape shape = espp::render3d::make_box(V(1, 1, 1));
+    Scene scene = room.scene;
+    scene.things.resize(2);
+    const float bad =
+        std::array{kNan, kInfinity, -kInfinity, 1e38f, -1e30f, 1e12f}[random.below(6)];
+    const size_t axis = random.below(3);
+    switch (random.below(8)) {
+    case 0:
+      shape.vertices[random.below(24)].position[axis] = bad;
+      break;
+    case 1:
+      shape.vertices[random.below(24)].normal[axis] = bad;
+      break;
+    case 2:
+      shape.vertices[random.below(24)].u = bad;
+      shape.vertices[random.below(24)].v = bad;
+      break;
+    case 3:
+      scene.things[1].frame.origin[axis] = bad;
+      break;
+    case 4:
+      scene.things[1].frame.axes[random.below(3)][axis] = bad;
+      break;
+    case 5:
+      scene.camera.frame.origin[axis] = bad;
+      break;
+    case 6:
+      (random.below(2) ? scene.light.direction[axis] : scene.light.ambient) = bad;
+      break;
+    default:
+      shape.triangles[random.below(36)] = static_cast<uint16_t>(24 + random.below(65000));
+    }
+    scene.things[1].mesh = shape.mesh();
+    if (random.below(2)) // whatever is known of its size
+      scene.things[1].mesh.radius = 3;
+    scene.things[1].material.texture = random.below(2) ? &room.texture : nullptr;
+    drawn += draw(scene).counts.triangles_drawn > 0;
+  }
+  CHECK(drawn > 500);
+}
+
+TEST_CASE("shapes are closed, and their surfaces face out") {
+  const auto closed = [](const Shape &shape) {
+    // each edge once in either direction, by where its ends are
+    const auto key = [&](uint16_t i) {
+      const V &p = shape.vertices[i].position;
+      return std::array{std::lround(p.x() * 1e4f), std::lround(p.y() * 1e4f),
+                        std::lround(p.z() * 1e4f)};
+    };
+    std::map<std::pair<std::array<long, 3>, std::array<long, 3>>, int> edges;
+    for (size_t i = 0; i + 2 < shape.triangles.size(); i += 3) {
+      for (size_t k = 0; k < 3; k++)
+        edges[{key(shape.triangles[i + k]), key(shape.triangles[i + (k + 1) % 3])}]++;
+    }
+    return !edges.empty() && std::all_of(edges.begin(), edges.end(), [&](const auto &edge) {
+      const auto back = edges.find({edge.first.second, edge.first.first});
+      return edge.second == 1 && edge.first.first != edge.first.second && back != edges.end() &&
+             back->second == 1;
+    });
+  };
+  const auto faces_out = [](const Shape &shape, const V &middle_from, const V &middle_to) {
+    bool good = true;
+    for (size_t i = 0; i + 2 < shape.triangles.size(); i += 3) {
+      const Vertex &a = shape.vertices[shape.triangles[i]],
+                   &b = shape.vertices[shape.triangles[i + 1]],
+                   &c = shape.vertices[shape.triangles[i + 2]];
+      const V square = (b.position - a.position).cross(c.position - a.position);
+      const V at = (a.position + b.position + c.position) * (1 / 3.0f);
+      const V way = middle_to - middle_from;
+      const float along =
+          way.magnitude_squared() > 0
+              ? std::clamp((at - middle_from).dot(way) / way.magnitude_squared(), 0.0f, 1.0f)
+              : 0;
+      good = good && square.dot(at - (middle_from + way * along)) > 0;
+      for (const Vertex *v : {&a, &b, &c})
+        good = good && std::abs(v->normal.magnitude() - 1) < 1e-5f && square.dot(v->normal) > 0;
+    }
+    return good;
+  };
+  const V center(0.3f, -2, 1);
+  const Shape box = espp::render3d::make_box(V(1, 2, 0.5f), center);
+  CHECK(box.triangles.size() == 36);
+  CHECK(closed(box));
+  CHECK(faces_out(box, center, center));
+  for (int around = 3; around <= 24; around++) {
+    CAPTURE(around);
+    const Shape ball = espp::render3d::make_ball(0.5f, center, around);
+    CHECK(closed(ball));
+    CHECK(faces_out(ball, center, center));
+    for (const auto &vertex : ball.vertices)
+      CHECK(vertex.position.distance(center) == doctest::Approx(0.5));
+    const V to(1, 1, -1);
+    const Shape bar = espp::render3d::make_capsule(center, to, 0.4f, around);
+    CHECK(closed(bar));
+    CHECK(faces_out(bar, center, to));
+  }
+  const Shape floor = espp::render3d::make_floor(2, 3, 1, 4);
+  CHECK(floor.triangles.size() == 96);
+  CHECK(faces_out(floor, V(0, -1, 0), V(0, -1, 0)));
+
+  // and as large as what collides
+  using espp::collision::Box3;
+  using espp::collision::Capsule3;
+  using espp::collision::Hull3;
+  const auto size = [](const Shape &shape) {
+    const Mesh mesh = shape.mesh();
+    V low = mesh.vertices[0].position, high = low;
+    for (const auto &vertex : mesh.vertices) {
+      CHECK(vertex.position.distance(mesh.center) <= mesh.radius * 1.00001f);
+      for (size_t i = 0; i < 3; i++) {
+        low[i] = std::min(low[i], vertex.position[i]);
+        high[i] = std::max(high[i], vertex.position[i]);
+      }
+    }
+    return high - low;
+  };
+  const V of_box = size(espp::render3d::make_shape(
+      Box3<float>{.half = V(1, 2, 3), .center = center, .radius = 0.5f}));
+  CHECK(of_box.x() == doctest::Approx(3));
+  CHECK(of_box.y() == doctest::Approx(5));
+  CHECK(of_box.z() == doctest::Approx(7));
+  const V of_ball = size(
+      espp::render3d::make_shape(espp::collision::Ball3<float>{.center = center, .radius = 2}));
+  CHECK(of_ball.y() == doctest::Approx(4));
+  const V of_bar = size(espp::render3d::make_shape(
+      Capsule3<float>{.from = V(0, 0, 0), .to = V(0, 3, 0), .radius = 0.5f}));
+  CHECK(of_bar.y() == doctest::Approx(4));
+}
+
+TEST_CASE("the camera") {
+  const Camera camera = Camera::looking(V(1, 2, 3), V(1, 2, 0));
+  CHECK(camera.is_valid());
+  CHECK(camera.frame.axes[0].distance(V(1, 0, 0)) < 1e-6f);  // right
+  CHECK(camera.frame.axes[1].distance(V(0, -1, 0)) < 1e-6f); // down
+  CHECK(camera.frame.axes[2].distance(V(0, 0, -1)) < 1e-6f); // ahead
+  // straight up or down any way round will do
+  for (const V &at : {V(0, 9, 0), V(0, -9, 0)}) {
+    const auto [right, down, ahead] = Camera::looking(V(0, 0, 0), at).frame.axes;
+    CHECK(right.magnitude() == doctest::Approx(1));
+    CHECK(std::abs(right.dot(ahead)) < 1e-6f);
+    CHECK(right.cross(down).distance(ahead) < 1e-6f);
+  }
+}

@@ -183,6 +183,7 @@ jobs:
             components/qwiicnes
             components/reflect_cpp
             components/remote_debug
+            components/render3d
             components/rmt
             components/rtps
             components/rtsp
