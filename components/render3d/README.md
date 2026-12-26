@@ -103,20 +103,23 @@ strip after another until there are none left, each with buffers of its own. The
 
 ## What it costs
 
-**Time** for a picture of 320 x 240 on a QT Py ESP32-S3 at 240 MHz, with the meshes in
+**Time** for a picture of 320 x 240 on an ESP32-S3-BOX-3 at 240 MHz, with the meshes in
 external memory, until its last strip is made:
 
 | What there is to see | triangles | on one core | on two | on two, lit |
 |---|---|---|---|---|
-| a room and a crate, textures all over the picture | 36 | 21 ms | 13 ms | 18 ms |
-| a room full of furniture | 972 | 25 ms | 17 ms | 20 ms |
-| a thing near by | 108 | 13 ms | 9 ms | 11 ms |
-| a figure | 352 | 10 ms | 6 ms | 8 ms |
-| a more detailed one | 628 | 12 ms | 8 ms | 10 ms |
+| a room and a crate, textures all over the picture | 36 | 15 ms | 9 ms | 12 ms |
+| a room full of furniture | 972 | 21 ms | 14 ms | 17 ms |
+| a thing near by | 108 | 12 ms | 7 ms | 9 ms |
+| a figure | 352 | 9 ms | 6 ms | 7 ms |
+| a more detailed one | 628 | 12 ms | 8 ms | 9 ms |
 
-It takes 2 ms more on one core to give the pixels to the display the other way round
-(`Config::swap_bytes`), and 1 ms on two. A display on SPI may take longer than all of that:
-one at 40 MHz takes 31 ms for as many pixels.
+Giving the pixels to the display the other way round (`Config::swap_bytes`) takes 0.1 ms with
+the vector instructions of an ESP32-S3, and 2 ms on one core without them.
+
+**The display** may take longer than all of that. One on SPI at 40 MHz takes 31 ms for as many
+pixels, so there are no more than 30 pictures a second however fast they are made. Where only a
+part of the picture changes it helps a lot to send no more than that.
 
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
@@ -127,7 +130,7 @@ What makes a difference:
 
 - **How much of the picture is covered**, and how often. Most of the time is in the pixels.
 - **Internal memory** for the buffers of a strip, always. For the renderer itself it is worth
-  2 or 3 ms with 1800 vertices: give it some from `heap_caps_malloc(..., MALLOC_CAP_INTERNAL)`
+  1 to 3 ms with 1800 vertices, by how fast the external memory is: give it some from `heap_caps_malloc(..., MALLOC_CAP_INTERNAL)`
   where the allocator would take external memory for as much.
 - **The larger caches** of an ESP32-S3 (`CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB`,
   `CONFIG_ESP32S3_DATA_CACHE_64KB`). The component itself is always optimized for speed.

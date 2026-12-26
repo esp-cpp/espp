@@ -4,6 +4,23 @@
 #include <cstring>
 #include <limits>
 
+#if defined(ESP_PLATFORM)
+#include <sdkconfig.h>
+#endif
+// The ESP32 and ESP32-S3 have loops that take no time by themselves, but GCC does not make one of a
+// loop with a float whose bits are needed. So what most pixels go through is written out for them.
+#if defined(__XTENSA__) && !defined(__XTENSA_SOFT_FLOAT__)
+#include <xtensa/config/core-isa.h>
+#define ESPP_RENDER3D_XTENSA XCHAL_HAVE_LOOPS
+#else
+#define ESPP_RENDER3D_XTENSA 0
+#endif
+#if defined(__GNUC__)
+#define ESPP_RENDER3D_INLINE __attribute__((always_inline)) inline
+#else
+#define ESPP_RENDER3D_INLINE inline
+#endif
+
 using namespace espp::render3d;
 
 namespace {
@@ -13,12 +30,16 @@ constexpr int kFraction = 10;
 /// those: more would not fit into 31 bits.
 constexpr float kMostFixed = 1073741824.0f; // 2^30
 /// The most pixels from one that is worked out exactly on a texture to the next, 2 to this power.
-constexpr int kLongRun = 4;
+constexpr int kLongRun = 6;
 /// Where a corner is further from the middle than this, its triangles are cut: pixels.
 constexpr float kFarBeside = 4096;
-/// The bits of a depth below what is kept of it: 4 bits for the power of two and 12 below that,
-/// so it is known to 1/4096 of itself however far away it is.
+/// A depth is 1 / how far ahead something is, in units of the nearest that is drawn: so it is from
+/// 1/16384 to 1, and to 2 by what rounding there is. Of its bits as a float 16 are kept: the last 4
+/// of the power of two, which are 0 below 2^-14 and 15 from 1 on, and 12 below that. So it is known
+/// to 1/4096 of itself however far away it is, and a larger one has larger bits.
 constexpr int kDepthShift = 11;
+static_assert((std::bit_cast<uint32_t>(1.0f) >> kDepthShift & 0xffff) == 0xf000);
+static_assert((std::bit_cast<uint32_t>(1.0f / 16384) >> kDepthShift & 0xffff) == 0x1000);
 
 /// The bits of a float. (On an ESP32 GCC goes through memory for it otherwise.)
 inline int32_t bits(float v) {
@@ -93,6 +114,29 @@ void swap_pixels(uint16_t *pixels, size_t count) {
     pixels++;
     count--;
   }
+#if CONFIG_IDF_TARGET_ESP32S3
+  // 16 at a time: apart into the upper and the lower bytes, and together the other way round
+  while (count > 0 && reinterpret_cast<uintptr_t>(pixels) % 16 != 0) {
+    *pixels = swap(*pixels);
+    pixels++;
+    count--;
+  }
+  if (size_t times = count / 16; times > 0) {
+    count %= 16;
+    const uint16_t *from = pixels;
+    asm volatile("loopnez %[times], 1f\n"
+                 "ee.vld.128.ip q0, %[from], 16\n"
+                 "ee.vld.128.ip q1, %[from], 16\n"
+                 "ee.vunzip.8 q0, q1\n"
+                 "ee.vzip.8 q1, q0\n"
+                 "ee.vst.128.ip q1, %[to], 16\n"
+                 "ee.vst.128.ip q0, %[to], 16\n"
+                 "1:\n"
+                 : [from] "+r"(from), [to] "+r"(pixels)
+                 : [times] "r"(times)
+                 : "memory");
+  }
+#endif
   // (memcpy() would be called for each two of them)
   auto *two = reinterpret_cast<TwoPixels *>(pixels);
   for (const TwoPixels *end = two + count / 2; two != end; two++)
@@ -127,16 +171,27 @@ struct Renderer::Strip {
   uint16_t *pixels{nullptr}, *depths{nullptr};
 };
 
-/// A run of pixels along a line, at its first one, and what changes from each to the next.
-struct Renderer::Run {
-  uint16_t *pixel{nullptr}, *depth{nullptr};
-  float inverse{0}, inverse_step{0};
-  int32_t low{0};
+/// What is the same all over a triangle: what changes from each pixel to the next, and its texture.
+struct Renderer::Surface {
+  float inverse_step{0};
+  std::array<uint32_t, 3> shade_step{};
+  uint16_t color{0}; ///< if it is not shaded; or the one of its texture that is left out
   const uint16_t *texels{nullptr};
   uint32_t u_mask{0}, v_mask{0};
-  uint32_t u{0}, v{0}, u_step{0}, v_step{0};
-  std::array<uint32_t, 3> shade{}, shade_step{};
-  uint16_t color{0}; ///< if it is not shaded; or the one that is left out
+  int log2_width{0};
+  float u_step{0}, v_step{0};    ///< (where on the texture, times the inverse)
+  float furthest{0}, nearest{0}; ///< the inverse at its corners
+  /// How large the inverse has to be for runs of 1, 2, 4... pixels, and how long they can always
+  /// be.
+  std::array<float, kLongRun + 1> enough{};
+  int always{0};
+};
+
+/// The first pixel of a line.
+struct Renderer::Start {
+  uint16_t *pixel{nullptr}, *depth{nullptr};
+  float inverse{0}, u{0}, v{0};
+  std::array<uint32_t, 3> shade{};
 };
 
 Renderer::Renderer(const Config &config)
@@ -204,8 +259,6 @@ void Renderer::begin(const Camera &camera, const Light &light) {
   scale_ = middle_y_ / slope_y_;
   across_x_ = 1 / std::sqrt(1 + slope_x_ * slope_x_);
   across_y_ = 1 / std::sqrt(1 + slope_y_ * slope_y_);
-  // the most that a depth can be, twice what is at the nearest, is 65535
-  low_ = std::bit_cast<int32_t>(2 / nearest_) - (65535 << kDepthShift);
   light_ = light.direction.normalized();
   ambient_ = std::clamp(light.ambient, 0.0f, 1.0f);
 }
@@ -311,7 +364,7 @@ Renderer::Point Renderer::project(const Corner &from, float most_beside) const {
   if (std::abs(x) <= most_beside && std::abs(y) <= most_beside) {
     point.x = middle_x_ + x;
     point.y = middle_y_ + y;
-    point.inverse = inverse;
+    point.inverse = nearest_ * inverse;
   }
   return point;
 }
@@ -436,63 +489,195 @@ bool Renderer::render(size_t strip, std::span<uint16_t> pixels, std::span<uint16
   return true;
 }
 
-template <bool kTextured, bool kShaded, bool kTransparent>
-void Renderer::draw_run(const Run &start, int count) {
+template <bool kShaded>
+void Renderer::draw_colored(const Surface &surface, const Start &start, int count) {
   uint16_t *pixel = start.pixel, *depth = start.depth;
   float inverse = start.inverse;
-  const float inverse_step = start.inverse_step;
-  const int32_t low = start.low;
-  const uint16_t *texels = start.texels;
-  const uint32_t u_mask = start.u_mask, v_mask = start.v_mask;
-  uint32_t u = start.u, v = start.v;
-  const uint32_t u_step = start.u_step, v_step = start.v_step;
+  const float inverse_step = surface.inverse_step;
   uint32_t red = start.shade[0], green = start.shade[1], blue = start.shade[2];
-  const uint32_t red_step = start.shade_step[0], green_step = start.shade_step[1],
-                 blue_step = start.shade_step[2];
-  const uint16_t color = start.color;
+  const auto [red_step, green_step, blue_step] = surface.shade_step;
+  const uint16_t color = surface.color;
   const uint16_t *const end = depth + count;
   do {
-    const auto far_off =
-        static_cast<uint16_t>(static_cast<uint32_t>(bits(inverse) - low) >> kDepthShift);
+    const auto far_off = static_cast<uint16_t>(bits(inverse) >> kDepthShift);
     if (far_off > *depth) {
-      if constexpr (kTextured) {
-        only_now(u);
-        const uint32_t texel = texels[((v >> kFraction) & v_mask) | ((u >> kFraction) & u_mask)];
-        if (!kTransparent || texel != color) {
-          *depth = far_off;
-          if constexpr (kShaded) { // each channel times how bright, 1 to 32
-            const uint32_t apart = (texel | texel << 16) & 0x07e0f81fU;
-            const uint32_t lit = ((apart * (red >> 16)) >> 5) & 0x07e0f81fU;
-            *pixel = static_cast<uint16_t>(lit | lit >> 16);
-          } else {
-            *pixel = static_cast<uint16_t>(texel);
-          }
-        }
+      *depth = far_off;
+      if constexpr (kShaded) {
+        only_now(red);
+        *pixel = static_cast<uint16_t>((red >> 16) << 11 | (green >> 16) << 5 | blue >> 16);
       } else {
-        *depth = far_off;
-        if constexpr (kShaded) {
-          only_now(red);
-          *pixel = static_cast<uint16_t>((red >> 16) << 11 | (green >> 16) << 5 | blue >> 16);
-        } else {
-          *pixel = color;
-        }
+        *pixel = color;
       }
     }
     depth++;
     pixel++;
     inverse += inverse_step;
-    if constexpr (kTextured) {
-      u += u_step;
-      v += v_step;
-    }
     if constexpr (kShaded) {
       red += red_step;
-      if constexpr (!kTextured) {
-        green += green_step;
-        blue += blue_step;
-      }
+      green += green_step;
+      blue += blue_step;
     }
   } while (depth != end);
+}
+
+namespace {
+/// Pixels along a line, with a place on the texture that goes on by as much from each to the next.
+struct TexturedRun {
+  uint16_t *pixel{nullptr}, *depth{nullptr};
+  float inverse{0};
+  uint32_t shade{0};
+  uint32_t u{0}, v{0}, u_step{0}, v_step{0};
+};
+
+/// Draw one, and go on to the pixel after it. (It is inlined, because at a call all the floats that
+/// are in registers go to memory and back, which takes longer than a short run does.)
+template <bool kShaded, bool kTransparent, typename Surface>
+ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int count) {
+#if ESPP_RENDER3D_XTENSA
+  if constexpr (!kTransparent) {
+    static_assert(kDepthShift == 11 && kFraction == 10);
+    // (without what is left of it above the texture's width, so that there is nothing to mask)
+    const int up = 32 - kFraction - surface.log2_width;
+    uint32_t u = run.u << up;
+    uint32_t a = static_cast<uint32_t>(count), b = static_cast<uint32_t>(surface.log2_width), c;
+    // (GCC counts on nothing in the shift amount register, and has no such loop round this one)
+    // clang-format off
+#define ESPP_RENDER3D_TEXEL                                                                        \
+    "ssl    %[b]\n"                                                                                \
+    "loopnez %[a], 2f\n"                                                                           \
+    "l16ui  %[a], %[depth], 0\n"      /* is it nearer than what is there? */                       \
+    "rfr    %[b], %[inverse]\n"                                                                    \
+    "srl    %[c], %[u]\n"                                                                          \
+    "extui  %[b], %[b], 11, 16\n"                                                                  \
+    "bgeu   %[a], %[b], 1f\n"                                                                      \
+    "srli   %[a], %[v], 10\n"                                                                      \
+    "and    %[a], %[a], %[v_mask]\n"                                                               \
+    "add    %[c], %[c], %[a]\n"                                                                    \
+    "addx2  %[c], %[c], %[texels]\n"                                                               \
+    "l16ui  %[c], %[c], 0\n"                                                                       \
+    "s16i   %[b], %[depth], 0\n"
+#define ESPP_RENDER3D_NEXT                                                                         \
+    "s16i   %[c], %[pixel], 0\n"                                                                   \
+    "1:\n"                                                                                         \
+    "add.s  %[inverse], %[inverse], %[inverse_step]\n"                                             \
+    "add    %[u], %[u], %[u_step]\n"                                                               \
+    "add    %[v], %[v], %[v_step]\n"                                                               \
+    "addi   %[depth], %[depth], 2\n"                                                               \
+    "addi   %[pixel], %[pixel], 2\n"
+#define ESPP_RENDER3D_OUT                                                                          \
+    [pixel] "+r"(run.pixel), [depth] "+r"(run.depth), [inverse] "+f"(run.inverse), [u] "+r"(u),    \
+    [v] "+r"(run.v), [a] "+r"(a), [b] "+r"(b), [c] "=&r"(c)
+#define ESPP_RENDER3D_IN                                                                           \
+    [inverse_step] "f"(surface.inverse_step), [u_step] "r"(run.u_step << up),                      \
+    [v_step] "r"(run.v_step), [v_mask] "r"(surface.v_mask), [texels] "r"(surface.texels)
+    if constexpr (kShaded) {
+      // each channel times how bright, 1 to 32
+      asm volatile(ESPP_RENDER3D_TEXEL
+                   "slli   %[a], %[c], 16\n"
+                   "add    %[c], %[c], %[a]\n"
+                   "movi   %[a], 0x07e0f81f\n"
+                   "extui  %[b], %[shade], 16, 16\n"
+                   "and    %[c], %[c], %[a]\n"
+                   "mull   %[c], %[c], %[b]\n"
+                   "srli   %[c], %[c], 5\n"
+                   "and    %[c], %[c], %[a]\n"
+                   "extui  %[a], %[c], 16, 16\n"
+                   "add    %[c], %[c], %[a]\n"
+                   ESPP_RENDER3D_NEXT
+                   "add    %[shade], %[shade], %[shade_step]\n"
+                   "2:\n"
+                   : ESPP_RENDER3D_OUT, [shade] "+r"(run.shade)
+                   : ESPP_RENDER3D_IN, [shade_step] "r"(surface.shade_step[0])
+                   : "memory");
+    } else {
+      asm volatile(ESPP_RENDER3D_TEXEL
+                   ESPP_RENDER3D_NEXT
+                   "2:\n"
+                   : ESPP_RENDER3D_OUT
+                   : ESPP_RENDER3D_IN
+                   : "memory");
+    }
+#undef ESPP_RENDER3D_TEXEL
+#undef ESPP_RENDER3D_NEXT
+#undef ESPP_RENDER3D_OUT
+#undef ESPP_RENDER3D_IN
+    // clang-format on
+    return;
+  }
+#endif
+  auto [pixel, depth, inverse, shade, u, v, u_step, v_step] = run;
+  const uint16_t *const texels = surface.texels;
+  const uint32_t u_mask = surface.u_mask, v_mask = surface.v_mask;
+  const uint32_t left_out = surface.color;
+  const uint16_t *const end = depth + count;
+  do {
+    const auto far_off = static_cast<uint16_t>(bits(inverse) >> kDepthShift);
+    if (far_off > *depth) {
+      only_now(u);
+      const uint32_t texel = texels[((v >> kFraction) & v_mask) | ((u >> kFraction) & u_mask)];
+      if (!kTransparent || texel != left_out) {
+        *depth = far_off;
+        if constexpr (kShaded) { // each channel times how bright, 1 to 32
+          const uint32_t apart = (texel | texel << 16) & 0x07e0f81fU;
+          const uint32_t lit = ((apart * (shade >> 16)) >> 5) & 0x07e0f81fU;
+          *pixel = static_cast<uint16_t>(lit | lit >> 16);
+        } else {
+          *pixel = static_cast<uint16_t>(texel);
+        }
+      }
+    }
+    depth++;
+    pixel++;
+    inverse += surface.inverse_step;
+    u += u_step;
+    v += v_step;
+    if constexpr (kShaded)
+      shade += surface.shade_step[0];
+  } while (depth != end);
+  run.pixel = pixel;
+  run.depth = depth;
+  run.shade = shade;
+}
+} // namespace
+
+template <bool kShaded, bool kTransparent>
+void Renderer::draw_textured(const Surface &surface, const Start &start, int left) {
+  TexturedRun run{.pixel = start.pixel, .depth = start.depth, .shade = start.shade[0]};
+  float inverse = start.inverse, u_over = start.u, v_over = start.v;
+  float ahead = reciprocal(inverse);
+  int32_t u_here = to_fixed(u_over * ahead), v_here = to_fixed(v_over * ahead);
+  int log2 = kLongRun;
+  while (left > 0) {
+    while (log2 > surface.always && inverse < surface.enough[static_cast<size_t>(log2)])
+      log2--;
+    // up to the first pixel of the next run, or to the last of this one
+    const int longest = 1 << log2;
+    const int count = std::min(left, longest), steps = left > longest ? longest : count - 1;
+    const auto far_on = static_cast<float>(steps);
+    const float next =
+        std::clamp(inverse + surface.inverse_step * far_on, surface.furthest, surface.nearest);
+    u_over += surface.u_step * far_on;
+    v_over += surface.v_step * far_on;
+    ahead = reciprocal(next);
+    const int32_t u_there = to_fixed(u_over * ahead), v_there = to_fixed(v_over * ahead);
+    const auto step = [&](int32_t from, int32_t to) {
+      const int32_t way =
+          static_cast<int32_t>(static_cast<uint32_t>(to) - static_cast<uint32_t>(from));
+      return static_cast<uint32_t>(steps == longest ? (way + (longest >> 1)) >> log2
+                                                    : (steps > 0 ? way / steps : 0));
+    };
+    run.inverse = inverse;
+    run.u = static_cast<uint32_t>(u_here);
+    run.v = static_cast<uint32_t>(v_here);
+    run.u_step = step(u_here, u_there);
+    run.v_step = step(v_here, v_there);
+    draw_run<kShaded, kTransparent>(surface, run, count);
+    inverse = next;
+    u_here = u_there;
+    v_here = v_there;
+    left -= count;
+    log2 = std::min(log2 + 1, kLongRun);
+  }
 }
 
 void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const {
@@ -528,19 +713,24 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   const auto [furthest, nearest] = std::minmax({a->inverse, b->inverse, c->inverse});
 
   const bool textured = batch.look == Look::Textured;
-  Run run{.inverse_step = inverse.right, .low = low_};
+  Surface surface{.inverse_step = inverse.right, .furthest = furthest, .nearest = nearest};
   Slope u{}, v{};
   if (textured) {
     const Texture &texture = batch.texture;
-    run.texels = texture.texels;
-    run.u_mask = (1U << texture.log2_width) - 1;
-    run.v_mask = ((1U << texture.log2_height) - 1) << texture.log2_width;
+    surface.texels = texture.texels;
+    surface.log2_width = texture.log2_width;
+    surface.u_mask = (1U << texture.log2_width) - 1;
+    surface.v_mask = ((1U << texture.log2_height) - 1) << texture.log2_width;
     if (texture.transparent)
-      run.color = *texture.transparent;
+      surface.color = *texture.transparent;
     // whole textures further on it is the same, so begin near 0
     const auto from = [](float low, int log2) {
       const auto size = static_cast<float>(1 << log2);
-      return std::floor(low / size) * size;
+      const float sizes = low * std::bit_cast<float>((127 - log2) << 23); // low / size
+      if (!(std::abs(sizes) < 1e6f))
+        return size * std::floor(sizes);
+      const auto whole = static_cast<float>(static_cast<int>(sizes)); // toward 0
+      return size * (whole > sizes ? whole - 1 : whole);
     };
     const float u0 = from(std::min({a->u, b->u, c->u}), texture.log2_width);
     const float v0 = from(std::min({a->v, b->v, c->v}), texture.log2_height);
@@ -563,28 +753,27 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     if (shaded) {
       shade[0] = slope(65536 + to_steps(a->shade[0], 31), 65536 + to_steps(b->shade[0], 31),
                        65536 + to_steps(c->shade[0], 31));
-      run.shade_step[0] = static_cast<uint32_t>(to_fixed(shade[0].right));
+      surface.shade_step[0] = static_cast<uint32_t>(to_fixed(shade[0].right));
     }
   } else if (a->shade == b->shade && a->shade == c->shade) {
-    run.color = rgb565(a->shade[0], a->shade[1], a->shade[2]);
+    surface.color = rgb565(a->shade[0], a->shade[1], a->shade[2]);
   } else {
     shaded = true;
     for (size_t i = 0; i < 3; i++) {
       const float most = i == 1 ? 63.0f : 31.0f;
       shade[i] = slope(to_steps(a->shade[i], most), to_steps(b->shade[i], most),
                        to_steps(c->shade[i], most));
-      run.shade_step[i] = static_cast<uint32_t>(to_fixed(shade[i].right));
+      surface.shade_step[i] = static_cast<uint32_t>(to_fixed(shade[i].right));
     }
   }
 
   const bool transparent = textured && batch.texture.transparent.has_value();
-  void (*const draw_pixels)(const Run &, int) =
-      textured ? (transparent ? (shaded ? &Renderer::draw_run<true, true, true>
-                                        : &Renderer::draw_run<true, false, true>)
-                              : (shaded ? &Renderer::draw_run<true, true, false>
-                                        : &Renderer::draw_run<true, false, false>))
-               : (shaded ? &Renderer::draw_run<false, true, false>
-                         : &Renderer::draw_run<false, false, false>);
+  void (*const draw_line)(const Surface &, const Start &, int) =
+      textured ? (transparent ? (shaded ? &Renderer::draw_textured<true, true>
+                                        : &Renderer::draw_textured<false, true>)
+                              : (shaded ? &Renderer::draw_textured<true, false>
+                                        : &Renderer::draw_textured<false, false>))
+               : (shaded ? &Renderer::draw_colored<true> : &Renderer::draw_colored<false>);
 
   // The edges: where each is on a line comes from its upper end alone, so two triangles that
   // share one leave no gap and do not overlap.
@@ -598,67 +787,46 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   };
   const bool b_is_right = area > 0;
   const int width = config_.width;
+
+  // On a texture that recedes only some pixels are worked out, and those between are on a straight
+  // line from one to the next. Over n of them that is off by n * n * step / (4 * inverse) pixels at
+  // the most, with the inverse where it is the least. So this is how much it has to be at the first
+  // of 1, 2, 4... pixels to keep that to 1/8 of one.
+  if (textured) {
+    surface.u_step = u.right;
+    surface.v_step = v.right;
+    const float steep = std::abs(inverse.right), falls = inverse.right < 0 ? steep : 0;
+    for (int log2 = 1; log2 <= kLongRun; log2++) {
+      const auto n = static_cast<float>(1 << log2);
+      const float enough = 2 * n * n * steep + n * falls;
+      surface.enough[static_cast<size_t>(log2)] = enough;
+      if (enough <= furthest)
+        surface.always = log2;
+    }
+  }
+
   for (; line < end; line++) {
     const float y = static_cast<float>(line) + 0.5f;
     const float long_side = x_at(*a, ac, y);
     const float short_side = y < b->y ? x_at(*a, ab, y) : x_at(*b, bc, y);
     const int x = std::max(first_pixel(b_is_right ? long_side : short_side), 0);
-    int left = std::min(first_pixel(b_is_right ? short_side : long_side), width) - x;
-    if (left <= 0)
+    const int count = std::min(first_pixel(b_is_right ? short_side : long_side), width) - x;
+    if (count <= 0)
       continue;
     const size_t place = static_cast<size_t>(line - strip.first) * static_cast<size_t>(width) +
                          static_cast<size_t>(x);
-    run.pixel = strip.pixels + place;
-    run.depth = strip.depths + place;
     const float right = static_cast<float>(x) + 0.5f - a->x, down = y - a->y;
-    run.inverse = std::clamp(inverse(right, down), furthest, nearest);
+    Start start{.pixel = strip.pixels + place,
+                .depth = strip.depths + place,
+                .inverse = std::clamp(inverse(right, down), furthest, nearest)};
+    if (textured) {
+      start.u = u(right, down);
+      start.v = v(right, down);
+    }
     if (shaded) {
       for (size_t i = 0; i < (textured ? 1 : 3); i++)
-        run.shade[i] = static_cast<uint32_t>(to_fixed(shade[i](right, down)));
+        start.shade[i] = static_cast<uint32_t>(to_fixed(shade[i](right, down)));
     }
-    if (!textured) {
-      draw_pixels(run, left);
-      continue;
-    }
-    // On a texture that recedes only some pixels are worked out, and those between are on a
-    // straight line from one to the next. Over n of them that is off by n * n * step / (4 *
-    // inverse) pixels at the most, so there are as many as keep it to 1/4 of one: mostly 16.
-    const float steep = std::abs(inverse.right);
-    float u_over = u(right, down), v_over = v(right, down);
-    float ahead = reciprocal(run.inverse);
-    int32_t u_here = to_fixed(u_over * ahead), v_here = to_fixed(v_over * ahead);
-    while (left > 0) {
-      int log2 = kLongRun;
-      const float flat = std::min(run.inverse, run.inverse + 16 * inverse.right);
-      for (float over = 256 * steep; log2 > 0 && !(over <= flat); over /= 4)
-        log2--;
-      // up to the first pixel of the next run, or to the last of this one
-      const int longest = 1 << log2;
-      const int count = std::min(left, longest), steps = left > longest ? longest : count - 1;
-      const auto far_on = static_cast<float>(steps);
-      const float next = std::clamp(run.inverse + inverse.right * far_on, furthest, nearest);
-      u_over += u.right * far_on;
-      v_over += v.right * far_on;
-      ahead = reciprocal(next);
-      const int32_t u_there = to_fixed(u_over * ahead), v_there = to_fixed(v_over * ahead);
-      const auto step = [&](int32_t from, int32_t to) {
-        const int32_t way =
-            static_cast<int32_t>(static_cast<uint32_t>(to) - static_cast<uint32_t>(from));
-        return static_cast<uint32_t>(steps == longest ? way >> log2
-                                                      : (steps > 0 ? way / steps : 0));
-      };
-      run.u = static_cast<uint32_t>(u_here);
-      run.v = static_cast<uint32_t>(v_here);
-      run.u_step = step(u_here, u_there);
-      run.v_step = step(v_here, v_there);
-      draw_pixels(run, count);
-      run.pixel += count;
-      run.depth += count;
-      run.inverse = next;
-      run.shade[0] += run.shade_step[0] * static_cast<uint32_t>(count);
-      u_here = u_there;
-      v_here = v_there;
-      left -= count;
-    }
+    draw_line(surface, start, count);
   }
 }
