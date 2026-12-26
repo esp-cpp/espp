@@ -4,6 +4,7 @@
 #include <numbers>
 
 #include "collision.hpp"
+#include "collision_contacts.hpp"
 #include "logger.hpp"
 
 //! [collision own shape example]
@@ -100,6 +101,22 @@ extern "C" void app_main(void) {
     logger.info("moved to a height of {:.3f} m: {:.1f} mm apart", at.origin.y(),
                 collision::distance(ground, fixed, crate, at).distance * 1000);
     //! [collision depth example]
+  }
+
+  {
+    logger.info("=== On each other ===");
+    //! [collision contacts example]
+    using V = espp::Vector3f;
+    // two crates, one of which lies on the other, turned and not all of it over it
+    const collision::Box3<float> crate{.half = V(0.24f, 0.24f, 0.24f), .radius = 0.01f};
+    const collision::Frame3<float> below{};
+    const auto above = collision::Frame3<float>::from(
+        V(0.2f, 0.499f, 0.1f), espp::Quaternion<float>::from_axis_angle(V(0, 1, 0), 20.0f * deg));
+    // where they are less than 2 mm apart. A game keeps a Hint for each pair, and gives it as well
+    for (const auto &contact : collision::contacts(crate, below, crate, above, 0.002f))
+      logger.info("{:.1f} mm in each other at ({:.3f}, {:.3f}, {:.3f})", contact.distance * -1000,
+                  contact.position.x(), contact.position.y(), contact.position.z());
+    //! [collision contacts example]
   }
 
   logger.info("Collision example complete!");
