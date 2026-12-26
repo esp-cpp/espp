@@ -10,6 +10,8 @@ This example shows the `collision` component:
 3. **A shape of your own**: a wheel, and how far it is over the floor.
 4. **In each other**: a crate that fell into the ground, how deep it is, and the
    shortest way out.
+5. **On each other**: a crate that lies on another one, and all the places where they
+   touch.
 
 ## How to use example
 
@@ -42,5 +44,10 @@ I: the wheel is 10.0 mm over the floor
 I: === In each other ===
 I: the crate is 41.5 mm in the ground, at (0.408, 0.000)
 I: moved to a height of 0.342 m: 0.0 mm apart
+I: === On each other ===
+I: 1.0 mm in each other at (0.240, 0.250, -0.170)
+I: 1.0 mm in each other at (-0.004, 0.250, 0.240)
+I: 1.0 mm in each other at (-0.108, 0.250, -0.043)
+I: 1.0 mm in each other at (0.240, 0.250, 0.240)
 I: Collision example complete!
 ```

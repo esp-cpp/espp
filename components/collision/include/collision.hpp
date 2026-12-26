@@ -105,7 +105,7 @@ template <Vector V, Shape<V> A, Shape<V> B>
  * To move the second shape by `-distance` along `normal`, or the first one against it, is such a
  * move: they touch then, but for rounding. So it is for a game or a simulation, which pushes
  * things apart that got into each other, at the point between `on_a` and `on_b`. It is one point:
- * a box that lies flat on a floor has more, which this does not tell.
+ * a box that lies flat on a floor has more, which contacts() tells (in collision_contacts.hpp).
  *
  * It goes on from where distance() finds that they overlap, with the expanding polytope algorithm
  * (EPA). As before, what it returns is how far apart they are along one direction, and any

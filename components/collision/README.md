@@ -15,6 +15,7 @@ a microcontroller, double on a PC) and does not allocate.
   - [Shapes](#shapes)
   - [How far apart](#how-far-apart)
   - [How deep in each other](#how-deep-in-each-other)
+  - [Where they touch](#where-they-touch)
   - [Checking a limit](#checking-a-limit)
   - [Moving things](#moving-things)
   - [How exact it is](#how-exact-it-is)
@@ -98,9 +99,8 @@ if (found.distance < 0)
 
 The normal is from the first shape to the second as before, so that moves the second one.
 In a game or a simulation, `found.on_a` and `found.on_b` are where to push: the points of
-the two that are furthest in each other. It is one point. A crate that lies flat on the
-ground touches it along a whole side, and one point at a time lets it rock: keep those of
-the last few steps for that.
+the two that are furthest in each other. It is one point. For things that lie on each other
+see [Where they touch](#where-they-touch).
 
 The distance is still **never more than it really is**, so they may be told to be deeper in
 each other than they are, but not less deep, and the move always takes them apart. The shapes
@@ -121,6 +121,30 @@ On a ground that is a lot larger than what stands on it, that is told to be too 
 
 It needs more stack than a `Task` has when it is not told, which is 4 KB: see
 [What it costs](#what-it-costs).
+
+## Where they touch
+
+A crate that lies on the ground touches it along a whole side. Held up only where it is the
+deepest in the ground it tips over to the next corner, and a tower of crates falls down.
+`contacts()`, in `collision_contacts.hpp`, gives all the places that a simulation has to push at:
+
+```cpp
+#include "collision_contacts.hpp"
+for (const auto &contact : contacts(ground, ground_frame, crate, crate_frame, 0.005f, hint))
+  push(contact.position, contact.distance); // less than 0: that deep in each other there
+```
+
+- **Up to four** places in space, and two in the plane: the corners of what the two have in
+  common, seen along the normal, the deepest one first. Where there are more it takes those that
+  are the furthest from each other. An edge on a side has two, and a corner or a ball one.
+- **For any shape** that `signed_distance()` takes, also your own: it tilts the normal by 2
+  degrees to each side and looks for what each has there. So things that are turned against each
+  other by more touch at an edge or a corner.
+- **`within`** is how far apart they may still be to touch. A few millimeters keep things that lie
+  still from touching by turns.
+
+This is for pushing things, and not for a limit: on a surface that is not flat a place can be off by
+3 % of the shape's size. For a limit ask `are_apart()`.
 
 ## Checking a limit
 
@@ -212,6 +236,8 @@ that are 0.1 to 0.6 m in size:
 | boxes in space | 95 µs | 145 µs |
 | hulls of 8 points | 110 µs | 148 µs |
 | hulls of 40 points | 194 µs | 406 µs |
+
+@CONTACTS@
 
 Two shapes of your own with round cores can take 25 times as long as `distance()`. It takes 4
 to 7 KB more flash for each two types of shapes, and none where it is not called. It needs up to
