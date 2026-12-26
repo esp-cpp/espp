@@ -27,6 +27,7 @@ extern "C" {
 #include "cdr.hpp"
 #include "cobs.hpp"
 #include "cobs_stream.hpp"
+#include "collision.hpp"
 #include "color.hpp"
 #include "control_loop.hpp"
 #include "control_loop_service.hpp"

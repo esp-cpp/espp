@@ -1,7 +1,7 @@
 Math APIs
 *********
 
-Numeric helpers and color math. See also the :doc:`../filters/index` APIs for
+Numeric helpers, the distance between shapes, and color math. See also the :doc:`../filters/index` APIs for
 signal-processing filters.
 
 .. toctree::
@@ -10,6 +10,7 @@ signal-processing filters.
     math_example
     angle
     bezier
+    collision
     fast_math
     gaussian
     matrix

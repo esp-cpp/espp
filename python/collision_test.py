@@ -1,0 +1,191 @@
+"""Test of the collision bindings: espp.collision, in 2D and 3D, double and float.
+
+Checks through python: distances worked out by hand, every pair of shapes both ways
+round, frames against the turn written out here, hints, limits, what is not a shape,
+that nothing can be changed behind a caller's back, copies and reprs.
+
+Exit code 0 on full pass, 1 on any failure.
+"""
+
+import copy
+import math
+import sys
+
+import espp
+
+collision = espp.collision
+
+failures = 0
+
+
+def check(cond, what):
+    global failures
+    if not cond:
+        failures += 1
+        print(f"FAIL: {what}")
+
+
+def near(a, b, tol):
+    return abs(a - b) <= tol
+
+
+def near_points(a, b, tol):
+    return len(a) == len(b) and all(near(x, y, tol) for x, y in zip(a, b))
+
+
+def raises(exception, call):
+    """Whether call() raises the exception."""
+    try:
+        call()
+    except exception:
+        return True
+    return False
+
+
+Known = collision.Known
+
+
+def of(name, suffix):
+    return getattr(collision, name + suffix)
+
+
+def test_plane(s, tol):
+    Frame, Ball, Box, Capsule, Hull = (of(n, s) for n in ("Frame", "Ball", "Box", "Capsule", "Hull"))
+    box, wheel = Box((0.2, 0.1)), Ball(radius=0.05)
+    found = collision.distance(box, Frame(), wheel, Frame((0.5, 0.5)))
+    check(found.known == Known.Exactly, f"{s}: known")
+    check(near(found.distance, 0.45, tol), f"{s}: distance {found.distance}")
+    check(near_points(found.normal, (0.6, 0.8), tol), f"{s}: normal {found.normal}")
+    check(near_points(found.on_a, (0.2, 0.1), tol), f"{s}: on_a {found.on_a}")
+    check(near_points(found.on_b, (0.47, 0.46), tol), f"{s}: on_b {found.on_b}")
+    check(found.steps > 0, f"{s}: steps")
+    # the same rectangle in other words, a quarter turn on
+    turned = Frame((0, 0), yaw=math.pi / 2)
+    corners = [(-0.1, -0.2), (0.1, 0.2), (0.1, -0.2), (-0.1, 0.2)]
+    for other in (Hull(corners), Box((0.1, 0.2)), Hull(corners + [(0, 0)])):
+        d = collision.distance(other, turned, wheel, Frame((0.5, 0.5))).distance
+        check(near(d, 0.45, 2 * tol), f"{s}: {other}: {d}")
+    # a bar over it
+    bar = Capsule((-1, 0), (1, 0), radius=0.01)
+    check(near(collision.distance(box, Frame(), bar, Frame((0, 0.2))).distance, 0.09, tol),
+          f"{s}: a bar")
+    frame = Frame((1, 2), yaw=0.5)
+    c, z = math.cos(0.5), math.sin(0.5)
+    check(near_points(frame.to_world((3, 4)), (1 + 3 * c - 4 * z, 2 + 3 * z + 4 * c), 10 * tol),
+          f"{s}: to_world")
+    check(near_points(frame.to_body(frame.to_world((3, 4))), (3, 4), 10 * tol), f"{s}: to_body")
+    check(near_points(frame.along, (c, z), tol), f"{s}: along")
+
+
+def test_space(s, tol):
+    Frame, Ball, Box, Capsule = (of(n, s) for n in ("Frame", "Ball", "Box", "Capsule"))
+    found = collision.distance(Box((0.2, 0.1, 0.3)), Frame(), Ball(radius=0.05),
+                               Frame((0.5, 0.5, 0.1)))
+    check(near(found.distance, 0.45, tol), f"{s}: distance {found.distance}")
+    check(near_points(found.on_b, (0.47, 0.46, 0.1), tol), f"{s}: on_b {found.on_b}")
+    # a seat that swivels beside a post
+    seat = Box((0.2, 0.2, 0.02))
+    post = Capsule((0.26, 0, -1), (0.26, 0, 1), radius=0.02)
+    for degrees, keeps in ((0, True), (5, True), (45, False)):
+        half = math.radians(degrees) / 2
+        at = Frame(rotation=(math.cos(half), 0, 0, math.sin(half)))
+        check(collision.are_apart(seat, at, post, Frame(), 0.01) == keeps, f"{s}: {degrees} deg")
+        check(near_points(at.axes[0], (math.cos(2 * half), math.sin(2 * half), 0), tol),
+              f"{s}: axes")
+    # a body fixed to another
+    tilt = Frame((0, 0, 1), rotation=(math.sqrt(0.5), 0, math.sqrt(0.5), 0))
+    inner = Frame((1, 0, 0))
+    both = tilt.compose(inner)
+    check(near_points(both.origin, (0, 0, 0), 2 * tol), f"{s}: compose {both.origin}")
+    check(near_points(both.seen_from(tilt).origin, (1, 0, 0), 2 * tol), f"{s}: seen_from")
+    check(raises(ValueError, lambda: Frame(rotation=(1, 1, 0, 0))), f"{s}: not a unit quaternion")
+
+
+def test_every_pair(s, tol):
+    dims = int(s[0])
+    pad = (0,) * (dims - 1)
+    Frame = of("Frame", s)
+    shapes = [
+        of("Ball", s)(radius=0.1),
+        of("Capsule", s)((0.08, *pad), (-0.08, *pad), radius=0.02),
+        of("Box", s)((0.1,) * dims),
+        of("Hull", s)([(0.09, *pad), (-0.04, 0.02, *pad[1:]), (-0.04, -0.02, *pad[1:])], radius=0.01),
+    ]
+    reach = [(0.1, 0.1), (0.1, 0.1), (0.1, 0.1), (0.1, 0.05)]  # along +x and -x
+    for a, (right, _) in zip(shapes, reach):
+        for b, (_, left) in zip(shapes, reach):
+            there = Frame((1, *pad))
+            hint = of("Hint", s)()
+            found = collision.distance(a, Frame(), b, there, hint=hint)
+            back = collision.distance(b, there, a, Frame())
+            what = f"{s}: {a} and {b}"
+            check(near(found.distance, 1 - right - left, tol), f"{what}: {found}")
+            check(near(back.distance, found.distance, tol), f"{what}: the other way round")
+            check(near_points(hint.direction, found.normal, tol), f"{what}: the hint")
+            again = collision.distance(a, Frame(), b, there, enough=0.5, hint=hint)
+            check(again.known == Known.AtLeast and again.steps == 1, f"{what}: {again}")
+            check(collision.are_apart(a, Frame(), b, there, 0.7, hint=hint), f"{what}: kept")
+            check(not collision.are_apart(a, Frame(), b, there, 0.96), f"{what}: not kept")
+            inside = collision.distance(a, Frame(), b, Frame((0.01, *pad)))
+            check(inside.distance < 0, f"{what}: inside {inside}")
+            check(not collision.are_apart(a, Frame(), b, Frame((0.01, *pad))), f"{what}: inside")
+
+
+def test_flat(s):
+    # with no thickness two that lie in each other only touch: it takes no way to part them
+    pad = (0,) * (int(s[0]) - 1)
+    Capsule, Frame = of("Capsule", s), of("Frame", s)
+    for radius, apart in ((0, True), (1e-3, False)):
+        line = Capsule((-1, *pad), (1, *pad), radius=radius)
+        check(collision.are_apart(line, Frame(), line, Frame((0.5, *pad))) == apart,
+              f"{s}: lines with a radius of {radius}")
+
+
+def test_values(s):
+    dims = int(s[0])
+    zero = (0,) * dims
+    Ball, Hull, Capsule, Frame = (of(n, s) for n in ("Ball", "Hull", "Capsule", "Frame"))
+    ball = Ball(radius=0.1)
+    check(raises(ValueError, lambda: Hull([])), f"{s}: a hull of nothing")
+    check(raises(AttributeError, lambda: setattr(ball, "radius", 1.0)), f"{s}: a shape is final")
+    check(raises(AttributeError, lambda: setattr(Frame(), "origin", zero)), f"{s}: a frame is final")
+    check(raises(TypeError, lambda: Ball((0,) * (5 - dims))), f"{s}: the other number of numbers")
+    other = ("3" if dims == 2 else "2") + s[1]
+    check(raises(TypeError, lambda: collision.distance(ball, Frame(), of("Ball", other)(), Frame())),
+          f"{s}: a shape of the other kind")
+    check(raises(TypeError, lambda: collision.distance(None, Frame(), ball, Frame())), f"{s}: None")
+    zero, lost = (0,) * dims, (0,) * (dims - 1) + (math.nan,)
+    for wrong in (Ball(radius=math.nan), Ball(radius=-1), Hull([lost]), Hull([zero, lost, zero]),
+                  Capsule(zero, lost), Capsule(lost, zero)):
+        found = collision.distance(ball, Frame(), wrong, Frame((1,) * dims))
+        check(found.known == Known.Nothing and found.distance == -math.inf, f"{s}: {wrong}: {found}")
+        check(min([0.5, found.distance]) < 0.01, f"{s}: {wrong}: the nearest of two")
+        check(not collision.are_apart(ball, Frame(), wrong, Frame((1,) * dims)), f"{s}: {wrong}")
+    hull = Hull([zero, (1,) * dims], radius=0.5)
+    points = hull.points
+    points.append(zero)
+    check(len(hull.points) == 2, f"{s}: its points are a copy")
+    for value in (ball, hull, Frame(), of("Hint", s)(), of("Box", s)(zero),
+                  of("Capsule", s)(zero, zero), collision.distance(ball, Frame(), hull, Frame())):
+        check(s in repr(value) and repr(copy.copy(value)) == repr(value)
+              and repr(copy.deepcopy(value)) == repr(value), f"{s}: {value!r}")
+
+
+for tolerance, precision in ((1e-9, "d"), (1e-6, "f")):
+    test_plane("2" + precision, tolerance)
+    test_space("3" + precision, tolerance)
+    for dimensions in "23":
+        test_every_pair(dimensions + precision, tolerance)
+        test_flat(dimensions + precision)
+        test_values(dimensions + precision)
+
+# in float it is rounded as on a microcontroller
+D, F = collision.distance, collision
+in_double = D(F.Ball2d((0.1, 0)), F.Frame2d(), F.Ball2d(), F.Frame2d((0.4, 0))).distance
+in_float = D(F.Ball2f((0.1, 0)), F.Frame2f(), F.Ball2f(), F.Frame2f((0.4, 0))).distance
+check(in_double != in_float and near(in_double, in_float, 1e-7), "float rounds")
+
+if failures:
+    print(f"{failures} failures")
+    sys.exit(1)
+print("collision: all checks passed")

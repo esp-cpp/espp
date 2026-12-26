@@ -293,6 +293,7 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/cdr/detail/cdr/include
   ${ESPP_COMPONENTS}/reflect_cpp/detail/reflect-cpp/include
   ${ESPP_COMPONENTS}/cobs/include
+  ${ESPP_COMPONENTS}/collision/include
   ${ESPP_COMPONENTS}/color/include
   ${ESPP_COMPONENTS}/control_loop/include
   ${ESPP_COMPONENTS}/csv/include
@@ -413,6 +414,7 @@ set(ESPP_PYTHON_BINDINGS_DIR ${CMAKE_CURRENT_LIST_DIR}/python_bindings)
 set(ESPP_PYTHON_SOURCES
   ${ESPP_PYTHON_BINDINGS_DIR}/module.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/pybind_espp.cpp
+  ${ESPP_PYTHON_BINDINGS_DIR}/collision_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/control_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/dispatcher_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/linkage_bindings.cpp
