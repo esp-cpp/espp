@@ -6,9 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include "collision.hpp"
 #include "detail/linkage_math.hpp"
 #include "detail/outline.hpp"
 #include "vector2d.hpp"
@@ -187,10 +189,62 @@ public:
                     frame_b.turn_to_body(axis_), axis_.dot(frame_b.origin - frame_a.origin),
                     strip_))
       return enough_;
+    // they may still be, along another direction
+    if (a_.outline.size() * b_.outline.size() >= kManyPairs) {
+      if (const auto known = between_hulls(frame_a, frame_b))
+        return *known;
+    }
     return measure(frame_a, frame_b);
   }
 
 protected:
+  /// From how many pairs of their corners on it is quicker to ask collision first: measure() looks
+  /// at each pair of edges. (On an ESP32-S3 6 corners each took a little longer so, 8 each 4/5 of
+  /// the time and 20 each 1/4.)
+  static constexpr size_t kManyPairs = 48;
+
+  /// The gap as far as the hulls of the two tell, and the direction it is along: `enough` where
+  /// those are that far apart, as what is in them is then too, whatever its shape, and that of
+  /// two convex ones. Nothing for others, and where collision would not tell it well enough.
+  std::optional<T> between_hulls(const Frame<T> &frame_a, const Frame<T> &frame_b) {
+    // It stops at what it rounds by, which goes by how far the corners are from the origin of the
+    // first one's body. So the one that is nearer to its own is the first. If that is too much as
+    // well, a machine found outside a limit could seem to be further out than it is, and be let
+    // go further.
+    const T far_a = bounds_a_.centre.magnitude(), far_b = bounds_b_.centre.magnitude();
+    const T sizes = bounds_a_.radius + bounds_b_.radius;
+    const T between =
+        frame_a.to_plane(bounds_a_.centre).distance(frame_b.to_plane(bounds_b_.centre));
+    const T reach = 2 * std::min(far_a, far_b) + between + sizes;
+    const T allowed = rounding_ > 0 ? rounding_ : length_tolerance(between + sizes);
+    if (!(T(32) * std::numeric_limits<T>::epsilon() * reach <= allowed / 2))
+      return std::nullopt;
+    return far_a <= far_b ? between_hulls(a_, frame_a, b_, frame_b, T(1))
+                          : between_hulls(b_, frame_b, a_, frame_a, T(-1));
+  }
+  /// The same with the first one given first: `side` is 1 when that is a, and -1 when it is b.
+  std::optional<T> between_hulls(const Part<T> &first, const Frame<T> &frame_first,
+                                 const Part<T> &second, const Frame<T> &frame_second,
+                                 const T &side) {
+    const collision::HullView2<T> hull_a{first.outline}, hull_b{second.outline};
+    const collision::Frame2<T> at_a{frame_first.origin, frame_first.along},
+        at_b{frame_second.origin, frame_second.along};
+    collision::Hint<Vector2d<T>> hint{axis_ * side};
+    if (!bounds_a_.convex || !bounds_b_.convex) {
+      if (!collision::are_apart(hull_a, at_a, hull_b, at_b, strip_, hint))
+        return std::nullopt;
+      axis_ = hint.direction * side;
+      return enough_;
+    }
+    const auto found =
+        collision::signed_distance(hull_a, at_a, hull_b, at_b, {.enough = strip_}, hint);
+    const bool is_far = found.distance >= strip_;
+    if (!is_far && found.known != collision::Known::Exactly)
+      return std::nullopt;
+    axis_ = found.normal * side;
+    return is_far ? enough_ : found.distance - a_.radius - b_.radius;
+  }
+
   /// The gap itself, and the direction it is along.
   T measure(const Frame<T> &frame_a, const Frame<T> &frame_b) {
     // everything in a's frame: only b's points need moving
