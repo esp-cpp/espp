@@ -193,12 +193,13 @@ void World::look_at(Pair &pair) {
   }
 
   // something that moves wakes what lies still
-  if (a.asleep || b.asleep) {
-    Body &still = a.asleep ? a : b;
-    const Body &other = a.asleep ? b : a;
-    if (other.moves() && other.velocity.magnitude_squared() > 4 * kCalmSpeed * kCalmSpeed)
-      still.wake();
-  }
+  const auto wakes = [](const Body &body) {
+    return body.moves() && body.velocity.magnitude_squared() > 4 * kCalmSpeed * kCalmSpeed;
+  };
+  if (a.asleep && wakes(b))
+    a.wake();
+  else if (b.asleep && wakes(a))
+    b.wake();
 }
 
 void World::solve(float seconds) {
