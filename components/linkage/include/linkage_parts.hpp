@@ -121,20 +121,23 @@ template <std::floating_point T> struct Part {
 /// body's frame, to skip parts that are far apart.
 template <std::floating_point T> struct Bounds {
   Vector2d<T> centre{}; ///< in the body's frame
-  T radius{0};          ///< reaches every point of the part, its own radius included
-  bool convex{false};   ///< whether its outline is, but for the dents Part does not count
+  /// Reaches every point of the part, its own radius included. Not a number when the part is not
+  /// valid, or when this was not worked out.
+  T radius{std::numeric_limits<T>::quiet_NaN()};
+  bool convex{false}; ///< whether its outline is, but for the dents Part does not count
 
   /// Round a part.
   static Bounds of(const Part<T> &part) {
-    if (part.outline.empty())
-      return {};
+    if (!part.is_valid())
+      return {.radius = std::numeric_limits<T>::quiet_NaN()};
     const auto [x_min, x_max] =
         std::minmax_element(part.outline.begin(), part.outline.end(),
                             [](const auto &a, const auto &b) { return a.x() < b.x(); });
     const auto [y_min, y_max] =
         std::minmax_element(part.outline.begin(), part.outline.end(),
                             [](const auto &a, const auto &b) { return a.y() < b.y(); });
-    Bounds b{.centre = Vector2d<T>{(x_min->x() + x_max->x()) / 2, (y_min->y() + y_max->y()) / 2}};
+    Bounds b{.centre = Vector2d<T>{(x_min->x() + x_max->x()) / 2, (y_min->y() + y_max->y()) / 2},
+             .radius = 0};
     for (const auto &p : part.outline)
       b.radius = std::max(b.radius, p.distance(b.centre));
     b.radius += part.radius;
@@ -225,10 +228,10 @@ protected:
  * @brief The gap between two parts.
  * @param a A part, and where its body is.
  * @param frame_a Where a's body is.
- * @param bounds_a Bounds::of(a).
+ * @param bounds_a Bounds::of(a), of the part as it is now.
  * @param b The other part.
  * @param frame_b Where b's body is.
- * @param bounds_b Bounds::of(b).
+ * @param bounds_b Bounds::of(b), of the part as it is now.
  * @param enough A gap of this or more need not be exact: some value from `enough`
  *        up to the gap comes back, sooner. Infinite for the exact gap.
  * @param rounding How far apart, or in each other, still counts as touching. 0 for
@@ -237,7 +240,11 @@ protected:
  * @return The distance between them, 0 when they touch, < 0 when they overlap: by
  *         how far, as the shortest move that takes them apart. Minus infinity when
  *         they overlap and one is not convex: there is no telling how far that is, or
- *         which way is out. NaN when a frame is not finite or a part has no corners.
+ *         which way is out. Minus infinity as well when nothing can be told, so that no
+ *         distance is taken to be kept: a part is not valid (Part::is_valid(): give one
+ *         whose corners are all on a line its two ends), or a frame is not finite or not
+ *         only a turn, by more than 0.5 mm for each metre, or the parts are over 1e9 or
+ *         under 1e-9 of their unit in float.
  *
  * The parts may belong to different linkages, if their frames are in one plane.
  */
@@ -245,10 +252,20 @@ template <std::floating_point T>
 T gap(const Part<T> &a, const Frame<T> &frame_a, const Bounds<T> &bounds_a, const Part<T> &b,
       const Frame<T> &frame_b, const Bounds<T> &bounds_b,
       T enough = std::numeric_limits<T>::infinity(), T rounding = T(0)) {
-  if (a.outline.empty() || b.outline.empty())
-    return std::numeric_limits<T>::quiet_NaN();
+  constexpr T unknown = -std::numeric_limits<T>::infinity();
+  const auto turns = [](const Frame<T> &frame) { // and does not stretch
+    return std::abs(frame.along.magnitude_squared() - 1) <= T(1e-3);
+  };
+  // products of four lengths have to fit (but two points have none)
+  const T reach = bounds_a.radius + bounds_b.radius, product = reach * reach * reach * reach;
+  const bool fits =
+      std::isfinite(product) && (product >= std::numeric_limits<T>::min() || reach == 0);
+  if (a.outline.empty() || b.outline.empty() || !fits || !turns(frame_a) || !turns(frame_b))
+    return unknown;
   Vector2d<T> axis;
-  return detail::GapFinder<T>(a, bounds_a, b, bounds_b, enough, rounding, axis)(frame_a, frame_b);
+  const T found =
+      detail::GapFinder<T>(a, bounds_a, b, bounds_b, enough, rounding, axis)(frame_a, frame_b);
+  return std::isfinite(found) ? found : unknown; // (a frame that is not, or a size that overflows)
 }
 
 /// @brief The gap between two parts, asked once: what Bounds::of() finds is not kept.

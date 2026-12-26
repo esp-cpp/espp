@@ -90,9 +90,7 @@ TEST_CASE("Vector3d normalization, angles and projection") {
   CHECK(V(1, 2, 3).distance(V(1, 2, 5)) == approx(2.0));
 }
 
-TEST_CASE("Vector3d formats") {
-  CHECK(fmt::format("{}", espp::Vector3i(1, -2, 3)) == "(1,-2,3)");
-}
+TEST_CASE("Vector3d formats") { CHECK(fmt::format("{}", espp::Vector3i(1, -2, 3)) == "(1,-2,3)"); }
 
 TEST_CASE("Quaternion identity and axis-angle") {
   Q id = Q::identity();
@@ -249,6 +247,33 @@ TEST_CASE("Quaternion slerp") {
   // nearly equal ends take the linear path and stay unit
   Q c = Q::from_axis_angle(V::unit_x(), 1e-9);
   CHECK(Q::slerp(a, c, 0.5).norm() == approx(1.0));
+}
+
+TEST_CASE_TEMPLATE("Quaternion: a NaN in any part is not the identity", T, float, double) {
+  using R = espp::Quaternion<T>;
+  const T nan = std::numeric_limits<T>::quiet_NaN();
+  const auto lost = [](const R &q) {
+    return std::isnan(q.w()) && std::isnan(q.x()) && std::isnan(q.y()) && std::isnan(q.z());
+  };
+  // beside zeros as well, which it was not seen among
+  for (const T other : {T(0), T(1), std::numeric_limits<T>::max(), std::numeric_limits<T>::min()}) {
+    for (int which = 1; which < 16; which++) {
+      const R q(which & 1 ? nan : other, which & 2 ? nan : other, which & 4 ? nan : other,
+                which & 8 ? nan : other);
+      CAPTURE(which);
+      CHECK(lost(q.normalized()));
+      CHECK(std::isnan(q.norm()));
+      R again = q;
+      CHECK(lost(again.normalize()));
+      CHECK(std::isnan(q.to_axis_angle().angle));
+      CHECK(std::isnan(q.to_rotation_vector().x()));
+      CHECK(std::isnan(q.to_rotation_matrix()[0][0]));
+    }
+  }
+  // while zero still is made the identity, as documented
+  CHECK(R(0, 0, 0, 0).normalized() == R::identity());
+  CHECK(R(0, 0, 0, 0).norm() == 0);
+  CHECK(R(0, 0, 0, T(1e-30)).normalized().z() == doctest::Approx(1));
 }
 
 TEST_CASE("Quaternion rotation matrices") {

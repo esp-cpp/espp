@@ -151,6 +151,88 @@ TEST_CASE("gap: pins, bars and outlines apart") {
         doctest::Approx(gap_of(block, placed(0, 0), bar, placed(0.2, 0.3, 30))));
 }
 
+TEST_CASE_TEMPLATE("gap: nothing is told of a part or a place that is not one", T, float, double) {
+  // asked for directly, without a Workspace to look at the parts first
+  using espp::Vector2d;
+  using P = Vector2d<T>;
+  const T nan = std::numeric_limits<T>::quiet_NaN(), infinity = std::numeric_limits<T>::infinity();
+  const Part<T> pin{.outline = {P(0, 0)}, .radius = T(0.1)};
+  const Frame<T> here{}, there{.origin = P(1, 0)};
+  const auto lost = [&](const Part<T> &part, const Frame<T> &at) {
+    CHECK(gap(part, at, pin, there) == -infinity);
+    CHECK(gap(pin, there, part, at) == -infinity);
+    // and with bounds that were worked out before, however near is enough
+    const auto of_part = Bounds<T>::of(part), of_pin = Bounds<T>::of(pin);
+    for (const T enough : {T(0), T(0.01), T(10), infinity}) {
+      CHECK(gap(part, at, of_part, pin, there, of_pin, enough) == -infinity);
+      CHECK(gap(pin, there, of_pin, part, at, of_part, enough) == -infinity);
+    }
+  };
+  const std::vector<P> triangle{P(0, 0), P(T(0.2), 0), P(0, T(0.1))};
+  CHECK(static_cast<double>(gap(Part<T>{.outline = triangle}, here, pin, there)) ==
+        doctest::Approx(0.7)); // (which it is when they are)
+  for (const T bad : {nan, infinity, -infinity}) {
+    for (size_t which = 0; which < triangle.size(); which++) {
+      for (const P &wrong : {P(bad, 0), P(0, bad), P(bad, bad)}) {
+        auto corners = triangle;
+        corners[which] = wrong;
+        lost({.outline = corners}, here);
+        lost({.outline = {corners[which]}}, here);
+        lost({.outline = {P(0, 0), wrong}, .radius = T(0.05)}, here);
+      }
+    }
+    lost({.outline = triangle, .radius = bad}, here);
+    lost({.outline = triangle}, {.origin = P(bad, 0)});
+    lost({.outline = triangle}, {.along = P(bad, 0)});
+  }
+  lost({.outline = triangle, .radius = T(-0.01)}, here);
+  lost({}, here);
+  // bounds that were not worked out say nothing of a part: here one is right in the other
+  const Part<T> plate{
+      .outline = {P(T(-0.3), T(-0.1)), P(T(0.3), T(-0.1)), P(T(0.3), T(0.1)), P(T(-0.3), T(0.1))}},
+      dot{.outline = {P(T(0.25), 0)}, .radius = T(0.02)};
+  const auto of_plate = Bounds<T>::of(plate), of_dot = Bounds<T>::of(dot);
+  CHECK(gap(plate, here, of_plate, dot, here, of_dot, T(0.01)) < T(-0.05));
+  for (const T enough : {T(0), T(0.01), infinity}) {
+    CHECK(gap(plate, here, {}, dot, here, {}, enough) == -infinity);
+    CHECK(gap(plate, here, of_plate, dot, here, {}, enough) == -infinity);
+    CHECK(gap(plate, here, {}, dot, here, of_dot, enough) == -infinity);
+  }
+  // nor is what is too large to be multiplied apart, or too small, when it is not: two wheels
+  // that are half into each other, and a plate and a wheel
+  constexpr int most = std::numeric_limits<T>::max_exponent10 - 2;
+  for (int tens = -most; tens < most; tens += sizeof(T) == 4 ? 1 : 7) {
+    const T much = std::pow(T(10), T(tens));
+    CAPTURE(tens);
+    for (int i = 0; i < 40; i++) {
+      const T turn = T(i) / 6;
+      const Part<T> wheel{.outline = {P(much * T(0.3), 0)}, .radius = much},
+          sheet{.outline = {P(-much, -much), P(much, -much), P(much, much), P(-much, much)}};
+      const Frame<T> at{.origin = P(much * std::cos(turn) * T(0.5), much * std::sin(turn) * T(0.5)),
+                        .along = P(std::cos(turn), std::sin(turn))};
+      const auto into = [&](const Part<T> &a, const Part<T> &b) {
+        for (const T enough : {T(0), much / 100, infinity})
+          CHECK(gap(a, here, Bounds<T>::of(a), b, at, Bounds<T>::of(b), enough) < 0);
+      };
+      into(wheel, wheel);
+      into(wheel, sheet);
+      into(sheet, wheel);
+      into(sheet, sheet);
+    }
+  }
+  // a link's frame rounds where its machine is far from the origin of the plane
+  CHECK(std::isfinite(gap(plate, {.along = P(T(1.0002), 0)}, pin, there)));
+  CHECK(gap(plate, {.along = P(T(1.001), 0)}, pin, there) == -infinity);
+  // which side of it is in cannot be told of one that crosses itself
+  lost({.outline = {P(0, 0), P(2, 1), P(2, 0), P(0, 1)}}, here);
+  // nor how large a part is in a frame that does more than turn
+  for (const T length : {T(0), T(0.5), T(0.999), T(2)})
+    lost({.outline = triangle}, {.along = P(length, 0)});
+  const T half_root = std::sqrt(T(0.5));
+  CHECK(std::isfinite(
+      gap(Part<T>{.outline = triangle}, {.along = P(half_root, half_root)}, pin, there)));
+}
+
 TEST_CASE("gap: overlapping parts give how deep, or that it cannot be told") {
   const Part<double> pin{.outline = {V(0, 0)}, .radius = 0.01};
   const Part<double> bar{.outline = {V(-0.3, 0), V(0.3, 0)}, .radius = 0.02};
@@ -1272,11 +1354,11 @@ TEST_CASE("poses and targets that are not finite are refused") {
     CHECK(std::isnan(zones.margin(0, bad)));
     CHECK(std::isnan(zones.margin(1, bad)));
   }
-  CHECK(std::isnan(gap_of(pin, {.origin = V(kNan, 0)}, pin, placed(0, 0), 0.01)));
+  CHECK(gap_of(pin, {.origin = V(kNan, 0)}, pin, placed(0, 0), 0.01) == -kInfinity);
   CHECK_FALSE(space.check_line(*home, V(5, 5)).ok());
   // a part with no shape has no gap, either way round
-  CHECK(std::isnan(gap_of(pin, placed(0, 0), {}, placed(1, 0))));
-  CHECK(std::isnan(gap_of({}, placed(0, 0), pin, placed(1, 0))));
+  CHECK(gap_of(pin, placed(0, 0), {}, placed(1, 0)) == -kInfinity);
+  CHECK(gap_of({}, placed(0, 0), pin, placed(1, 0)) == -kInfinity);
 }
 
 TEST_CASE("a pose exactly on a limit is inside, in double and in float") {

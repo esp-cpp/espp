@@ -14,6 +14,12 @@
 #include "angle.hpp"
 #include "vector2d.hpp"
 
+// Those let the compiler take it that nothing is ever infinite or not a number, and leave out
+// what looks for it: then poses and moves are allowed that are not.
+#if (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) || defined(_M_FP_FAST)
+#error "linkage needs NaN and infinity: put -fno-finite-math-only after -ffast-math or -Ofast"
+#endif
+
 namespace espp {
 namespace linkage {
 namespace detail {

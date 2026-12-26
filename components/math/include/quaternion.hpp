@@ -254,7 +254,8 @@ public:
 
   /**
    * @brief This quaternion scaled to unit length.
-   * @return The unit quaternion, or the identity if this one is zero.
+   * @return The unit quaternion, or the identity if this one is zero. All of it is not a number
+   *         if any part of this one is not, or is infinite.
    */
   Quaternion normalized() const {
     const T n2 = norm_squared();
@@ -487,7 +488,10 @@ public:
 
 protected:
   T largest_part() const {
-    return std::max({std::abs(w_), std::abs(x_), std::abs(y_), std::abs(z_)});
+    // (std::max() leaves out a NaN that is not the first, and squares add up to one only with one)
+    const T squares = norm_squared();
+    return std::isnan(squares) ? squares
+                               : std::max({std::abs(w_), std::abs(x_), std::abs(y_), std::abs(z_)});
   }
   Quaternion scaled_by(T k) const { return Quaternion(w_ * k, x_ * k, y_ * k, z_ * k); }
   T norm_squared_sqrt() const { return std::sqrt(norm_squared()); }
