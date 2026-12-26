@@ -133,17 +133,21 @@ extern "C" void app_main(void) {
     // What the machine's parts leave of its reach. The cranks are crossed, and a
     // pin at the end of each keeps it on its side of the other; the seat's bar
     // must stay 25 mm off a bracket on the frame; and the drives hold 330 N m each.
+    // (12 mm of `keep` for the pins is what a move can go unseen for, one and a half
+    // times 0.25 degrees of 1.12 m, and half of what half a degree moves each of them)
     const Seat seat(
         lift, {.limits = {{.name = "pin on crank A",
                            .rule = espp::linkage::PointSide<float>{.start = Point::PivotA,
                                                                    .end = Point::KneeA,
                                                                    .point = Point::KneeB,
-                                                                   .side = Side::Left}},
+                                                                   .side = Side::Left},
+                           .keep = 0.012f},
                           {.name = "pin on crank B",
                            .rule = espp::linkage::PointSide<float>{.start = Point::PivotB,
                                                                    .end = Point::KneeB,
                                                                    .point = Point::KneeA,
-                                                                   .side = Side::Right}},
+                                                                   .side = Side::Right},
+                           .keep = 0.012f},
                           {.name = "bar to bracket",
                            .rule =
                                espp::linkage::Clearance<float>{

@@ -536,6 +536,8 @@ template <typename Linkage> struct RuleReason {
         return (part == &rule.a ? "part A: " : "part B: ") + why;
       if (!part->is_valid())
         return "a radius must be 0 or more";
+      if (part->radius > Workspace<Linkage>::kFarthest * Traits::size(machine))
+        return "a radius is over 100 times the linkage's size";
       if (too_far(part->outline,
                   part->body == linkage::Body::Ground ? machine.config().pivot_a : Vector2d<T>()))
         return kTooFar;
@@ -564,6 +566,12 @@ std::string limit_reason(const Linkage &machine, const typename Workspace<Linkag
     return "";
   if (!(std::isfinite(limit.keep) && limit.keep >= 0))
     return "what to keep must be 0 or more";
+  using T = typename linkage::detail::Traits<Linkage>::Scalar;
+  if ((std::holds_alternative<linkage::PointRegion<T>>(limit.rule) ||
+       std::holds_alternative<linkage::PointSide<T>>(limit.rule) ||
+       std::holds_alternative<linkage::Clearance<T>>(limit.rule)) &&
+      limit.keep > Workspace<Linkage>::kFarthest * linkage::detail::Traits<Linkage>::size(machine))
+    return "what to keep is over 100 times the linkage's size";
   const std::string why = std::visit(RuleReason<Linkage>(machine), limit.rule);
   return why.empty() ? "it is not usable on this linkage" : why;
 }
@@ -640,9 +648,10 @@ LinkStep link_step(const FourBar<T> &four, const linkage::Body &body, double tur
   }
 }
 
-/// The furthest that what a limit is about may move between two poses of a move that are checked,
-/// m: what is thinner than that can be passed unseen. Two parts that both move may come as
-/// much nearer to each other as they move together. Nothing for a limit that is not of places.
+/// The furthest that what a limit is about can be, on a move that is allowed, from the poses of it
+/// that are checked, m: what it needs to keep, and to be drawn as thick as on either side (see the
+/// Workspace docs). Two parts that both move may come as much nearer to each other as they move
+/// together. Nothing for a limit that is not of places.
 template <typename Linkage>
 std::optional<double> farthest_between(const Linkage &machine, const Limits<Linkage> &config,
                                        const typename Workspace<Linkage>::Limit &limit) {
@@ -650,7 +659,7 @@ std::optional<double> farthest_between(const Linkage &machine, const Limits<Link
   using T = typename Traits::Scalar;
   const double turn = 1.5 * static_cast<double>(config.max_step);
   const double step =
-      static_cast<double>(config.max_step) * static_cast<double>(Traits::size(machine));
+      1.5 * static_cast<double>(config.max_step) * static_cast<double>(Traits::size(machine));
   if (std::holds_alternative<linkage::PointRegion<T>>(limit.rule) ||
       std::holds_alternative<linkage::PointSide<T>>(limit.rule))
     return step;
@@ -680,8 +689,8 @@ std::optional<double> farthest_between(const Linkage &machine, const Limits<Link
  * Whether limits are usable on a linkage, in its precision: {valid, reason, limits, middle, steps},
  * `reason` what is wrong that is not a limit's, `limits` for each what is wrong with it (an
  * empty string when nothing is), `middle` the middle of each joint's travel (null where it is
- * not known), and `steps` how far what each limit is about may move between two poses of a move
- * that are checked, m (null for one that is not of places). With limits that are not usable the
+ * not known), and `steps` how far what each limit is about can be from the poses of a move that
+ * are checked, m (null for one that is not of places). With limits that are not usable the
  * last two have only nulls.
  */
 template <typename Linkage>
@@ -693,7 +702,7 @@ std::string limits_json(const Linkage &machine, const Limits<Linkage> &config) {
   if (!machine.is_valid())
     reason = "the geometry is not usable";
   else if (rest.problem() == "joint_error")
-    reason = "the joint error must be 0 or more";
+    reason = "the joint error must be from 0 to 180 degrees";
   else if (rest.problem() == "max_step")
     reason = "the step to check moves in must be from 0.0006 to 5 degrees";
   else if (rest.problem() == "center")

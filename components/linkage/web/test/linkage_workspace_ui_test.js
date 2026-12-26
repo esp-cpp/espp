@@ -422,7 +422,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await usePreset("STEM seat lift");
       await page.click("#startBtn");
       await goTo(70, 260);
-      assert.match(await page.text("#moveStatus"), /Straight line: allowed, turning q_A 42\.0° → 19\.9°, q_B 147\.0° → 162\.9°\.Joints together: allowed, turning q_A 42\.0° → 19\.9°, q_B 147\.0° → 162\.9°\.What is limited can move up to 4\.9 mm between two poses that are checked/);
+      assert.match(await page.text("#moveStatus"), /Straight line: allowed, turning q_A 42\.0° → 19\.9°, q_B 147\.0° → 162\.9°\.Joints together: allowed, turning q_A 42\.0° → 19\.9°, q_B 147\.0° → 162\.9°\.On the way what is limited can be up to 7\.4 mm from the poses that are checked/);
       await page.eval(() => document.querySelectorAll("#limitTable input")[3].click());
       await goTo(66, 208.5); // out of the one that is off
       assert.match(await page.text("#moveStatus"), /Straight line: allowed by the 3 limits that are on, turning/);
@@ -442,7 +442,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.match(await status(), /^refused Past the linkage's stops, by 7\.\d\d°\. No limits are entered: only the linkage's stops and the calibration error count\.$/);
       assert.match(await page.text("#spaceShare"), /they leave (about [\d.]+|less than 1) %/);
       await page.set("#error_a", "-1");
-      assert.match(await status(), /^limits not usable .*the joint error must be 0 or more/);
+      assert.match(await status(), /^limits not usable .*the joint error must be from 0 to 180 degrees/);
       await usePreset("Lift-drive base corner leg");
       await page.set("#error_a", "5");
       await page.set("#qaNum", "61");
@@ -797,7 +797,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set(labelled("Part B is on"), "ground");
       assert.strictEqual(await status(), "in the workspace");
       await page.set("#error_a", "-1");
-      assert.match(await status(), /the joint error must be 0 or more/);
+      assert.match(await status(), /the joint error must be from 0 to 180 degrees/);
       await page.set("#error_a", "0.5");
     });
     await test("the rest of the workspace: calibration error, the middle of the travel, the step", async () => {
@@ -863,19 +863,24 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set("#qaNum", "-47"); await page.set("#qbNum", "34");
       const said = await page.text("#moveStatus");
       assert.match(said, /Joints together: allowed/); // though the pin goes through 6 mm of it
-      assert.ok(Number(/move up to ([\d.]+) mm between/.exec(said)[1]) > 6, said);
+      assert.ok(Number(/up to ([\d.]+) mm from the poses/.exec(said)[1]) > 6, said);
       // it says which limit that is of, and of limits on angles in degrees
       const move = async () => { await page.click("#startBtn"); await goTo(100, 420); const text = await page.text("#moveStatus"); await page.click("#clearBtn"); return text; };
       const two = Object.assign({}, file, { workspace: { limits: file.workspace.limits.concat({ name: "box", type: "point_region", outline: [[-1, -1], [1, -1], [1, 1], [-1, 1]] }) } });
       await page.eval((t) => loadText(t, "a test"), JSON.stringify(two));
-      assert.match(await move(), /move up to 46\.8 mm between two poses that are checked \(for “plate”, and less for the others\)/);
+      assert.match(await move(), /up to 64\.1 mm from the poses that are checked \(for “plate”, and less for the others\)/);
       two.workspace.limits = [two.workspace.limits[1], { name: "a", type: "joint_range", joint: 0, range: [-1, 3] }];
       await page.eval((t) => loadText(t, "a test"), JSON.stringify(two));
-      assert.match(await move(), /move up to 4\.9 mm between two poses that are checked: .*A joint turns up to 0\.38° between them/);
+      assert.match(await move(), /up to 7\.4 mm from the poses that are checked: .*A joint turns up to 0\.38° between them/);
+      assert.doesNotMatch(await move(), /the joint error moves it|through two points/);
+      // with a joint error, or a side of a line, more is needed than that
+      const more = Object.assign({}, file, { workspace: { limits: [two.workspace.limits[0], { name: "s", type: "point_side", start: "pivot_a", end: "knee_a", point: "knee_b", side: "left" }], joint_error: [0.01, 0] } });
+      await page.eval((t) => loadText(t, "a test"), JSON.stringify(more));
+      assert.match(await move(), /as much to keep, and half of how far the joint error moves it as well, and draw nothing thinner than twice that\. A side of a line through two points that are near each other needs more\./);
       two.workspace.limits.shift();
       await page.eval((t) => loadText(t, "a test"), JSON.stringify(two));
       const angles = await move();
-      assert.match(angles, /A joint turns up to 0\.38° between two poses that are checked/); assert.doesNotMatch(angles, / mm between/);
+      assert.match(angles, /A joint turns up to 0\.38° between two poses that are checked/); assert.doesNotMatch(angles, / mm from the poses/);
       two.workspace.limits = [{ name: "c", type: "conditioning", holding: 0.1 }];
       await page.eval((t) => loadText(t, "a test"), JSON.stringify(two));
       assert.doesNotMatch(await move(), /poses that are checked/);
@@ -894,8 +899,8 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.eval((t) => loadText(t, "a test"), JSON.stringify(small));
       for (const type of ["point_region", "clearance"]) { await page.set("#addType", type); await page.click("#addBtn"); }
       await page.click("#startBtn");
-      const [said, step] = await page.eval(() => [Number(/move up to ([\d.]+) mm/.exec(els.moveStatus.textContent)[1]), space.steps[0] * 1000]);
-      assert.ok(said >= step && said < 1.1 * step && step < 0.05, said + " mm for " + step);
+      const [said, step] = await page.eval(() => [Number(/up to ([\d.]+) mm from the poses/.exec(els.moveStatus.textContent)[1]), space.steps[0] * 1000]);
+      assert.ok(said >= step && said < 1.1 * step && step < 0.08, said + " mm for " + step);
       await page.click("#clearBtn");
       assert.ok((await limits()).every((l) => !l.how.includes("unusable")), JSON.stringify(await limits()));
     });

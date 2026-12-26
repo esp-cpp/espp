@@ -342,7 +342,9 @@ public:
         .crank = 1 / config.crank, .coupler = 1 / config.coupler, .rocker = 1 / config.rocker};
     links_ = {config.coupler, config.rocker, length_tolerance_};
     arm_ = {config.crank, config.coupler, length_tolerance_};
-    swing_ = swing();
+    const bool on_rocker = config.tool_link == linkage::Link::Rocker;
+    const T link = on_rocker ? config.rocker : config.coupler;
+    reach_ = std::max(link, (config.tool + Vector{link, 0}).magnitude());
   }
 
   /// @brief The configuration.
@@ -813,24 +815,6 @@ protected:
            std::abs(c.coupler - c.rocker) <= base + c.crank;
   }
 
-  /// About the most the joint or the tool goes out and back as the crank turns, for each rad
-  /// of it and with its pin 1 away from pivot B: less in proportion as that is further. The
-  /// line between the two turns by crank / distance. And their distance d itself goes out
-  /// and back by up to base * crank * turn^2 / (8 d), which turns the rocker by up to the
-  /// root of 2 * coupler / (rocker * d) times that, where it is in line with the coupler;
-  /// and the coupler the same with the two lengths swapped. (A tool about as far from the
-  /// joint as that is from pivot B can go up to twice as far, since both add up, but that was
-  /// less than a step wherever it was tried.)
-  T swing() const {
-    const auto &c = config_;
-    const auto turn = [&](T link, T other) {
-      return c.crank + std::sqrt(base_.magnitude() * c.crank * other / link) / 2;
-    };
-    const T tool = c.tool.magnitude(), rocker = turn(c.rocker, c.coupler);
-    return std::max(c.rocker * rocker,
-                    tool * (c.tool_link == Link::Rocker ? rocker : turn(c.coupler, c.rocker)));
-  }
-
   /// 1 / each length: a division costs a microcontroller as much as a dozen products.
   struct Inverse {
     T crank{}, coupler{}, rocker{};
@@ -844,7 +828,7 @@ protected:
   Vector base_{};        ///< pivot A to pivot B
   bool equal_{false};    ///< opposite links are equal: a parallelogram, or crossed
   Inverse inverse_{};
-  T swing_{};                            ///< see swing()
+  T reach_{}; ///< of the tool or the joint, from the other end of the link they are on
   linkage::detail::LinkPair<T> links_{}; ///< the crank's pin to the joint to pivot B
   linkage::detail::LinkPair<T> arm_{};   ///< pivot A to the crank's pin to the joint
 };
