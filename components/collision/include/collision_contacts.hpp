@@ -280,9 +280,11 @@ Patch<T, kFew> few_of(const Patch<T, kMany> &all, const T &same) {
   };
   if (all.count == 0)
     return few;
-  const Beside<T> *deepest =
-      std::min_element(all.points.begin(), all.points.begin() + all.count,
-                       [](const auto &a, const auto &b) { return a.apart < b.apart; });
+  const Beside<T> *deepest = all.points.data();
+  for (size_t i = 1; i < all.count; i++) {
+    if (all.points[i].apart < deepest->apart)
+      deepest = &all.points[i];
+  }
   few.add(*deepest);
   const auto away = [&](const Beside<T> &p) {
     return (p.u - deepest->u) * (p.u - deepest->u) + (p.v - deepest->v) * (p.v - deepest->v);
