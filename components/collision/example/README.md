@@ -8,6 +8,8 @@ This example shows the `collision` component:
 2. **In space**: a seat that swivels on a base that is tilted, and a post beside
    it: how far apart they are as it turns.
 3. **A shape of your own**: a wheel, and how far it is over the floor.
+4. **In each other**: a crate that fell into the ground, how deep it is, and the
+   shortest way out.
 
 ## How to use example
 
@@ -37,5 +39,8 @@ I: swivelled 15 deg: 51.2 mm apart
 I: swivelled 30 deg: 24.4 mm apart
 I: swivelled 45 deg: -17.6 mm apart
 I: the wheel is 10.0 mm over the floor
+I: === In each other ===
+I: the crate is 41.5 mm in the ground, at (0.408, 0.000)
+I: moved to a height of 0.342 m: 0.0 mm apart
 I: Collision example complete!
 ```

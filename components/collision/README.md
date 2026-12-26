@@ -3,10 +3,10 @@
 [![Badge](https://components.espressif.com/components/espp/collision/badge.svg)](https://components.espressif.com/components/espp/collision)
 
 The `collision` component tells how far apart two convex shapes are, in the
-plane or in space, and whether they keep a distance: a robot's links and what is
-round them, a keep-out, things on a screen. It is header-only, templated on the
-floating point type (float on a microcontroller, double on a PC) and does not
-allocate.
+plane or in space, whether they keep a distance, and how deep they are in each
+other when they overlap: a robot's links and what is round them, a keep-out, the
+things in a game. It is header-only, templated on the floating point type (float on
+a microcontroller, double on a PC) and does not allocate.
 
 <!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
 **Table of Contents**
@@ -14,6 +14,7 @@ allocate.
 - [Collision Component](#collision-component)
   - [Shapes](#shapes)
   - [How far apart](#how-far-apart)
+  - [How deep in each other](#how-deep-in-each-other)
   - [Checking a limit](#checking-a-limit)
   - [Moving things](#moving-things)
   - [How exact it is](#how-exact-it-is)
@@ -70,9 +71,9 @@ measured well enough. `found.known` says what it is worth:
 
 | `Known` | |
 |---|---|
-| `Exactly` | they are that far apart, but for rounding (and now and then a bit further, where a shape is as thin as a sliver). Less than 0: only their radii overlap, by that much |
+| `Exactly` | they are that far apart, but for rounding (and now and then a bit further, where a shape is as thin as a sliver). Less than 0: they overlap by that much, which `distance()` only tells of their radii |
 | `AtLeast` | that far or further: it was as far as had been asked for, or rounding or the steps did not let it find out more |
-| `Overlap` | they overlap by more than their radii, how deep is not known: the distance is minus infinity |
+| `Overlap` | they overlap by more than their radii, and `distance()` does not look how deep: it is minus infinity. `signed_distance()` does, and never says this |
 | `Nothing` | a shape without points or a size, anything in it or its frame that is not finite, or a frame that does more than turn: the distance is minus infinity |
 
 Compare the distance, and not `known` alone. `distance < keep` is true as well when they
@@ -82,6 +83,44 @@ not enough for that: two round bars that are into each other by less than their 
 
 With `Options::tolerance` it stops sooner, and the distance may be too small by that
 much. That is for round shapes of your own, which have no last step.
+
+## How deep in each other
+
+`signed_distance()` is the same as `distance()` for shapes that are apart. When they
+overlap it goes on (with the expanding polytope algorithm, EPA) and finds the shortest
+move that takes them apart:
+
+```cpp
+const auto found = signed_distance(ground, ground_frame, crate, crate_frame);
+if (found.distance < 0)
+  crate_frame.origin -= found.normal * found.distance; // out of the ground, the shortest way
+```
+
+The normal is from the first shape to the second as before, so that moves the second one.
+In a game or a simulation, `found.on_a` and `found.on_b` are where to push: the points of
+the two that are furthest in each other. It is one point. A crate that lies flat on the
+ground touches it along a whole side, and one point at a time lets it rock: keep those of
+the last few steps for that.
+
+The distance is still **never more than it really is**, so they may be told to be deeper in
+each other than they are, but not less deep, and the move always takes them apart. The shapes
+of this component nearly always come out `Known::Exactly`, to a few millionths of their size
+in float. What is `Known::AtLeast` is mostly less than 1 % of their size too deep, and 2 or 3 %
+at the worst that was found:
+
+- Shapes of your own whose cores are round, which have no last step. Two of them are the
+  worst, so give a shape its roundness as a `radius` where you can. `Options::tolerance` ends
+  them sooner.
+- Now and then hulls of many corners: 1 of 2000 pairs with 40 points each, 1 of 30 with 200.
+  It keeps no more than 32 corners of what it looks at.
+- Hardly ever others, such as boxes that are nearly parallel, when it did not find the point
+  that they are in each other at.
+
+On a ground that is a lot larger than what stands on it, that is told to be too deep by up to
+2 millionths of the ground's size: 0.02 mm on 20 m, 0.3 mm on 200 m and 4 mm on 2 km.
+
+It needs more stack than a `Task` has when it is not told, which is 4 KB: see
+[What it costs](#what-it-costs).
 
 ## Checking a limit
 
@@ -162,6 +201,22 @@ Each two types of shapes that are checked against each other take about 4 KB of 
 and the first ones in space 7 KB. A `HullView` for all of them takes that once. It
 needs up to 1.7 KB of stack.
 
+`signed_distance()` takes as long as `distance()` for shapes that are apart, and longer when
+they overlap: the more the deeper they are in each other. Measured in the same way, for shapes
+that are 0.1 to 0.6 m in size:
+
+| Two of each | up to 5 cm in each other | deeper |
+|---|---|---|
+| rectangles | 33 µs | 36 µs |
+| polygons of 20 corners | 65 µs | 81 µs |
+| boxes in space | 95 µs | 145 µs |
+| hulls of 8 points | 110 µs | 148 µs |
+| hulls of 40 points | 194 µs | 406 µs |
+
+Two shapes of your own with round cores can take 25 times as long as `distance()`. It takes 4
+to 7 KB more flash for each two types of shapes, and none where it is not called. It needs up to
+4.6 KB of stack in space, and 2.4 KB in the plane.
+
 A circle or a sphere round each shape, checked first, is cheaper still when there are
 many pairs.
 
@@ -177,10 +232,11 @@ seat = collision.Box3d((0.20, 0.20, 0.02), radius=0.01)
 post = collision.Capsule3d((0.28, 0, -0.5), (0.28, 0, 0.5), radius=0.015)
 found = collision.distance(seat, collision.Frame3d(), post, collision.Frame3d())
 print(found.distance, found.known)
+print(collision.signed_distance(seat, collision.Frame3d(), seat, collision.Frame3d()).distance)
 ```
 
 ## Example
 
 The [example](./example) shows how to use the component: a bracket kept in flash
 with an arm that turns toward it, a seat that swivels on a tilted base beside a
-post, and a wheel as a shape of one's own.
+post, a wheel as a shape of one's own, and a crate that is pushed out of the ground.

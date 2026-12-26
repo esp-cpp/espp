@@ -1,7 +1,7 @@
 """Test of the collision bindings: espp.collision, in 2D and 3D, double and float.
 
-Checks through python: distances worked out by hand, every pair of shapes both ways
-round, frames against the turn written out here, hints, limits, what is not a shape,
+Checks through python: distances and depths worked out by hand, every pair of shapes both
+ways round, frames against the turn written out here, hints, limits, what is not a shape,
 that nothing can be changed behind a caller's back, copies and reprs.
 
 Exit code 0 on full pass, 1 on any failure.
@@ -126,9 +126,41 @@ def test_every_pair(s, tol):
             check(again.known == Known.AtLeast and again.steps == 1, f"{what}: {again}")
             check(collision.are_apart(a, Frame(), b, there, 0.7, hint=hint), f"{what}: kept")
             check(not collision.are_apart(a, Frame(), b, there, 0.96), f"{what}: not kept")
+            # overlapping: how deep, as the least way along any axis or so, and out again by it
+            near_by = Frame((0.01, *pad))
+            deep = collision.signed_distance(a, Frame(), b, near_by)
+            check(deep.known == Known.Exactly and -0.25 < deep.distance < 0, f"{what}: {deep}")
+            out = Frame([x - n * deep.distance for x, n in zip(near_by.origin, deep.normal)])
+            check(near(collision.signed_distance(a, Frame(), b, out).distance, 0, 10 * tol),
+                  f"{what}: out again")
+            check(near_points(deep.on_b, [p + n * deep.distance
+                                          for p, n in zip(deep.on_a, deep.normal)], 10 * tol),
+                  f"{what}: the points {deep.on_a} {deep.on_b}")
+            check(near(collision.signed_distance(a, Frame(), b, there).distance, found.distance, tol),
+                  f"{what}: as distance() when they are apart")
             inside = collision.distance(a, Frame(), b, Frame((0.01, *pad)))
             check(inside.distance < 0, f"{what}: inside {inside}")
             check(not collision.are_apart(a, Frame(), b, Frame((0.01, *pad))), f"{what}: inside")
+
+
+def test_depth(s, tol):
+    pad = (0,) * (int(s[0]) - 1)
+    Box, Ball, Frame = of("Box", s), of("Ball", s), of("Frame", s)
+    box = Box((1,) * int(s[0]))
+    for other, x, deep in ((box, 1.75, 0.25), (box, 0, 2), (Ball(radius=0.1), 0.5, 0.6),
+                           (Box((0.1,) * int(s[0]), radius=0.05), 0.5, 0.65)):
+        hint = of("Hint", s)()
+        found = collision.signed_distance(box, Frame(), other, Frame((x, *pad)), hint=hint)
+        check(near(found.distance, -deep, tol), f"{s}: {other} at {x}: {found}")
+        check(found.known == Known.Exactly, f"{s}: {other}: {found}")
+        check(near_points(hint.direction, found.normal, tol), f"{s}: {other}: the hint")
+    found = collision.signed_distance(box, Frame(), Ball(radius=0.1), Frame((0.5, *pad)))
+    check(near_points(found.normal, (1, *pad), tol), f"{s}: normal {found.normal}")
+    check(near_points(found.on_a, (1, *pad), tol), f"{s}: on_a {found.on_a}")
+    check(near_points(found.on_b, (0.4, *pad), tol), f"{s}: on_b {found.on_b}")
+    # less than that is not measured
+    part = collision.signed_distance(box, Frame(), box, Frame((1.5, *pad)), enough=-0.6)
+    check(part.distance >= -0.6 and part.known == Known.AtLeast, f"{s}: enough: {part}")
 
 
 def test_flat(s):
@@ -161,6 +193,8 @@ def test_values(s):
         check(found.known == Known.Nothing and found.distance == -math.inf, f"{s}: {wrong}: {found}")
         check(min([0.5, found.distance]) < 0.01, f"{s}: {wrong}: the nearest of two")
         check(not collision.are_apart(ball, Frame(), wrong, Frame((1,) * dims)), f"{s}: {wrong}")
+        deep = collision.signed_distance(ball, Frame(), wrong, Frame())
+        check(deep.known == Known.Nothing and deep.distance == -math.inf, f"{s}: {wrong}: {deep}")
     hull = Hull([zero, (1,) * dims], radius=0.5)
     points = hull.points
     points.append(zero)
@@ -176,6 +210,7 @@ for tolerance, precision in ((1e-9, "d"), (1e-6, "f")):
     test_space("3" + precision, tolerance)
     for dimensions in "23":
         test_every_pair(dimensions + precision, tolerance)
+        test_depth(dimensions + precision, 4 * tolerance)
         test_flat(dimensions + precision)
         test_values(dimensions + precision)
 

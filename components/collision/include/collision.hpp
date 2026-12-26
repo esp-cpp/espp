@@ -9,11 +9,37 @@
 
 namespace espp {
 namespace collision {
+namespace detail {
+/// How far apart two shapes are, with their radii.
+template <bool kDeep, Vector V, Shape<V> A, Shape<V> B>
+Distance<V> between_surfaces(const A &a, const Frame<V> &frame_a, const B &b,
+                             const Frame<V> &frame_b, const Options<ScalarOf<V>> &options,
+                             Hint<V> &hint) {
+  using T = ScalarOf<V>;
+  const T radius_a = a.radius, radius_b = b.radius, radii = radius_a + radius_b;
+  if (!(radius_a >= 0 && radius_b >= 0 && std::isfinite(radii)))
+    return {};
+  Distance<V> found = between<kDeep>(a, frame_a, b, frame_b, hint.direction, options.enough + radii,
+                                     options.tolerance, false);
+  if (found.known == Known::Nothing)
+    return found;
+  found.distance -= radii;
+  found.normal = frame_a.turn_to_world(found.normal);
+  hint.direction = found.normal;
+  if (kDeep || found.known == Known::Exactly) {
+    found.on_a = frame_a.to_world(found.on_a) + found.normal * radius_a;
+    found.on_b = frame_a.to_world(found.on_b) - found.normal * radius_b;
+  }
+  return found;
+}
+} // namespace detail
+
 /**
  * @brief How far apart two convex shapes are.
  *
  * It finds the distance between their cores (the algorithm of Gilbert, Johnson and Keerthi) and
- * takes their radii off. What it returns is how far apart they are along one direction, so it
+ * takes their radii off. Where the cores overlap it says only that: signed_distance() says how
+ * deep. What it returns is how far apart they are along one direction, so it
  * is never more than the distance, but for rounding: a check that they keep their distance does
  * not pass because something was not measured well enough.
  *
@@ -54,22 +80,7 @@ template <Vector V, Shape<V> A, Shape<V> B>
 [[nodiscard]] Distance<V> distance(const A &a, const Frame<V> &frame_a, const B &b,
                                    const Frame<V> &frame_b, const Options<ScalarOf<V>> &options,
                                    Hint<V> &hint) {
-  using T = ScalarOf<V>;
-  const T radius_a = a.radius, radius_b = b.radius, radii = radius_a + radius_b;
-  if (!(radius_a >= 0 && radius_b >= 0 && std::isfinite(radii)))
-    return {};
-  Distance<V> found = detail::between(a, frame_a, b, frame_b, hint.direction,
-                                      options.enough + radii, options.tolerance, false);
-  if (found.known == Known::Nothing)
-    return found;
-  found.distance -= radii;
-  found.normal = frame_a.turn_to_world(found.normal);
-  hint.direction = found.normal;
-  if (found.known == Known::Exactly) {
-    found.on_a = frame_a.to_world(found.on_a) + found.normal * radius_a;
-    found.on_b = frame_a.to_world(found.on_b) - found.normal * radius_b;
-  }
-  return found;
+  return detail::between_surfaces<false>(a, frame_a, b, frame_b, options, hint);
 }
 
 /// @brief distance() with no hint: for two shapes that are asked about once.
@@ -85,6 +96,64 @@ template <Vector V, Shape<V> A, Shape<V> B>
                                    const Options<ScalarOf<V>> &options = {}) {
   Hint<V> none;
   return distance(a, frame_a, b, frame_b, options, none);
+}
+
+/**
+ * @brief distance(), and where two shapes overlap how deep: less than 0 by the length of the
+ *        shortest move that takes them apart.
+ *
+ * To move the second shape by `-distance` along `normal`, or the first one against it, is such a
+ * move: they touch then, but for rounding. So it is for a game or a simulation, which pushes
+ * things apart that got into each other, at the point between `on_a` and `on_b`. It is one point:
+ * a box that lies flat on a floor has more, which this does not tell.
+ *
+ * It goes on from where distance() finds that they overlap, with the expanding polytope algorithm
+ * (EPA). As before, what it returns is how far apart they are along one direction, and any
+ * move along a direction that takes them apart is at least as long as the shortest: if it is not
+ * found out exactly (Known::AtLeast) they are told to be deeper in each other than they are, never
+ * less deep, and the move still takes them apart. It is so for shapes of your own whose
+ * cores are round, which have no last step (Options::tolerance ends them sooner), and now and then
+ * for hulls of many corners, as it keeps no more than 32 of what it looks at. Others nearly always
+ * come out Known::Exactly. The roundness of a Ball and a Capsule is their radius, which costs
+ * nothing.
+ *
+ * It never returns Known::Overlap. While shapes are apart it takes as long as distance(), and
+ * when they overlap mostly 2 to 6 times that, and more for two round cores. It needs more stack,
+ * up to 4.6 KB in space and 2.4 KB in the plane, in float: the 4 KB that a Task has when it is not
+ * told are not enough. Code that does not call it does not have it in its flash either.
+ *
+ * \section collision_ex4 Shapes that overlap
+ * \snippet collision_example.cpp collision depth example
+ *
+ * @param a One shape.
+ * @param frame_a Where its body is.
+ * @param b The other shape. It need not be of the same type.
+ * @param frame_b Where that one's body is.
+ * @param options When to stop. With Options::enough below 0 how deep they are is not measured
+ *        any more once it is shown to be less than that.
+ * @param hint The direction to try first; it is set to the one found.
+ * @return How far apart they are, and what that is worth.
+ */
+template <Vector V, Shape<V> A, Shape<V> B>
+[[nodiscard]] Distance<V> signed_distance(const A &a, const Frame<V> &frame_a, const B &b,
+                                          const Frame<V> &frame_b,
+                                          const Options<ScalarOf<V>> &options, Hint<V> &hint) {
+  return detail::between_surfaces<true>(a, frame_a, b, frame_b, options, hint);
+}
+
+/// @brief signed_distance() with no hint: for two shapes that are asked about once.
+/// @param a One shape.
+/// @param frame_a Where its body is.
+/// @param b The other shape.
+/// @param frame_b Where that one's body is.
+/// @param options When to stop.
+/// @return How far apart they are, and what that is worth.
+template <Vector V, Shape<V> A, Shape<V> B>
+[[nodiscard]] Distance<V> signed_distance(const A &a, const Frame<V> &frame_a, const B &b,
+                                          const Frame<V> &frame_b,
+                                          const Options<ScalarOf<V>> &options = {}) {
+  Hint<V> none;
+  return signed_distance(a, frame_a, b, frame_b, options, none);
 }
 
 /**

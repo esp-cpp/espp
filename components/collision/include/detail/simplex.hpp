@@ -15,6 +15,20 @@
 namespace espp {
 namespace collision {
 namespace detail {
+/// A direction as a unit vector; zero stays zero. With one root and one division, where
+/// normalized() is careful with what overflows.
+template <Vector V> V unit(const V &v) {
+  using T = ScalarOf<V>;
+  const T squared = v.magnitude_squared();
+  if (!(squared > std::numeric_limits<T>::min() * T(1e6) &&
+        squared < std::numeric_limits<T>::max()))
+    return v.normalized();
+  return v * (1 / std::sqrt(squared));
+}
+
+/// Whether that made a direction: of zero, or of what is not finite, there is none.
+template <Vector V> bool is_unit(const V &v) { return v.magnitude_squared() > ScalarOf<V>(0.5); }
+
 /// A point of one shape's core and one of the other's, both in the first one's frame.
 template <Vector V> struct Corner {
   V on_a{};
@@ -86,10 +100,10 @@ private:
   template <typename... Corners>
   void take(const V &point, const V &direction, const std::array<T, sizeof...(Corners)> &share,
             const Corners &...of) {
-    const T distance = point.magnitude_squared();
-    if (!(distance < squared))
+    const T off = point.magnitude_squared();
+    if (!(off < squared))
       return;
-    squared = distance;
+    squared = off;
     way = direction;
     count = sizeof...(Corners);
     size_t i = 0;

@@ -1,16 +1,16 @@
 // Hand-written pybind11 bindings for the `collision` component: how far apart
-// convex shapes are, in the plane and in space. Kept out of the generated
+// convex shapes are or how deep in each other, in the plane and in space. Kept out of the generated
 // pybind_espp.cpp because litgen cannot specialize its templates.
 //
 // Exposes, in espp.collision:
 //   Frame2d, Ball2d, Capsule2d, Box2d, Hull2d, Hint2d, Distance2d   (the plane)
 //   Frame3d, Ball3d, Capsule3d, Box3d, Hull3d, Hint3d, Distance3d   (space)
 //   the same with f for d: in float, with the rounding of a microcontroller
-//   Known, distance(), are_apart()
+//   Known, distance(), signed_distance(), are_apart()
 //
 // Points are (x, y) or (x, y, z) tuples. Shapes and frames cannot be changed once
-// made: something that moves gets a new frame. A hint is written, by distance()
-// and are_apart().
+// made: something that moves gets a new frame. A hint is written, by all of the
+// functions.
 
 #include <algorithm>
 #include <array>
@@ -252,7 +252,8 @@ template <collision::Vector V> void bind(py::module &m, const std::string &suffi
           "From the first shape to the second, a unit vector")
       .def_property_readonly(
           "on_a", [](const Distance &d) { return P::to(d.on_a); },
-          "The nearest point of the first shape, with Known.Exactly")
+          "The nearest point of the first shape, with Known.Exactly; when they overlap, the one "
+          "that is furthest in the second")
       .def_property_readonly(
           "on_b", [](const Distance &d) { return P::to(d.on_b); }, "And of the second")
       .def_readonly("steps", &Distance::steps, "How many steps that took")
@@ -278,6 +279,25 @@ template <collision::Vector V> void bind(py::module &m, const std::string &suffi
       py::arg("tolerance") = T(0), py::arg("hint") = static_cast<Hint *>(nullptr),
       "How far apart two convex shapes are. Further than `enough` they need not be measured.");
   m.def(
+      "signed_distance",
+      [](const AnyShape &a, const Frame &frame_a, const AnyShape &b, const Frame &frame_b, T enough,
+         T tolerance, Hint *hint) {
+        Hint none;
+        return std::visit(
+            [&](const auto *one, const auto *other) {
+              return collision::signed_distance(*one, frame_a, *other, frame_b,
+                                                {.enough = enough, .tolerance = tolerance},
+                                                hint != nullptr ? *hint : none);
+            },
+            a, b);
+      },
+      py::arg("a").none(false), py::arg("frame_a"), py::arg("b").none(false), py::arg("frame_b"),
+      py::kw_only(), py::arg("enough") = std::numeric_limits<T>::infinity(),
+      py::arg("tolerance") = T(0), py::arg("hint") = static_cast<Hint *>(nullptr),
+      "As distance(), and when they overlap how deep, as a distance below 0: to move the second "
+      "one "
+      "by -distance along the normal takes them apart.");
+  m.def(
       "are_apart",
       [](const AnyShape &a, const Frame &frame_a, const AnyShape &b, const Frame &frame_b, T keep,
          Hint *hint) {
@@ -296,13 +316,14 @@ template <collision::Vector V> void bind(py::module &m, const std::string &suffi
 } // namespace
 
 void py_init_collision(py::module &m) {
-  py::module c = m.def_submodule(
-      "collision", "Convex shapes, in the plane and in space, and how far apart they are.");
+  py::module c = m.def_submodule("collision", "Convex shapes, in the plane and in space, and how "
+                                              "far apart they are or how deep in each other.");
   py::enum_<collision::Known>(c, "Known", "What a distance is worth.")
       .value("Nothing", collision::Known::Nothing, "Something is not finite, or has no size")
       .value("Exactly", collision::Known::Exactly, "They are that far apart, but for rounding")
       .value("AtLeast", collision::Known::AtLeast, "They are that far apart or further")
-      .value("Overlap", collision::Known::Overlap, "Their cores overlap; how deep is not known");
+      .value("Overlap", collision::Known::Overlap,
+             "Their cores overlap; how deep signed_distance() tells");
   bind<espp::Vector2d<double>>(c, "2d");
   bind<espp::Vector3d<double>>(c, "3d");
   bind<espp::Vector2d<float>>(c, "2f");

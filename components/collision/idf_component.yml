@@ -1,6 +1,6 @@
 ## IDF Component Manager Manifest File
 license: "MIT"
-description: "How far apart convex shapes are, in 2D and 3D (GJK): collision checks and keep-outs for ESP-IDF"
+description: "How far apart convex shapes are or how deep in each other, in 2D and 3D (GJK, EPA): collision checks and keep-outs for ESP-IDF"
 url: "https://github.com/esp-cpp/espp/tree/main/components/collision"
 repository: "git://github.com/esp-cpp/espp.git"
 maintainers:
@@ -14,6 +14,7 @@ tags:
   - Collision
   - Distance
   - GJK
+  - EPA
   - Geometry
   - Robotics
 dependencies:

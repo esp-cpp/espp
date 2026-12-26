@@ -1,9 +1,10 @@
 #pragma once
 
-// How far apart the cores of two convex shapes are. Not an interface of its own: see
-// collision.hpp.
+// How far apart the cores of two convex shapes are, and how deep they are in each other. Not
+// an interface of its own: see collision.hpp.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,7 @@
 
 #include "collision_shapes.hpp"
 #include "collision_types.hpp"
+#include "detail/polytope.hpp"
 #include "detail/simplex.hpp"
 
 namespace espp {
@@ -23,20 +25,6 @@ template <Vector V> ScalarOf<V> largest(const V &p) {
     most = std::max(most, std::abs(p[i]));
   return most;
 }
-
-/// A direction as a unit vector; zero stays zero. With one root and one division, where
-/// normalized() is careful with what overflows.
-template <Vector V> V unit(const V &v) {
-  using T = ScalarOf<V>;
-  const T squared = v.magnitude_squared();
-  if (!(squared > std::numeric_limits<T>::min() * T(1e6) &&
-        squared < std::numeric_limits<T>::max()))
-    return v.normalized();
-  return v * (1 / std::sqrt(squared));
-}
-
-/// Whether that made a direction: of zero, or of what is not finite, there is none.
-template <Vector V> bool is_unit(const V &v) { return v.magnitude_squared() > ScalarOf<V>(0.5); }
 
 /// A direction square to another one, a unit vector.
 template <std::floating_point T> Vector3d<T> square_to(const Vector3d<T> &v) {
@@ -61,15 +49,24 @@ template <std::floating_point T> Vector3d<T> square_to(const Vector3d<T> &v) {
  * So two things must not go wrong: every direction that is looked along is a unit vector, and
  * a distance is only rounded up to 0 when they were shown to touch.
  *
+ * With `kDeep` it goes on when they overlap: the expanding polytope algorithm (EPA). 0 is inside
+ * the shape of all those ways then, and the shortest move that takes the cores apart is the one
+ * to the nearest point of its outside. A body inside of it, which starts with the corners that
+ * were found, grows where it is nearest to 0 until it is no further out there. Along any direction
+ * a move that takes them apart is at least as long as the shortest one, so it is the same as
+ * before: what is not found out only makes the distance less.
+ *
  * All of it is in the first shape's frame.
  */
-template <Vector V, Shape<V> A, Shape<V> B> class Gjk {
+template <Vector V, Shape<V> A, Shape<V> B, bool kDeep = false> class Gjk {
 public:
   using T = ScalarOf<V>;
   /// The most steps. Boxes and the like take 3 to 6.
   static constexpr uint8_t kMostSteps = 32;
   /// The most of them to find out whether two only touch.
   static constexpr uint8_t kMostTurns = 6;
+  /// The most of all of them when it looks for how deep they are in each other as well.
+  static constexpr uint8_t kMostDeep = 96;
 
   Gjk(const A &a, const B &b, const Frame<V> &b_in_a)
       : a_(a)
@@ -87,8 +84,11 @@ public:
       const Corner<V> corner = look(direction);
       if (!finite_)
         return nothing();
-      if (best_.distance >= enough)
-        return best_; // where a limit mostly ends, so nothing more is worked out before
+      if (best_.distance >= enough) {
+        if constexpr (kDeep)
+          place(corner.on_a); // (their radii may be in each other)
+        return best_;         // where a limit mostly ends, so nothing more is worked out before
+      }
       round_as(corner);
       if (is_near(nearest, tolerance, rounding_))
         return measured(simplex);
@@ -97,7 +97,7 @@ public:
       const Simplex<V> next = simplex.with(corner, rounding_);
       if (next.around) {
         if (best_.distance < -rounding_)
-          return overlap();
+          return overlap(next, enough, tolerance);
         break; // they were shown not to: it is so thin that 0 only seems to be in it
       }
       // (nearly there a step still turns the direction, when what it gets nearer by is too
@@ -108,7 +108,7 @@ public:
       simplex = next;
       nearest = nearer;
       if (nearest <= rounding_)
-        return at_zero(simplex);
+        return at_zero(simplex, enough, tolerance);
       if (decide && nearest < enough)
         return best_;
       direction = unit(simplex.way);
@@ -117,12 +117,24 @@ public:
     }
     // it gets no nearer, so what is left is mostly rounding
     if (nearest <= 4 * rounding_)
-      return at_zero(simplex);
-    return is_near(nearest, tolerance, 4 * rounding_) ? measured(simplex) : best_;
+      return at_zero(simplex, enough, tolerance);
+    if (is_near(nearest, tolerance, 4 * rounding_))
+      return measured(simplex);
+    if constexpr (kDeep) {
+      if (best_.distance < -rounding_)
+        return deepen(simplex, enough, tolerance);
+      place(simplex.on_a());
+    }
+    return best_;
   }
 
 private:
   static constexpr T kInfinity = std::numeric_limits<T>::infinity();
+  /// How far beside its point the way out may end, for what rounds by 1: 1/1000 of the cores' size
+  /// and distance.
+  static constexpr T kBeside = T(1e-3) / (8 * std::numeric_limits<T>::epsilon());
+  /// How many corners a body has at the least: a triangle, or a tetrahedron.
+  static constexpr size_t kSides = VectorTraits<V>::kDimensions + 1;
 
   /// The furthest point of the one core in a direction, and the nearest of the other: they are
   /// as far apart along it as those are.
@@ -156,14 +168,16 @@ private:
   /// What there is to say when 0 is on the simplex: the cores touch, or they overlap. They touch
   /// if there is a plane (in the plane, a line) through 0 with all of the ways from the one to
   /// the other on one side of it.
-  Distance<V> at_zero(const Simplex<V> &simplex) {
+  Distance<V> at_zero(const Simplex<V> &simplex, const T &enough, const T &tolerance) {
     // (when they were seen to be no nearer already, the last direction was square to it)
     const bool touch = best_.distance >= -rounding_ || touches(simplex);
     if (!finite_)
       return nothing();
     if (touch)
       return measured(simplex);
-    return best_.steps < kMostSteps ? overlap() : best_;
+    if (kDeep || best_.steps < kMostSteps)
+      return overlap(simplex, enough, tolerance);
+    return best_;
   }
   bool touches(const Simplex<V> &simplex) {
     const V square = unit(simplex.way);
@@ -228,19 +242,105 @@ private:
   Distance<V> measured(const Simplex<V> &simplex) {
     if (best_.distance < 0) {
       // 0 if that is only rounding, and else they may be a little into each other
-      if (best_.distance < -rounds_along(best_.normal))
+      if (best_.distance >= -rounds_along(best_.normal))
+        best_.distance = 0;
+      else if constexpr (!kDeep)
         return best_;
-      best_.distance = 0;
     }
     best_.known = Known::Exactly;
     best_.on_a = simplex.on_a();
     best_.on_b = simplex.on_b();
     return best_;
   }
-  Distance<V> overlap() {
-    best_.known = Known::Overlap;
-    best_.distance = -kInfinity;
+  Distance<V> overlap(const Simplex<V> &simplex, const T &enough, const T &tolerance) {
+    if constexpr (kDeep) {
+      return deepen(simplex, enough, tolerance);
+    } else {
+      best_.known = Known::Overlap;
+      best_.distance = -kInfinity;
+      return best_;
+    }
+  }
+
+  /// Where they are nearest, or in each other: that far from a point of the first one.
+  void place(const V &on_a) {
+    best_.on_a = on_a;
+    best_.on_b = on_a + best_.normal * best_.distance;
+  }
+
+  /// How deep the cores are in each other, beginning with what was found of their ways.
+  Distance<V> deepen(const Simplex<V> &simplex, const T &enough,
+                     const T &tolerance) requires(kDeep) {
+    std::array<Corner<V>, kSides> first;
+    Polytope<V> body;
+    if (!enclose(simplex, first)) {
+      place(simplex.on_a());
+      return finite_ ? best_ : nothing(); // (as good as flat: they are hardly in each other)
+    }
+    body.begin(first);
+    while (best_.steps < kMostDeep) {
+      const size_t at = body.nearest();
+      const V out = body[at].out;
+      const T offset = body[at].offset;
+      if (!(offset < kInfinity))
+        break;
+      const Corner<V> corner = look(-out);
+      if (!finite_)
+        return nothing();
+      if (best_.distance >= enough)
+        break;
+      round_as(corner);
+      if (-apart_ - offset <= tolerance + 4 * rounding_) {
+        // no further out than this side: it is where they come apart
+        if (apart_ >= best_.distance - (tolerance + 4 * rounding_)) {
+          best_.distance = apart_;
+          best_.normal = -out;
+          best_.known = Known::Exactly;
+        }
+        break;
+      }
+      if (body.has(corner.between))
+        body.set_aside(at); // (a side so thin that which way it faces is only rounding)
+      else if (body.is_full() || !body.grow(at, corner, rounding_))
+        break;
+    }
+    // where they are in each other. When the way out does not end on the body, 0 was beside the
+    // side that was the nearest one: then they are that deep or less, or not in each other at all
+    const Foot<V> foot = body.foot(-best_.normal, -best_.distance, tolerance + 8 * rounding_);
+    place(foot.beside < kInfinity ? foot.on_a : a_.support(best_.normal));
+    if (!(foot.beside <= kBeside * rounding_))
+      best_.known = Known::AtLeast;
     return best_;
+  }
+
+  /// Corners that are not all in one plane (in the plane, on one line), beginning with those of
+  /// a simplex. False if there are none, or if 0 is as good as at a corner.
+  bool enclose(const Simplex<V> &simplex, std::array<Corner<V>, kSides> &all) requires(kDeep) {
+    size_t count = simplex.count;
+    if (count < 2)
+      return false;
+    std::copy_n(simplex.corners.begin(), count, all.begin());
+    const auto way = [&](size_t i) { return all[i].between - all[0].between; };
+    // one more that is off what there is, on either side of it
+    const auto add = [&](V square) {
+      for (int side = 0; side < 2 && is_unit(square); side++) {
+        const Corner<V> corner = look(square);
+        round_as(corner);
+        if (!finite_)
+          return false;
+        if (std::abs(square.dot(corner.between - all[0].between)) > 4 * rounding_) {
+          all[count++] = corner;
+          return true;
+        }
+        square = -square;
+      }
+      return false;
+    };
+    if constexpr (kSides == 3)
+      return count == 3 || add(unit(way(1).perpendicular()));
+    else
+      return (count > 2 || add(square_to(way(1)))) &&
+             (count > 3 || add(unit(way(1).cross(way(2)))));
   }
 
   const A &a_;
@@ -269,7 +369,7 @@ template <std::floating_point T> bool only_turns(const Frame<Vector3d<T>> &frame
 
 /// How far apart two cores are, in the first one's frame. `hint` is in the world, and zero
 /// for none; the rest is as in Gjk.
-template <Vector V, Shape<V> A, Shape<V> B>
+template <bool kDeep = false, Vector V, Shape<V> A, Shape<V> B>
 Distance<V> between(const A &a, const Frame<V> &frame_a, const B &b, const Frame<V> &frame_b,
                     const V &hint, const ScalarOf<V> &enough, const ScalarOf<V> &tolerance,
                     bool decide) {
@@ -284,7 +384,7 @@ Distance<V> between(const A &a, const Frame<V> &frame_a, const B &b, const Frame
     if (!is_unit(direction))
       direction = V::unit_x();
   }
-  return Gjk<V, A, B>(a, b, b_in_a)(direction, enough, tolerance, decide);
+  return Gjk<V, A, B, kDeep>(a, b, b_in_a)(direction, enough, tolerance, decide);
 }
 } // namespace detail
 } // namespace collision
