@@ -100,10 +100,10 @@ private:
   template <typename... Corners>
   void take(const V &point, const V &direction, const std::array<T, sizeof...(Corners)> &share,
             const Corners &...of) {
-    const T distance = point.magnitude_squared();
-    if (!(distance < squared))
+    const T off = point.magnitude_squared();
+    if (!(off < squared))
       return;
-    squared = distance;
+    squared = off;
     way = direction;
     count = sizeof...(Corners);
     size_t i = 0;

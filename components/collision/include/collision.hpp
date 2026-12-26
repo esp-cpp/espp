@@ -112,14 +112,15 @@ template <Vector V, Shape<V> A, Shape<V> B>
  * move along a direction that takes them apart is at least as long as the shortest: if it is not
  * found out exactly (Known::AtLeast) they are told to be deeper in each other than they are, never
  * less deep, and the move still takes them apart. It is so for shapes of your own whose
- * cores are round, which have no last step: Options::tolerance ends them sooner. Those here have
- * corners (the roundness of a Ball and a Capsule is their radius, which costs nothing), and
- * nearly always come out Known::Exactly.
+ * cores are round, which have no last step (Options::tolerance ends them sooner), and now and then
+ * for hulls of many corners, as it keeps no more than 32 of what it looks at. Others nearly always
+ * come out Known::Exactly. The roundness of a Ball and a Capsule is their radius, which costs
+ * nothing.
  *
  * It never returns Known::Overlap. While shapes are apart it takes as long as distance(), and
- * when they overlap 2 to 5 times that. It needs more stack, up to 4.2 KB in space and 2.2 KB in the
- * plane, in float: the 4 KB that a Task has when it is not told are not enough. Code that does not
- * call it does not have it in its flash either.
+ * when they overlap mostly 2 to 6 times that, and more for two round cores. It needs more stack,
+ * up to 4.2 KB in space and 2.3 KB in the plane, in float: the 4 KB that a Task has when it is not
+ * told are not enough. Code that does not call it does not have it in its flash either.
  *
  * \section collision_ex4 Shapes that overlap
  * \snippet collision_example.cpp collision depth example

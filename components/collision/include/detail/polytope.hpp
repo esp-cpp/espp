@@ -27,11 +27,11 @@ namespace detail {
  */
 template <Vector V> class Polytope;
 
-/// The point of a side that is straight out from 0: where that is on the first shape, and by how
-/// much of the side it is beside it (when other sides are in the same plane it is on one of them).
+/// The point of a body that is nearest to where the way out ends: where that is on the first
+/// shape, and how far it is from there.
 template <Vector V> struct Foot {
   V on_a{};
-  ScalarOf<V> beside{0};
+  ScalarOf<V> beside{std::numeric_limits<ScalarOf<V>>::infinity()};
 };
 
 /// What a body in the plane and one in space have in common: their corners.
@@ -46,6 +46,40 @@ public:
   bool has(const V &way) const {
     return std::any_of(corners_.begin(), corners_.begin() + count_,
                        [&](const Point &p) { return p.between == way; });
+  }
+
+  /// Where the way from 0 that goes `far` along a direction comes out of the body, when that is
+  /// the outside there. Of all that its corners in that plane make, whichever sides those are of:
+  /// more than one can be in it, and what is thin may face anywhere. Nothing if none is.
+  Foot<V> foot(const V &out, const T &far_out, const T &rounding) const {
+    const V end = out * far_out;
+    Foot<V> nearest;
+    Simplex<V> simplex;
+    V way = out; // from the end of it to the nearest point so far
+    for (size_t step = 0; step < kMost; step++) {
+      const Point *best = nullptr;
+      T least = std::numeric_limits<T>::infinity();
+      for (size_t i = 0; i < count_; i++) {
+        const V &corner = corners_[i].between;
+        const T along = way.dot(corner - end);
+        if (along < least && out.dot(corner) >= far_out - rounding) {
+          least = along;
+          best = &corners_[i];
+        }
+      }
+      if (best == nullptr)
+        break;
+      const Corner<V> corner{.on_a = best->on_a, .between = best->between - end};
+      const Simplex<V> next = simplex.with(corner, rounding);
+      if (simplex.count > 0 && !(next.squared < simplex.squared))
+        break;
+      simplex = next;
+      way = simplex.way;
+      nearest = {simplex.on_a(), std::sqrt(simplex.squared)};
+      if (nearest.beside <= rounding)
+        break;
+    }
+    return nearest;
   }
 
 protected:
@@ -112,21 +146,6 @@ public:
     sides_[from] = side(a, c);
     sides_[sides_count_++] = side(c, b);
     return true;
-  }
-
-  /// How far out the corners of a side are along a direction, at the least.
-  T least_out(size_t i, const V &direction) const {
-    const auto &[a, b] = sides_[i].corners;
-    return std::min(direction.dot(corners_[a].between), direction.dot(corners_[b].between));
-  }
-  /// Where the way from 0 straight to a side gets to it.
-  Foot<V> foot(size_t i) const {
-    const auto &a = corners_[sides_[i].corners[0]], &b = corners_[sides_[i].corners[1]];
-    const V along = b.between - a.between;
-    const T length = along.magnitude_squared();
-    const T share = length > 0 ? -a.between.dot(along) / length : T(0);
-    return {a.on_a + (b.on_a - a.on_a) * std::clamp(share, T(0), T(1)),
-            std::max({-share, share - 1, T(0)})};
   }
 
 private:
@@ -220,29 +239,6 @@ public:
     for (size_t i = rim_count_; i < gone_count_; i++)
       set_aside(gone_[i]); // (only when rounding took a corner out)
     return true;
-  }
-
-  /// How far out the corners of a side are along a direction, at the least.
-  T least_out(size_t i, const V &direction) const {
-    const auto &[a, b, c] = sides_[i].corners;
-    return std::min({direction.dot(corners_[a].between), direction.dot(corners_[b].between),
-                     direction.dot(corners_[c].between)});
-  }
-  /// Where the way from 0 straight to a side gets to it.
-  Foot<V> foot(size_t i) const {
-    const Side &s = sides_[i];
-    const auto &a = corners_[s.corners[0]], &b = corners_[s.corners[1]],
-               &c = corners_[s.corners[2]];
-    // what the triangles from there to its edges have of it
-    const V at = s.out * s.offset;
-    const V p = a.between - at, q = b.between - at, r = c.between - at;
-    const T of_a = q.cross(r).dot(s.out), of_b = r.cross(p).dot(s.out),
-            of_c = p.cross(q).dot(s.out), all = of_a + of_b + of_c;
-    if (!(all > 0)) // it has no size
-      return {a.on_a, std::numeric_limits<T>::infinity()};
-    const T in_a = std::max(of_a, T(0)), in_b = std::max(of_b, T(0)), in_c = std::max(of_c, T(0));
-    return {(a.on_a * in_a + b.on_a * in_b + c.on_a * in_c) * (1 / (in_a + in_b + in_c)),
-            std::max({-of_a, -of_b, -of_c, T(0)}) / all};
   }
 
 private:

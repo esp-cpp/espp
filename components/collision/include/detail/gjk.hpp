@@ -130,6 +130,9 @@ public:
 
 private:
   static constexpr T kInfinity = std::numeric_limits<T>::infinity();
+  /// How far beside its point the way out may end, for what rounds by 1: 1/1000 of the cores' size
+  /// and distance.
+  static constexpr T kBeside = T(1e-3) / (8 * std::numeric_limits<T>::epsilon());
   /// How many corners a body has at the least: a triangle, or a tetrahedron.
   static constexpr size_t kSides = VectorTraits<V>::kDimensions + 1;
 
@@ -301,19 +304,12 @@ private:
       else if (body.is_full() || !body.grow(at, corner, rounding_))
         break;
     }
-    // where they are in each other: of the sides in that plane, on the one that has the point
-    V on_a = a_.support(best_.normal);
-    T beside = kInfinity;
-    for (size_t i = 0; i < body.sides(); i++) {
-      if (!(body.least_out(i, -best_.normal) >= -best_.distance - (tolerance + 8 * rounding_)))
-        continue;
-      const Foot<V> foot = body.foot(i);
-      if (foot.beside < beside) {
-        beside = foot.beside;
-        on_a = foot.on_a;
-      }
-    }
-    place(on_a);
+    // where they are in each other. When the way out does not end on the body, 0 was beside the
+    // side that was the nearest one: then they are that deep or less, or not in each other at all
+    const Foot<V> foot = body.foot(-best_.normal, -best_.distance, tolerance + 8 * rounding_);
+    place(foot.beside < kInfinity ? foot.on_a : a_.support(best_.normal));
+    if (!(foot.beside <= kBeside * rounding_))
+      best_.known = Known::AtLeast;
     return best_;
   }
 

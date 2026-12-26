@@ -41,8 +41,9 @@ template <Vector V> struct Distance {
   V normal{};
   /// The nearest point of the first shape's surface, with Known::Exactly: when they overlap, the
   /// one that is furthest in the second shape along the normal. It is less exact than the distance,
-  /// and where the two are nearly parallel it is one of many. (From signed_distance() with
-  /// Known::AtLeast it is a point that is furthest along the normal, or near to one.)
+  /// by up to 1/100 of their size to the side where they are nearly parallel, and there it is one
+  /// of many. (From signed_distance() with Known::AtLeast it is a point that is furthest along the
+  /// normal, or near to one.)
   V on_a{};
   V on_b{};         ///< and of the second's
   uint8_t steps{0}; ///< how many steps that took: what it costs
