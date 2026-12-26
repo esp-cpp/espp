@@ -237,7 +237,14 @@ that are 0.1 to 0.6 m in size:
 | hulls of 8 points | 110 µs | 148 µs |
 | hulls of 40 points | 194 µs | 406 µs |
 
-@CONTACTS@
+`contacts()` for two that touch, with a hint, where `signed_distance()` takes as long as given:
+
+| Two of each | `contacts()` | places | `signed_distance()` |
+|---|---|---|---|
+| boxes that lie on each other | 82 µs | 4 | 26 µs |
+| boxes, any way round | 68 µs | 1 | 33 µs |
+| hulls of 8 points | 79 µs | 1 | 35 µs |
+| capsules in space | 45 µs | 1 | 12 µs |
 
 Two shapes of your own with round cores can take 25 times as long as `distance()`. It takes 4
 to 7 KB more flash for each two types of shapes, and none where it is not called. It needs up to

@@ -329,7 +329,7 @@ Patch<T, kFew> few_of(const Patch<T, kMany> &all, const T &same) {
  * nothing more than that does, and works for shapes of your own as well. Things that are turned
  * against each other by more than that touch at an edge or a corner: in one or two places.
  *
- * It does not allocate. It takes about 2 or 3 times as long as signed_distance(), and as much
+ * It does not allocate. It takes 2 to 4 times as long as signed_distance(), and as much
  * stack.
  *
  * \section contacts_ex1 A crate on a floor
