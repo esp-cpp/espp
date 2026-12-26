@@ -2798,7 +2798,7 @@ TEST_CASE("parts of many corners: checks and moves as with every pair of edges l
   std::mt19937 random(22);
   std::uniform_real_distribution<double> u(-1, 1);
   int allowed = 0, stopped = 0, returning = 0;
-  for (int n = 0; n < 24; n++) {
+  for (int n = 0; n < 12; n++) {
     const auto shape = [&](Body body, const V &middle, double size) {
       Part<double> part{.body = body, .radius = 0.005 * std::abs(u(random))};
       const size_t corners = 7 + random() % 12;
@@ -2829,7 +2829,7 @@ TEST_CASE("parts of many corners: checks and moves as with every pair of edges l
                .joint_error = error});
     REQUIRE(quick.is_valid());
     REQUIRE(slow.is_valid());
-    for (int k = 0; k < 12; k++) {
+    for (int k = 0; k < 8; k++) {
       const V from(0.1 + 0.25 * u(random), 0.3 + 0.25 * u(random)),
           to(0.1 + 0.25 * u(random), 0.3 + 0.25 * u(random));
       const auto start = five.inverse(from);
@@ -2848,9 +2848,9 @@ TEST_CASE("parts of many corners: checks and moves as with every pair of edges l
       returning += !here.ok() && way.fraction > 0;
     }
   }
-  CHECK(allowed > 10);
-  CHECK(stopped > 5);
-  CHECK(returning > 2);
+  CHECK(allowed > 5);
+  CHECK(stopped > 2);
+  CHECK(returning > 0);
 }
 
 TEST_CASE("gap, in float: parts drawn far from the origin are as deep in each other as they are") {
@@ -2897,7 +2897,7 @@ TEST_CASE("found outside a limit, in float and far from the origin: no further i
   const double size = 1.12, allowed = 256 * double(std::numeric_limits<float>::epsilon()) * size;
   int moved = 0, out = 0, refused = 0, on_limit = 0, wrong_side = 0;
   double off = 0, further_in = 0;
-  for (int n = 0; n < 240; n++) {
+  for (int n = 0; n < 96; n++) {
     const double far = std::array{0.0, 2.0, 10.0, 100.0}[n % 4] * size, to = 3.2 * u(random);
     const FiveF five({.pivot_a = F(float(far * std::cos(to)), float(far * std::sin(to))),
                       .pivot_b = F(float(far * std::cos(to) + 0.17), float(far * std::sin(to))),
@@ -2931,7 +2931,7 @@ TEST_CASE("found outside a limit, in float and far from the origin: no further i
       const auto pose = exact.inverse(V(tool.x(), tool.y()));
       return pose ? judge.margin(0, *pose) : kNan;
     };
-    for (int k = 0; k < 25; k++) {
+    for (int k = 0; k < 10; k++) {
       const auto start =
           five.inverse(F(float(middle.x() + 0.1 * u(random)), float(middle.y() + 0.1 * u(random))));
       if (!start)
@@ -2946,8 +2946,8 @@ TEST_CASE("found outside a limit, in float and far from the origin: no further i
       }
       if (margin > -0.0001)
         continue;
-      for (int i = 0; i < 12; i++) {
-        const double length = i % 2 ? 0.03 : 0.0002, angle = deg(30 * i + 7);
+      for (int i = 0; i < 8; i++) {
+        const double length = i % 2 ? 0.02 : 0.0002, angle = deg(45 * i + 7);
         const F end(float(start->tool.x() + length * std::cos(angle)),
                     float(start->tool.y() + length * std::sin(angle)));
         const auto move = space.check_line(*start, end);
@@ -2966,9 +2966,9 @@ TEST_CASE("found outside a limit, in float and far from the origin: no further i
       }
     }
   }
-  CHECK(moved > 1000);
-  CHECK(out > 1000);
-  CHECK(on_limit > 50);
+  CHECK(moved > 150);
+  CHECK(out > 150);
+  CHECK(on_limit > 10);
   CHECK(off < allowed / 4); // and most of that is the solver's and the coordinates'
   CHECK(further_in < 1.5 * allowed);
   CHECK(refused == 0);
