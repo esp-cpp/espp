@@ -445,29 +445,46 @@ for make in (lambda: large.render(0), lambda: large.picture(threads=1)):
 del others
 
 
-def begin_during_a_picture(waited):
-    """Begin the next picture while another thread makes one, and tell how long that had to wait."""
-    maker = threading.Thread(target=lambda: large.picture(threads=1))
-    maker.start()
-    time.sleep(0.002)
-    start = time.perf_counter()
+def share_of_time(*what_others_do):
+    """How much of the time this thread goes on while others do that, again and again."""
+    end = time.perf_counter() + 0.15
+
+    def until_the_end(what):
+        while time.perf_counter() < end:
+            what()
+
+    others = [threading.Thread(target=until_the_end, args=(what,)) for what in what_others_do]
+    for other in others:
+        other.start()
+    went_on, last = 0, time.perf_counter()
+    start = last
+    while last < end:
+        now = time.perf_counter()
+        went_on += now - last if now - last < 0.001 else 0  # (else it had to wait)
+        last = now
+    for other in others:
+        other.join()
+    return went_on / (last - start)
+
+
+def a_picture():
+    large.picture(threads=1)
+
+
+def the_next():
     large.begin(view.camera)
-    waited.append(time.perf_counter() - start)
-    maker.join()
 
 
-# Who waits for that does not keep others from going on. (Only when it had to wait: the picture may
-# also be made before, or not be begun yet.)
-waits = []
-for _ in range(20):
-    many_squares()
-    waited = []
-    longest, _ = longest_wait(lambda told=waited: begin_during_a_picture(told))
-    waits.append((longest, waited[0]))
-    if longest < waited[0] / 3 and waited[0] > took / 4:
-        break
-check(any(longest < waited / 3 and waited > took / 4 for longest, waited in waits),
-      f"python goes on while begin() waits: {waits}")
+# Who waits for a picture, to begin the next one, does not keep others from going on: they get at
+# least half as far as when nobody waits, however busy the computer is. (They take turns of 0.2 ms
+# here and not of 5 ms, so that it is seen who waits.)
+turns = sys.getswitchinterval()
+sys.setswitchinterval(0.0002)
+shares = []
+while len(shares) < 10 and not any(share > 0.5 * alone for share, alone in shares):
+    shares.append((share_of_time(a_picture, the_next), share_of_time(a_picture)))
+sys.setswitchinterval(turns)
+check(any(share > 0.5 * alone for share, alone in shares), f"python goes on while begin() waits: {shares}")
 
 # and what they do to the same renderer waits for its turn, and does no harm
 failed = []
