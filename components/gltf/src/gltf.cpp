@@ -436,12 +436,12 @@ private:
       const cgltf_node &node = data_->nodes[i];
       if (!is_to_draw(node))
         continue;
+      const auto placement = Placement::of(node);
+      if (!placement) // (there is no room for its name either: see make_room())
+        continue;
       const char *const of = name_of(node);
       const size_t letters = std::strlen(of);
       std::copy_n(of, letters, name);
-      const auto placement = Placement::of(node);
-      if (!placement)
-        continue;
       const size_t first = first_of(*node.mesh);
       for (size_t p = 0; p < node.mesh->primitives_count; p++) {
         if (uses_[first + p] != Use::Draw)

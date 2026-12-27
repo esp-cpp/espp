@@ -899,9 +899,12 @@ TEST_CASE("what cannot be drawn is left out, and told") {
     Model model;
     CAPTURE(wrong);
     REQUIRE(model.load(file.glb("\"meshes\":[{\"primitives\":[" + good + "}}," + good +
-                                "}}]}],\"nodes\":[{\"mesh\":0},{\"mesh\":0," + wrong + "}]")) ==
-            Result::Good);
-    CHECK(model.parts().size() == 2);
+                                "}}]}],\"nodes\":[{\"mesh\":0,\"name\":\"a\"},{\"mesh\":0,\"name\":"
+                                "\"one with a long name\"," +
+                                wrong + "},{\"mesh\":0,\"name\":\"b\"}]")) == Result::Good);
+    REQUIRE(model.parts().size() == 4);
+    CHECK(model.parts()[0].name == "a");
+    CHECK(model.parts()[3].name == "b");
     CHECK(model.counts().left_out == 2);
     CHECK(std::isfinite(model.half().magnitude()));
   }
