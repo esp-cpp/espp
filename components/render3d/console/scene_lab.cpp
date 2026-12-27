@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
+#include <numbers>
+#include <numeric>
 #include <utility>
 
 #include "collision.hpp"
@@ -18,8 +21,12 @@ namespace gltf = espp::gltf;
 namespace render3d = espp::render3d;
 
 namespace {
-constexpr int kStripHeight = 40;     // as in the examples
+constexpr int kStripHeight = 40; // as in the examples
+// What it is drawn with, which program() tells as well.
+constexpr std::array<int, 3> kBackground{32, 36, 48};
 constexpr float kFieldOfView = 0.9f; // from the top of the picture to its bottom, rad
+const Vector kLight(0.4f, 0.8f, 0.6f);
+constexpr float kAmbient = 0.4f;
 constexpr float kSmallest = 0.03f, kLargest = 0.6f; // half a thing's size, m
 constexpr float kDensity = 200;                     // kg/m^3
 constexpr float kFar = 30;                          // further than all there is, m
@@ -173,31 +180,113 @@ float between(float value, float low, float high, float otherwise) {
   return std::isfinite(value) ? std::clamp(value, low, high) : otherwise;
 }
 float largest_of(const Vector &v) { return std::max({v.x(), v.y(), v.z()}); }
+/// How far a model reaches from its middle.
+float reach_of(const gltf::Model &model) {
+  float squared = 0;
+  for (const auto &part : model.parts()) {
+    const auto &vertices = part.mesh.vertices;
+    squared = std::accumulate(vertices.begin(), vertices.end(), squared,
+                              [](float most, const render3d::Vertex &vertex) {
+                                return std::max(most, vertex.position.magnitude_squared());
+                              });
+  }
+  return std::sqrt(squared);
+}
+/// Lines round a body, in its own frame: the edges of a box, and circles round a ball and a bar.
+std::vector<std::vector<Vector>> outline_of(const crates::Body &body) {
+  constexpr int kParts = 32;
+  std::vector<std::vector<Vector>> lines;
+  // round the middle, or round the ends of a bar, with a part of it between them
+  const auto circle = [&](size_t across, size_t along, float radius, float straight, float at) {
+    std::vector<Vector> line;
+    for (int i = 0; i <= kParts; i++) {
+      const float angle = 2 * std::numbers::pi_v<float> * static_cast<float>(i) / kParts;
+      Vector point(0, at, 0);
+      point[across] += radius * std::cos(angle);
+      point[along] += radius * std::sin(angle);
+      point.y(point.y() + (i % kParts < kParts / 2 ? straight : -straight));
+      line.push_back(point);
+    }
+    line.back() = line.front();
+    lines.push_back(std::move(line));
+  };
+  if (const auto *ball = std::get_if<collision::Ball3<float>>(&body.shape)) {
+    circle(0, 1, ball->radius, 0, 0);
+    circle(2, 1, ball->radius, 0, 0);
+    circle(0, 2, ball->radius, 0, 0);
+    return lines;
+  }
+  const auto &box = std::get<collision::Box3<float>>(body.shape);
+  if (box.half.x() == 0 && box.half.z() == 0) {
+    circle(0, 1, box.radius, box.half.y(), 0);
+    circle(2, 1, box.radius, box.half.y(), 0);
+    circle(0, 2, box.radius, 0, box.half.y());
+    circle(0, 2, box.radius, 0, -box.half.y());
+    return lines;
+  }
+  const Vector half = half_of(body);
+  const auto corner = [&](size_t which) {
+    const auto side = [&](size_t axis) { return which >> axis & 1 ? half[axis] : -half[axis]; };
+    return Vector(side(0), side(1), side(2));
+  };
+  for (size_t i = 0; i < 8; i++) {
+    for (size_t axis = 0; axis < 3; axis++) {
+      if ((i >> axis & 1) == 0)
+        lines.push_back({corner(i), corner(i | size_t(1) << axis)});
+    }
+  }
+  return lines;
+}
 /// What `with` says of the shapes of two bodies.
 auto of_both(const crates::Body &a, const crates::Body &b, const auto &with) {
   return std::visit([&](const auto &one, const auto &other) { return with(one, other); }, a.shape,
                     b.shape);
 }
 
-render3d::Camera camera_round(const Vector &middle, float size, float away, const View &view) {
+/// Where a view is from, and what is in the middle of it.
+std::array<Vector, 2> eye_round(const Vector &middle, float size, float away, const View &view) {
   const float above = between(view.above, -1.55f, 1.55f, 0),
               turn = between(view.turn, -1e4f, 1e4f, 0);
   const Vector back(std::cos(above) * std::sin(turn), std::sin(above),
                     std::cos(above) * std::cos(turn));
-  render3d::Camera camera = render3d::Camera::looking(back * away, {});
-  const auto &[right, down, ahead] = camera.frame.axes;
-  camera.frame.origin = middle + back * away +
-                        (right * between(view.shift.x(), -100, 100, 0) -
-                         down * between(view.shift.y(), -100, 100, 0)) *
-                            size;
-  camera.field_of_view = kFieldOfView;
-  return camera;
+  const auto &[right, down, ahead] = render3d::Camera::looking(back, {}).frame.axes;
+  const Vector at = middle + (right * between(view.shift.x(), -100, 100, 0) -
+                              down * between(view.shift.y(), -100, 100, 0)) *
+                                 size;
+  return {at + back * away, at};
+}
+
+/// A number as a program has it, with so many digits after the point.
+std::string written(float value, int digits) {
+  std::array<char, 64> text{};
+  std::snprintf(text.data(), text.size(), "%.*f", digits, static_cast<double>(value));
+  std::string found = text.data();
+  if (std::strtof(found.c_str(), nullptr) == 0)
+    return "0";
+  if (found.find('.') == std::string::npos)
+    return found + ".0f";
+  found.erase(found.find_last_not_of('0') + 1);
+  return found + (found.back() == '.' ? "0f" : "f");
+}
+std::string written(const Vector &v, int digits) {
+  return "Vector(" + written(v.x(), digits) + ", " + written(v.y(), digits) + ", " +
+         written(v.z(), digits) + ")";
+}
+float read_back(const std::string &text) { return std::strtof(text.c_str(), nullptr); }
+
+/// A little more than there was, since it may be seen from elsewhere: but not more than there can
+/// be on a microcontroller.
+size_t with_room(size_t count, size_t step) {
+  constexpr size_t kMost = 65536;
+  const size_t more = (count + count / 10 + step) / step * step;
+  return std::max(count, std::min(more, kMost));
 }
 } // namespace
 
 // ---- the picture ----
 
-Lab::Lab() {
+Lab::Lab(MostMemory most_memory)
+    : most_memory_(most_memory) {
   crates::Room example;
   const auto &bodies = example.world().bodies();
   walls_.assign(bodies.begin(), bodies.end() - crates::Room::kCrates - crates::Room::kBalls);
@@ -216,13 +305,14 @@ Lab::Lab() {
 }
 
 bool Lab::set_display(int wide, int high) {
-  const render3d::Renderer::Config config{.width = wide,
-                                          .height = high,
-                                          .strip_height = kStripHeight,
-                                          .max_vertices = 1 << 16,
-                                          .max_triangles = 1 << 16,
-                                          .max_meshes = 1 << 10,
-                                          .background = rgb565(32, 36, 48)};
+  const render3d::Renderer::Config config{
+      .width = wide,
+      .height = high,
+      .strip_height = kStripHeight,
+      .max_vertices = 1 << 16,
+      .max_triangles = 1 << 16,
+      .max_meshes = 1 << 10,
+      .background = rgb565(kBackground[0], kBackground[1], kBackground[2])};
   auto renderer = std::make_unique<render3d::Renderer>(config);
   if (!renderer->is_valid())
     return false;
@@ -232,13 +322,14 @@ bool Lab::set_display(int wide, int high) {
   pixels_.assign(renderer_->strip_pixels(), 0);
   depths_ = pixels_;
   rgba_.assign(4 * static_cast<size_t>(wide) * static_cast<size_t>(high), 255);
+  most_ = {};
   return true;
 }
 
 void Lab::draw(const render3d::Camera &camera, const auto &fill) {
   camera_ = camera;
   for (;;) {
-    renderer_->begin(camera, {.direction = Vector(0.4f, 0.8f, 0.6f), .ambient = 0.4f});
+    renderer_->begin(camera, {.direction = kLight, .ambient = kAmbient});
     fill(*renderer_);
     auto config = renderer_->config();
     if (renderer_->counts().left_out == 0 || config.max_vertices == render3d::kMostVertices)
@@ -262,17 +353,13 @@ void Lab::draw(const render3d::Camera &camera, const auto &fill) {
   }
 }
 
-std::string Lab::tell_drawn() const {
-  // what a microcontroller takes for it, which has smaller numbers of vertices: see render3d
-  constexpr size_t kVertex = 24, kTriangle = 8, kMesh = 30;
+std::string Lab::tell_drawn(size_t renderer_bytes) const {
   const auto &counts = renderer_->counts();
   Json json;
   json.open('{');
   json.key("vertices").number(counts.vertices).key("triangles").number(counts.triangles_drawn);
   json.key("meshes").number(counts.meshes_drawn).key("left_out").number(counts.left_out);
-  json.key("renderer_bytes")
-      .number(kVertex * counts.vertices + kTriangle * counts.triangles_drawn +
-              kMesh * counts.meshes_drawn);
+  json.key("renderer_bytes").number(renderer_bytes);
   // pixels and depths of a strip, and the pixels of the one that is on its way to the display
   json.key("strip_bytes").number(3 * sizeof(uint16_t) * renderer_->strip_pixels());
   return json.close('}').take();
@@ -328,15 +415,19 @@ gltf::Result Lab::read(Source &source, gltf::Model &model, float scale) const {
   return model.load(source.file, config);
 }
 
-std::string Lab::open(std::vector<uint8_t> file, int largest_texture) {
-  source_ = std::make_shared<Source>(Source{.file = std::move(file)});
+std::string Lab::open(std::vector<uint8_t> file, int largest_texture, size_t beside) {
+  source_ = std::make_shared<Source>(Source{.file = std::move(file), .beside = beside});
+  most_ = {};
   return reopen(largest_texture);
 }
 
 std::string Lab::reopen(int largest_texture) {
   largest_texture_ = std::clamp(largest_texture, 1, 256);
   model_ = std::make_unique<gltf::Model>();
+  if (most_memory_ != nullptr)
+    most_memory_(true);
   const auto result = source_ != nullptr ? read(*source_, *model_, 1) : gltf::Result::NotGltf;
+  reading_bytes_ = most_memory_ != nullptr ? most_memory_(false) + source_->beside : 0;
   std::string text = tell_model(result);
   if (result != gltf::Result::Good)
     model_.reset();
@@ -349,6 +440,7 @@ std::string Lab::tell_model(gltf::Result result) const {
   json.open('{').key("why").text(name_of(result));
   json.key("vertices").number(counts.vertices).key("triangles").number(counts.triangles);
   json.key("textures").number(counts.textures).key("bytes").number(counts.bytes);
+  json.key("reading_bytes").number(reading_bytes_);
   json.key("left_out").number(counts.left_out);
   json.key("pictures_left_out").number(counts.pictures_left_out);
   json.key("half").vector(model_->half()).key("parts").open('[');
@@ -366,11 +458,14 @@ std::string Lab::tell_model(gltf::Result result) const {
     json.close('}');
   }
   json.close(']').key("pictures").open('[');
+  size_t decoded = 0;
   for (size_t i = 0; source_ != nullptr && i < source_->pictures.size(); i++) {
     if (source_->pictures[i].pixels.empty())
       json.number(i);
+    else
+      decoded++;
   }
-  return json.close(']').close('}').take();
+  return json.close(']').key("pictures_decoded").number(decoded).close('}').take();
 }
 
 std::span<const uint8_t> Lab::picture_file(size_t picture) const {
@@ -391,30 +486,83 @@ bool Lab::set_picture(size_t picture, int wide, int high, std::span<const uint8_
   return true;
 }
 
+/// The numbers are first written and then read back, so that the program has the very same.
+Lab::Seen Lab::seen(const Vector &from, const Vector &at, float away, float beside) {
+  // to 1/10000 of how far away it is: that is much less than a pixel
+  const int digits = std::clamp(4 - static_cast<int>(std::floor(std::log10(away))), 0, 12);
+  const auto rounded = [&](const Vector &v) {
+    return Vector(read_back(written(v.x(), digits)), read_back(written(v.y(), digits)),
+                  read_back(written(v.z(), digits)));
+  };
+  // (a little nearer and further, so that rounding cuts nothing off)
+  const float little = away / 1000;
+  const std::string nearest = written(std::max(away - beside - little, away / 100), digits),
+                    furthest = written(away + beside + little, digits);
+  Seen found{.camera = render3d::Camera::looking(rounded(from), rounded(at))};
+  found.camera.field_of_view = kFieldOfView;
+  found.camera.nearest = read_back(nearest);
+  found.camera.furthest = read_back(furthest);
+  found.text = "auto camera = Camera::looking(" + written(from, digits) + ",\n" +
+               "                              " + written(at, digits) + ");\n" +
+               "camera.field_of_view = " + written(kFieldOfView, 3) + ";\n" +
+               "camera.nearest = " + nearest + ";\n" + "camera.furthest = " + furthest + ";\n";
+  return found;
+}
+
 std::string Lab::draw_model(const View &view) {
   const float size = model_ != nullptr ? std::max(model_->half().magnitude(), 1e-6f) : 1;
   const float wide = std::atan(std::tan(kFieldOfView / 2) * static_cast<float>(width_) /
                                static_cast<float>(height_));
   const float away =
       size * between(view.away, 0.05f, 20, 1) / std::sin(std::min(kFieldOfView / 2, wide));
-  auto camera = camera_round({}, size, away, view);
+  const auto [from, at] = eye_round({}, size, away, view);
   // (it may be moved aside, and nearer to the camera by that)
-  const float beside =
-      size * 1.01f + (camera.frame.origin + camera.frame.axes[2] * away).magnitude();
-  camera.nearest = std::max(away - beside, away / 100);
-  camera.furthest = away + beside;
+  const auto [text, camera] = seen(from, at, away, size * 1.01f + at.magnitude());
+  seen_ = text;
   draw(camera, [&](render3d::Renderer &renderer) {
     if (model_ != nullptr)
       model_->draw(renderer, {});
   });
-  // where it is seen from, to do the same in a program
-  Json json;
-  json.open('{').key("from").vector(camera.frame.origin);
-  json.key("at").vector(camera.frame.origin + camera.frame.axes[2] * away);
-  json.key("field_of_view").number(camera.field_of_view).key("nearest").number(camera.nearest);
-  json.key("furthest").number(camera.furthest);
-  json.key("drawn").object(tell_drawn());
-  return json.close('}').take();
+  const auto &counts = renderer_->counts();
+  most_.vertices = std::max(most_.vertices, counts.vertices);
+  most_.triangles_drawn = std::max(most_.triangles_drawn, counts.triangles_drawn);
+  most_.meshes_drawn = std::max(most_.meshes_drawn, counts.meshes_drawn);
+  // what a microcontroller takes for it, which has smaller numbers of vertices: see render3d
+  constexpr size_t kVertex = 24, kTriangle = 8, kMesh = 30;
+  return tell_drawn(kVertex * with_room(most_.vertices, 64) +
+                    kTriangle * with_room(most_.triangles_drawn, 64) +
+                    kMesh * with_room(most_.meshes_drawn, 4));
+}
+
+std::string Lab::program() const {
+  if (model_ == nullptr)
+    return "";
+  const bool decodes = std::any_of(source_->pictures.begin(), source_->pictures.end(),
+                                   [](const Picture &one) { return !one.pixels.empty(); });
+  const std::string load = source_->beside > 0 ? "model.load_file(path, {" : "model.load(file, {",
+                    below = ",\n" + std::string(load.size(), ' ');
+  const auto number = [](size_t value) { return std::to_string(value); };
+  const auto config = [&](const std::string &name, const std::string &value) {
+    return ",\n                   ." + name + " = " + value;
+  };
+  return "using namespace espp::render3d;\n"
+         "espp::gltf::Model model;\n" +
+         load + ".largest_texture = " + std::to_string(largest_texture_) + below +
+         ".to_middle = true" + (decodes ? below + ".decode_picture = decode_picture" : "") +
+         "});\n\n"
+         "Renderer renderer({.width = " +
+         std::to_string(width_) + config("height", std::to_string(height_)) +
+         config("max_vertices", number(with_room(most_.vertices, 64))) +
+         config("max_triangles", number(with_room(most_.triangles_drawn, 64))) +
+         config("max_meshes", number(with_room(most_.meshes_drawn, 4))) +
+         config("background", "rgb565(" + std::to_string(kBackground[0]) + ", " +
+                                  std::to_string(kBackground[1]) + ", " +
+                                  std::to_string(kBackground[2]) + ")") +
+         "});\n" + seen_ + "\nrenderer.begin(camera, {.direction = " + written(kLight, 3) +
+         ", .ambient = " + written(kAmbient, 3) +
+         "});\n"
+         "model.draw(renderer, {});\n"
+         "// and then renderer.render() for each strip\n";
 }
 
 // ---- a scene ----
@@ -484,8 +632,7 @@ crates::Body Lab::body_of(const Thing &thing, const Vector &position) const {
   case Kind::ModelInBall:
     break;
   }
-  return crates::Body::ball(std::max(largest_of(thing.model->half()), kSmallest), position,
-                            kDensity);
+  return crates::Body::ball(std::max(reach_of(*thing.model), kSmallest), position, kDensity);
 }
 
 void Lab::build_world(std::span<const crates::Body> bodies) {
@@ -742,7 +889,9 @@ void Lab::step(float seconds) {
 
 std::string Lab::draw_scene(const View &view) {
   const float away = 3.4f * between(view.away, 0.15f, 3, 1);
-  auto camera = camera_round(Vector(0, 0.9f * half_.y(), 0), 1, away, view);
+  const auto [from, at] = eye_round(Vector(0, 0.9f * half_.y(), 0), 1, away, view);
+  auto camera = render3d::Camera::looking(from, at);
+  camera.field_of_view = kFieldOfView;
   camera.nearest = 0.05f;
   camera.furthest = kFar;
   draw(camera, [&](render3d::Renderer &renderer) {
@@ -757,7 +906,7 @@ std::string Lab::draw_scene(const View &view) {
       renderer.draw(render3d::Mesh::of(room_.vertices, inward_[i]), {},
                     {.texture = i == 0 ? &kPlasterTexture : &kTileTexture, .lit = false});
   });
-  return tell_drawn();
+  return tell_drawn(0);
 }
 
 std::string Lab::look(int id) const {
@@ -803,15 +952,15 @@ std::string Lab::look(int id) const {
   if (const auto index = index_of(id)) {
     const auto &one = body(*index);
     json.key("outline").open('[');
-    const Vector half = half_of(one);
-    for (int corner = 0; corner < 8; corner++) {
-      const auto side = [&](int axis) { return corner >> axis & 1 ? 1.0f : -1.0f; };
-      const auto at = in_picture(
-          one.frame.to_world(Vector(half.x() * side(0), half.y() * side(1), half.z() * side(2))));
-      if (at)
-        json.numbers(*at);
-      else
-        json.open('[').close(']');
+    for (const auto &line : outline_of(one)) {
+      json.open('[');
+      for (const Vector &point : line) {
+        if (const auto at = in_picture(one.frame.to_world(point)))
+          json.numbers(*at);
+        else
+          json.open('[').close(']');
+      }
+      json.close(']');
     }
     json.close(']').key("near").open('[');
     struct Other {

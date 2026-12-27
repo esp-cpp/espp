@@ -100,6 +100,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
     await test("what it takes: smaller textures less, and whether it fits", async () => {
       const model = await cost(0), total = await cost(3);
       near(model + await cost(1) + await cost(2), total, 1.5, "the sum");
+      assert.ok(await cost(4) > 1.2 * model && await cost(4) < 3 * model, "and while it is read some more: " + await cost(4));
       assert.strictEqual(await page.text("#fits"), "fits");
       await page.set("#texture", "16");
       await page.waitFor(() => document.getElementById("code").textContent.includes("largest_texture = 16"), 3000, "the smaller textures");
@@ -122,7 +123,8 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set("#texture", "128");
       await drawn();
       const code = await page.text("#code");
-      for (const part of [".width = 320", ".to_middle = true", "Camera::looking({", "camera.field_of_view = 0.9f"]) assert.ok(code.includes(part), part);
+      // (that it is right is the host test's to tell, which compiles it)
+      for (const part of ["// file: ", "rocket.glb", ".width = 320", "Camera::looking(Vector(", "camera.field_of_view = 0.9f", ".ambient = 0.4f"]) assert.ok(code.includes(part), part);
       assert.ok(!/NaN|undefined|e-/.test(code), code);
     });
     await test("a .gltf with the files that belong to it, one of them a JPEG", async () => {
@@ -149,16 +151,103 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.strictEqual(await page.text("#fits"), "no model");
       await openFiles([["a picture.jpg", Buffer.from(jpeg, "base64")], ["square.gltf", scene], ["points.bin", points]]);
       assert.strictEqual(await page.eval(() => document.getElementById("problem").hidden), true);
-      assert.strictEqual(await page.eval(() => document.getElementById("note").hidden), true, await page.text("#note"));
+      assert.match(await page.text("#note"), /^1 of its pictures is no PNG\./);
       assert.match(await page.text("#partTable"), /Würfel <b>/);
       await drawn();
       const middle = await page.eval(() => [...document.getElementById("view").getContext("2d").getImageData(160, 120, 1, 1).data]);
       assert.ok(middle[1] > 240 && middle[0] < 20 && middle[2] < 20, "green: " + middle);
+      const code = await page.text("#code");
+      for (const part of ["// path: ", "model.load_file(path", ".decode_picture = decode_picture", "// decode_picture: a function"]) assert.ok(code.includes(part), part);
+      // where the files beside it are large they have to be in memory while it is read
+      assert.strictEqual(await page.text("#fits"), "fits");
+      await page.set("#memory", "200");
+      await openFiles([["square.gltf", scene.replace(/"byteLength":92/, '"byteLength":400000')], ["points.bin", Buffer.concat([points], 400000)], ["a picture.jpg", Buffer.from(jpeg, "base64")]]);
+      await drawn();
+      assert.ok(await cost(3) < 150 && await cost(4) > 400, "to draw it " + await cost(3) + " KB, to read it " + await cost(4));
+      assert.strictEqual(await page.text("#fits"), "does not fit");
+      assert.match(await page.text("#fitsWhy"), /Export it as a \.glb/);
+      await page.set("#memory", "8000");
       // without its picture it is told, and drawn all the same
       await openFiles([["square.gltf", scene], ["points.bin", points]]);
       assert.match(await page.text("#note"), /pictures cannot be read/);
     });
+    await test("a model with its folders is dropped", async () => {
+      // what a browser gives for a folder, and for a file beside it
+      await page.eval(async () => {
+        const png = await new Promise((r) => { const c = document.createElement("canvas"); c.width = c.height = 16; const g = c.getContext("2d"); g.fillStyle = "#0000ff"; g.fillRect(0, 0, 16, 16); c.toBlob(r, "image/png"); });
+        const points = new DataView(new ArrayBuffer(92));
+        [-1, 1, 0, -1, -1, 0, 1, -1, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0].forEach((v, i) => points.setFloat32(4 * i, v, true));
+        [0, 1, 2, 0, 2, 3].forEach((v, i) => points.setUint16(80 + 2 * i, v, true));
+        const scene = JSON.stringify({ asset: { version: "2.0" }, nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, material: 0 }] }],
+          materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } }, extensions: { KHR_materials_unlit: {} } }], textures: [{ source: 0 }], images: [{ uri: "textures/base.png" }],
+          buffers: [{ byteLength: 92, uri: "scene.bin" }], bufferViews: [{ buffer: 0, byteLength: 48 }, { buffer: 0, byteOffset: 48, byteLength: 32 }, { buffer: 0, byteOffset: 80, byteLength: 12 }],
+          accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: "VEC3" }, { bufferView: 1, componentType: 5126, count: 4, type: "VEC2" }, { bufferView: 2, componentType: 5123, count: 6, type: "SCALAR" }] });
+        const file = (name, data) => ({ isFile: true, name, file: (yes) => yes(new File([data], name)) });
+        const folder = (name, inside) => ({ isFile: false, name, createReader: () => { const parts = [inside, []]; return { readEntries: (yes) => yes(parts.shift()) }; } });
+        const items = [file("scene.gltf", scene), file("scene.bin", points), folder("other", [file("base.png", "no picture")]), folder("textures", [file("base.png", png)])];
+        await openFiles(await dropped({ items: items.map((entry) => ({ kind: "file", webkitGetAsEntry: () => entry })), files: [] }));
+      });
+      assert.strictEqual(await page.eval(() => document.getElementById("problem").hidden && document.getElementById("note").hidden), true, await page.text("#problem") + await page.text("#note"));
+      await drawn();
+      const middle = await page.eval(() => [...document.getElementById("view").getContext("2d").getImageData(160, 120, 1, 1).data]);
+      assert.ok(middle[2] > 240 && middle[0] < 20, "blue: " + middle);
+      // a file that is dropped by itself, by the page's own events
+      await page.eval(() => {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(["something else, that is long enough"], "dropped.glb"));
+        dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+      });
+      await page.waitFor(() => /no glTF/.test(document.getElementById("problem").textContent), 3000, "the dropped file to be read");
+    });
+    await test("what was chosen last counts, however long the others take", async () => {
+      // squares with a picture each, which the browser takes a while to decode when it is told to
+      const result = await page.eval(async () => {
+        const square = async (color, kind) => {
+          const c = document.createElement("canvas"); c.width = c.height = 16;
+          const g = c.getContext("2d"); g.fillStyle = color; g.fillRect(0, 0, 16, 16);
+          const picture = new Uint8Array(await (await new Promise((r) => c.toBlob(r, kind, 1))).arrayBuffer());
+          let text = ""; for (const b of picture) text += String.fromCharCode(b);
+          const points = new DataView(new ArrayBuffer(92));
+          [-1, 1, 0, -1, -1, 0, 1, -1, 0, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0].forEach((v, i) => points.setFloat32(4 * i, v, true));
+          [0, 1, 2, 0, 2, 3].forEach((v, i) => points.setUint16(80 + 2 * i, v, true));
+          let numbers = ""; for (const b of new Uint8Array(points.buffer)) numbers += String.fromCharCode(b);
+          return new File([JSON.stringify({ asset: { version: "2.0" }, nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, material: 0 }] }],
+            materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } }, extensions: { KHR_materials_unlit: {} } }], textures: [{ source: 0 }], images: [{ uri: `data:${kind};base64,${btoa(text)}` }],
+            buffers: [{ byteLength: 92, uri: "data:application/octet-stream;base64," + btoa(numbers) }], bufferViews: [{ buffer: 0, byteLength: 48 }, { buffer: 0, byteOffset: 48, byteLength: 32 }, { buffer: 0, byteOffset: 80, byteLength: 12 }],
+            accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: "VEC3" }, { bufferView: 1, componentType: 5126, count: 4, type: "VEC2" }, { bufferView: 2, componentType: 5123, count: 6, type: "SCALAR" }] })], color + ".gltf");
+        };
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const middle = async () => { dirty = true; await wait(100); const d = document.getElementById("view").getContext("2d").getImageData(160, 120, 1, 1).data; return d[0] > 200 && d[1] < 60 ? "red" : d[1] > 100 && d[0] < 60 ? "green" : "other " + d; };
+        const name = () => document.getElementById("fileName").textContent.split(" ")[0];
+        const red = await square("red", "image/jpeg"), green = await square("green", "image/jpeg");
+        const real = window.createImageBitmap, said = [];
+        let slow = 300;
+        window.createImageBitmap = async (...a) => { const ms = slow; slow = 0; await wait(ms); return real(...a); };
+        try {
+          // the first one's picture is still being decoded when the second is there already
+          const first = openFiles([red]); await wait(30); await openFiles([green]);
+          said.push([name(), await middle()]); await first; said.push([name(), await middle()]);
+          await show(++opening, () => json(M._sl_reopen(32)), null); said.push([name(), await middle()]);
+          // other textures while the picture is being decoded
+          slow = 300;
+          const third = openFiles([red]); await wait(30);
+          document.getElementById("texture").value = "64"; document.getElementById("texture").onchange();
+          await third; await wait(50); said.push([name(), await middle()]);
+          // a file that takes long to read, and a short one after it
+          const long = { path: "green.gltf", file: { size: 1, arrayBuffer: async () => { await wait(200); return green.arrayBuffer(); } } };
+          const fourth = openFiles([long]); await openFiles([red]); await fourth;
+          said.push([name(), await middle()]);
+        } finally { window.createImageBitmap = real; }
+        return said;
+      });
+      assert.deepStrictEqual(result, [["green.gltf", "green"], ["green.gltf", "green"], ["green.gltf", "green"], ["red.gltf", "red"], ["red.gltf", "red"]]);
+      await page.set("#texture", "128");
+    });
     await test("files that cannot be read say why", async () => {
+      await page.eval(() => openFiles([{ path: "gone.glb", file: { size: 5, arrayBuffer: async () => { throw new Error("It is gone."); } } }]));
+      assert.match(await page.text("#problem"), /gone\.glb cannot be read\. It is gone\./);
+      await page.eval(() => openFiles([{ path: "huge.glb", file: { size: 2e9 } }]));
+      assert.match(await page.text("#problem"), /too large/);
       for (const [files, why] of [[[["a.txt", "x"]], /no \.glb or \.gltf/], [[["a.glb", "something else, that is long enough"]], /no glTF 2\.0/], [[["a.gltf", "{"], ["b.bin", "x"]], /./]]) {
         await openFiles(files);
         assert.match(await page.text("#problem"), why);
@@ -201,6 +290,17 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await drag([0.7, 0.35], [0.3, 0.5]);
       box = (await things())[0];
       assert.ok(box.position[0] < -0.4, "and back: " + box.position);
+      // what is held is let go when the other tab is picked meanwhile
+      const from = await at(0.3, 0.5);
+      await mouse("mousePressed", from);
+      await mouse("mouseMoved", [from[0] + 10, from[1]]);
+      const there = (await things())[0].position;
+      await page.click("#tabModel"); await drawn();
+      assert.strictEqual(await page.eval(() => M._sl_drag(10, 10, 0, 0)), 0);
+      for (let i = 1; i < 5; i++) await mouse("mouseMoved", [from[0] + 10 + 30 * i, from[1] - 20 * i]);
+      await mouse("mouseReleased", from);
+      await page.click("#tabScene"); await drawn();
+      assert.deepStrictEqual((await things())[0].position, there);
       await page.set("#sx", "600");
       near((await things())[0].size[0], 0.3, 1e-6, "half its size");
       await page.click("[data-turn='2']");
@@ -223,6 +323,33 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await drawn();
       assert.strictEqual(await marks(), 0);
       await page.set("#showMarks", true);
+      // and where the things are: the ball's circles round its middle, and as large as it is
+      await page.set("#py", "1000"); await page.set("#pz", "0"); await page.set("#px", "0");
+      await drawn();
+      const round = await page.eval(() => {
+        const c = document.getElementById("marks"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        let low = [1e9, 1e9], high = [-1, -1];
+        for (let i = 3; i < d.length; i += 4) {
+          if (d[i] < 100 || d[i - 1] < 200 || d[i - 2] < 200 || d[i - 3] < 200) continue; // the white lines
+          const at = [(i >> 2) % c.width, Math.floor((i >> 2) / c.width)];
+          low = low.map((v, k) => Math.min(v, at[k])); high = high.map((v, k) => Math.max(v, at[k]));
+        }
+        return { x: (low[0] + high[0]) / 2 / c.width, y: (low[1] + high[1]) / 2 / c.height, high: (high[1] - low[1]) / c.height };
+      });
+      // (3.4 m away and 80 mm below the middle of the view, which is 0.9 rad high)
+      const all = 2 * 3.4 * Math.tan(0.45);
+      near(round.x, 0.5, 0.01, "from left to right"); near(round.y, 0.5 + 0.08 / all, 0.02, "from the top"); near(round.high, 0.3 / all, 0.02, "its size");
+      // a place out of the room is not taken, and the field says so
+      await page.set("#px", "99999");
+      assert.strictEqual(await number("px"), 1600);
+      // names are not given again
+      await page.click("#addBall"); await page.click("#addBall");
+      await page.eval(() => pick(things.find((t) => names.get(t.id) === "Ball 2").id));
+      await page.click("#removeBtn");
+      await page.click("#addBall");
+      assert.deepStrictEqual((await things()).map((t) => t.name), ["Box 1", "Ball 1", "Ball 3", "Ball 4"]);
+      for (const name of ["Ball 4", "Ball 3"]) { await page.eval((n) => pick(things.find((t) => names.get(t.id) === n).id), name); await page.click("#removeBtn"); }
+      await page.eval(() => pick(things.find((t) => names.get(t.id) === "Ball 1").id));
       await page.click("#removeBtn");
       assert.strictEqual((await things()).length, 1);
       assert.strictEqual(await page.text("#pickedTitle"), "Nothing picked");
@@ -238,12 +365,22 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set("#tiltX", "90");
       await page.waitFor(() => { readThings(); return things.every((t) => t.position[0] > 0.9); }, 10000, "them to fall to the right");
       await page.click("#levelBtn");
+      await page.set("#tiltZ", "80");
+      await page.waitFor(() => { readThings(); return things.every((t) => t.position[2] > 0.5); }, 10000, "them to fall to the front");
+      await page.click("#levelBtn");
       await page.set("#gravity", false);
       await page.waitFor(() => { readThings(); return things.some((t) => t.position[1] > 0.8); }, 15000, "one to float up");
       await page.set("#gravity", true);
       await page.set("#collider", "4");
       await page.click("#addModel");
       assert.strictEqual((await things()).pop().kind, "model_in_ball");
+      // there is room for so many, which is told until there is room again
+      await page.eval(() => { for (let i = 0; i < 48; i++) document.getElementById("addBox").click(); });
+      assert.match(await page.text("#putNote"), /48 things/);
+      assert.strictEqual((await things()).length, 48);
+      await page.click("#emptyBtn");
+      assert.strictEqual(await page.eval(() => document.getElementById("putNote").hidden), true);
+      await page.click("#addBall");
     });
     await test("the keyboard turns it and stops the time", async () => {
       await page.eval(() => document.getElementById("marks").focus());
@@ -253,6 +390,10 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       const first = await picture();
       await key("ArrowLeft", "ArrowLeft");
       assert.notStrictEqual((await picture()).sum, first.sum);
+      // but not the browser's own keys
+      const taken = (init) => page.eval((o) => !document.getElementById("marks").dispatchEvent(new KeyboardEvent("keydown", { ...o, bubbles: true, cancelable: true })), init);
+      assert.strictEqual(await taken({ key: "+" }), true);
+      for (const keys of [{ key: "+", metaKey: true }, { key: "-", ctrlKey: true }, { key: "ArrowLeft", altKey: true }]) assert.strictEqual(await taken(keys), false, JSON.stringify(keys));
       const count = (await things()).length;
       await page.eval(() => pick(things[0].id));
       await key("Delete", "Delete");
@@ -272,6 +413,17 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       const light = await color();
       await page.eval(() => { document.documentElement.dataset.theme = "dark"; });
       assert.notStrictEqual(await color(), light);
+    });
+    await test("two fingers come nearer, and throw nothing", async () => {
+      await page.click("#tabScene");
+      await page.click("#emptyBtn");
+      await page.click("#resetView");
+      const [x, y] = await at(0.5, 0.5), away = () => page.eval(() => views.scene.away);
+      const before = await away();
+      const fingers = (type, apart) => page.send("Input.dispatchTouchEvent", { type, touchPoints: apart ? [{ x: x - apart, y, id: 1 }, { x: x + apart, y, id: 2 }] : [] });
+      await fingers("touchStart", 30); await fingers("touchMove", 45); await fingers("touchMove", 60); await fingers("touchEnd", 0);
+      near(await away(), before / 2, 0.05, "twice as near");
+      assert.strictEqual((await things()).length, 0);
     });
     await test("what was chosen is there again", async () => {
       await page.set("#display", "240x135");

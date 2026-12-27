@@ -35,8 +35,9 @@ em++ -std=c++23 -Os -flto -fno-exceptions -fno-rtti -Wno-c23-extensions \
   "$components/gltf/src/gltf.cpp" "$components/gltf/src/cgltf.cpp" "$components/png/src/png.cpp" \
   "$components/render3d/src/render3d.cpp" \
   -sMODULARIZE -sEXPORT_NAME=SceneLabModule -sENVIRONMENT=web,node -sSINGLE_FILE=1 \
+  -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \
   -sALLOW_MEMORY_GROWTH -sFILESYSTEM=0 -sASSERTIONS=0 -sSTACK_SIZE=1MB \
-  -sEXPORTED_FUNCTIONS="$functions,_malloc,_free" \
+  -sEXPORTED_FUNCTIONS="$functions" \
   -sEXPORTED_RUNTIME_METHODS=UTF8ToString,HEAPU8 \
   -o "$out"
 echo "wrote $out ($(wc -c < "$out" | tr -d ' ') bytes)"

@@ -179,8 +179,8 @@ would do, define `ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER` for all that is compile
 ## Scene Lab
 
 `web/scene_lab.html` shows a model from a .glb or .gltf file as a small display does, pixel by pixel:
-turn it, pick the size of the display and of the textures, and read how much memory it takes and
-the C++ to draw it. Its other tab is the room of the [crates example](./crates_example), with the same
+turn it, pick the size of the display and of the textures, and read how much memory it takes, also
+while the file is read, and the C++ that draws the same picture. Its other tab is the room of the [crates example](./crates_example), with the same
 simulation: put boxes, balls, capsules and the model in, tilt the room and throw balls, or stop the
 time, move things about and see how far they are apart and where they touch.
 

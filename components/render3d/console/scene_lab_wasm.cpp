@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <utility>
 
@@ -13,9 +14,52 @@ using espp::scene_lab::Lab;
 using espp::scene_lab::Vector;
 using espp::scene_lab::View;
 
+#if defined(__EMSCRIPTEN__)
+// The linker puts these in the place of the module's malloc() and free() (see build_wasm.sh), so
+// that it can tell how much memory it takes to read a model.
+#include <malloc.h>
+namespace {
+size_t memory_now = 0, memory_most = 0;
+void *counted(void *memory) {
+  memory_now += malloc_usable_size(memory); // (0 for none)
+  memory_most = memory_now > memory_most ? memory_now : memory_most;
+  return memory;
+}
+size_t most_memory(bool begin) {
+  static size_t before = 0;
+  if (begin)
+    before = memory_most = memory_now;
+  return memory_most - before;
+}
+} // namespace
+extern "C" {
+void *__real_malloc(size_t size);
+void *__real_calloc(size_t count, size_t size);
+void *__real_realloc(void *memory, size_t size);
+void __real_free(void *memory);
+void *__wrap_malloc(size_t size) { return counted(__real_malloc(size)); }
+void *__wrap_calloc(size_t count, size_t size) { return counted(__real_calloc(count, size)); }
+void *__wrap_realloc(void *memory, size_t size) {
+  const size_t before = malloc_usable_size(memory);
+  void *const other = __real_realloc(memory, size);
+  if (other != nullptr)
+    memory_now -= before;
+  return counted(other);
+}
+void __wrap_free(void *memory) {
+  memory_now -= malloc_usable_size(memory);
+  __real_free(memory);
+}
+}
+#endif
+
 namespace {
 Lab &lab() {
+#if defined(__EMSCRIPTEN__)
+  static Lab the_one(&most_memory);
+#else
   static Lab the_one;
+#endif
   return the_one;
 }
 std::string page_text; // what the last call returned
@@ -32,15 +76,19 @@ constexpr uint8_t kSample[] = {
 } // namespace
 
 extern "C" {
+/// Memory for what the page gives, such as a file: null if there is not enough.
+void *sl_take(size_t size) { return std::malloc(size); }
+void sl_give_back(void *memory) { std::free(memory); }
+
 int sl_display(int width, int height) { return lab().set_display(width, height); }
 const uint8_t *sl_rgba() { return lab().rgba().data(); }
 
-const char *sl_open(const uint8_t *file, size_t size, int largest_texture) {
-  return answer(lab().open({file, file + size}, largest_texture));
+const char *sl_open(const uint8_t *file, size_t size, int largest_texture, size_t beside) {
+  return answer(lab().open({file, file + size}, largest_texture, beside));
 }
 #if defined(__EMSCRIPTEN__)
 const char *sl_open_sample(int largest_texture) {
-  return sl_open(kSample, sizeof(kSample), largest_texture);
+  return sl_open(kSample, sizeof(kSample), largest_texture, 0);
 }
 int sl_sample_size() { return sizeof(kSample); }
 #endif
@@ -56,6 +104,8 @@ const char *sl_draw_model(float turn, float above, float away, float right, floa
   return answer(lab().draw_model(
       {.turn = turn, .above = above, .away = away, .shift = Vector(right, up, 0)}));
 }
+
+const char *sl_program() { return answer(lab().program()); }
 
 void sl_reset(int crates) { lab().reset(crates != 0); }
 int sl_add(int kind, float x, float y, float z) {

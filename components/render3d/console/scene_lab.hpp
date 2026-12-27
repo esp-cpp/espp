@@ -45,7 +45,11 @@ class Lab {
 public:
   static constexpr size_t kMostThings = 48;
 
-  Lab();
+  /// Tells how much memory was allocated at the most since it was called with true, beyond what
+  /// there was then. Where there is none, how much reading a model takes is not told.
+  using MostMemory = size_t (*)(bool begin);
+
+  explicit Lab(MostMemory most_memory = nullptr);
   Lab(const Lab &) = delete; // (what is drawn looks at what it holds)
   Lab &operator=(const Lab &) = delete;
 
@@ -63,15 +67,20 @@ public:
   /// Read a file, whose bytes it keeps. What it says has what there is in it, or why not, and the
   /// pictures that it could not read as they are no PNG: give those with set_picture(), and then
   /// reopen().
-  std::string open(std::vector<uint8_t> file, int largest_texture);
+  /// @param beside If it was put together from a .gltf and files beside it: how many bytes the
+  ///        .gltf has, which has to be in memory as well while it is read. Else 0.
+  std::string open(std::vector<uint8_t> file, int largest_texture, size_t beside = 0);
   /// Read the same file again, with other textures.
   std::string reopen(int largest_texture);
   /// The bytes of a picture that open() asked for.
   std::span<const uint8_t> picture_file(size_t picture) const;
   /// What a picture looks like: four bytes for each pixel.
   bool set_picture(size_t picture, int wide, int high, std::span<const uint8_t> pixels);
-  /// Draw the model, and tell what that takes.
+  /// Draw the model, and tell what that takes: a renderer with room for what was in view at the
+  /// most since it was opened or the display was changed, and some more.
   std::string draw_model(const View &view);
+  /// The program that draws the same picture.
+  std::string program() const;
 
   // ---- a scene ----
 
@@ -121,6 +130,7 @@ private:
   struct Source {
     std::vector<uint8_t> file{};
     std::vector<Picture> pictures{}; ///< those in it that are no PNG
+    size_t beside{0};
   };
   struct Thing {
     int id{0};
@@ -145,7 +155,13 @@ private:
   std::string tell_model(gltf::Result result) const;
   /// @param fill Puts into the renderer what there is.
   void draw(const render3d::Camera &camera, const auto &fill);
-  std::string tell_drawn() const;
+  std::string tell_drawn(size_t renderer_bytes) const;
+  /// The camera that looks from a place at another, and what a program says to have it.
+  struct Seen {
+    std::string text{};
+    render3d::Camera camera{};
+  };
+  static Seen seen(const Vector &from, const Vector &at, float away, float beside);
 
   size_t walls() const { return walls_.size(); }
   std::optional<size_t> index_of(int id) const;
@@ -170,6 +186,10 @@ private:
   std::shared_ptr<Source> source_{};
   int largest_texture_{128};
   std::unique_ptr<gltf::Model> model_{};
+  MostMemory most_memory_{nullptr};
+  size_t reading_bytes_{0};
+  render3d::Renderer::Counts most_{}; ///< in view, of the model
+  std::string seen_{};                ///< how a program says what it is seen by
 
   std::unique_ptr<crates::World> world_{};
   std::vector<crates::Body> walls_{};

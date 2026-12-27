@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -21,12 +22,13 @@
 extern "C" {
 int sl_display(int width, int height);
 const uint8_t *sl_rgba();
-const char *sl_open(const uint8_t *file, size_t size, int largest_texture);
+const char *sl_open(const uint8_t *file, size_t size, int largest_texture, size_t beside);
 const char *sl_reopen(int largest_texture);
 const uint8_t *sl_picture_file(size_t picture);
 size_t sl_picture_size(size_t picture);
 int sl_picture(size_t picture, int width, int height, const uint8_t *pixels);
 const char *sl_draw_model(float turn, float above, float away, float right, float up);
+const char *sl_program();
 void sl_reset(int crates);
 int sl_add(int kind, float x, float y, float z);
 int sl_remove(int id);
@@ -136,10 +138,52 @@ std::vector<uint8_t> rocket() {
   REQUIRE(bytes.size() > 10000);
   return bytes;
 }
-Said open(const std::vector<uint8_t> &file, int texture = 64) {
-  return Said(sl_open(file.data(), file.size(), texture));
+Said open(const std::vector<uint8_t> &file, int texture = 64, size_t beside = 0) {
+  return Said(sl_open(file.data(), file.size(), texture, beside));
 }
 Said open(const std::string &text) { return open(std::vector<uint8_t>(text.begin(), text.end())); }
+
+/// What a file of this test has in it, without the comments that it begins with.
+std::string program_in(const std::string &name) {
+  std::ifstream file(name);
+  std::string text, line;
+  while (std::getline(file, line)) {
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    if (!text.empty() || !line.starts_with("//"))
+      text += line + "\n";
+  }
+  REQUIRE(!text.empty());
+  return text;
+}
+/// All of a picture that a renderer makes, as the page has it.
+std::vector<uint8_t> picture_of(const espp::render3d::Renderer &renderer) {
+  std::vector<uint8_t> rgba;
+  std::vector<uint16_t> pixels(renderer.strip_pixels()), depths = pixels;
+  for (size_t strip = 0; strip < renderer.strips(); strip++) {
+    REQUIRE(renderer.render(strip, pixels, depths));
+    const auto count = static_cast<size_t>(renderer.lines(strip) * renderer.config().width);
+    for (size_t i = 0; i < count; i++) {
+      const int color = pixels[i];
+      for (const int part :
+           {(color >> 11) * 255 / 31, (color >> 5 & 63) * 255 / 63, (color & 31) * 255 / 31, 255})
+        rgba.push_back(static_cast<uint8_t>(part));
+    }
+  }
+  return rgba;
+}
+/// The program that the page shows, as it is: it is compiled here.
+std::vector<uint8_t> as_the_program_draws(std::span<const uint8_t> file) {
+#include "scene_lab_program.inc"
+  CHECK(renderer.counts().left_out == 0);
+  return picture_of(renderer);
+}
+/// And that for files beside each other, with a picture that is no PNG.
+[[maybe_unused]] std::vector<uint8_t>
+as_the_program_draws(const std::string &path, const espp::gltf::PictureFunction &decode_picture) {
+#include "scene_lab_program_of_files.inc"
+  return picture_of(renderer);
+}
 
 /// The picture's pixels that are not as at its top left.
 int to_be_seen(int width, int height) {
@@ -150,6 +194,18 @@ int to_be_seen(int width, int height) {
     REQUIRE(pixels[4 * i + 3] == 255);
   }
   return count;
+}
+/// A .glb with a text and numbers.
+std::string glb(std::string json, const std::string &numbers) {
+  json.resize((json.size() + 3) / 4 * 4, ' ');
+  const auto u32 = [](size_t value) {
+    std::string text;
+    for (int shift = 0; shift < 32; shift += 8)
+      text += static_cast<char>(value >> shift & 0xff);
+    return text;
+  };
+  return "glTF" + u32(2) + u32(28 + json.size() + numbers.size()) + u32(json.size()) + "JSON" +
+         json + u32(numbers.size()) + std::string("BIN\0", 4) + numbers;
 }
 /// What the module says of a thing.
 struct Thing {
@@ -196,37 +252,22 @@ TEST_CASE("a model, and what it takes") {
   CHECK(said.number("parts.0.texture") == 64);
   CHECK(said.number("half.1") == doctest::Approx(1.675));
   CHECK(said.count("pictures") == 0);
-  const Said drawn(sl_draw_model(0.5f, 0.3f, 1, 0, 0));
-  CHECK(drawn.number("drawn.meshes") == 6);
-  CHECK(drawn.number("drawn.triangles") > 150);
-  CHECK(drawn.number("drawn.left_out") == 0);
-  CHECK(drawn.number("drawn.renderer_bytes") == 24 * drawn.number("drawn.vertices") +
-                                                    8 * drawn.number("drawn.triangles") +
-                                                    30 * drawn.number("drawn.meshes"));
-  CHECK(drawn.number("drawn.strip_bytes") == 320 * 40 * 6);
+  // (from where no number of the program is near to being rounded the other way, which depends on
+  // the computer)
+  const Said drawn(sl_draw_model(1.05f, 0.4f, 1, 0, 0));
+  CHECK(drawn.number("meshes") == 6);
+  CHECK(drawn.number("triangles") > 150);
+  CHECK(drawn.number("left_out") == 0);
+  CHECK(drawn.number("renderer_bytes") == 24 * 384 + 8 * 256 + 30 * 8);
+  CHECK(drawn.number("strip_bytes") == 320 * 40 * 6);
   const int seen = to_be_seen(320, 240);
   CHECK(seen > 3000);
   CHECK(seen < 40000); // it is all in the picture, with room round it
-  // the same with what it tells for a program
-  using namespace espp::render3d;
-  espp::gltf::Model model;
-  const auto file = rocket();
-  REQUIRE(model.load(file, {.largest_texture = 64, .to_middle = true}) == espp::gltf::Result::Good);
-  const auto at = [&](const std::string &name) {
-    return Vector(float(drawn.number(name + ".0")), float(drawn.number(name + ".1")),
-                  float(drawn.number(name + ".2")));
-  };
-  auto camera = Camera::looking(at("from"), at("at"));
-  camera.field_of_view = float(drawn.number("field_of_view"));
-  camera.nearest = float(drawn.number("nearest"));
-  camera.furthest = float(drawn.number("furthest"));
-  Renderer renderer({.width = 320, .height = 240, .strip_height = 240});
-  renderer.begin(camera, {.direction = Vector(0.4f, 0.8f, 0.6f), .ambient = 0.4f});
-  CHECK(model.draw(renderer, {}));
-  std::vector<uint16_t> pixels(320 * 240), depths(320 * 240);
-  renderer.render(0, pixels, depths);
-  CHECK(std::abs(std::count_if(pixels.begin(), pixels.end(), [](uint16_t p) { return p != 0; }) -
-                 seen) < 40);
+  // the program that it shows draws the very same picture
+  CHECK(std::string(sl_program()) == program_in("scene_lab_program.inc"));
+  const auto shown = as_the_program_draws(rocket());
+  REQUIRE(shown.size() == 320 * 240 * 4);
+  CHECK(std::equal(shown.begin(), shown.end(), sl_rgba()));
 
   // smaller textures take less memory
   const Said small(sl_reopen(16));
@@ -248,6 +289,37 @@ TEST_CASE("a model, and what it takes") {
   for (const auto &[width, height] : {std::pair{0, 10}, {10, -1}, {2049, 10}})
     CHECK(sl_display(width, height) == 0);
   CHECK(sl_display(320, 240) == 1);
+  // the program has room for the most that was in view, also from elsewhere, and some more
+  open(rocket());
+  const auto room_for = [](const std::string &what) {
+    const std::string text = sl_program(), name = "." + what + " = ";
+    REQUIRE(text.find(name) != std::string::npos);
+    return std::atoi(text.c_str() + text.find(name) + name.size());
+  };
+  double most = 0;
+  for (int i = 0; i < 20; i++)
+    most = std::max(most, Said(sl_draw_model(0.3f * float(i), 0, 1, 0, 0)).number("triangles"));
+  sl_draw_model(0, 0, 1, 5, 0); // nothing
+  CHECK(room_for("max_triangles") >= 1.1 * most);
+  CHECK(room_for("max_triangles") <= 1.1 * most + 64);
+  // which on a microcontroller cannot be more than 65536 vertices
+  for (const int count : {50000, 59000, 62000, 65536}) {
+    std::string points(static_cast<size_t>(12 * count), 0);
+    for (int i = 0; i < count; i++) {
+      const std::array<float, 3> at{float(i % 256), float(i / 256), float(i % 3)};
+      std::memcpy(&points[static_cast<size_t>(12 * i)], at.data(), 12);
+    }
+    const std::string json =
+        R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":5}]}],)"
+        R"("accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":)" +
+        std::to_string(count) + R"(}],"bufferViews":[{"buffer":0,"byteLength":)" +
+        std::to_string(points.size()) + R"(}],"buffers":[{"byteLength":)" +
+        std::to_string(points.size()) + "}]}";
+    REQUIRE(open(glb(json, points)).text("why").empty());
+    CHECK(Said(sl_draw_model(0, 0, 1, 0, 0)).number("vertices") == count);
+    CHECK(room_for("max_vertices") >= count);
+    CHECK(room_for("max_vertices") <= 65536);
+  }
 }
 
 TEST_CASE("files that cannot be drawn") {
@@ -268,6 +340,7 @@ TEST_CASE("files that cannot be drawn") {
   CHECK(sl_add(kModel, 0.3f, 0, 0) == -1);
   sl_draw_model(0, 0, 1, 0, 0);
   CHECK(to_be_seen(320, 240) == 0);
+  CHECK(std::string(sl_program()).empty());
 }
 
 TEST_CASE("a picture that the page decodes") {
@@ -277,7 +350,7 @@ TEST_CASE("a picture that the page decodes") {
                                      1,  0, 0, 0,  0,  1, 1, 1,  1, 0};
   std::memcpy(numbers.data(), values.data(), 80);
   numbers += std::string("\0\0\1\0\2\0\0\0\2\0\3\0", 12) + "JPEG or so..";
-  std::string json =
+  const std::string json =
       R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0,"name":"a \"b\"\\\n"}],"meshes":[{"primitives":[)"
       R"({"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],"materials":[)"
       R"({"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_unlit":{}}}],)"
@@ -288,13 +361,8 @@ TEST_CASE("a picture that the page decodes") {
       R"({"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},)"
       R"({"buffer":0,"byteOffset":80,"byteLength":12},{"buffer":0,"byteOffset":92,"byteLength":12}],)"
       R"("buffers":[{"byteLength":104}]})";
-  json.resize((json.size() + 3) / 4 * 4, ' ');
-  const auto u32 = [](size_t value) {
-    return std::string{char(value & 0xff), char(value >> 8 & 0xff), char(value >> 16 & 0xff), 0};
-  };
-  const Said said =
-      open("glTF" + u32(2) + u32(28 + json.size() + numbers.size()) + u32(json.size()) + "JSON" +
-           json + u32(numbers.size()) + std::string("BIN\0", 4) + numbers);
+  const std::string file = glb(json, numbers);
+  const Said said = open(std::vector<uint8_t>(file.begin(), file.end()), 64, 1000);
   CHECK(said.text("why").empty());
   CHECK(said.text("parts.0.name") == "a \"b\"\\\n");
   CHECK(said.number("pictures_left_out") == 1);
@@ -312,10 +380,13 @@ TEST_CASE("a picture that the page decodes") {
   const Said again(sl_reopen(64));
   CHECK(again.number("pictures_left_out") == 0);
   CHECK(again.count("pictures") == 0);
+  CHECK(again.number("pictures_decoded") == 1);
   CHECK(again.number("parts.0.texture") == 4);
   sl_draw_model(0, 0, 1, 0, 0);
   const uint8_t *middle = sl_rgba() + 4 * (120 * 320 + 160);
   CHECK((middle[0] == 0 && middle[1] == 255 && middle[2] == 0));
+  // the program decodes it as well, and reads the files that belong together (see open())
+  CHECK(std::string(sl_program()) == program_in("scene_lab_program_of_files.inc"));
 }
 
 TEST_CASE("the crates of the example fall and stay in the room") {
@@ -378,7 +449,9 @@ TEST_CASE("things that are put in, moved, turned, made larger and taken out") {
   CHECK(from(ball, kFloor) == doctest::Approx(0.85).epsilon(0.001));
   CHECK(from(capsule, kFloor) == doctest::Approx(0.7).epsilon(0.001));
   CHECK(from(model, kFloor) == doctest::Approx(0.6).epsilon(0.001));
-  CHECK(from(round, kFloor) == doctest::Approx(0.6).epsilon(0.001));
+  // (a ball round it reaches further than half its longest side)
+  CHECK(from(round, kFloor) < 0.6);
+  CHECK(from(round, kFloor) > 0.5);
   CHECK(from(box, kLeft) == doctest::Approx(1.4).epsilon(0.001));
   CHECK(from(box, kFront) == doctest::Approx(0.9).epsilon(0.001));
   for (int i = 0; i < 6; i++)
@@ -401,7 +474,10 @@ TEST_CASE("things that are put in, moved, turned, made larger and taken out") {
   sl_place(box, -0.45f, 1, 0);
   CHECK(from(box, ball) == doctest::Approx(-0.05).epsilon(0.01));
   const Said look(sl_look(box));
-  CHECK(look.count("outline") == 8);
+  CHECK(look.count("outline") == 12); // edges of a box
+  CHECK(look.count("outline.0") == 2);
+  CHECK(Said(sl_look(ball)).count("outline") == 3); // circles
+  CHECK(Said(sl_look(capsule)).count("outline") == 4);
   bool told = false;
   for (size_t i = 0; i < look.count("contacts"); i++) {
     const std::string at = "contacts." + std::to_string(i) + ".";

@@ -124,6 +124,7 @@
       </div>
     </header>
 
+    <div id="stopped" class="panel notice" role="alert" hidden></div>
     <div id="missing" class="panel notice" hidden>
       This page needs its WebAssembly module, <span class="mono">scene_lab_wasm.js</span>, next to it.
       Build it with <span class="mono">components/render3d/console/build_wasm.sh</span> (Emscripten 4.0.10),
@@ -159,6 +160,7 @@
             <label class="lbl" for="collider">It collides as</label>
             <select id="collider" title="What the simulation takes the model for"><option value="3">the box round it</option><option value="4">a ball round it</option></select>
           </div>
+          <div id="putNote" class="note" role="status" hidden></div>
           <div class="row" style="margin-top:10px;">
             <button id="cratesBtn" title="Begin again with the room of the crates example">Crates room</button>
             <button id="emptyBtn" title="Take everything out">Empty room</button>
@@ -199,7 +201,7 @@
           </div>
           <div class="under">
             <button id="playBtn" class="primary" data-for="scene" title="Space">Stop the time</button>
-            <button id="resetView" title="Double-click the picture">Reset the view</button>
+            <button id="resetView">Reset the view</button>
             <button id="saveBtn" title="Save the picture as a PNG, pixel by pixel">Save picture</button>
             <label class="check" data-for="scene"><input id="showMarks" type="checkbox" checked> Show where things touch</label>
             <span class="grow"></span>
@@ -303,10 +305,21 @@
     const json = (at) => JSON.parse(M.UTF8ToString(at));
     // give the module bytes for as long as `use` takes
     function withBytes(bytes, use) {
-      const at = M._malloc(Math.max(bytes.length, 1));
+      const at = M._sl_take(Math.max(bytes.length, 1));
+      if (!at) throw new Error("There is not enough memory for that.");
       M.HEAPU8.set(bytes, at);
-      try { return use(at, bytes.length); } finally { M._free(at); }
+      const said = use(at, bytes.length);
+      M._sl_give_back(at);
+      return said;
     }
+    // The module does not go on after it has run out of memory, so the page cannot either.
+    function stop(e) {
+      M = null;
+      els.stopped.hidden = false;
+      els.stopped.textContent = "The page has stopped: " + (e && e.message ? e.message : e) + " Reload it to begin again. (A model that is too large for its memory does this.)";
+      console.error(e);
+    }
+    const isAbort = (e) => typeof WebAssembly !== "undefined" && e instanceof WebAssembly.RuntimeError;
 
     // ---- state ----
     let tab = "model", playing = true, dirty = true;
@@ -315,11 +328,11 @@
     const views = { model: null, scene: null };
     const firstView = (which) => which === "model" ? { turn: 0.5, above: 0.3, away: 1, right: 0, up: 0 } : { turn: 0, above: 0.14, away: 1, right: 0, up: 0 };
     let model = null;        // what the module says of it
-    let modelName = "", fileSize = 0;
-    let most = null;         // the most that it took since it was opened, as it was turned
+    let file = { name: "", size: 0, beside: 0 }; // what is open: `beside` if it has files of its own
     let picked = -1;         // the thing in the scene
     let things = [];         // all of them
     const names = new Map(); // by what they are known by
+    let counts = {};         // how many of each kind there have been
     const viewCtx = els.view.getContext("2d"), marksCtx = els.marks.getContext("2d");
 
     function say(problem, note) {
@@ -336,73 +349,115 @@
       ctx.drawImage(picture, 0, 0);
       return ctx.getImageData(0, 0, canvas.width, canvas.height);
     }
-    // Pictures that are no PNG are decoded by the browser. Whether there were any.
-    async function decodePictures(report) {
-      let found = false;
-      for (const which of report.pictures) {
-        const at = M._sl_picture_file(which);
-        const bytes = M.HEAPU8.slice(at, at + M._sl_picture_size(which));
-        try {
-          const pixels = await pixelsOf(bytes);
-          found = withBytes(pixels.data, (to) => M._sl_picture(which, pixels.width, pixels.height, to)) === 1 || found;
-        } catch (e) { /* it is told with the other pictures that cannot be read */ }
-      }
-      return found;
-    }
-    let opening = 0; // which file came last: an earlier one may still be decoding its pictures
-    async function show(open, name, size) {
-      const mine = ++opening;
+    // Which file was chosen last. An earlier one may still be read, or its pictures be decoded,
+    // and must not get in between then.
+    let opening = 0, reading = 0;
+    // Have the module read what `open` gives it, or the same with other textures. False if
+    // something else was chosen meanwhile.
+    async function show(mine, open, which) {
+      if (which) file = which;
       let report = open();
-      if (report.pictures.length && await decodePictures(report)) {
-        if (mine !== opening) return;
-        report = json(M._sl_reopen(Number(els.texture.value)));
+      for (const picture of report.pictures) {
+        const at = M._sl_picture_file(picture);
+        const bytes = M.HEAPU8.slice(at, at + M._sl_picture_size(picture));
+        let pixels = null;
+        try { pixels = await pixelsOf(bytes); } catch (e) { /* it is told below, with the others */ }
+        if (mine !== opening || !M) return false;
+        if (pixels) withBytes(pixels.data, (to) => M._sl_picture(picture, pixels.width, pixels.height, to));
       }
-      if (mine !== opening) return;
+      if (report.pictures.length) report = json(M._sl_reopen(Number(els.texture.value)));
       model = report.why ? null : report;
-      modelName = name; fileSize = size;
-      els.fileName.textContent = name + " · " + kb(size) + (model ? ` · ${model.vertices} vertices, ${model.triangles} triangles` : "");
+      els.fileName.textContent = file.name + " · " + kb(file.size) + (model ? ` · ${model.vertices} vertices, ${model.triangles} triangles` : "");
       const left = [];
-      if (model && model.left_out) left.push(`${model.left_out} of its pieces cannot be drawn and are left out`);
-      if (model && model.pictures_left_out) left.push(`${model.pictures_left_out} of its pictures cannot be read`);
-      say(report.why, left.length ? left.join("; ") + "." : "");
-      views.model = firstView("model");
-      most = null;
+      if (model && model.left_out) left.push(`${model.left_out} of its pieces cannot be drawn and are left out.`);
+      if (model && model.pictures_left_out) left.push(`${model.pictures_left_out} of its pictures cannot be read.`);
+      if (model && model.pictures_decoded) left.push(`${model.pictures_decoded} of its pictures ${model.pictures_decoded === 1 ? "is" : "are"} no PNG. The browser decodes them here, but a microcontroller needs a function for that, or leaves them out: see decode_picture in the C++.`);
+      say(report.why, left.join(" "));
       els.addModel.disabled = !model;
       partRows();
       dirty = true;
+      return true;
     }
-    const openBytes = (bytes, name) => show(() => withBytes(bytes, (at, size) => json(M._sl_open(at, size, Number(els.texture.value)))), name, bytes.length);
-    const openSample = () => show(() => json(M._sl_open_sample(Number(els.texture.value))), "rocket.glb", M._sl_sample_size());
+    const texture = () => Number(els.texture.value);
+    async function openSample() {
+      const mine = ++opening;
+      views.model = firstView("model");
+      await show(mine, () => json(M._sl_open_sample(texture())), { name: "rocket.glb", size: M._sl_sample_size(), beside: 0 });
+    }
 
     function dataUri(bytes) {
       let text = "";
       for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
       return "data:application/octet-stream;base64," + btoa(text);
     }
-    // A .gltf that refers to files that were opened along with it: put them into it.
+    // A .gltf that refers to files that were opened along with it: put them into it. They are found
+    // by where they are, or else by their name.
     function putTogether(text, others) {
-      const file = JSON.parse(text);
-      for (const one of [...(file.buffers || []), ...(file.images || [])]) {
+      const scene = JSON.parse(text);
+      for (const one of [...(scene.buffers || []), ...(scene.images || [])]) {
         if (typeof one.uri !== "string" || one.uri.startsWith("data:")) continue;
         let wanted = one.uri;
         try { wanted = decodeURIComponent(one.uri); } catch (e) { /* as it is */ }
-        const found = others.get(wanted.split("/").pop());
-        if (found) one.uri = dataUri(found);
+        wanted = wanted.replace(/^(\.\/)+/, "");
+        const found = others.find((o) => o.path === wanted) || others.find((o) => o.path.endsWith("/" + wanted)) || others.find((o) => o.path.split("/").pop() === wanted.split("/").pop());
+        if (found) one.uri = dataUri(found.bytes);
       }
-      return JSON.stringify(file);
+      return JSON.stringify(scene);
     }
+    const MOST_BYTES = 300e6;
+    // `list` has {path, file}, or files.
     async function openFiles(list) {
-      const files = [...list];
-      const main = files.find((f) => /\.(glb|gltf)$/i.test(f.name));
-      if (!main) { say("That is no .glb or .gltf file.", ""); return; }
-      let bytes = new Uint8Array(await main.arrayBuffer());
-      if (/\.gltf$/i.test(main.name) && files.length > 1) {
-        const others = new Map();
-        for (const f of files) if (f !== main) others.set(f.name, new Uint8Array(await f.arrayBuffer()));
-        try { bytes = new TextEncoder().encode(putTogether(new TextDecoder().decode(bytes), others)); }
-        catch (e) { /* the module says what is wrong with it */ }
+      const files = [...list].map((f) => f instanceof File ? { path: f.webkitRelativePath || f.name, file: f } : f);
+      const main = files.find((f) => /\.glb$/i.test(f.path)) || files.find((f) => /\.gltf$/i.test(f.path));
+      if (!main) { say("There is no .glb or .gltf file in that.", ""); return; }
+      const mine = ++opening;
+      reading = mine;
+      const alone = /\.glb$/i.test(main.path), wanted = alone ? [main] : files.filter((f) => f === main || !/\.(glb|gltf)$/i.test(f.path));
+      try {
+        if (wanted.reduce((sum, f) => sum + f.file.size, 0) > MOST_BYTES) throw new Error("That is too large for this page: it takes up to " + kb(MOST_BYTES) + ".");
+        let bytes = null;
+        const others = [];
+        for (const f of wanted) {
+          const read = new Uint8Array(await f.file.arrayBuffer());
+          if (mine !== opening || !M) return;
+          if (f === main) bytes = read; else others.push({ path: f.path, bytes: read });
+        }
+        reading = 0;
+        const size = bytes.length + others.reduce((sum, o) => sum + o.bytes.length, 0);
+        const beside = others.length ? bytes.length : 0;
+        if (beside) {
+          try { bytes = new TextEncoder().encode(putTogether(new TextDecoder().decode(bytes), others)); }
+          catch (e) { /* the module says what is wrong with it */ }
+        }
+        views.model = firstView("model");
+        await show(mine, () => withBytes(bytes, (at, n) => json(M._sl_open(at, n, texture(), beside))), { name: main.path.split("/").pop(), size, beside });
+      } catch (e) {
+        if (isAbort(e)) { stop(e); return; }
+        if (reading === mine) reading = 0;
+        if (mine === opening) say(`${main.path.split("/").pop()} cannot be read. ${e.message}`, "");
       }
-      await openBytes(bytes, main.name);
+    }
+    // What was dropped: files, and those in folders.
+    async function dropped(transfer) {
+      const entries = [], files = [];
+      for (const item of transfer.items || []) {
+        const entry = item.kind === "file" && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
+        if (entry) entries.push(entry); else if (item.kind === "file") files.push(item.getAsFile());
+      }
+      if (!entries.length) return files.length ? files : [...transfer.files];
+      const found = [];
+      const walk = async (entry, path) => {
+        if (found.length > 5000) return;
+        if (entry.isFile) { found.push({ path, file: await new Promise((yes, no) => entry.file(yes, no)) }); return; }
+        const reader = entry.createReader();
+        for (;;) { // (it gives some at a time)
+          const some = await new Promise((yes, no) => reader.readEntries(yes, no));
+          if (!some.length) return;
+          for (const one of some) await walk(one, path + "/" + one.name);
+        }
+      };
+      for (const entry of entries) await walk(entry, entry.name);
+      return [...found, ...files.map((f) => ({ path: f.name, file: f }))];
     }
 
     // ---- the picture ----
@@ -413,12 +468,13 @@
       width = w; height = h;
       els.view.width = w; els.view.height = h;
       image = viewCtx.createImageData(w, h);
-      most = null;
+      if (document.activeElement !== els.customW) els.customW.value = w;
+      if (document.activeElement !== els.customH) els.customH.value = h;
       layOut();
     }
     function layOut() {
       els.canvasWrap.style.aspectRatio = width + " / " + height;
-      els.canvasWrap.style.maxWidth = Math.max(160, Math.round(innerHeight * 0.68 * width / height)) + "px";
+      els.canvasWrap.style.maxWidth = Math.max(8, Math.round(innerHeight * 0.68 * width / height)) + "px";
       const box = els.canvasWrap.getBoundingClientRect(), dpr = devicePixelRatio || 1;
       els.marks.width = Math.max(1, Math.round(box.width * dpr));
       els.marks.height = Math.max(1, Math.round(box.height * dpr));
@@ -432,10 +488,9 @@
       const at = M._sl_rgba();
       image.data.set(M.HEAPU8.subarray(at, at + image.data.length));
       viewCtx.putImageData(image, 0, 0);
-      const drawn = tab === "model" ? said.drawn : said;
       const now = performance.now();
       drawnTimes = drawnTimes.filter((t) => now - t < 1000); drawnTimes.push(now);
-      els.drawn.textContent = `${drawn.triangles} triangles, ${drawn.vertices} vertices in view` + (tab === "scene" && playing ? ` · ${drawnTimes.length} pictures/s` : "");
+      els.drawn.textContent = `${said.triangles} triangles, ${said.vertices} vertices in view` + (tab === "scene" && playing ? ` · ${drawnTimes.length} pictures/s` : "");
       if (tab === "model") { costs(said); marksCtx.clearRect(0, 0, els.marks.width, els.marks.height); }
       else marks();
     }
@@ -443,62 +498,41 @@
     function frame(time) {
       const seconds = Math.min((time - lastTime) / 1000, 0.05);
       lastTime = time;
-      if (tab === "scene" && playing) { M._sl_step(seconds); dirty = true; }
-      if (dirty) { dirty = false; draw(); }
+      if (!M) return;
+      try {
+        if (tab === "scene" && playing) { M._sl_step(seconds); dirty = true; }
+        if (dirty) { dirty = false; draw(); }
+      } catch (e) { stop(e); return; }
       requestAnimationFrame(frame);
     }
 
     // ---- what a model takes ----
     const cell = (text, name) => { const td = document.createElement("td"); td.textContent = text; if (name) td.className = name; return td; };
     function rowOf(...cells) { const tr = document.createElement("tr"); tr.append(...cells); return tr; }
+    const MOST_FLASH = 16e6;
     function costs(said) {
-      const now = said.drawn;
-      if (!most) most = { vertices: 0, triangles: 0, meshes: 0, renderer_bytes: 0 };
-      for (const k of Object.keys(most)) most[k] = Math.max(most[k], now[k]);
-      const bytes = model ? model.bytes : 0, total = bytes + most.renderer_bytes + now.strip_bytes;
+      const bytes = model ? model.bytes : 0, reading = model ? model.reading_bytes : 0;
+      const total = bytes + said.renderer_bytes + said.strip_bytes, needed = Math.max(total, reading);
       els.costTable.replaceChildren(
         rowOf(cell("The model, its textures"), cell(kb(bytes), "num")),
-        rowOf(cell("The renderer, for this"), cell(kb(most.renderer_bytes), "num")),
-        rowOf(cell("Strips of 40 lines, one core"), cell(kb(now.strip_bytes), "num")),
-        Object.assign(rowOf(cell("Memory"), cell(kb(total), "num")), { className: "total" }),
-        rowOf(cell("The file, in flash"), cell(kb(fileSize), "num")));
+        rowOf(cell("The renderer, with some room"), cell(kb(said.renderer_bytes), "num")),
+        rowOf(cell("Strips of 40 lines, one core"), cell(kb(said.strip_bytes), "num")),
+        Object.assign(rowOf(cell("To draw it"), cell(kb(total), "num")), { className: "total" }),
+        Object.assign(rowOf(cell("While it is read"), cell(kb(reading), "num")), { className: "total" }),
+        rowOf(cell(file.beside ? "The files" : "The file, in flash"), cell(kb(file.size), "num")));
       const there = Number(els.memory.value) * 1000;
-      const tooMany = model && (model.parts.some((p) => p.vertices > MOST_VERTICES) || most.vertices > MOST_VERTICES);
-      const fits = !!model && total <= there && !tooMany;
+      const tooMany = model && (model.parts.some((p) => p.vertices > MOST_VERTICES) || said.vertices > MOST_VERTICES);
+      const fits = !!model && needed <= there && !tooMany;
       els.fits.textContent = !model ? "no model" : fits ? "fits" : "does not fit";
       els.fits.className = "badge" + (!model ? "" : fits ? " ok" : " bad");
-      els.fitsWhy.textContent = !model ? "" : tooMany ? `It has more than ${MOST_VERTICES} vertices in a part or in view, which is the most on a microcontroller.`
-        : total > there ? "Try smaller textures, or a model with fewer triangles."
-        : "While it is read, the model takes up to about twice as much.";
-      code(said);
-    }
-    const roomFor = (count, step) => Math.max(step, Math.ceil(count * 1.1 / step) * step);
-    const f = (v) => { const s = Number(v.toPrecision(4)).toString(); return (/[.e]/.test(s) ? s : s + ".0") + "f"; };
-    // (what is next to nothing beside how far away the camera is, is only rounding)
-    const v3 = (p, away) => "{" + p.map((v) => f(Math.abs(v) < 1e-5 * away ? 0 : v)).join(", ") + "}";
-    function code(said) {
-      const away = Math.hypot(...said.from.map((v, i) => v - said.at[i]));
-      els.code.textContent = !model ? "" :
-`// file: a std::span<const uint8_t> of ${modelName.replace(/[^\x20-\x7e]/g, "?")}
-espp::gltf::Model model;
-model.load(file, {.largest_texture = ${els.texture.value},
-                  .to_middle = true});
-
-using namespace espp::render3d;
-Renderer renderer({.width = ${width},
-                   .height = ${height},
-                   .max_vertices = ${roomFor(most.vertices, 64)},
-                   .max_triangles = ${roomFor(most.triangles, 64)},
-                   .max_meshes = ${roomFor(most.meshes, 4)}});
-auto camera = Camera::looking(${v3(said.from, away)},
-                              ${v3(said.at, away)});
-camera.field_of_view = ${f(said.field_of_view)};
-camera.nearest = ${f(said.nearest)};
-camera.furthest = ${f(said.furthest)};
-
-renderer.begin(camera);
-model.draw(renderer, {});
-// then renderer.render() each strip`;
+      const why = [];
+      if (tooMany) why.push(`It has more than ${MOST_VERTICES} vertices in a part or in view, which is the most on a microcontroller.`);
+      else if (model && needed > there) why.push(reading > there && total <= there ? "Reading it takes too much." + (file.beside ? " Export it as a .glb: the files beside a .gltf have to be in memory while it is read." : " Smaller textures may help.") : "Try smaller textures, or a model with fewer triangles.");
+      if (model && model.pictures_decoded) why.push("Decoding its pictures takes some more.");
+      if (model && file.size > MOST_FLASH) why.push("The file is larger than the flash of most boards.");
+      els.fitsWhy.textContent = why.join(" ");
+      els.code.textContent = !model ? "" : (file.beside ? "// path: where " : "// file: a std::span<const uint8_t> with ") + file.name.replace(/[^\x20-\x7e]|\\$/g, "?") + (file.beside ? " is, with its other files beside it\n" : "\n")
+        + (model.pictures_decoded ? "// decode_picture: a function of yours, for JPEG and the like (see espp::gltf::PictureFunction)\n" : "") + M.UTF8ToString(M._sl_program());
     }
     function partRows() {
       els.partTable.replaceChildren(...(model ? model.parts : []).slice(0, 500).map((part) => {
@@ -514,16 +548,17 @@ model.draw(renderer, {});
     const nameOf = (id) => WALLS[id] || names.get(id) || "thing " + id;
     function readThings() {
       things = json(M._sl_things());
-      const count = {};
       for (const t of things) {
-        count[t.kind] = (count[t.kind] || 0) + 1;
-        if (!names.has(t.id)) names.set(t.id, KIND_NAMES[t.kind] + " " + count[t.kind]);
+        if (names.has(t.id)) continue;
+        const kind = KIND_NAMES[t.kind];
+        counts[kind] = (counts[kind] || 0) + 1; // (a number is not given again)
+        names.set(t.id, kind + " " + counts[kind]);
       }
       if (picked >= 0 && !things.some((t) => t.id === picked)) picked = -1;
     }
     function pick(id) { picked = id; pickedFields(true); dirty = true; }
     const pickedThing = () => things.find((t) => t.id === picked) || null;
-    const SIZES = { box: ["To the sides", "Up", "To the front"], ball: ["Radius"], capsule: ["Radius", "Half its length"], model: ["Longest side"], model_in_ball: ["Longest side"] };
+    const SIZES = { box: ["To the sides", "Up", "To the front"], ball: ["Radius"], capsule: ["Radius", "Half its straight part"], model: ["Longest side"], model_in_ball: ["Longest side"] };
     // what the page shows of a size, in mm: half of it is what the module has
     const shownSize = (t) => t.kind === "box" ? t.size.map((v) => 2 * v) : t.kind === "ball" ? [t.size[0]] : t.kind === "capsule" ? t.size.slice(0, 2) : [2 * t.size[0]];
     function pickedFields(all) {
@@ -545,9 +580,12 @@ model.draw(renderer, {});
       els.sizeLabel.textContent = t.kind === "ball" ? "Radius" : t.kind === "capsule" ? "Radius, half" : "Size (mm)";
     }
     function put() {
-      const at = [els.px, els.py, els.pz].map((el) => Number(el.value) / 1000);
-      M._sl_place(picked, ...at);
+      const fields = [els.px, els.py, els.pz];
+      M._sl_place(picked, ...fields.map((el) => Number(el.value) / 1000));
       readThings(); dirty = true;
+      // (it stays in the room, whatever was asked for)
+      const t = pickedThing();
+      if (t) fields.forEach((el, i) => { el.value = mm(t.position[i]); });
     }
     function resize() {
       const t = pickedThing();
@@ -559,12 +597,15 @@ model.draw(renderer, {});
     }
     function add(kind, ...size) {
       const id = M._sl_add(kind, ...size);
-      if (id < 0) { say("There is no room for more.", ""); return; }
+      els.putNote.hidden = id >= 0;
+      els.putNote.textContent = id >= 0 ? "" : "That does not go in: there can be 48 things.";
+      if (id < 0) return;
       readThings(); pick(id);
     }
     function reset(crates) {
       M._sl_reset(crates ? 1 : 0);
-      names.clear(); picked = -1;
+      names.clear(); counts = {}; picked = -1;
+      els.putNote.hidden = true;
       readThings(); pickedFields(true); dirty = true;
     }
     function gravity() {
@@ -592,7 +633,7 @@ model.draw(renderer, {});
       c.lineCap = "round";
       if (look.outline) {
         c.strokeStyle = "rgba(255,255,255,.75)"; c.lineWidth = 1.25 * dpr;
-        for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) line(look.outline[i], look.outline[i | bit]);
+        for (const points of look.outline) for (let i = 1; i < points.length; i++) line(points[i - 1], points[i]);
       }
       if (els.showMarks.checked) {
         for (const pair of look.contacts) {
@@ -638,6 +679,7 @@ model.draw(renderer, {});
 
     // ---- hands ----
     function hint() {
+      els.resetView.title = tab === "model" ? "Double-click the picture" : "";
       els.hint.textContent = tab === "model" ? "Drag to turn it, scroll to come nearer, Shift-drag to move it."
         : playing ? "Click to throw a ball there. Drag a thing to pull it, or beside them to turn the room. Scroll to come nearer."
         : "The time stands still: drag a thing to move it, with Shift along the floor. Drag beside them to turn the room.";
@@ -697,7 +739,7 @@ model.draw(renderer, {});
     const resetView = () => { views[tab] = firstView(tab); dirty = true; };
     els.marks.addEventListener("dblclick", () => { if (M && tab === "model") resetView(); });
     els.marks.addEventListener("keydown", (e) => {
-      if (!M) return;
+      if (!M || e.ctrlKey || e.metaKey || e.altKey) return; // (those are the browser's)
       const v = views[tab], turn = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
       if (turn) { v.turn += turn[0]; v.above = Math.min(1.5, Math.max(-1.5, v.above + turn[1])); }
       else if (e.key === "+" || e.key === "=") zoom(0.9);
@@ -707,10 +749,12 @@ model.draw(renderer, {});
       else return;
       e.preventDefault(); dirty = true;
     });
-    function takeOut() { M._sl_remove(picked); names.delete(picked); readThings(); pick(-1); }
+    function takeOut() { els.putNote.hidden = true; M._sl_remove(picked); names.delete(picked); readThings(); pick(-1); }
 
     // ---- the page ----
     function setTab(which) {
+      if (M) letGo(); // (what is held is held in the picture that was there)
+      gesture = null; pointers.clear();
       tab = which;
       document.body.dataset.tab = which;
       for (const [el, name] of [[els.tabModel, "model"], [els.tabScene, "scene"]]) {
@@ -743,14 +787,19 @@ model.draw(renderer, {});
       els.openBtn.onclick = () => els.fileInput.click();
       els.fileInput.onchange = async () => { const files = [...els.fileInput.files]; els.fileInput.value = ""; if (files.length) await openFiles(files); };
       els.sampleBtn.onclick = openSample;
-      els.texture.onchange = () => { save(); if (modelName) { const v = views.model; show(() => json(M._sl_reopen(Number(els.texture.value))), modelName, fileSize).then(() => { views.model = v; }); } };
+      els.texture.onchange = async () => {
+        save();
+        // (a file that is still being read is shown with them when it is there)
+        if (!file.name || reading === opening) return;
+        try { await show(++opening, () => json(M._sl_reopen(texture())), null); } catch (e) { stop(e); }
+      };
       els.display.onchange = els.customW.onchange = els.customH.onchange = () => { displayPicked(); save(); };
       els.memory.onchange = () => { save(); dirty = true; };
       els.resetView.onclick = resetView;
       els.saveBtn.onclick = () => els.view.toBlob((blob) => {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download = (tab === "scene" ? "scene" : modelName.replace(/\.[^.]*$/, "") || "model") + "_" + width + "x" + height + ".png";
+        a.download = (tab === "scene" ? "scene" : file.name.replace(/\.[^.]*$/, "") || "model") + "_" + width + "x" + height + ".png";
         a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       });
       els.copyBtn.onclick = async () => {
@@ -778,7 +827,7 @@ model.draw(renderer, {});
       addEventListener("dragenter", (e) => { if (hasFiles(e)) { inside++; document.body.classList.add("dropping"); e.preventDefault(); } });
       addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
       addEventListener("dragleave", (e) => { if (hasFiles(e) && --inside <= 0) { inside = 0; document.body.classList.remove("dropping"); } });
-      addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); inside = 0; document.body.classList.remove("dropping"); openFiles(e.dataTransfer.files); });
+      addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); inside = 0; document.body.classList.remove("dropping"); dropped(e.dataTransfer).then(openFiles).catch((error) => say("That cannot be read. " + error.message, "")); });
       addEventListener("resize", layOut);
     }
 
