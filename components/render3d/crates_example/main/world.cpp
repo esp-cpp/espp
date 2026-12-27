@@ -16,8 +16,10 @@ constexpr float kDamping = 10;      // and how strongly that is damped (1 is wit
 constexpr float kCalmSpeed = 0.06f; // m/s
 constexpr float kCalmSpin = 0.12f;  // rad/s
 constexpr float kCalmTime = 0.5f;   // until it falls asleep, s
-constexpr float kSlowestBounce = 0.5f; // m/s
-constexpr float kOtherGravity = 0.25f; // is one that wakes things: 1.5 degrees, m/s^2
+constexpr float kSlowestBounce = 0.5f;  // m/s
+constexpr float kNoGravity = 0.5f;      // or less is none, m/s^2
+constexpr float kFloatingBounce = 0.9f; // where there is none everything bounces, however slow
+constexpr float kOtherGravity = 0.25f;  // is one that wakes things: 1.5 degrees, m/s^2
 
 /// What a turning impulse does to the spin.
 Vector turned_by(const Body &body, const Vector &impulse) {
@@ -106,6 +108,8 @@ void World::wake_in_other_gravity() {
   }
 }
 
+bool World::floats() const { return gravity.magnitude_squared() < kNoGravity * kNoGravity; }
+
 World::Pair *World::pair_of(size_t a, size_t b) {
   const auto found = std::find_if(pairs_.begin(), pairs_.end(),
                                   [&](const Pair &p) { return p.a == a && p.b == b; });
@@ -181,7 +185,7 @@ void World::look_at(Pair &pair) {
   pair.along[0] = aside.cross(found.normal).normalized();
   pair.along[1] = found.normal.cross(pair.along[0]);
   pair.friction = std::sqrt(a.friction * b.friction);
-  pair.bounce = std::max(a.bounce, b.bounce);
+  pair.bounce = std::max({a.bounce, b.bounce, floats() ? kFloatingBounce : 0.0f});
 
   const auto before = pair.contacts;
   const size_t had = pair.count;
@@ -225,12 +229,13 @@ void World::look_at(Pair &pair) {
 
 void World::solve(float seconds) {
   const float h = seconds / kShortSteps;
+  const float air = floats() ? 0.01f : 0.05f; // (it is to go on for a while)
   for (int i = 0; i < kShortSteps; i++) {
     for (auto &body : bodies_) {
       if (!body.moves())
         continue;
-      body.velocity = (body.velocity + gravity * h) * (1 / (1 + 0.05f * h));
-      body.spin = body.spin * (1 / (1 + 0.15f * h));
+      body.velocity = (body.velocity + gravity * h) * (1 / (1 + air * h));
+      body.spin = body.spin * (1 / (1 + 3 * air * h));
     }
     for (auto &pair : pairs_) { // begin with what it took the last time
       Body &a = bodies_[pair.a], &b = bodies_[pair.b];
@@ -291,13 +296,14 @@ void World::solve_contacts(float seconds, bool soft) {
 }
 
 void World::bounce_off() {
+  const float slowest = floats() ? 0.0f : kSlowestBounce;
   for (auto &pair : pairs_) {
     if (pair.bounce == 0)
       continue;
     Body &a = bodies_[pair.a], &b = bodies_[pair.b];
     for (size_t c = 0; c < pair.count; c++) {
       Contact &contact = pair.contacts[c];
-      if (contact.closing > -kSlowestBounce || contact.push == 0)
+      if (contact.closing > -slowest || contact.push == 0)
         continue;
       const Vector from_a = a.frame.turn_to_world(contact.on_a),
                    from_b = b.frame.turn_to_world(contact.on_b);

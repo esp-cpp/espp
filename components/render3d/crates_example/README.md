@@ -1,7 +1,8 @@
 # Crates Example
 
 A room full of crates and balls on an ESP32-S3-BOX-3. Tilt it, and everything slides and
-tumbles to where down is now. Touch the display, and a ball flies in.
+tumbles to where down is now. Touch the display, and a ball flies in. The round button below
+the display switches gravity off, and on again, and so does the boot button.
 
 ![The room, tilted to the right](./picture.png)
 

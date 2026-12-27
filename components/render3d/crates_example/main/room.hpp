@@ -23,6 +23,9 @@ public:
   /// Throw one of the balls into the room, toward a point of the picture: -1 to 1 from its left to
   /// its right and from its top to its bottom.
   void throw_ball(float x, float y);
+  /// Push everything a little that way, each thing with another speed and spin. Where there is no
+  /// gravity nothing leaves the floor by itself.
+  void stir(const Vector &way);
 
 private:
   /// How something looks.
