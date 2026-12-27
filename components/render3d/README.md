@@ -154,3 +154,6 @@ What makes a difference:
 
 The [example](./example) draws the scene above, tells how long that takes on one core and on
 two, and prints the picture as text, so that it runs on any board.
+
+The [crates example](./crates_example) is a room full of crates and balls on an ESP32-S3-BOX-3:
+tilt it, and they tumble to where down is now, and touch it to throw a ball in.

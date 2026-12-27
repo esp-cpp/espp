@@ -22,6 +22,7 @@ each can go to the display as soon as it is done.
 .. toctree::
 
    render3d_example
+   render3d_crates_example
 
 .. ---------------------------- API Reference ----------------------------------
 
