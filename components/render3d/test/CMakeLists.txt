@@ -5,3 +5,13 @@ espp_add_component_test(render3d_host_test DOCTEST SOURCES render3d_host_test.cp
 espp_add_component_test(render3d_16_bit_host_test DOCTEST SOURCES render3d_host_test.cpp ../src/render3d.cpp
   TIMEOUT 300)
 target_compile_definitions(render3d_16_bit_host_test PRIVATE ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER)
+# The Scene Lab's C++ side (../console), which the web app runs in WebAssembly, with the functions
+# that the page calls.
+espp_add_component_test(scene_lab_host_test
+  DOCTEST
+  SOURCES scene_lab_host_test.cpp ../console/scene_lab.cpp ../console/scene_lab_wasm.cpp
+          ../crates_example/main/world.cpp ../crates_example/main/room.cpp ../src/render3d.cpp
+          ../../gltf/src/gltf.cpp ../../gltf/src/cgltf.cpp ../../png/src/png.cpp
+  INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../console ${CMAKE_CURRENT_SOURCE_DIR}/../crates_example/main
+           ../../gltf/detail/cgltf
+  TIMEOUT 300) # for the sanitizers

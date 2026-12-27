@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>espp Scene Lab</title>
+  <meta name="description" content="See a 3D model (.glb, .gltf) as a small display shows it, with the code that runs on a microcontroller: turn it, pick the display and how large its textures may be, and read how much memory it takes and the C++ to draw it. Then put it into a room with boxes, balls and capsules: let them fall and throw balls, or stop the time, move them about, and see how far they are apart and where they touch. Reading, drawing and collisions are espp's gltf, render3d and collision compiled to WebAssembly.">
+  <meta name="espp-category" content="utilities">
+  <!--
+    espp Scene Lab
+
+    The C++ side (components/render3d/console/scene_lab.hpp: espp's gltf, png, render3d and
+    collision, the simulation of render3d's crates example, and what this page asks of them) is
+    compiled to WebAssembly by components/render3d/console/build_wasm.sh into scene_lab_wasm.js next
+    to this page (gitignored; the docs build publishes it with the apps). The pictures are the
+    renderer's, pixel by pixel. This page adds the marks over them.
+
+    Offline: it talks to no device (so it declares no espp-transports), and a file that is opened
+    here stays on this computer. Lengths in the module are m; the page shows mm.
+  -->
+  <style>
+    :root {
+      color-scheme: light;
+      --bg:#f4f6f9; --panel-bg:#fff; --panel-border:#d9dee6; --text:#1c2330; --text-muted:#5c6675;
+      --accent:#2563eb; --accent-contrast:#fff; --danger:#dc2626; --ok:#16a34a;
+      --warn:#b45309; --input-bg:#fff; --input-border:#c3cbd6; --chip-bg:#eef2f8; --row-alt:#f7f9fc;
+      --shadow:0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04);
+      --ok-text:#166534; --danger-text:#b91c1c; --warn-text:#92400e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+        --accent:#3b82f6; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+        --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
+        --shadow:0 1px 3px rgba(0,0,0,.4);
+        --ok-text:var(--ok); --danger-text:#f87171; --warn-text:var(--warn);
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+      --accent:#3b82f6; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+      --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
+      --shadow:0 1px 3px rgba(0,0,0,.4);
+      --ok-text:var(--ok); --danger-text:#f87171; --warn-text:var(--warn);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.45; min-height: 100vh; }
+    body.dropping .canvas-wrap { outline: 3px dashed var(--accent); outline-offset: 3px; }
+    .wrap { max-width: 1440px; margin: 0 auto; padding: 16px; }
+    header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    header h1 { font-size: 18px; margin: 0; }
+    .espp-nav { display: inline-flex; gap: 8px; font-size: 12.5px; }
+    .espp-nav a { color: var(--accent); text-decoration: none; }
+    .espp-nav a:hover { text-decoration: underline; }
+    .tabs { display: inline-flex; border: 1px solid var(--panel-border); border-radius: 8px; overflow: hidden; margin-left: auto; }
+    .tabs button { border: 0; border-radius: 0; padding: 7px 18px; background: var(--panel-bg); color: var(--text-muted); }
+    .tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+    .panel { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 10px; box-shadow: var(--shadow); padding: 14px; margin-bottom: 14px; }
+    .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 0 0 10px; }
+    .panel h3 { font-size: 12px; color: var(--text-muted); margin: 12px 0 6px; font-weight: 600; }
+    [hidden] { display: none !important; }
+    /* data-for: only on that tab */
+    body:not([data-tab="scene"]) [data-for="scene"], body[data-tab="scene"] [data-for="model"] { display: none !important; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .row + .row { margin-top: 8px; }
+    .muted { color: var(--text-muted); font-size: 12.5px; }
+    .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
+    @media (max-width: 1100px) { .layout { grid-template-columns: 270px minmax(0, 1fr); } .layout > .side-right { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 0 14px; align-items: start; } }
+    @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } .layout > .middle { order: -1; } .tabs { margin-left: 0; } }
+    button { font: inherit; padding: 6px 12px; border-radius: 7px; cursor: pointer; border: 1px solid var(--panel-border); background: var(--chip-bg); color: var(--text); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    select, input { font: inherit; color: var(--text); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 6px; padding: 4px 6px; }
+    input[type=number] { width: 100%; font-variant-numeric: tabular-nums; }
+    input[type=range] { width: 100%; padding: 0; accent-color: var(--accent); }
+    .mono, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    pre { margin: 0; padding: 10px; background: var(--row-alt); border: 1px solid var(--panel-border); border-radius: 8px; overflow-x: auto; white-space: pre; }
+    .fields { display: grid; grid-template-columns: 74px repeat(3, minmax(0, 1fr)); gap: 6px; align-items: center; }
+    .fields > .lbl { font-size: 12.5px; color: var(--text-muted); }
+    .field { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px; align-items: center; }
+    .field + .field { margin-top: 8px; }
+    .field > .lbl { font-size: 12.5px; color: var(--text-muted); }
+    .field select { width: 100%; min-width: 0; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--chip-bg); color: var(--text-muted); border: 1px solid var(--panel-border); }
+    .badge.ok { color: var(--ok-text); border-color: currentColor; }
+    .badge.bad { color: var(--danger-text); border-color: currentColor; }
+    .notice { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--chip-bg); border-radius: 6px; }
+    .problem { font-size: 12.5px; color: var(--danger-text); margin-top: 8px; overflow-wrap: anywhere; }
+    .note { font-size: 12.5px; color: var(--warn-text); margin-top: 8px; overflow-wrap: anywhere; }
+    .canvas-wrap { position: relative; margin: 0 auto; border-radius: 8px; overflow: hidden; background: #202430; }
+    canvas#view { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+    canvas#marks { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    canvas#marks.over { cursor: move; }
+    canvas#marks.held { cursor: grabbing; }
+    .under { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+    .under .muted { font-variant-numeric: tabular-nums; }
+    .under .grow { flex: 1 1 auto; }
+    .scroll { max-height: 260px; overflow: auto; }
+    table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--panel-border); font-size: 12.5px; white-space: nowrap; }
+    td.name { white-space: normal; overflow-wrap: anywhere; }
+    th { color: var(--text-muted); font-weight: 600; }
+    th.num, td.num { text-align: right; }
+    td.num { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    tr.total td { font-weight: 700; border-bottom: 0; }
+    tr.deep td.num { color: var(--danger-text); }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--panel-border); }
+    label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; cursor: pointer; }
+  </style>
+</head>
+<body data-tab="model">
+  <div class="wrap">
+    <header>
+      <h1>espp Scene Lab</h1>
+      <nav class="espp-nav" aria-label="espp web apps"><a id="navHub" class="hub" href="https://esp-cpp.github.io/espp/apps/dispatcher_hub.html" title="The espp Device Hub">Device Hub</a><a id="navApps" href="https://esp-cpp.github.io/espp/apps/index.html" title="All espp web apps">All apps</a></nav>
+      <div class="tabs" role="tablist" aria-label="What to look at">
+        <button id="tabModel" role="tab" aria-selected="true" aria-controls="stage">Model</button>
+        <button id="tabScene" role="tab" aria-selected="false" aria-controls="stage" tabindex="-1">Scene</button>
+      </div>
+    </header>
+
+    <div id="missing" class="panel notice" hidden>
+      This page needs its WebAssembly module, <span class="mono">scene_lab_wasm.js</span>, next to it.
+      Build it with <span class="mono">components/render3d/console/build_wasm.sh</span> (Emscripten 4.0.10),
+      or use the <a href="https://esp-cpp.github.io/espp/apps/scene_lab.html">published copy</a>.
+    </div>
+
+    <div class="layout">
+      <div class="side-left">
+        <div class="panel">
+          <h2>Model</h2>
+          <div class="row">
+            <button id="openBtn" class="primary" title="Open a .glb file, or a .gltf along with the files that belong to it">Open…</button>
+            <button id="sampleBtn" title="The model of the gltf component's example">Rocket</button>
+            <input id="fileInput" type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden>
+          </div>
+          <div id="fileName" class="muted" style="margin-top:8px; overflow-wrap:anywhere;"></div>
+          <div id="problem" class="problem" role="alert" hidden></div>
+          <div id="note" class="note" role="status" hidden></div>
+          <div class="field" style="margin-top:10px;">
+            <label class="lbl" for="texture">Textures</label>
+            <select id="texture"><option value="16">16 × 16 at the most</option><option value="32">32 × 32</option><option value="64">64 × 64</option><option value="128">128 × 128</option><option value="256">256 × 256</option></select>
+          </div>
+          <div class="muted" style="margin-top:8px;" data-for="model">Drop a file anywhere on the page. It stays on this computer.</div>
+        </div>
+
+        <div class="panel" data-for="scene">
+          <h2>Put in</h2>
+          <div class="grid2">
+            <button id="addBox">Box</button><button id="addBall">Ball</button>
+            <button id="addCapsule">Capsule</button><button id="addModel" title="The model that is open">Model</button>
+          </div>
+          <div class="field" style="margin-top:8px;">
+            <label class="lbl" for="collider">It collides as</label>
+            <select id="collider" title="What the simulation takes the model for"><option value="3">the box round it</option><option value="4">a ball round it</option></select>
+          </div>
+          <div class="row" style="margin-top:10px;">
+            <button id="cratesBtn" title="Begin again with the room of the crates example">Crates room</button>
+            <button id="emptyBtn" title="Take everything out">Empty room</button>
+          </div>
+        </div>
+
+        <div class="panel" data-for="scene">
+          <h2>Gravity</h2>
+          <label class="check"><input id="gravity" type="checkbox" checked> on</label>
+          <div class="field" style="margin-top:8px;"><label class="lbl" for="tiltX">Tilt to the side</label><input id="tiltX" type="range" min="-90" max="90" step="1" value="0"></div>
+          <div class="field"><label class="lbl" for="tiltZ">To the front</label><input id="tiltZ" type="range" min="-90" max="90" step="1" value="0"></div>
+          <div class="row" style="margin-top:8px;"><button id="levelBtn">Level</button></div>
+        </div>
+
+        <div class="panel">
+          <h2>Display</h2>
+          <div class="field"><label class="lbl" for="display">Size</label>
+            <select id="display">
+              <option value="320x240">320 × 240 (ESP32-S3-BOX)</option>
+              <option value="240x240">240 × 240</option>
+              <option value="240x135">240 × 135</option>
+              <option value="172x320">172 × 320</option>
+              <option value="320x480">320 × 480</option>
+              <option value="480x480">480 × 480</option>
+              <option value="800x480">800 × 480</option>
+              <option value="1280x720">1280 × 720 (Tab5)</option>
+              <option value="custom">Another…</option>
+            </select></div>
+          <div id="customSize" class="field" hidden><span class="lbl">Pixels</span><span class="grid2"><input id="customW" type="number" min="16" max="2048" value="320" aria-label="Width in pixels"><input id="customH" type="number" min="16" max="2048" value="240" aria-label="Height in pixels"></span></div>
+        </div>
+      </div>
+
+      <div class="middle">
+        <div id="stage" class="panel" role="tabpanel" aria-label="The picture">
+          <div id="canvasWrap" class="canvas-wrap">
+            <canvas id="view" width="320" height="240"></canvas>
+            <canvas id="marks" tabindex="0" role="application" aria-label="The picture. Drag to turn it, scroll to come nearer. In the scene, drag things to move them. Arrow keys turn it, plus and minus come nearer and go away, space starts and stops the time."></canvas>
+          </div>
+          <div class="under">
+            <button id="playBtn" class="primary" data-for="scene" title="Space">Stop the time</button>
+            <button id="resetView" title="Double-click the picture">Reset the view</button>
+            <button id="saveBtn" title="Save the picture as a PNG, pixel by pixel">Save picture</button>
+            <label class="check" data-for="scene"><input id="showMarks" type="checkbox" checked> Show where things touch</label>
+            <span class="grow"></span>
+            <span id="drawn" class="muted"></span>
+          </div>
+          <div id="hint" class="muted" style="margin-top:8px;"></div>
+        </div>
+      </div>
+
+      <div class="side-right">
+        <div class="panel" data-for="model">
+          <h2>On a microcontroller</h2>
+          <table><tbody id="costTable"></tbody></table>
+          <div class="field" style="margin-top:10px;"><label class="lbl" for="memory">There is</label>
+            <select id="memory">
+              <option value="200">about 200 KB: no PSRAM</option>
+              <option value="2000">2 MB of PSRAM</option>
+              <option value="8000" selected>8 MB of PSRAM</option>
+              <option value="32000">32 MB of PSRAM</option>
+            </select></div>
+          <div class="row" style="margin-top:10px;"><span id="fits" class="badge"></span></div>
+          <div id="fitsWhy" class="muted" style="margin-top:6px;"></div>
+        </div>
+        <div class="panel" data-for="model">
+          <h2>In C++</h2>
+          <pre id="code" tabindex="0"></pre>
+          <div class="row" style="margin-top:8px;"><button id="copyBtn">Copy</button><span id="copied" class="muted" role="status"></span></div>
+        </div>
+        <div class="panel" data-for="model">
+          <h2>Parts</h2>
+          <div class="scroll"><table><thead><tr><th>Name</th><th class="num">Triangles</th><th class="num">Texture</th></tr></thead><tbody id="partTable"></tbody></table></div>
+        </div>
+
+        <div class="panel" data-for="scene">
+          <h2 id="pickedTitle">Nothing picked</h2>
+          <div id="pickedNone" class="muted">Click a thing in the picture to pick it.</div>
+          <div id="picked" hidden>
+            <div class="fields">
+              <span class="lbl">At (mm)</span><input id="px" type="number" step="10" aria-label="To the right (mm)"><input id="py" type="number" step="10" aria-label="Up (mm)"><input id="pz" type="number" step="10" aria-label="To the front (mm)">
+              <span id="sizeLabel" class="lbl">Size (mm)</span><input id="sx" type="number" step="10" min="60" max="1200"><input id="sy" type="number" step="10" min="60" max="1200"><input id="sz" type="number" step="10" min="60" max="1200">
+            </div>
+            <div class="row" style="margin-top:8px;"><span class="muted" style="width:68px;">Turn 15°</span><button data-turn="0" title="About the axis to the right">⟳ x</button><button data-turn="1" title="About the axis upward">⟳ y</button><button data-turn="2" title="About the axis to the front">⟳ z</button><button id="removeBtn" title="Delete">Take out</button></div>
+            <h3>How far from the others</h3>
+            <div class="scroll"><table><tbody id="nearTable"></tbody></table></div>
+          </div>
+        </div>
+        <div class="panel" data-for="scene">
+          <h2>Where things touch</h2>
+          <div id="touchCount" class="muted"></div>
+          <div class="scroll"><table><tbody id="touchTable"></tbody></table></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="scene_lab_wasm.js"></script>
+  <script>
+    "use strict";
+    // --- begin app navigation (copy of components/dispatcher/web/shared/app_navigation.js: edit that, then run splice_shared.js) ---
+    // Links back to the Device Hub (primary) and the apps page. The static hrefs
+    // in the HTML are the hosted copies (always valid, also when this script
+    // never runs — a file:// page whose ES-module import is blocked). In the
+    // hosted apps directory (…/apps/ on the documentation site, or a local
+    // server in docs/apps) hub and apps page are siblings of every app, so the
+    // links are rewritten to the sibling files there; anywhere else — file://,
+    // a source tree served from http://localhost (where the haptics console is
+    // example/webapp/index.html itself) — they stay on the hosted copies.
+    const ESPP_APPS_BASE = "https://esp-cpp.github.io/espp/apps/";
+    function inHostedAppsDir(loc) {
+      if (!loc || !/^https?:$/.test(loc.protocol)) return false;
+      const dir = String(loc.pathname || "").replace(/[^/]*$/, "");
+      return /\/apps\/$/.test(dir);
+    }
+    function navHref(file) {
+      return inHostedAppsDir(typeof location !== "undefined" ? location : null) ? file : ESPP_APPS_BASE + file;
+    }
+    // Wire the #navHub / #navApps hrefs (every app). Returns the hub link.
+    function installAppNav() {
+      const hub = typeof document !== "undefined" ? document.getElementById("navHub") : null;
+      const apps = typeof document !== "undefined" ? document.getElementById("navApps") : null;
+      if (apps) apps.href = navHref("index.html");
+      if (hub) hub.href = navHref("dispatcher_hub.html");
+      return hub;
+    }
+    // --- end app navigation ---
+
+    const els = {};
+    for (const el of document.querySelectorAll("[id]")) els[el.id] = el;
+    installAppNav();
+
+    const DEG = Math.PI / 180;
+    const STORAGE_KEY = "espp.scene_lab.settings";
+    const MOST_VERTICES = 65536; // in a mesh and in a picture, on a microcontroller
+    const KIND_NAMES = { box: "Box", ball: "Ball", capsule: "Capsule", model: "Model", model_in_ball: "Model" };
+    const WALLS = { [-2]: "left wall", [-3]: "right wall", [-4]: "floor", [-5]: "ceiling", [-6]: "back wall", [-7]: "front wall" };
+    const kb = (bytes) => bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + " MB" : (bytes / 1000).toFixed(bytes < 1e4 ? 1 : 0) + " KB";
+    const mm = (m, digits = 0) => { const v = (m * 1000).toFixed(digits); return Number(v) === 0 ? (0).toFixed(digits) : v; };
+
+    // ---- the module ----
+    let M = null;
+    const json = (at) => JSON.parse(M.UTF8ToString(at));
+    // give the module bytes for as long as `use` takes
+    function withBytes(bytes, use) {
+      const at = M._malloc(Math.max(bytes.length, 1));
+      M.HEAPU8.set(bytes, at);
+      try { return use(at, bytes.length); } finally { M._free(at); }
+    }
+
+    // ---- state ----
+    let tab = "model", playing = true, dirty = true;
+    let width = 320, height = 240;
+    let image = null; // what goes onto the canvas
+    const views = { model: null, scene: null };
+    const firstView = (which) => which === "model" ? { turn: 0.5, above: 0.3, away: 1, right: 0, up: 0 } : { turn: 0, above: 0.14, away: 1, right: 0, up: 0 };
+    let model = null;        // what the module says of it
+    let modelName = "", fileSize = 0;
+    let most = null;         // the most that it took since it was opened, as it was turned
+    let picked = -1;         // the thing in the scene
+    let things = [];         // all of them
+    const names = new Map(); // by what they are known by
+    const viewCtx = els.view.getContext("2d"), marksCtx = els.marks.getContext("2d");
+
+    function say(problem, note) {
+      els.problem.hidden = !problem; els.problem.textContent = problem || "";
+      els.note.hidden = !note; els.note.textContent = note || "";
+    }
+
+    // ---- files ----
+    async function pixelsOf(bytes) {
+      const picture = await createImageBitmap(new Blob([bytes]), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      const canvas = document.createElement("canvas");
+      canvas.width = picture.width; canvas.height = picture.height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(picture, 0, 0);
+      return ctx.getImageData(0, 0, canvas.width, canvas.height);
+    }
+    // Pictures that are no PNG are decoded by the browser. Whether there were any.
+    async function decodePictures(report) {
+      let found = false;
+      for (const which of report.pictures) {
+        const at = M._sl_picture_file(which);
+        const bytes = M.HEAPU8.slice(at, at + M._sl_picture_size(which));
+        try {
+          const pixels = await pixelsOf(bytes);
+          found = withBytes(pixels.data, (to) => M._sl_picture(which, pixels.width, pixels.height, to)) === 1 || found;
+        } catch (e) { /* it is told with the other pictures that cannot be read */ }
+      }
+      return found;
+    }
+    let opening = 0; // which file came last: an earlier one may still be decoding its pictures
+    async function show(open, name, size) {
+      const mine = ++opening;
+      let report = open();
+      if (report.pictures.length && await decodePictures(report)) {
+        if (mine !== opening) return;
+        report = json(M._sl_reopen(Number(els.texture.value)));
+      }
+      if (mine !== opening) return;
+      model = report.why ? null : report;
+      modelName = name; fileSize = size;
+      els.fileName.textContent = name + " · " + kb(size) + (model ? ` · ${model.vertices} vertices, ${model.triangles} triangles` : "");
+      const left = [];
+      if (model && model.left_out) left.push(`${model.left_out} of its pieces cannot be drawn and are left out`);
+      if (model && model.pictures_left_out) left.push(`${model.pictures_left_out} of its pictures cannot be read`);
+      say(report.why, left.length ? left.join("; ") + "." : "");
+      views.model = firstView("model");
+      most = null;
+      els.addModel.disabled = !model;
+      partRows();
+      dirty = true;
+    }
+    const openBytes = (bytes, name) => show(() => withBytes(bytes, (at, size) => json(M._sl_open(at, size, Number(els.texture.value)))), name, bytes.length);
+    const openSample = () => show(() => json(M._sl_open_sample(Number(els.texture.value))), "rocket.glb", M._sl_sample_size());
+
+    function dataUri(bytes) {
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      return "data:application/octet-stream;base64," + btoa(text);
+    }
+    // A .gltf that refers to files that were opened along with it: put them into it.
+    function putTogether(text, others) {
+      const file = JSON.parse(text);
+      for (const one of [...(file.buffers || []), ...(file.images || [])]) {
+        if (typeof one.uri !== "string" || one.uri.startsWith("data:")) continue;
+        let wanted = one.uri;
+        try { wanted = decodeURIComponent(one.uri); } catch (e) { /* as it is */ }
+        const found = others.get(wanted.split("/").pop());
+        if (found) one.uri = dataUri(found);
+      }
+      return JSON.stringify(file);
+    }
+    async function openFiles(list) {
+      const files = [...list];
+      const main = files.find((f) => /\.(glb|gltf)$/i.test(f.name));
+      if (!main) { say("That is no .glb or .gltf file.", ""); return; }
+      let bytes = new Uint8Array(await main.arrayBuffer());
+      if (/\.gltf$/i.test(main.name) && files.length > 1) {
+        const others = new Map();
+        for (const f of files) if (f !== main) others.set(f.name, new Uint8Array(await f.arrayBuffer()));
+        try { bytes = new TextEncoder().encode(putTogether(new TextDecoder().decode(bytes), others)); }
+        catch (e) { /* the module says what is wrong with it */ }
+      }
+      await openBytes(bytes, main.name);
+    }
+
+    // ---- the picture ----
+    function setDisplay(w, h) {
+      w = Math.round(Math.min(2048, Math.max(16, w || 0)));
+      h = Math.round(Math.min(2048, Math.max(16, h || 0)));
+      if (M._sl_display(w, h) !== 1) return;
+      width = w; height = h;
+      els.view.width = w; els.view.height = h;
+      image = viewCtx.createImageData(w, h);
+      most = null;
+      layOut();
+    }
+    function layOut() {
+      els.canvasWrap.style.aspectRatio = width + " / " + height;
+      els.canvasWrap.style.maxWidth = Math.max(160, Math.round(innerHeight * 0.68 * width / height)) + "px";
+      const box = els.canvasWrap.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+      els.marks.width = Math.max(1, Math.round(box.width * dpr));
+      els.marks.height = Math.max(1, Math.round(box.height * dpr));
+      dirty = true;
+    }
+    let drawnTimes = [];
+    function draw() {
+      const v = views[tab];
+      const said = json(tab === "model" ? M._sl_draw_model(v.turn, v.above, v.away, v.right, v.up)
+                                        : M._sl_draw_scene(v.turn, v.above, v.away, v.right, v.up));
+      const at = M._sl_rgba();
+      image.data.set(M.HEAPU8.subarray(at, at + image.data.length));
+      viewCtx.putImageData(image, 0, 0);
+      const drawn = tab === "model" ? said.drawn : said;
+      const now = performance.now();
+      drawnTimes = drawnTimes.filter((t) => now - t < 1000); drawnTimes.push(now);
+      els.drawn.textContent = `${drawn.triangles} triangles, ${drawn.vertices} vertices in view` + (tab === "scene" && playing ? ` · ${drawnTimes.length} pictures/s` : "");
+      if (tab === "model") { costs(said); marksCtx.clearRect(0, 0, els.marks.width, els.marks.height); }
+      else marks();
+    }
+    let lastTime = 0;
+    function frame(time) {
+      const seconds = Math.min((time - lastTime) / 1000, 0.05);
+      lastTime = time;
+      if (tab === "scene" && playing) { M._sl_step(seconds); dirty = true; }
+      if (dirty) { dirty = false; draw(); }
+      requestAnimationFrame(frame);
+    }
+
+    // ---- what a model takes ----
+    const cell = (text, name) => { const td = document.createElement("td"); td.textContent = text; if (name) td.className = name; return td; };
+    function rowOf(...cells) { const tr = document.createElement("tr"); tr.append(...cells); return tr; }
+    function costs(said) {
+      const now = said.drawn;
+      if (!most) most = { vertices: 0, triangles: 0, meshes: 0, renderer_bytes: 0 };
+      for (const k of Object.keys(most)) most[k] = Math.max(most[k], now[k]);
+      const bytes = model ? model.bytes : 0, total = bytes + most.renderer_bytes + now.strip_bytes;
+      els.costTable.replaceChildren(
+        rowOf(cell("The model, its textures"), cell(kb(bytes), "num")),
+        rowOf(cell("The renderer, for this"), cell(kb(most.renderer_bytes), "num")),
+        rowOf(cell("Strips of 40 lines, one core"), cell(kb(now.strip_bytes), "num")),
+        Object.assign(rowOf(cell("Memory"), cell(kb(total), "num")), { className: "total" }),
+        rowOf(cell("The file, in flash"), cell(kb(fileSize), "num")));
+      const there = Number(els.memory.value) * 1000;
+      const tooMany = model && (model.parts.some((p) => p.vertices > MOST_VERTICES) || most.vertices > MOST_VERTICES);
+      const fits = !!model && total <= there && !tooMany;
+      els.fits.textContent = !model ? "no model" : fits ? "fits" : "does not fit";
+      els.fits.className = "badge" + (!model ? "" : fits ? " ok" : " bad");
+      els.fitsWhy.textContent = !model ? "" : tooMany ? `It has more than ${MOST_VERTICES} vertices in a part or in view, which is the most on a microcontroller.`
+        : total > there ? "Try smaller textures, or a model with fewer triangles."
+        : "While it is read, the model takes up to about twice as much.";
+      code(said);
+    }
+    const roomFor = (count, step) => Math.max(step, Math.ceil(count * 1.1 / step) * step);
+    const f = (v) => { const s = Number(v.toPrecision(4)).toString(); return (/[.e]/.test(s) ? s : s + ".0") + "f"; };
+    // (what is next to nothing beside how far away the camera is, is only rounding)
+    const v3 = (p, away) => "{" + p.map((v) => f(Math.abs(v) < 1e-5 * away ? 0 : v)).join(", ") + "}";
+    function code(said) {
+      const away = Math.hypot(...said.from.map((v, i) => v - said.at[i]));
+      els.code.textContent = !model ? "" :
+`// file: a std::span<const uint8_t> of ${modelName.replace(/[^\x20-\x7e]/g, "?")}
+espp::gltf::Model model;
+model.load(file, {.largest_texture = ${els.texture.value},
+                  .to_middle = true});
+
+using namespace espp::render3d;
+Renderer renderer({.width = ${width},
+                   .height = ${height},
+                   .max_vertices = ${roomFor(most.vertices, 64)},
+                   .max_triangles = ${roomFor(most.triangles, 64)},
+                   .max_meshes = ${roomFor(most.meshes, 4)}});
+auto camera = Camera::looking(${v3(said.from, away)},
+                              ${v3(said.at, away)});
+camera.field_of_view = ${f(said.field_of_view)};
+camera.nearest = ${f(said.nearest)};
+camera.furthest = ${f(said.furthest)};
+
+renderer.begin(camera);
+model.draw(renderer, {});
+// then renderer.render() each strip`;
+    }
+    function partRows() {
+      els.partTable.replaceChildren(...(model ? model.parts : []).slice(0, 500).map((part) => {
+        const name = cell("", "name"), swatch = document.createElement("i");
+        swatch.className = "swatch";
+        swatch.style.background = part.texture ? "repeating-linear-gradient(45deg, #888 0 3px, #ccc 3px 6px)" : `rgb(${part.color.join(",")})`;
+        name.append(swatch, part.name || "(no name)");
+        return rowOf(name, cell(String(part.triangles), "num"), cell(part.texture ? String(part.texture) : "–", "num"));
+      }));
+    }
+
+    // ---- the scene ----
+    const nameOf = (id) => WALLS[id] || names.get(id) || "thing " + id;
+    function readThings() {
+      things = json(M._sl_things());
+      const count = {};
+      for (const t of things) {
+        count[t.kind] = (count[t.kind] || 0) + 1;
+        if (!names.has(t.id)) names.set(t.id, KIND_NAMES[t.kind] + " " + count[t.kind]);
+      }
+      if (picked >= 0 && !things.some((t) => t.id === picked)) picked = -1;
+    }
+    function pick(id) { picked = id; pickedFields(true); dirty = true; }
+    const pickedThing = () => things.find((t) => t.id === picked) || null;
+    const SIZES = { box: ["To the sides", "Up", "To the front"], ball: ["Radius"], capsule: ["Radius", "Half its length"], model: ["Longest side"], model_in_ball: ["Longest side"] };
+    // what the page shows of a size, in mm: half of it is what the module has
+    const shownSize = (t) => t.kind === "box" ? t.size.map((v) => 2 * v) : t.kind === "ball" ? [t.size[0]] : t.kind === "capsule" ? t.size.slice(0, 2) : [2 * t.size[0]];
+    function pickedFields(all) {
+      const t = pickedThing();
+      els.pickedTitle.textContent = t ? nameOf(t.id) : "Nothing picked";
+      els.pickedNone.hidden = !!t; els.picked.hidden = !t;
+      if (!t) return;
+      [els.px, els.py, els.pz].forEach((el, i) => { if (document.activeElement !== el) el.value = mm(t.position[i]); });
+      if (!all) return;
+      const sizes = shownSize(t);
+      [els.sx, els.sy, els.sz].forEach((el, i) => {
+        el.hidden = i >= sizes.length;
+        if (el.hidden) return;
+        el.value = mm(sizes[i]);
+        el.title = SIZES[t.kind][i]; el.setAttribute("aria-label", SIZES[t.kind][i] + " (mm)");
+        const half = t.kind === "ball" || t.kind === "capsule";
+        el.min = half ? 30 : 60; el.max = half ? 600 : 1200;
+      });
+      els.sizeLabel.textContent = t.kind === "ball" ? "Radius" : t.kind === "capsule" ? "Radius, half" : "Size (mm)";
+    }
+    function put() {
+      const at = [els.px, els.py, els.pz].map((el) => Number(el.value) / 1000);
+      M._sl_place(picked, ...at);
+      readThings(); dirty = true;
+    }
+    function resize() {
+      const t = pickedThing();
+      if (!t) return;
+      const v = [els.sx, els.sy, els.sz].map((el) => Number(el.value) / 1000);
+      const size = t.kind === "box" ? v.map((x) => x / 2) : t.kind === "ball" || t.kind === "capsule" ? v : [v[0] / 2, 0, 0];
+      M._sl_resize(picked, ...size);
+      readThings(); pickedFields(true); dirty = true;
+    }
+    function add(kind, ...size) {
+      const id = M._sl_add(kind, ...size);
+      if (id < 0) { say("There is no room for more.", ""); return; }
+      readThings(); pick(id);
+    }
+    function reset(crates) {
+      M._sl_reset(crates ? 1 : 0);
+      names.clear(); picked = -1;
+      readThings(); pickedFields(true); dirty = true;
+    }
+    function gravity() {
+      const side = Number(els.tiltX.value) * DEG, front = Number(els.tiltZ.value) * DEG, g = els.gravity.checked ? 9.81 : 0;
+      M._sl_gravity(g * Math.sin(side), -g * Math.cos(side) * Math.cos(front), g * Math.cos(side) * Math.sin(front));
+      dirty = true;
+    }
+    function play(on) {
+      playing = on;
+      els.playBtn.textContent = on ? "Stop the time" : "Let time go on";
+      hint(); dirty = true;
+    }
+
+    // The marks over the picture: what is picked, how far it is from what is nearest, and where
+    // things touch.
+    function marks() {
+      const c = marksCtx, k = els.marks.width / width, dpr = devicePixelRatio || 1;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, els.marks.width, els.marks.height);
+      readThings();
+      pickedFields(false);
+      const look = json(M._sl_look(picked));
+      const at = (p) => [p[0] * k, p[1] * k];
+      const line = (a, b) => { if (a.length && b.length) { c.beginPath(); c.moveTo(...at(a)); c.lineTo(...at(b)); c.stroke(); } };
+      c.lineCap = "round";
+      if (look.outline) {
+        c.strokeStyle = "rgba(255,255,255,.75)"; c.lineWidth = 1.25 * dpr;
+        for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) line(look.outline[i], look.outline[i | bit]);
+      }
+      if (els.showMarks.checked) {
+        for (const pair of look.contacts) {
+          const deep = pair.distance < -0.002;
+          for (const p of pair.points) {
+            c.strokeStyle = deep ? "#ff5c5c" : "#ffd23f"; c.lineWidth = 2 * dpr;
+            line(p.at, p.to);
+            if (!p.at.length) continue;
+            c.beginPath(); c.arc(...at(p.at), 3.5 * dpr, 0, 7); c.fillStyle = deep ? "#ff5c5c" : "#ffd23f"; c.fill();
+            c.lineWidth = dpr; c.strokeStyle = "rgba(0,0,0,.55)"; c.stroke();
+          }
+        }
+      }
+      const gap = look.near && look.near.find((n) => n.distance > 0.002 && n.id > 0);
+      if (gap && gap.from.length && gap.to.length) {
+        c.strokeStyle = "#5ee0ff"; c.lineWidth = 2 * dpr; c.setLineDash([5 * dpr, 4 * dpr]); line(gap.from, gap.to); c.setLineDash([]);
+        const [x, y] = at([(gap.from[0] + gap.to[0]) / 2, (gap.from[1] + gap.to[1]) / 2]), text = mm(gap.distance) + " mm";
+        c.font = `600 ${12 * dpr}px system-ui, sans-serif`;
+        const w = c.measureText(text).width;
+        c.fillStyle = "rgba(11,14,20,.78)"; c.fillRect(x - w / 2 - 5 * dpr, y - 21 * dpr, w + 10 * dpr, 17 * dpr);
+        c.fillStyle = "#5ee0ff"; c.fillText(text, x - w / 2, y - 8 * dpr);
+      }
+      tables(look);
+    }
+    let tablesAt = 0;
+    function tables(look) {
+      // (often enough to read, and not with each picture)
+      const now = performance.now();
+      if (playing && now - tablesAt < 200) return;
+      tablesAt = now;
+      els.nearTable.replaceChildren(...(look.near || []).map((n) => {
+        const tr = rowOf(cell(nameOf(n.id), "name"), cell((n.exactly ? "" : "≥ ") + mm(n.distance, 1) + " mm", "num"));
+        if (n.distance < -0.002) tr.className = "deep";
+        return tr;
+      }));
+      els.touchCount.textContent = look.contacts.length ? `${look.count} places, ${look.contacts.length} pairs. Red: more than 2 mm into each other.` : "Nothing touches.";
+      els.touchTable.replaceChildren(...look.contacts.slice(0, 200).map((pair) => {
+        const tr = rowOf(cell(nameOf(pair.a) + " – " + nameOf(pair.b), "name"), cell(pair.points.length + " ×", "num"), cell(mm(pair.distance, 1) + " mm", "num"));
+        if (pair.distance < -0.002) tr.className = "deep";
+        return tr;
+      }));
+    }
+
+    // ---- hands ----
+    function hint() {
+      els.hint.textContent = tab === "model" ? "Drag to turn it, scroll to come nearer, Shift-drag to move it."
+        : playing ? "Click to throw a ball there. Drag a thing to pull it, or beside them to turn the room. Scroll to come nearer."
+        : "The time stands still: drag a thing to move it, with Shift along the floor. Drag beside them to turn the room.";
+    }
+    const pointers = new Map();
+    let gesture = null; // {kind: "thing" | "turn" | "shift" | "pinch", x, y, moved}
+    function inPicture(e) {
+      const box = els.marks.getBoundingClientRect();
+      return [(e.clientX - box.left) * width / box.width, (e.clientY - box.top) * height / box.height];
+    }
+    const spread = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1; };
+    const zoom = (by) => { const v = views[tab]; v.away = Math.min(tab === "model" ? 10 : 3, Math.max(tab === "model" ? 0.1 : 0.2, v.away * by)); dirty = true; };
+    function letGo() { M._sl_release(); els.marks.classList.remove("held"); }
+    els.marks.addEventListener("pointerdown", (e) => {
+      if (!M) return;
+      els.marks.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, e);
+      if (pointers.size === 2) { letGo(); gesture = { kind: "pinch", spread: spread(), moved: true }; return; }
+      const [x, y] = inPicture(e);
+      gesture = { kind: e.button !== 0 || (tab === "model" && e.shiftKey) ? "shift" : "turn", x: e.clientX, y: e.clientY, moved: false };
+      if (tab === "scene" && e.button === 0) {
+        const id = M._sl_grab(x, y);
+        if (id >= 0) { gesture.kind = "thing"; els.marks.classList.add("held"); pick(id); }
+      }
+    });
+    els.marks.addEventListener("pointermove", (e) => {
+      if (!M) return;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, e);
+      if (!gesture) return;
+      if (gesture.kind === "pinch") {
+        if (pointers.size === 2) { const now = spread(); zoom(gesture.spread / now); gesture.spread = now; }
+        return;
+      }
+      const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+      if (!gesture.moved && Math.hypot(dx, dy) < 4) return;
+      gesture.moved = true; gesture.x = e.clientX; gesture.y = e.clientY;
+      const v = views[tab], size = els.marks.getBoundingClientRect().height;
+      if (gesture.kind === "thing") M._sl_drag(...inPicture(e), e.shiftKey ? 1 : 0, playing ? 0 : 1);
+      else if (gesture.kind === "shift") { v.right -= dx / size * 2 * v.away; v.up += dy / size * 2 * v.away; }
+      else { v.turn -= dx * 0.008; v.above = Math.min(1.5, Math.max(-1.5, v.above + dy * 0.008)); }
+      dirty = true;
+    });
+    function pointerGone(e) {
+      if (!pointers.delete(e.pointerId) || !gesture) return;
+      if (e.type === "pointerup" && gesture.kind === "turn" && !gesture.moved && tab === "scene") {
+        if (playing) M._sl_throw(...inPicture(e)); else pick(-1);
+        readThings(); dirty = true;
+      }
+      letGo();
+      gesture = null;
+    }
+    els.marks.addEventListener("pointerup", pointerGone);
+    els.marks.addEventListener("pointercancel", pointerGone);
+    els.marks.addEventListener("contextmenu", (e) => e.preventDefault());
+    els.marks.addEventListener("wheel", (e) => { if (!M) return; e.preventDefault(); zoom(Math.exp((e.deltaMode ? 30 : 1) * e.deltaY * 0.0015)); }, { passive: false });
+    const resetView = () => { views[tab] = firstView(tab); dirty = true; };
+    els.marks.addEventListener("dblclick", () => { if (M && tab === "model") resetView(); });
+    els.marks.addEventListener("keydown", (e) => {
+      if (!M) return;
+      const v = views[tab], turn = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
+      if (turn) { v.turn += turn[0]; v.above = Math.min(1.5, Math.max(-1.5, v.above + turn[1])); }
+      else if (e.key === "+" || e.key === "=") zoom(0.9);
+      else if (e.key === "-") zoom(1 / 0.9);
+      else if (e.key === " " && tab === "scene") play(!playing);
+      else if ((e.key === "Delete" || e.key === "Backspace") && tab === "scene" && picked >= 0) takeOut();
+      else return;
+      e.preventDefault(); dirty = true;
+    });
+    function takeOut() { M._sl_remove(picked); names.delete(picked); readThings(); pick(-1); }
+
+    // ---- the page ----
+    function setTab(which) {
+      tab = which;
+      document.body.dataset.tab = which;
+      for (const [el, name] of [[els.tabModel, "model"], [els.tabScene, "scene"]]) {
+        el.setAttribute("aria-selected", String(name === which));
+        el.tabIndex = name === which ? 0 : -1;
+      }
+      hint(); layOut();
+    }
+    function save() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ display: els.display.value, w: els.customW.value, h: els.customH.value, texture: els.texture.value, memory: els.memory.value })); } catch (e) { /* private window */ }
+    }
+    function restore() {
+      els.texture.value = "128";
+      try {
+        const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+        for (const [el, v] of [[els.display, s.display], [els.texture, s.texture], [els.memory, s.memory]]) if ([...el.options].some((o) => o.value === v)) el.value = v;
+        if (s.w > 0 && s.h > 0) { els.customW.value = s.w; els.customH.value = s.h; }
+      } catch (e) { /* as it is by default */ }
+    }
+    function displayPicked() {
+      const custom = els.display.value === "custom";
+      els.customSize.hidden = !custom;
+      const [w, h] = custom ? [Number(els.customW.value), Number(els.customH.value)] : els.display.value.split("x").map(Number);
+      setDisplay(w, h);
+    }
+    function wire() {
+      els.tabModel.onclick = () => setTab("model");
+      els.tabScene.onclick = () => setTab("scene");
+      for (const el of [els.tabModel, els.tabScene]) el.onkeydown = (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { setTab(tab === "model" ? "scene" : "model"); (tab === "model" ? els.tabModel : els.tabScene).focus(); } };
+      els.openBtn.onclick = () => els.fileInput.click();
+      els.fileInput.onchange = async () => { const files = [...els.fileInput.files]; els.fileInput.value = ""; if (files.length) await openFiles(files); };
+      els.sampleBtn.onclick = openSample;
+      els.texture.onchange = () => { save(); if (modelName) { const v = views.model; show(() => json(M._sl_reopen(Number(els.texture.value))), modelName, fileSize).then(() => { views.model = v; }); } };
+      els.display.onchange = els.customW.onchange = els.customH.onchange = () => { displayPicked(); save(); };
+      els.memory.onchange = () => { save(); dirty = true; };
+      els.resetView.onclick = resetView;
+      els.saveBtn.onclick = () => els.view.toBlob((blob) => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = (tab === "scene" ? "scene" : modelName.replace(/\.[^.]*$/, "") || "model") + "_" + width + "x" + height + ".png";
+        a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
+      els.copyBtn.onclick = async () => {
+        try { await navigator.clipboard.writeText(els.code.textContent); els.copied.textContent = "Copied"; }
+        catch (e) { getSelection().selectAllChildren(els.code); els.copied.textContent = "Press Ctrl+C or ⌘C"; }
+        setTimeout(() => { els.copied.textContent = ""; }, 2500);
+      };
+      els.addBox.onclick = () => add(0, 0.2, 0.2, 0.2);
+      els.addBall.onclick = () => add(1, 0.2, 0, 0);
+      els.addCapsule.onclick = () => add(2, 0.12, 0.2, 0);
+      els.addModel.onclick = () => add(Number(els.collider.value), 0.35, 0, 0);
+      els.cratesBtn.onclick = () => reset(true);
+      els.emptyBtn.onclick = () => reset(false);
+      els.gravity.onchange = () => { gravity(); if (!els.gravity.checked) M._sl_stir(); };
+      els.tiltX.oninput = els.tiltZ.oninput = gravity;
+      els.levelBtn.onclick = () => { els.tiltX.value = els.tiltZ.value = 0; gravity(); };
+      els.playBtn.onclick = () => play(!playing);
+      els.showMarks.onchange = () => { dirty = true; };
+      els.px.onchange = els.py.onchange = els.pz.onchange = put;
+      els.sx.onchange = els.sy.onchange = els.sz.onchange = resize;
+      els.removeBtn.onclick = takeOut;
+      for (const el of document.querySelectorAll("[data-turn]")) el.onclick = () => { const axis = [0, 0, 0]; axis[Number(el.dataset.turn)] = 1; M._sl_turn(picked, ...axis, 15 * DEG); dirty = true; };
+      let inside = 0;
+      const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+      addEventListener("dragenter", (e) => { if (hasFiles(e)) { inside++; document.body.classList.add("dropping"); e.preventDefault(); } });
+      addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+      addEventListener("dragleave", (e) => { if (hasFiles(e) && --inside <= 0) { inside = 0; document.body.classList.remove("dropping"); } });
+      addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); inside = 0; document.body.classList.remove("dropping"); openFiles(e.dataTransfer.files); });
+      addEventListener("resize", layOut);
+    }
+
+    async function start() {
+      if (typeof SceneLabModule === "undefined") { els.missing.hidden = false; return; }
+      M = await SceneLabModule();
+      restore(); wire();
+      views.scene = firstView("scene");
+      displayPicked();
+      await openSample();
+      reset(true); gravity(); play(true); setTab("model");
+      requestAnimationFrame((time) => { lastTime = time; frame(time); document.body.dataset.ready = "scene-lab"; });
+    }
+    start();
+  </script>
+</body>
+</html>

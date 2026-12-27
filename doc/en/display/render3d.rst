@@ -19,6 +19,9 @@ each can go to the display as soon as it is done.
 * `Frame` is where a thing is. It is the one that `collision` uses, so what is drawn at
   one collides there as well.
 
+The **Scene Lab** web app (`scene_lab.html`, see :doc:`web_apps <../web_apps>`) draws with it in
+the browser: a model as a display shows it, and a room with things that fall and touch.
+
 From Python (the `espp` package) all of this is in `espp.render3d`, and `picture()` gives
 all of the picture at once.
 

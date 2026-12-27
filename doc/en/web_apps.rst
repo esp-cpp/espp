@@ -127,6 +127,17 @@ device may serve a protocol on any dispatcher module id.
   planner and both wheel loops around simulated motors) compiled to
   WebAssembly and running in the page.
 
+- **Scene Lab** (``scene_lab.html``) — see a 3D model (.glb, .gltf) as a small
+  display shows it, drawn by the :doc:`renderer <display/render3d>` that the
+  firmware uses: turn it, pick the size of the display and of the textures, and
+  read how much memory it takes, whether that fits, and the C++ to draw it. Then
+  put it into the room of the crates example with boxes, balls and capsules: let
+  them fall, tilt the room, throw balls, or stop the time, move things about and
+  see how far they are apart and where they touch, as :doc:`collision
+  <math/collision>` finds it. The loader, the renderer, the collisions and the
+  simulation are espp's C++ compiled to WebAssembly; it works offline, with no
+  device, and a model that is opened stays on the computer.
+
 - **System Console** (``system_console.html``) — device info (chip, firmware,
   partitions, reset reason, uptime, memory), reboot and reboot-into-bootloader
   for the :doc:`system <system/system>` component, plus live heap gauges and a

@@ -73,6 +73,9 @@ it may take at all.
 - Lines and points, pieces with more than 65536 vertices (on a computer 16 million), and ones with
   sparse accessors are left out. `counts().left_out` says how many, also when nothing is left (`Result::Empty`).
 
+The [Scene Lab](https://esp-cpp.github.io/espp/apps/scene_lab.html) in the browser shows what is left
+of a model on a small display, and how much memory it takes.
+
 ## What it costs
 
 Measured on an ESP32-S3-BOX-3 at 240 MHz, built with `-O2`:
