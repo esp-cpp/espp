@@ -14,6 +14,8 @@ Johnson and Keerthi (GJK) and the expanding polytope algorithm (EPA).
   direction between them.
 * `signed_distance()`: the same, and for shapes that overlap how deep: the shortest
   move that takes them apart, and where they are in each other.
+* `contacts()`: all the places where they touch, for things that lie on each other in a
+  game or a simulation.
 * `are_apart()`: whether they keep a distance. It stops as soon as that is
   certain, which is mostly in one step.
 * `Ball`, `Capsule`, `Box`, `Hull` and `HullView` (whose points can stay in
@@ -43,5 +45,6 @@ API Reference
 -------------
 
 .. include-build-file:: inc/collision.inc
+.. include-build-file:: inc/collision_contacts.inc
 .. include-build-file:: inc/collision_shapes.inc
 .. include-build-file:: inc/collision_types.inc
