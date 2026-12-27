@@ -136,7 +136,8 @@ for (const auto &contact : contacts(ground, ground_frame, crate, crate_frame, 0.
 
 - **Up to four** places in space, and two in the plane: the corners of what the two have in
   common, seen along the normal, the deepest one first. Where there are more it takes those that
-  are the furthest from each other. An edge on a side has two, and a corner or a ball one.
+  are the furthest from each other, which can be others in the next pose. An edge on a side has
+  two, and a corner or a ball one.
 - **For any shape** that `signed_distance()` takes, also your own: it tilts the normal by 2
   degrees to each side and looks for what each has there. So things that are turned against each
   other by more touch at an edge or a corner.
@@ -144,7 +145,7 @@ for (const auto &contact : contacts(ground, ground_frame, crate, crate_frame, 0.
   still from touching by turns.
 
 This is for pushing things, and not for a limit: on a surface that is not flat a place can be off by
-3 % of the shape's size. For a limit ask `are_apart()`.
+2 % of the shape's size. For a limit ask `are_apart()`.
 
 ## Checking a limit
 
@@ -241,14 +242,15 @@ that are 0.1 to 0.6 m in size:
 
 | Two of each | `contacts()` | places | `signed_distance()` |
 |---|---|---|---|
-| boxes that lie on each other | 82 µs | 4 | 26 µs |
-| boxes, any way round | 68 µs | 1 | 33 µs |
-| hulls of 8 points | 79 µs | 1 | 35 µs |
-| capsules in space | 45 µs | 1 | 12 µs |
+| boxes that lie on each other | 89 µs | 4 | 26 µs |
+| boxes, any way round | 69 µs | 1 | 33 µs |
+| hulls of 8 points | 75 µs | 1 | 35 µs |
+| capsules in space | 36 µs | 1 | 12 µs |
 
-Two shapes of your own with round cores can take 25 times as long as `distance()`. It takes 4
-to 7 KB more flash for each two types of shapes, and none where it is not called. It needs up to
-4.6 KB of stack in space, and 2.4 KB in the plane.
+Two shapes of your own with round cores can take 25 times as long as `distance()`.
+`signed_distance()` takes 4 to 7 KB more flash for each two types of shapes, and none where it
+is not called. It needs up to 4.6 KB of stack in space, and 2.4 KB in the plane, and
+`contacts()` up to 5.7 KB and 2.9 KB.
 
 A circle or a sphere round each shape, checked first, is cheaper still when there are
 many pairs.

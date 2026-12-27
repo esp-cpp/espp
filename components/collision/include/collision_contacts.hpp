@@ -82,21 +82,44 @@ public:
   /// of an edge, or the corners of a side.
   template <Shape<V> S> Face face(const S &shape, const Frame<V> &frame, const T &side) const {
     Face found;
-    T most = 0;
-    for (size_t i = 0; i < kWays; i++) {
-      const V at = frame.to_world(
-          shape.support(frame.turn_to_body(unit(normal_ * side + tilts(i) * kTilt<T>))));
+    T most = 0, same = 0;
+    const auto look = [&](const V &tilt) {
+      const V at =
+          frame.to_world(shape.support(frame.turn_to_body(unit(normal_ * side + tilt * kTilt<T>))));
       const V from = at - middle_;
       const Beside<T> point{u_.dot(from), beside(from), normal_.dot(from)};
       most = std::max({most, std::abs(point.u), std::abs(point.v)});
+      same = 64 * std::numeric_limits<T>::epsilon() * (most + largest(at));
+      return point;
+    };
+    const auto is = [&](const Beside<T> &point, const Beside<T> &other) {
+      return std::abs(point.u - other.u) <= same && std::abs(point.v - other.v) <= same;
+    };
+    for (size_t i = 0; i < kWays; i++) {
+      const Beside<T> point = look(tilts(i));
       // the same as the one before, or the first one again, is none more
-      const T same = 64 * std::numeric_limits<T>::epsilon() * (most + largest(at));
-      const auto is = [&](const Beside<T> &other) {
-        return std::abs(point.u - other.u) <= same && std::abs(point.v - other.v) <= same;
-      };
-      if (found.count > 0 && (is(found.points[found.count - 1]) || is(found.points[0])))
+      if (found.count > 0 &&
+          (is(point, found.points[found.count - 1]) || is(point, found.points[0])))
         continue;
       found.add(point);
+    }
+    if constexpr (kInSpace) {
+      if (found.count > 2)
+        found = outline(found, same);
+      // a corner of more than 135 degrees may be between two ways: where there are few of them,
+      // look for one beyond each edge
+      if (found.count == 2 || found.count == 3) {
+        Face more;
+        for (size_t i = 0; i < found.count; i++) {
+          const Beside<T> &p = found.points[i], &q = found.after(i);
+          more.add(p);
+          const Beside<T> beyond = look(unit(u_ * (q.v - p.v) + v_ * (p.u - q.u)));
+          if (!is(beyond, p) && !is(beyond, q))
+            more.add(beyond);
+        }
+        if (more.count > found.count)
+          found = outline(more, same);
+      }
     }
     return found;
   }
@@ -168,6 +191,56 @@ private:
     return {from.u + (to.u - from.u) * share, from.v + (to.v - from.v) * share,
             from.along + (to.along - from.along) * share};
   }
+  /// The corners of what a few points enclose, in order round it. One that is between two others is
+  /// none, so of points on a line there are the two ends.
+  static Face outline(const Face &points, const T &same) {
+    const auto is_corner = [&](const Beside<T> &from, const Beside<T> &at, const Beside<T> &to) {
+      const T length = std::abs(to.u - from.u) + std::abs(to.v - from.v);
+      return cross(from, at, to) > length * std::max(same, T(1e-4) * length);
+    };
+    // they come in order, so mostly each of them is one already
+    bool all = true;
+    for (size_t i = 0; i < points.count && all; i++) {
+      const size_t next = i + 1 < points.count ? i + 1 : 0;
+      all = is_corner(points.points[i], points.points[next], points.after(next));
+    }
+    if (all)
+      return points;
+    // Otherwise sort them from one end to the other of where they reach the furthest: so of points
+    // on a line the first and the last are its ends, whichever way it goes.
+    const auto furthest_from = [&](const Beside<T> &p) {
+      const auto away = [&](const Beside<T> &q) {
+        return (q.u - p.u) * (q.u - p.u) + (q.v - p.v) * (q.v - p.v);
+      };
+      return *std::max_element(
+          points.points.begin(), points.points.begin() + points.count,
+          [&](const Beside<T> &q, const Beside<T> &r) { return away(q) < away(r); });
+    };
+    const Beside<T> begin = furthest_from(points.points[0]), end = furthest_from(begin);
+    const auto on = [u = end.u - begin.u, v = end.v - begin.v](const Beside<T> &p) {
+      return p.u * u + p.v * v;
+    };
+    Face sorted = points;
+    std::sort(sorted.points.begin(), sorted.points.begin() + sorted.count,
+              [&](const Beside<T> &p, const Beside<T> &q) { return on(p) < on(q); });
+    // and go along its lower side, and back along the upper one
+    std::array<Beside<T>, kWays + 1> way;
+    size_t count = 0;
+    const auto go_on = [&](const Beside<T> &to, size_t least) {
+      while (count > least && !is_corner(way[count - 2], way[count - 1], to))
+        count--;
+      way[count++] = to;
+    };
+    for (size_t i = 0; i < sorted.count; i++)
+      go_on(sorted.points[i], 1);
+    const size_t lower = count;
+    for (size_t i = sorted.count - 1; i-- > 0;)
+      go_on(sorted.points[i], lower);
+    Face found;
+    for (size_t i = 0; i + 1 < count; i++) // (the last is the first one again)
+      found.add(way[i]);
+    return found;
+  }
   /// How far along the points of a side are.
   static Plane plane_of(const Face &face) {
     // (the normal of it all, twice its area long, so that one point that is a little off hardly
@@ -236,13 +309,13 @@ private:
     }
     return found;
   }
-  /// Where two edges are beside each other: nowhere, if they cross.
+  /// Where two edges are beside each other: nowhere, if they cross at more than 1 degree.
   static Common along_each_other(const Face &a, const Face &b) {
     const Beside<T> &p = a.points[0], &q = a.points[1];
     const T u = q.u - p.u, v = q.v - p.v, length2 = u * u + v * v;
     const T bu = b.points[1].u - b.points[0].u, bv = b.points[1].v - b.points[0].v;
     if (!(length2 > 0) ||
-        std::abs(u * bv - v * bu) > T(0.1) * std::sqrt(length2 * (bu * bu + bv * bv)))
+        std::abs(u * bv - v * bu) > T(0.02) * std::sqrt(length2 * (bu * bu + bv * bv)))
       return {};
     const auto share = [&](const Beside<T> &of) {
       return ((of.u - p.u) * u + (of.v - p.v) * v) / length2;
@@ -331,8 +404,12 @@ Patch<T, kFew> few_of(const Patch<T, kMany> &all, const T &same) {
  * nothing more than that does, and works for shapes of your own as well. Things that are turned
  * against each other by more than that touch at an edge or a corner: in one or two places.
  *
- * It does not allocate. It takes 2 to 4 times as long as signed_distance(), and as much
- * stack.
+ * Which places it takes where there are more than four can change from one pose to the next, also
+ * when hardly anything moved. So to go on from what was found the last time look for the place that
+ * is near, and not for the one with the same number.
+ *
+ * It does not allocate. It takes 2 to 4 times as long as signed_distance(), and about 1 KB more
+ * stack: up to 5.7 KB in space and 2.9 KB in the plane, in float.
  *
  * \section contacts_ex1 A crate on a floor
  * \snippet collision_example.cpp collision contacts example
@@ -350,23 +427,39 @@ template <Vector V, Shape<V> A, Shape<V> B>
 [[nodiscard]] Contacts<V> contacts(const A &a, const Frame<V> &frame_a, const B &b,
                                    const Frame<V> &frame_b, ScalarOf<V> within, Hint<V> &hint) {
   using T = ScalarOf<V>;
-  // (a little further, so that what is exactly that far is found)
-  const Distance<V> nearest = signed_distance(
-      a, frame_a, b, frame_b, {.enough = within + std::numeric_limits<T>::min()}, hint);
+  // (It stops where they are shown to be as far apart as this, and then does not know where they
+  // are the nearest. So it has to be further than `within`, by more than what is rounded off.)
+  const T radii = a.radius + b.radius;
+  const T enough = within + 8 * std::numeric_limits<T>::epsilon() * (within + radii) +
+                   std::numeric_limits<T>::min();
+  const Distance<V> nearest = signed_distance(a, frame_a, b, frame_b, {.enough = enough}, hint);
   Contacts<V> found{.known = nearest.known, .normal = nearest.normal};
   if (nearest.known == Known::Nothing || !(nearest.distance <= within))
     return found;
   const V middle = (nearest.on_a + nearest.on_b) / T(2);
   const detail::Touching<V> touching(nearest.normal, middle);
-  const auto on_a = touching.face(a, frame_a, T(1)), on_b = touching.face(b, frame_b, T(-1));
+  using Face = typename detail::Touching<V>::Face;
+  const Face on_a = touching.face(a, frame_a, T(1));
+  // (with only a corner of the one there is nothing to look for on the other)
+  const Face on_b = on_a.count > 1 ? touching.face(b, frame_b, T(-1)) : Face{};
   auto common = touching.common(on_a, on_b);
-  const T radii = a.radius + b.radius;
   decltype(common) near_enough;
+  T deepest = std::numeric_limits<T>::infinity(), wide = 0;
   for (size_t i = 0; i < common.count; i++) {
     detail::Beside<T> &point = common.points[i];
     point.apart -= radii;
-    if (point.apart <= within)
+    if (point.apart <= within) {
       near_enough.add(point);
+      deepest = std::min(deepest, point.apart);
+      wide = std::max({wide, std::abs(point.u), std::abs(point.v)});
+    }
+  }
+  // a side that is not quite flat may be deeper between its corners
+  if (near_enough.count > 0 && nearest.distance < deepest - T(0.0005) * wide) {
+    const detail::Beside<T> between{0, 0, -a.radius - nearest.distance / 2, nearest.distance};
+    if (near_enough.count == near_enough.points.size())
+      near_enough.count--;
+    near_enough.add(between);
   }
   const T same = std::max(T(1e-6), 256 * std::numeric_limits<T>::epsilon()) *
                  (detail::largest(middle) + detail::largest(middle - frame_a.origin));
