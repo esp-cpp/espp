@@ -129,7 +129,8 @@ public:
     size_t bytes{0}; ///< how much memory all of that takes
     /// Pieces that cannot be drawn: lines and points, ones with more than 65536 vertices (on a
     /// computer 16 million), ones that are packed in a way it does not know, and ones whose numbers
-    /// are not all there, or are none.
+    /// are not all there, or are none. Also what a file has so often that makes no triangles that
+    /// it would take too long to go through it again and again.
     size_t left_out{0};
     size_t pictures_left_out{0}; ///< pictures that it could not read
   };

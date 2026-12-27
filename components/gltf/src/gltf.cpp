@@ -397,8 +397,17 @@ private:
   /// What its numbers are, if all of them are there.
   struct Piece {
     std::optional<Numbers> positions{}, normals{}, places{}, colors{}, indices{};
+  };
+  /// A piece that is drawn.
+  struct Drawn {
+    const cgltf_primitive *from{nullptr};
     size_t triangles{0};
-    bool flat{false}; ///< whether each triangle has corners of its own
+  };
+  /// The pieces of a mesh: those that are drawn are beside each other in drawn_.
+  struct Pieces {
+    size_t first{0}, count{0};
+    size_t left_out{0};
+    uint64_t idle{0}; ///< how many of their numbers make no triangle
   };
 
   Result read(Bytes file) {
@@ -434,7 +443,7 @@ private:
     // first look at it all, and count, so that everything is made only once
     if (!nodes_are_a_tree())
       return Result::Damaged;
-    if (!look_at_meshes() || !make_room())
+    if (!look_at_scene() || !look_at_meshes() || !make_room())
       return Result::NoMemory;
     if (model_.parts_.size() == 0)
       return Result::Empty;
@@ -444,18 +453,16 @@ private:
       const cgltf_node &node = data_->nodes[i];
       if (!is_to_draw(node))
         continue;
-      const auto placement = Placement::of(node, config_.scale);
+      const Pieces &pieces = pieces_of(node);
+      const auto placement = place(node, pieces);
       if (!placement) // (there is no room for its name either: see make_room())
         continue;
       const char *const of = name_of(node);
       const size_t letters = std::strlen(of);
       std::copy_n(of, letters, name);
-      const size_t first = first_of(*node.mesh);
-      for (size_t p = 0; p < node.mesh->primitives_count; p++) {
-        if (uses_[first + p] != Use::Draw)
-          continue;
+      for (size_t p = 0; p < pieces.count; p++) {
         model_.parts_[part].name = {name, letters};
-        if (!make(part++, node.mesh->primitives[p], *placement))
+        if (!make(part++, drawn_[pieces.first + p], *placement))
           return Result::NoMemory;
       }
       name += letters;
@@ -520,65 +527,92 @@ private:
     }
     return true;
   }
+  /// Remember which nodes are in the scene, which a node does not know.
+  bool look_at_scene() {
+    const cgltf_scene *scene = data_->scene != nullptr   ? data_->scene
+                               : data_->scenes_count > 0 ? data_->scenes
+                                                         : nullptr;
+    if (!is_room(in_scene_.make(data_->nodes_count)))
+      return false;
+    if (scene == nullptr) {
+      std::fill(in_scene_.begin(), in_scene_.end(), true);
+      return true;
+    }
+    for (size_t i = 0; i < scene->nodes_count; i++)
+      in_scene_[static_cast<size_t>(scene->nodes[i] - data_->nodes)] = true;
+    return true;
+  }
   /// Whether something has to be drawn for a node: it is in the scene, and has a mesh.
   bool is_to_draw(const cgltf_node &node) const {
     if (node.mesh == nullptr)
       return false;
-    const cgltf_scene *scene = data_->scene != nullptr   ? data_->scene
-                               : data_->scenes_count > 0 ? data_->scenes
-                                                         : nullptr;
-    if (scene == nullptr)
-      return true;
     const cgltf_node *top = &node;
     while (top->parent != nullptr)
       top = top->parent;
-    // (a node knows only its parent, so look for it)
-    return std::find(scene->nodes, scene->nodes + scene->nodes_count, top) !=
-           scene->nodes + scene->nodes_count;
+    return in_scene_[static_cast<size_t>(top - data_->nodes)];
   }
   static const char *name_of(const cgltf_node &node) {
     return node.name != nullptr ? node.name : node.mesh->name != nullptr ? node.mesh->name : "";
   }
-  /// Where the pieces of a mesh are in uses_.
-  size_t first_of(const cgltf_mesh &mesh) const {
-    return firsts_[static_cast<size_t>(&mesh - data_->meshes)];
+  const Pieces &pieces_of(const cgltf_node &node) const {
+    return pieces_[static_cast<size_t>(node.mesh - data_->meshes)];
   }
 
   /// See what there is to do with each piece of each mesh, which is the same wherever it is put.
   bool look_at_meshes() {
     size_t count = 0;
-    if (!is_room(firsts_.make(data_->meshes_count)))
-      return false;
-    for (size_t m = 0; m < data_->meshes_count; m++) {
-      firsts_[m] = count;
+    for (size_t m = 0; m < data_->meshes_count; m++)
       count += data_->meshes[m].primitives_count;
-    }
-    if (!is_room(uses_.make(count)))
+    if (!is_room(pieces_.make(data_->meshes_count)) || !is_room(drawn_.make(count)))
       return false;
+    size_t drawn = 0;
     for (size_t m = 0; m < data_->meshes_count; m++) {
-      for (size_t p = 0; p < data_->meshes[m].primitives_count; p++)
-        uses_[firsts_[m] + p] = look_at(data_->meshes[m].primitives[p]);
+      const cgltf_mesh &mesh = data_->meshes[m];
+      Pieces &pieces = pieces_[m];
+      pieces.first = drawn;
+      for (size_t p = 0; p < mesh.primitives_count; p++) {
+        const cgltf_primitive &from = mesh.primitives[p];
+        size_t triangles = 0;
+        const Use use = look_at(from, triangles);
+        pieces.left_out += use == Use::LeaveOut ? 1 : 0;
+        if (use != Use::Draw)
+          continue;
+        drawn_[drawn++] = {.from = &from, .triangles = triangles};
+        const uint64_t numbers = from.indices != nullptr ? from.indices->count : 0,
+                       of_use = 3 * uint64_t(triangles);
+        pieces.idle += numbers > of_use ? numbers - of_use : 0;
+      }
+      pieces.count = drawn - pieces.first;
     }
     return true;
+  }
+  /// Where a node puts its pieces, or nothing if that makes no sense. Nor if it would take too
+  /// long: a triangle that is made takes memory, of which there is only so much, but one that is
+  /// none takes only time, again at each node.
+  std::optional<Placement> place(const cgltf_node &node, const Pieces &pieces) {
+    if (pieces.idle > work_)
+      return std::nullopt;
+    work_ -= pieces.idle;
+    return Placement::of(node, config_.scale);
   }
   /// Make room for all the parts, which are as many as pieces that are drawn at all the nodes.
   bool make_room() {
     uint64_t parts = 0, letters = 0, left_out = 0;
+    const uint64_t work = work_;
     for (size_t i = 0; i < data_->nodes_count; i++) {
       const cgltf_node &node = data_->nodes[i];
       if (!is_to_draw(node))
         continue;
-      const Use *const first = uses_.begin() + first_of(*node.mesh),
-                       *const end = first + node.mesh->primitives_count;
-      const auto drawn = static_cast<uint64_t>(std::count(first, end, Use::Draw));
-      left_out += static_cast<uint64_t>(std::count(first, end, Use::LeaveOut));
-      if (!Placement::of(node, config_.scale)) {
-        left_out += drawn;
+      const Pieces &pieces = pieces_of(node);
+      left_out += pieces.left_out;
+      if (!place(node, pieces)) {
+        left_out += pieces.count;
         continue;
       }
-      parts += drawn;
+      parts += pieces.count;
       letters += std::strlen(name_of(node));
     }
+    work_ = work; // (the same is done again when they are made)
     model_.counts_.left_out = static_cast<size_t>(left_out);
     if (!is_room(parts <= std::numeric_limits<uint32_t>::max() / sizeof(Part) &&
                  letters <= std::numeric_limits<uint32_t>::max()))
@@ -660,7 +694,8 @@ private:
       look.least = material->alpha_cutoff;
     return look;
   }
-  Use look_at(const cgltf_primitive &from) {
+  /// @param triangles How many it has, when it is to be drawn.
+  Use look_at(const cgltf_primitive &from, size_t &triangles) {
     auto piece = piece_of(from);
     if (!piece)
       return Use::LeaveOut;
@@ -674,7 +709,6 @@ private:
       if (!is_near(at.x()) || !is_near(at.y()) || !is_near(at.z()))
         return Use::LeaveOut;
     }
-    size_t triangles = 0;
     if (!for_each_triangle(from, piece->indices, count, [&](const auto &) { triangles++; }) ||
         triangles == 0)
       return Use::LeaveOut;
@@ -685,7 +719,9 @@ private:
   }
 
   /// Make a part. False only if there is no room.
-  bool make(size_t index, const cgltf_primitive &from, const Placement &placement) {
+  bool make(size_t index, const Drawn &drawn, const Placement &placement) {
+    const cgltf_primitive &from = *drawn.from;
+    const size_t triangles = drawn.triangles;
     const auto piece = piece_of(from);
     if (!piece)
       return false; // (it was there before)
@@ -702,8 +738,6 @@ private:
     }
 
     const size_t count = piece->positions->count();
-    size_t triangles = 0;
-    for_each_triangle(from, piece->indices, count, [&](const auto &) { triangles++; });
     // Without normals each triangle is flat, so it has corners of its own. Where a microcontroller
     // cannot have as many it is round, on a computer too, so that it looks the same.
     constexpr size_t kMostWith16Bits = 65536;
@@ -961,8 +995,9 @@ private:
   Config config_;
   std::string path_{};
   cgltf_data *data_{nullptr};
-  Buffer<size_t> firsts_{};
-  Buffer<Use> uses_{};
+  Buffer<bool> in_scene_{}; ///< of each node
+  Buffer<Pieces> pieces_{}; ///< of each mesh
+  Buffer<Drawn> drawn_{};
   Buffer<Made> textures_{}; ///< of each material
   size_t bytes_{0};         ///< how much the model takes until now
   uint64_t work_{0};        ///< how many numbers there still are to look at

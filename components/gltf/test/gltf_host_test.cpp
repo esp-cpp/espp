@@ -1052,6 +1052,67 @@ TEST_CASE("what cannot be drawn is left out, and told") {
   CHECK(model.load(Bytes(100, 7)) == Result::NotGltf);
 }
 
+TEST_CASE("a mesh at many nodes") {
+  // `count` nodes that have the same mesh, each a little further to the right, as `root` in a scene
+  const auto nodes = [](int count, bool in_scene) {
+    std::string text = "\"nodes\":[", all;
+    for (int i = 0; i < count; i++) {
+      const std::string comma = i > 0 ? "," : "";
+      text += comma + "{\"mesh\":0,\"translation\":[" + to_string(i) + ",0,0],\"name\":\"n" +
+              to_string(i) + "\"}";
+      all += comma + to_string(i);
+    }
+    return text + "]" + (in_scene ? ",\"scenes\":[{\"nodes\":[" + all + "]}]" : "");
+  };
+  // a triangle, and then so many corners that make none
+  const auto glb = [&](int count, size_t idle, bool in_scene) {
+    File file;
+    std::vector<uint8_t> corners(3 + idle, 0);
+    corners[1] = 1;
+    corners[2] = 2;
+    const int at = file.points({V(0, 0, 0), V(1, 0, 0), V(0, 1, 0)}),
+              of = file.numbers(corners, File::kUByte, "SCALAR", 1);
+    return file.glb(nodes(count, in_scene) +
+                    ",\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":" + to_string(at) +
+                    "},\"indices\":" + to_string(of) + "}]}]");
+  };
+  Model model;
+  // however often it is there, all of them are drawn, also when a part of it is of no use
+  for (const bool in_scene : {false, true}) {
+    for (const auto &[count, idle] : {std::pair{3000, 0}, {2000, 300}, {2, 300000}}) {
+      REQUIRE(model.load(glb(count, static_cast<size_t>(idle), in_scene)) == Result::Good);
+      CHECK(model.counts().left_out == 0);
+      REQUIRE(model.parts().size() == static_cast<size_t>(count));
+      CHECK(model.parts().back().name == "n" + to_string(count - 1));
+      CHECK(model.parts().back().mesh.vertices[0].position.x() == doctest::Approx(count - 1));
+    }
+  }
+  // but not when nearly all that there is to do is of no use: that would take 300 million steps
+  const auto idle = glb(1500, 200001, false);
+  REQUIRE(model.load(idle) == Result::Good);
+  const size_t drawn = model.parts().size();
+  CHECK(drawn > 20);
+  CHECK(drawn < 500);
+  CHECK(model.counts().left_out == 1500 - drawn);
+  CHECK(model.counts().triangles == drawn);
+  size_t wrong = 0;
+  for (size_t i = 0; i < drawn; i++) {
+    const auto &part = model.parts()[i];
+    wrong += part.name != "n" + to_string(i) || part.mesh.triangles.size() != 3 ||
+             std::abs(part.mesh.vertices[1].position.x() - float(i) - 1) > 1e-4f;
+  }
+  CHECK(wrong == 0);
+  // pieces that are not drawn are told at each node, and those beside them are drawn
+  File file;
+  const int at = file.points({V(0, 0, 0), V(1, 0, 0), V(0, 1, 0)});
+  const std::string piece = "{\"attributes\":{\"POSITION\":" + to_string(at) + "}";
+  REQUIRE(model.load(file.glb(nodes(50, true) + ",\"meshes\":[{\"primitives\":[" + piece +
+                              ",\"mode\":1}," + piece + "}," + piece + ",\"mode\":0}," + piece +
+                              "}]}]")) == Result::Good);
+  CHECK(model.parts().size() == 100);
+  CHECK(model.counts().left_out == 100);
+}
+
 TEST_CASE("files that contradict themselves") {
   File file;
   const int points = file.points(kTriangle);
