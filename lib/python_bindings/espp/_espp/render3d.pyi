@@ -30,7 +30,7 @@ class Mesh:
     """
     def __init__(self, vertices: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]], triangles: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], *, normals: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]] | None = None, places: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]] | None = None, colors: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] | None = None) -> None:
         """
-        vertices: up to 65536 points. triangles: the numbers of three of them for each. For each vertex there can be its normal, a unit vector, its place on a texture, 0 to 1 each way, and its color, as rgb565() makes it. Without normals the light does not reach it, so draw it with lit=False.
+        vertices: up to 16777216 points, and 65536 if it is to be drawn on a microcontroller as well. triangles: the numbers of three of them for each. For each vertex there can be its normal, a unit vector, its place on a texture, 0 to 1 each way, and its color, as rgb565() makes it. Without normals the light does not reach it, so draw it with lit=False.
         """
     def __repr__(self) -> str:
         ...
@@ -131,7 +131,7 @@ class Renderer:
     """
     def __init__(self, width: typing.SupportsInt | typing.SupportsIndex = 320, height: typing.SupportsInt | typing.SupportsIndex = 240, *, strip_height: typing.SupportsInt | typing.SupportsIndex = 40, max_vertices: typing.SupportsInt | typing.SupportsIndex = 2048, max_triangles: typing.SupportsInt | typing.SupportsIndex = 2048, max_meshes: typing.SupportsInt | typing.SupportsIndex = 128, background: typing.SupportsInt | typing.SupportsIndex | None = 0, swap_bytes: bool = False) -> None:
         """
-        background: the color where there is nothing, or None. swap_bytes: whether render() gives the high byte of a pixel first, as most displays want it.
+        background: the color where there is nothing, or None, which is black here. swap_bytes: whether render() gives the high byte of a pixel first, as most displays want it.
         """
     def begin(self, camera: Camera, *, light: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.4000000059604645, 0.800000011920929, 0.44999998807907104), ambient: typing.SupportsFloat | typing.SupportsIndex = 0.3499999940395355) -> None:
         """
@@ -155,13 +155,13 @@ class Renderer:
         """
         How many lines a strip has
         """
-    def picture(self) -> bytes:
+    def picture(self, *, threads: typing.SupportsInt | typing.SupportsIndex = 0) -> bytes:
         """
-        All of the picture: red, green and blue for each pixel, a byte each.
+        All of the picture: red, green and blue for each pixel, a byte each. threads: how many make it, or 0 for as many as it is worth. Other threads of python go on meanwhile.
         """
     def render(self, strip: typing.SupportsInt | typing.SupportsIndex) -> bytes:
         """
-        One strip of the picture: two bytes for each pixel, as rgb565() has it.
+        One strip of the picture: two bytes for each pixel, as rgb565() has it. Other threads of python go on meanwhile, and can each make another strip.
         """
     @property
     def counts(self) -> Counts:

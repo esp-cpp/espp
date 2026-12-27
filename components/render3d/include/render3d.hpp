@@ -32,6 +32,8 @@ namespace render3d {
  * It allocates only when it is made, and takes the memory that Config says, or what it is given.
  * What does not fit into that is left out, and counted in Counts::left_out.
  *
+ * On a computer it is the same, but there can be more in a picture, for which Config has to say so.
+ *
  * \section render3d_ex1 Example
  * \snippet render3d_example.cpp render3d example
  */
@@ -39,13 +41,14 @@ class Renderer {
 public:
   /// What a renderer is made for.
   struct Config {
-    int width{320};            ///< of the picture, pixels, up to 2048
-    int height{240};           ///< of the picture, pixels, up to 2048
-    int strip_height{40};      ///< lines in a strip, for up to 250 strips; the last may have fewer
-    size_t max_vertices{2048}; ///< of all that is in view, 24 bytes each, up to 65536
-    /// Of all that is in view and faces the camera, 8 bytes each.
+    int width{320};       ///< of the picture, pixels, up to 2048
+    int height{240};      ///< of the picture, pixels, up to 2048
+    int strip_height{40}; ///< lines in a strip, for up to 250 strips; the last may have fewer
+    /// Of all that is in view, 24 bytes each, up to 65536, or 16 million on a computer.
+    size_t max_vertices{2048};
+    /// Of all that is in view and faces the camera, 8 bytes each, or 16 on a computer.
     size_t max_triangles{2048};
-    size_t max_meshes{128}; ///< how many things there are in view, 30 bytes each
+    size_t max_meshes{128}; ///< how many things there are in view, 30 bytes each, or some more
     /// The color where there is nothing. Without one the strip is drawn over what is in it, with
     /// the low byte of a pixel first.
     std::optional<uint16_t> background{0};
@@ -146,7 +149,7 @@ private:
     std::array<float, 3> shade{};
   };
   struct Triangle {
-    std::array<uint16_t, 3> points{};
+    std::array<detail::Number, 3> points{};
     uint8_t first{0}, last{0}; ///< the strips it is in
   };
   /// What the pixels of a triangle are made of.
@@ -167,8 +170,8 @@ private:
   void set_up(std::span<std::byte> memory);
   Corner corner(const Drawing &drawing, size_t vertex) const;
   Point project(const Corner &from, float most_beside) const;
-  void cut(const Drawing &drawing, const std::array<uint16_t, 3> &triangle);
-  void put(const Drawing &drawing, const std::array<uint16_t, 3> &points);
+  void cut(const Drawing &drawing, const std::array<detail::Number, 3> &triangle);
+  void put(const Drawing &drawing, const std::array<detail::Number, 3> &points);
   void fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const;
   template <bool kShaded>
   static void draw_colored(const Surface &surface, const Start &start, int count);
@@ -181,7 +184,7 @@ private:
   Point *points_{nullptr};
   Triangle *triangles_{nullptr};
   Batch *batches_{nullptr};
-  uint16_t *order_{nullptr}; ///< the batches, the nearest first
+  detail::Number *order_{nullptr}; ///< the batches, the nearest first
   size_t points_used_{0}, triangles_used_{0}, batches_used_{0};
   Counts counts_{};
 

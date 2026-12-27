@@ -82,7 +82,8 @@ This section gives a brief overview of what the scripts in this folder do.
   double, and what is not a shape. Part of the wheel test command.
 - `render3d_test.py`: Self-checking test of the bindings that draw in 3D
   (`espp.render3d`, `espp.gltf`, `espp.png`): what is to be seen of simple things,
-  strips against the whole picture, textures with holes, the shapes of
+  strips against the whole picture, several threads, more vertices than a
+  microcontroller can have, textures with holes, the shapes of
   `espp.collision`, models from files and from bytes, pictures that a python
   function decodes, and what cannot be read. Part of the wheel test command.
 - `render_model.py`: Draws a 3D model (`.glb`, `.gltf`) into a PNG file with the

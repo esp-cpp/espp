@@ -14,7 +14,10 @@ import pathlib
 import struct
 import sys
 import tempfile
+import threading
+import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import espp
 
@@ -241,6 +244,14 @@ check(seen(mesh=square, frame=collision.Frame3f(rotation=(0, 0, 1, 0))) == seen(
 check(render3d.Renderer().width == 320 and render3d.Renderer().height == 240, "the default size")
 black = render3d.Renderer(64, 48, background=None)
 check(seen(renderer=black, frame=collision.Frame3f((0, 0, 99))) == bytes(3 * 64 * 48), "no background")
+# (and what is in one strip is not to be seen in others)
+black = render3d.Renderer(64, 48, strip_height=5, background=None)
+black.begin(view.camera)
+black.draw(square, collision.Frame3f((0, 1.8, 0)), color=RED, lit=False)
+red = bytes(v for i in range(black.strips) for pixel in struct.unpack(f"<{64 * black.lines(i)}H", black.render(i))
+            for v in ((255, 0, 0) if pixel == RED else (0, 0, 0)))
+check(0 < sum(red) < 255 * 64 * 24, "a part of the picture is red")
+check(all(black.picture(threads=n) == red for n in (0, 1, 1, 2, 3, 10)), "no background round it")
 
 # --- shapes, with everything that they take ----------------------------------------------
 
@@ -343,6 +354,209 @@ more = [gltf.load(path.read_bytes(), scale=0.1 + 0.01 * i, largest_texture=64) f
 check(part.name == "body" and part.vertices > 0 and part.triangles == 182, "a part without its model")
 check(r.picture() == pictures[0], "a picture of a model that nothing else keeps")
 del more, others
+
+
+# several threads make the same picture, whatever its size is
+for width, height, lines, swap in ((64, 48, 10, False), (333, 257, 7, True), (900, 700, 64, False), (50, 1, 1, True)):
+    large = render3d.Renderer(width, height, strip_height=lines, swap_bytes=swap, max_vertices=20000,
+                              max_triangles=20000)
+    large.begin(view.camera, light=(1, 2, 3))
+    for i in range(30):
+        large.draw(rocket, collision.Frame3f((math.sin(i), math.cos(2 * i), -i / 9)))
+    alone = large.picture(threads=1)
+    check(len(alone) == 3 * width * height, f"a picture of {width} x {height}")
+    check(all(large.picture(threads=n) == alone for n in (0, 2, 3, 8, 1000)), f"{width} x {height} with more threads")
+    with ThreadPoolExecutor(4) as pool:
+        strips = b"".join(pool.map(large.render, range(large.strips)))
+    colors = (strips[i] << 8 | strips[i + 1] if swap else strips[i + 1] << 8 | strips[i]
+              for i in range(0, len(strips), 2))
+    check(alone == bytes(v for c in colors
+                         for v in ((c >> 11) * 255 // 31, (c >> 5 & 63) * 255 // 63, (c & 31) * 255 // 31)),
+          f"strips of {width} x {height} from threads of python")
+
+# others go on while one is made: this one is never kept waiting for most of the time that it takes.
+# (The computer may do so if it has a lot else to do, so it may take a few times.)
+large = render3d.Renderer(2048, 2048, strip_height=2048)
+large.begin(view.camera)
+for i in range(60):
+    large.draw(square, collision.Frame3f((0, 0, 0.01 * i)), texture=render3d.Texture(1, 1, bytes(4)))
+
+
+def longest_wait(make):
+    """How long this thread had to wait while another made a picture, and how long that took."""
+    took = []
+
+    def make_one():
+        start = time.perf_counter()
+        make()
+        took.append(time.perf_counter() - start)
+
+    maker = threading.Thread(target=make_one)
+    last, longest = time.perf_counter(), 0
+    maker.start()
+    while not took:
+        now = time.perf_counter()
+        last, longest = now, max(longest, now - last)
+    maker.join()
+    return longest, took[0]
+
+
+for name, make in (("picture()", lambda: large.picture(threads=1)), ("render()", lambda: large.render(0))):
+    waits = []
+    while len(waits) < 20 and not any(longest < took / 3 for longest, took in waits):
+        waits.append(longest_wait(make))
+    check(any(longest < took / 3 for longest, took in waits), f"python goes on during {name}: {waits}")
+
+# The next picture waits until the one before is made, since that looks at its textures: these are
+# beside each other, so that each is looked at, and nothing else keeps them.
+
+
+def textures(color):
+    return [render3d.Texture(256, 256, bytes((color, i, 0, 255)) * 65536) for i in range(64)]
+
+
+def many_squares():
+    large.begin(view.camera)
+    for i, texture in enumerate(textures(255)):
+        large.draw(square, collision.Frame3f((i % 8 - 3.5, i // 8 - 3.5, -5)), texture=texture, lit=False)
+
+
+many_squares()
+expected = large.render(0)
+check(len(set(zip(expected[::2], expected[1::2]))) >= 16, "each has another texture")
+start = time.perf_counter()
+large.render(0)
+took = time.perf_counter() - start
+many_squares()
+for make in (lambda: large.render(0), lambda: large.picture(threads=1)):
+    expected = make()
+    for i in range(5):
+        many_squares()
+        found = []
+        maker = threading.Thread(target=lambda into, how: into.append(how()), args=(found, make))
+        maker.start()
+        time.sleep(took * i / 5)
+        large.begin(view.camera)
+        others = textures(0)  # where those of the picture were, if they are gone
+        maker.join()
+        nothing = found[0] == bytes(len(expected))  # (it was begun before)
+        check(nothing or found[0] == expected, "a picture is made to its end before the next one begins")
+    many_squares()
+del others
+
+
+def share_of_time(*what_others_do):
+    """How much of the time this thread goes on while others do that, again and again."""
+    end = time.perf_counter() + 0.15
+
+    def until_the_end(what):
+        while time.perf_counter() < end:
+            what()
+
+    others = [threading.Thread(target=until_the_end, args=(what,)) for what in what_others_do]
+    for other in others:
+        other.start()
+    went_on, last = 0, time.perf_counter()
+    start = last
+    while last < end:
+        now = time.perf_counter()
+        went_on += now - last if now - last < 0.001 else 0  # (else it had to wait)
+        last = now
+    for other in others:
+        other.join()
+    return went_on / (last - start)
+
+
+def a_picture():
+    large.picture(threads=1)
+
+
+def the_next():
+    large.begin(view.camera)
+
+
+# Who waits for a picture, to begin the next one, does not keep others from going on: they get at
+# least half as far as when nobody waits, however busy the computer is. (They take turns of 0.2 ms
+# here and not of 5 ms, so that it is seen who waits.)
+turns = sys.getswitchinterval()
+sys.setswitchinterval(0.0002)
+shares = []
+while len(shares) < 10 and not any(share > 0.5 * alone for share, alone in shares):
+    shares.append((share_of_time(a_picture, the_next), share_of_time(a_picture)))
+sys.setswitchinterval(turns)
+check(any(share > 0.5 * alone for share, alone in shares), f"python goes on while begin() waits: {shares}")
+
+# and what they do to the same renderer waits for its turn, and does no harm
+failed = []
+
+
+def in_a_thread(what):
+    try:
+        for i in range(60):
+            what(i)
+    except Exception as error:
+        failed.append(error)
+
+
+def another_scene(i):
+    large.begin(view.camera)
+    for k in range(5):
+        large.draw(rocket, collision.Frame3f((k - 2, 0, 0)))
+        large.draw(square, texture=render3d.Texture(64, 64, bytes((i, k, 0, 255)) * 64 * 64))
+
+
+large = render3d.Renderer(200, 150, strip_height=16, max_vertices=20000, max_triangles=20000)
+makers = [threading.Thread(target=in_a_thread, args=(what,)) for what in (
+    another_scene, another_scene, lambda i: large.begin(view.camera), lambda i: large.picture(threads=3),
+    lambda i: large.render(i % large.strips), lambda i: large.picture())]
+for maker in makers:
+    maker.start()
+for maker in makers:
+    maker.join()
+check(not failed, f"threads with one renderer: {failed}")
+another_scene(1)
+once = large.picture()
+another_scene(1)
+check(large.picture() == once and large.counts.left_out == 0, "and it is as good as before")
+
+# more vertices than a microcontroller can have, in one mesh and in several
+SIDE = 300
+points = [(x / (SIDE - 1) * 3 - 1.5, y / (SIDE - 1) * 3 - 1.5, 0.1 * math.sin(x / 20))
+          for y in range(SIDE) for x in range(SIDE)]
+
+
+def squares(rows):
+    """The triangles between that many rows of points."""
+    return [i + k for y in range(rows - 1) for i in range(y * SIDE, y * SIDE + SIDE - 1)
+            for k in (0, 1, SIDE + 1, 0, SIDE + 1, SIDE)]
+
+
+field = render3d.Mesh(points, squares(SIDE), colors=[render3d.rgb565(i % 251, i // 353, 99) for i in range(SIDE**2)])
+large = render3d.Renderer(160, 120, max_vertices=100000, max_triangles=200000)
+large.begin(view.camera)
+check(large.draw(field, lit=False) and large.counts.left_out == 0, "a mesh of 90000 vertices")
+check(large.counts.vertices == SIDE**2 and max(field.triangles) == SIDE**2 - 1, "all of them")
+whole = large.picture()
+large.begin(view.camera)
+for first, rows in ((0, 100), (99, 100), (198, 102)):
+    large.draw(render3d.Mesh(points[first * SIDE : (first + rows) * SIDE], squares(rows),
+                             colors=field.colors[first * SIDE : (first + rows) * SIDE]), lit=False)
+check(large.picture() == whole and large.counts.vertices == (SIDE + 2) * SIDE, "the same from three of them")
+numbers = struct.pack(f"<{3 * SIDE**2}f", *(v for p in points for v in p))
+corners = struct.pack(f"<{6 * (SIDE - 1) ** 2}I", *field.triangles)
+text = ('{"asset":{"version":"2.0"},"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},'
+        '"indices":1}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":%d,"type":"VEC3"},'
+        '{"bufferView":1,"componentType":5125,"count":%d,"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteLength":%d},'
+        '{"buffer":0,"byteOffset":%d,"byteLength":%d}],"buffers":[{"byteLength":%d}]}'
+        % (SIDE**2, len(corners) // 4, len(numbers), len(numbers), len(corners), len(numbers + corners))).encode()
+text += b" " * (-len(text) % 4)
+file = struct.pack("<4sII", b"glTF", 2, 28 + len(text + numbers + corners))
+file += struct.pack("<I4s", len(text), b"JSON") + text
+file += struct.pack("<I4s", len(numbers + corners), b"BIN\0") + numbers + corners
+model = gltf.load(file)
+check(model.counts.vertices == SIDE**2 and model.counts.triangles == 2 * (SIDE - 1) ** 2, "a model as large")
+large.begin(view.camera)
+check(large.draw(model) and large.counts.vertices == SIDE**2 and large.counts.left_out == 0, "is drawn as well")
 
 
 def glb(picture, kind, name="W\\u00fcrfel", version="2.0", mode=4):
@@ -464,7 +678,7 @@ with tempfile.TemporaryDirectory() as folder:
     (pathlib.Path(folder) / "points.bin").write_bytes(struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0))
     check(gltf.load_file(file).counts.triangles == 1, "with it")
 check(raises(ValueError, lambda: render3d.Renderer(0, 10)), "a renderer without a size")
-check(raises(ValueError, lambda: render3d.Renderer(max_vertices=70000)), "one for too many vertices")
+check(raises(ValueError, lambda: render3d.Renderer(max_vertices=2**24 + 1)), "one for too many vertices")
 check(raises(ValueError, lambda: render3d.Camera((1, 2, 3), (1, 2, 3))), "a camera that looks nowhere")
 check(raises(ValueError, lambda: render3d.Camera((0, 0, 1), (0, 0, 0), nearest=0)), "a camera with no nearest")
 check(raises(ValueError, lambda: render3d.Texture(3, 2, bytes(24))), "a texture of three pixels")
@@ -473,7 +687,9 @@ check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 3, [0, 1, 3])), "a 
 check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 3, [0, 1])), "two corners")
 for wrong in (dict(colors=[1]), dict(normals=[(0, 0, 1)]), dict(places=[(0, 0)] * 4)):
     check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 3, [0, 1, 2], **wrong)), f"not one for each: {wrong}")
-check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 65537, [0, 1, 2])), "too many vertices")
+check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 3, [0, 1, 65536])), "a corner far beyond them")
+check(raises(TypeError, lambda: render3d.Mesh([(0, 0, 0)] * 3, [0, 1, 2**32])), "one that is no number of a vertex")
+check(raises(ValueError, lambda: view.renderer.picture(threads=-1)), "fewer than no threads")
 check(raises(TypeError, lambda: render3d.make_shape(None)), "no shape")
 check(raises(TypeError, lambda: view.begin().draw(None)), "nothing to draw")
 for thing in (box, view.renderer, rocket, body, info, render3d.Texture(2, 2, four)):

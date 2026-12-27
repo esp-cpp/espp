@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
@@ -20,10 +21,13 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -58,16 +62,28 @@ struct Texture {
 };
 /// A mesh with its own vertices.
 struct Mesh {
-  render3d::Shape shape{};
-  std::vector<uint16_t> colors{};
-  render3d::Mesh mesh() const {
-    return render3d::Mesh::of(shape.vertices, shape.triangles, colors);
-  }
+  Mesh(std::vector<render3d::Vertex> vertices, std::vector<uint32_t> triangles,
+       std::vector<uint16_t> colors)
+      : vertices(std::move(vertices))
+      , triangles(std::move(triangles))
+      , colors(std::move(colors))
+      , look(render3d::Mesh::of(this->vertices, this->triangles, this->colors)) {}
+  Mesh(const Mesh &) = delete;
+  Mesh &operator=(const Mesh &) = delete;
+
+  const std::vector<render3d::Vertex> vertices;
+  const std::vector<uint32_t> triangles;
+  const std::vector<uint16_t> colors;
+  const render3d::Mesh look; ///< it looks at those
 };
 /// A renderer, and what it looks at until the next picture begins.
 struct Renderer {
   render3d::Renderer renderer;
   std::vector<std::shared_ptr<const void>> kept{};
+  /// Strips are made without python's lock, so another thread could begin the next picture
+  /// meanwhile: begin() and draw() have to wait for this one. Who has this one must never wait for
+  /// python's, or two threads would wait for each other: see to_change().
+  std::shared_mutex in_use{};
   explicit Renderer(const render3d::Renderer::Config &config)
       : renderer(config) {}
 };
@@ -143,7 +159,7 @@ std::shared_ptr<Texture> make_texture(int width, int height, Bytes pixels, bool 
 }
 
 std::shared_ptr<Mesh> make_mesh(const std::vector<Point> &vertices,
-                                const std::vector<uint16_t> &triangles,
+                                const std::vector<uint32_t> &triangles,
                                 const std::optional<std::vector<Point>> &normals,
                                 const std::optional<std::vector<Place>> &places,
                                 const std::optional<std::vector<uint16_t>> &colors) {
@@ -155,71 +171,140 @@ std::shared_ptr<Mesh> make_mesh(const std::vector<Point> &vertices,
   check(normals, "normals");
   check(places, "places on the texture");
   check(colors, "colors");
-  if (vertices.size() > 65536)
-    throw std::invalid_argument("a mesh has up to 65536 vertices");
+  if (vertices.size() > render3d::kMostVertices)
+    throw std::invalid_argument(
+        fmt::format("a mesh has up to {} vertices", render3d::kMostVertices));
   if (triangles.size() % 3 != 0)
     throw std::invalid_argument("each triangle has three corners");
   if (std::any_of(triangles.begin(), triangles.end(),
-                  [&](uint16_t i) { return i >= vertices.size(); }))
+                  [&](uint32_t i) { return i >= vertices.size(); }))
     throw std::invalid_argument("a triangle has a corner that is no vertex");
-  auto mesh = std::make_shared<Mesh>();
-  mesh->shape.vertices.resize(vertices.size());
-  mesh->shape.triangles = triangles;
-  if (colors)
-    mesh->colors = *colors;
+  std::vector<render3d::Vertex> made(vertices.size());
   for (size_t i = 0; i < vertices.size(); i++) {
-    render3d::Vertex &vertex = mesh->shape.vertices[i];
+    render3d::Vertex &vertex = made[i];
     vertex.position = from(vertices[i]);
     if (normals)
       vertex.normal = from((*normals)[i]);
     if (places)
       std::tie(vertex.u, vertex.v) = (*places)[i];
   }
-  return mesh;
+  return std::make_shared<Mesh>(std::move(made), triangles,
+                                colors.value_or(std::vector<uint16_t>{}));
 }
 std::shared_ptr<Mesh> mesh_of(render3d::Shape shape) {
-  auto mesh = std::make_shared<Mesh>();
-  mesh->shape = std::move(shape);
-  return mesh;
+  return std::make_shared<Mesh>(
+      std::move(shape.vertices),
+      std::vector<uint32_t>(shape.triangles.begin(), shape.triangles.end()),
+      std::vector<uint16_t>{});
 }
 
 /// Something of each vertex.
 template <typename T> std::vector<T> values_of(const Mesh &mesh, const auto &what) {
-  std::vector<T> values(mesh.shape.vertices.size());
-  std::transform(mesh.shape.vertices.begin(), mesh.shape.vertices.end(), values.begin(), what);
+  std::vector<T> values(mesh.vertices.size());
+  std::transform(mesh.vertices.begin(), mesh.vertices.end(), values.begin(), what);
   return values;
 }
 
-/// Low byte first, as they are in the memory of a microcontroller.
-py::bytes bytes_of(std::span<const uint16_t> pixels) {
-  std::string bytes;
-  bytes.reserve(2 * pixels.size());
-  for (const uint16_t pixel : pixels) {
-    bytes += static_cast<char>(pixel & 0xff);
-    bytes += static_cast<char>(pixel >> 8);
+/// Wait until no strips of a renderer are made any more, with python's lock before and after that,
+/// but not meanwhile, so that other threads go on.
+std::unique_lock<std::shared_mutex> to_change(Renderer &r) {
+  std::unique_lock lock(r.in_use, std::try_to_lock);
+  while (!lock.owns_lock()) {
+    {
+      const py::gil_scoped_release release;
+      const std::unique_lock wait(r.in_use); // (and let it go before python's lock is taken)
+    }
+    lock.try_lock();
   }
-  return bytes;
+  return lock;
 }
-std::vector<uint16_t> render(const render3d::Renderer &renderer, size_t strip) {
+
+/// Bytes that are still to be written, which only who has just made them may do.
+py::bytes empty_bytes(size_t size) { return py::bytes(static_cast<const char *>(nullptr), size); }
+uint8_t *writable(const py::bytes &bytes) {
+  return reinterpret_cast<uint8_t *>(PyBytes_AS_STRING(bytes.ptr()));
+}
+
+/// A strip as a microcontroller has it in its memory: the low byte first.
+py::bytes render(Renderer &r, size_t strip) {
+  const render3d::Renderer &renderer = r.renderer;
   if (strip >= renderer.strips())
     throw py::index_error(fmt::format("there are {} strips", renderer.strips()));
   const size_t count =
       static_cast<size_t>(renderer.lines(strip)) * static_cast<size_t>(renderer.config().width);
-  std::vector<uint16_t> pixels(count), depths(count);
-  renderer.render(strip, pixels, depths);
-  return pixels;
-}
-py::bytes picture_of(const render3d::Renderer &renderer) {
-  std::string bytes;
-  bytes.reserve(renderer.strips() * renderer.strip_pixels() * 3);
-  for (size_t strip = 0; strip < renderer.strips(); strip++) {
-    for (uint16_t pixel : render(renderer, strip)) {
-      if (renderer.config().swap_bytes)
-        pixel = static_cast<uint16_t>(pixel << 8 | pixel >> 8);
-      bytes += static_cast<char>((pixel >> 11) * 255 / 31);
-      bytes += static_cast<char>((pixel >> 5 & 63) * 255 / 63);
-      bytes += static_cast<char>((pixel & 31) * 255 / 31);
+  auto bytes = empty_bytes(2 * count);
+  uint8_t *const to = writable(bytes);
+  {
+    const py::gil_scoped_release release;
+    std::vector<uint16_t> pixels(count), depths(count);
+    {
+      const std::shared_lock lock(r.in_use);
+      renderer.render(strip, pixels, depths);
     }
+    for (size_t i = 0; i < count; i++) {
+      to[2 * i] = static_cast<uint8_t>(pixels[i] & 0xff);
+      to[2 * i + 1] = static_cast<uint8_t>(pixels[i] >> 8);
+    }
+  }
+  return bytes;
+}
+
+/// How many threads it takes to make a picture.
+size_t threads_for(const render3d::Renderer &renderer, int wanted) {
+  if (wanted < 0)
+    throw std::invalid_argument("there cannot be fewer than no threads");
+  auto threads = static_cast<size_t>(wanted);
+  if (threads == 0) {
+    // (it takes about 0.02 ms to start one, in which another makes some 10000 pixels)
+    constexpr size_t kWorthIt = 40000;
+    const auto &config = renderer.config();
+    const size_t pixels = static_cast<size_t>(config.width) * static_cast<size_t>(config.height);
+    threads = std::min<size_t>(std::thread::hardware_concurrency(), 1 + pixels / kWorthIt);
+  }
+  return std::clamp<size_t>(threads, 1, renderer.strips());
+}
+/// All of it, with a byte for each color.
+py::bytes picture_of(Renderer &r, int wanted_threads) {
+  const render3d::Renderer &renderer = r.renderer;
+  const auto &config = renderer.config();
+  const size_t threads = threads_for(renderer, wanted_threads), size = renderer.strip_pixels(),
+               width = static_cast<size_t>(config.width);
+  auto bytes = empty_bytes(3 * width * static_cast<size_t>(config.height));
+  uint8_t *const to = writable(bytes);
+  {
+    const py::gil_scoped_release release;
+    std::vector<uint16_t> buffers(2 * threads * size); // (a thread must not run out of memory)
+    std::atomic<size_t> next{0};
+    const auto work = [&](size_t which) {
+      const auto pixels = std::span(buffers).subspan(2 * which * size, size),
+                 depths = std::span(buffers).subspan((2 * which + 1) * size, size);
+      for (size_t strip = next++; strip < renderer.strips(); strip = next++) {
+        if (!config.background) // what is in there from the strip before would be seen
+          std::fill(pixels.begin(), pixels.end(), uint16_t(0));
+        renderer.render(strip, pixels, depths);
+        const size_t count = static_cast<size_t>(renderer.lines(strip)) * width;
+        uint8_t *at = to + 3 * static_cast<size_t>(renderer.first_line(strip)) * width;
+        for (size_t i = 0; i < count; i++, at += 3) {
+          const auto pixel = static_cast<uint32_t>(
+              config.swap_bytes ? (pixels[i] << 8 | pixels[i] >> 8) & 0xffff : pixels[i]);
+          at[0] = static_cast<uint8_t>((pixel >> 11) * 255 / 31);
+          at[1] = static_cast<uint8_t>((pixel >> 5 & 63) * 255 / 63);
+          at[2] = static_cast<uint8_t>((pixel & 31) * 255 / 31);
+        }
+      }
+    };
+    std::vector<std::thread> others;
+    others.reserve(threads - 1);
+    const std::shared_lock lock(r.in_use);
+    try {
+      while (others.size() + 1 < threads)
+        others.emplace_back(work, others.size() + 1);
+    } catch (...) {
+      // there can be no more, so those that there are do it all
+    }
+    work(0);
+    for (std::thread &other : others)
+      other.join();
   }
   return bytes;
 }
@@ -249,7 +334,8 @@ void bind_render3d(py::module &m) {
       .def(py::init(&make_mesh), py::arg("vertices"), py::arg("triangles"), py::kw_only(),
            py::arg("normals") = py::none(), py::arg("places") = py::none(),
            py::arg("colors") = py::none(),
-           "vertices: up to 65536 points. triangles: the numbers of three of them for each. For "
+           "vertices: up to 16777216 points, and 65536 if it is to be drawn on a microcontroller "
+           "as well. triangles: the numbers of three of them for each. For "
            "each vertex there can be its normal, a unit vector, its place on a texture, 0 to 1 "
            "each way, "
            "and its color, as rgb565() makes it. Without normals the light does not reach it, so "
@@ -261,7 +347,7 @@ void bind_render3d(py::module &m) {
           },
           "Where its vertices are (a copy)")
       .def_property_readonly(
-          "triangles", [](const Mesh &mesh) { return mesh.shape.triangles; },
+          "triangles", [](const Mesh &mesh) { return mesh.triangles; },
           "Three vertices for each (a copy)")
       .def_property_readonly(
           "normals",
@@ -282,13 +368,13 @@ void bind_render3d(py::module &m) {
           },
           "The color of each vertex (a copy), or None")
       .def_property_readonly(
-          "center", [](const Mesh &mesh) { return to(mesh.mesh().center); },
+          "center", [](const Mesh &mesh) { return to(mesh.look.center); },
           "The middle of a sphere round it")
       .def_property_readonly(
-          "radius", [](const Mesh &mesh) { return mesh.mesh().radius; }, "And how large that is")
+          "radius", [](const Mesh &mesh) { return mesh.look.radius; }, "And how large that is")
       .def("__repr__", [](const Mesh &mesh) {
-        return fmt::format("<render3d.Mesh: {} vertices, {} triangles>", mesh.shape.vertices.size(),
-                           mesh.shape.triangles.size() / 3);
+        return fmt::format("<render3d.Mesh: {} vertices, {} triangles>", mesh.vertices.size(),
+                           mesh.triangles.size() / 3);
       });
 
   m.def(
@@ -382,7 +468,7 @@ void bind_render3d(py::module &m) {
              if (!made->renderer.is_valid())
                throw std::invalid_argument(
                    "the sizes make no sense: 1 to 2048 pixels each way, in up to 250 strips, "
-                   "with 3 to 65536 vertices, and 1 to 16777216 triangles and 65536 meshes");
+                   "with 3 to 16777216 vertices, and 1 to as many triangles and meshes");
              return made;
            }),
            py::arg("width") = 320, py::arg("height") = 240, py::kw_only(),
@@ -390,11 +476,13 @@ void bind_render3d(py::module &m) {
            py::arg("max_triangles") = 2048, py::arg("max_meshes") = 128,
            py::arg("background") = std::optional<uint16_t>(uint16_t(0)),
            py::arg("swap_bytes") = false,
-           "background: the color where there is nothing, or None. swap_bytes: whether render() "
+           "background: the color where there is nothing, or None, which is black here. "
+           "swap_bytes: whether render() "
            "gives the high byte of a pixel first, as most displays want it.")
       .def(
           "begin",
           [](Renderer &r, const render3d::Camera &camera, const Point &light, float ambient) {
+            const auto lock = to_change(r);
             r.renderer.begin(camera, {.direction = from(light), .ambient = ambient});
             r.kept.clear();
           },
@@ -407,9 +495,10 @@ void bind_render3d(py::module &m) {
           "draw",
           [](Renderer &r, const Mesh &mesh, const std::optional<Frame> &frame,
              const std::shared_ptr<Texture> &texture, uint16_t color, bool lit, bool two_sided) {
+            const auto lock = to_change(r);
             if (texture != nullptr)
               r.kept.push_back(texture); // it is looked at when the strips are made
-            return r.renderer.draw(mesh.mesh(), frame.value_or(Frame{}),
+            return r.renderer.draw(mesh.look, frame.value_or(Frame{}),
                                    {.texture = texture != nullptr ? &texture->look : nullptr,
                                     .color = color,
                                     .lit = lit,
@@ -425,6 +514,7 @@ void bind_render3d(py::module &m) {
           "draw",
           [](Renderer &r, const std::shared_ptr<gltf::Model> &model,
              const std::optional<Frame> &frame) {
+            const auto lock = to_change(r);
             r.kept.push_back(model);
             return model->draw(r.renderer, frame.value_or(Frame{}));
           },
@@ -438,14 +528,12 @@ void bind_render3d(py::module &m) {
       .def(
           "lines", [](const Renderer &r, size_t strip) { return r.renderer.lines(strip); },
           py::arg("strip"), "How many lines a strip has")
-      .def(
-          "render",
-          [](const Renderer &r, size_t strip) { return bytes_of(render(r.renderer, strip)); },
-          py::arg("strip"),
-          "One strip of the picture: two bytes for each pixel, as rgb565() has it.")
-      .def(
-          "picture", [](const Renderer &r) { return picture_of(r.renderer); },
-          "All of the picture: red, green and blue for each pixel, a byte each.")
+      .def("render", &render, py::arg("strip"),
+           "One strip of the picture: two bytes for each pixel, as rgb565() has it. Other threads "
+           "of python go on meanwhile, and can each make another strip.")
+      .def("picture", &picture_of, py::kw_only(), py::arg("threads") = 0,
+           "All of the picture: red, green and blue for each pixel, a byte each. threads: how many "
+           "make it, or 0 for as many as it is worth. Other threads of python go on meanwhile.")
       .def_property_readonly(
           "counts", [](const Renderer &r) { return r.renderer.counts(); },
           "What there was to do since begin()")

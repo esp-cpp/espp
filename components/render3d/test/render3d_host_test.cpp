@@ -16,6 +16,7 @@
 #include <numbers>
 #include <numeric>
 #include <random>
+#include <ranges>
 #include <thread>
 #include <vector>
 
@@ -27,6 +28,7 @@
 using espp::Quaternion;
 using espp::render3d::Camera;
 using espp::render3d::Frame;
+using espp::render3d::kMostVertices;
 using espp::render3d::Light;
 using espp::render3d::Material;
 using espp::render3d::Mesh;
@@ -893,12 +895,180 @@ TEST_CASE("what does not fit is left out, and counted") {
   CHECK(both.left_out == 0);
 }
 
+/// A part of a field of waves, seen from above: some of its rows, with their own vertices.
+template <typename Number> struct Field {
+  static constexpr int kSide = 300; ///< vertices, so there are 90000 in all
+  std::vector<Vertex> vertices{};
+  std::vector<Number> triangles{};
+  std::vector<uint16_t> colors{};
+  Field(int first, int last) {
+    for (int row = first; row <= last; row++) {
+      for (int i = 0; i < kSide; i++) {
+        const float x = float(i) / (kSide - 1) * 2 - 1, z = float(row) / (kSide - 1) * 2 - 1;
+        vertices.push_back({.position = V(x, 0.02f * std::sin(9 * x + 5 * z), z)});
+        colors.push_back(static_cast<uint16_t>((row * 7 & 31) << 11 | (i * 5 & 63) << 5 | 1));
+        if (i == 0 || row == first)
+          continue;
+        const auto d = static_cast<int>(vertices.size()) - 1, c = d - 1, b = d - kSide, a = b - 1;
+        for (const int corner : {a, c, d, a, d, b})
+          triangles.push_back(static_cast<Number>(corner));
+      }
+    }
+  }
+  Thing thing() const {
+    return {.mesh = Mesh::of(vertices, triangles, colors), .material = {.lit = false}};
+  }
+};
+
+TEST_CASE("more vertices than 16 bits can count") {
+  constexpr bool kMany = espp::render3d::kManyVertices;
+  auto config = config_of(120, 120, 25);
+  config.max_vertices = kMany ? 100000 : 65536;
+  config.max_triangles = 200000;
+  Scene scene{.camera = camera_at(V(0, 2.5f, 0.3f))};
+  const std::array<Field<uint16_t>, 3> pieces{Field<uint16_t>(0, 100), Field<uint16_t>(100, 200),
+                                              Field<uint16_t>(200, 299)};
+  // they are beside each other in the picture, so it is that of each of them by itself
+  Picture expected;
+  for (const auto &piece : pieces) {
+    scene.things = {piece.thing()};
+    const auto alone = draw(scene, config);
+    CHECK(alone.counts.left_out == 0);
+    if (expected.pixels.empty())
+      expected = alone;
+    for (size_t i = 0; i < alone.pixels.size(); i++) {
+      if (alone.pixels[i] != kNothing)
+        expected.pixels[i] = alone.pixels[i];
+    }
+  }
+  const auto to_be_seen = std::count_if(expected.pixels.begin(), expected.pixels.end(),
+                                        [](uint16_t p) { return p != kNothing; });
+  CHECK(to_be_seen > 5000);
+  scene.things = {pieces[0].thing(), pieces[1].thing(), pieces[2].thing()};
+  const auto together = draw(scene, config);
+  // what there is no room for is told
+  CHECK(together.counts.left_out == (kMany ? 0 : 1));
+  CHECK((differing(together, expected) == 0) == kMany);
+
+  // and all of it in one mesh, which takes numbers of 32 bits
+  const auto in_one = [&](const auto &field) {
+    if constexpr (kMany) {
+      CHECK(field.vertices.size() == 90000);
+      scene.things = {field.thing()};
+      const auto picture = draw(scene, config);
+      CHECK(differing(picture, expected) == 0);
+      CHECK(picture.counts.vertices == 90000);
+      CHECK(picture.counts.triangles == 2 * 299 * 299);
+      CHECK(picture.counts.left_out == 0);
+      // it is a mesh as any other: with a number that there is not, and with those of 16 bits
+      const auto &mesh = scene.things[0].mesh;
+      CHECK(mesh.triangles.size() == field.triangles.size());
+      CHECK(!mesh.triangles.empty());
+      CHECK(std::equal(field.triangles.begin(), field.triangles.end(), mesh.triangles.begin()));
+      auto wrong = field;
+      wrong.triangles[4] = 90000;
+      wrong.triangles[9] = ~0U;
+      scene.things = {wrong.thing()};
+      CHECK(draw(scene, config).counts.triangles == 2 * 299 * 299 - 2);
+      const Field<uint32_t> piece(0, 100);
+      scene.things = {piece.thing()};
+      const auto with_32 = draw(scene, config);
+      scene.things = {pieces[0].thing()};
+      CHECK(differing(with_32, draw(scene, config)) == 0);
+    }
+  };
+  in_one(Field<uint32_t>(0, 299));
+
+  // What is cut at the edges of the view has more vertices, after all the others: a floor that goes
+  // on behind the camera, before and after the rest.
+  if (kMany) {
+    const Shape floor = espp::render3d::make_floor(50, 50, 1, 4);
+    const Thing cut{.mesh = floor.mesh(),
+                    .frame = {.origin = V(0, -0.5f, 0)},
+                    .material = {.color = 0x07e0, .lit = false}};
+    scene.camera = camera_at(V(0, 0.4f, 1.6f), V(0, 0, 0));
+    scene.things = {cut, pieces[0].thing(), pieces[1].thing(), pieces[2].thing()};
+    const auto first = draw(scene, config);
+    CHECK(first.counts.vertices > 90600 + floor.vertices.size());
+    CHECK(first.counts.left_out == 0);
+    CHECK(std::count(first.pixels.begin(), first.pixels.end(), 0x07e0) > 1000);
+    std::rotate(scene.things.begin(), scene.things.begin() + 1, scene.things.end());
+    CHECK(differing(draw(scene, config), first) == 0);
+  }
+  // however the numbers are given
+  constexpr std::array<uint16_t, 3> kThree{0, 1, 2};
+  CHECK(Mesh{.triangles = {kThree.data(), kThree.size()}}.triangles.size() == 3);
+  CHECK(Mesh::of({}, {kThree.data(), 2}).triangles[1] == 1);
+  CHECK(Mesh{}.triangles.empty());
+  static_assert(std::ranges::forward_range<const espp::render3d::Triangles>);
+  static_assert(std::ranges::sized_range<const espp::render3d::Triangles>);
+}
+
+TEST_CASE("the order of many things") {
+  // The nearest is drawn first, but what comes first of those that are as far away. So with things
+  // that are all in the same place it is the first that is to be seen, wherever the others are.
+  const Shape box = espp::render3d::make_box(V(1, 1, 1));
+  const auto config = config_of(40, 30, 10);
+  for (const bool from_behind : {false, true}) {
+    Scene scene{.camera = camera_at(V(3, 4, 5))};
+    for (int i = 0; i < 100; i++) {
+      const float away = float((from_behind ? 99 - i : i) / 10); // ten each
+      scene.things.push_back({.mesh = box.mesh(),
+                              .frame = {.origin = V(-3, -4, -5) * away},
+                              .material = {.color = static_cast<uint16_t>(i), .lit = false}});
+    }
+    const auto all = draw(scene, config);
+    CHECK(all.counts.meshes_drawn == 100);
+    CHECK(all.at(20, 15) == (from_behind ? 90 : 0));
+  }
+  // more things than 16 bits can count, each a triangle: it is as if they were one
+  const auto many = [&](const auto &numbers) {
+    if constexpr (espp::render3d::kManyVertices) {
+      const size_t count = numbers.size() / 3;
+      std::vector<Vertex> vertices;
+      std::vector<uint16_t> colors;
+      for (size_t i = 0; i < count; i++) {
+        const V at(0.01f * float(i % 260) - 1.3f, 0.01f * float(i / 260) - 1.3f, -1e-5f * float(i));
+        for (const V &corner : {V(), V(0.01f, 0, 0), V(0, 0.01f, 0)}) {
+          vertices.push_back({.position = at + corner});
+          colors.push_back(static_cast<uint16_t>(i * 31));
+        }
+      }
+      auto large = config_of(800, 800, 100); // (so large that each of them has a pixel)
+      large.max_vertices = numbers.size();
+      large.max_triangles = large.max_meshes = count;
+      Scene scene{
+          .camera = camera_at(V(0, 0, 2.4f)),
+          .things = {{.mesh = Mesh::of(vertices, numbers, colors), .material = {.lit = false}}}};
+      const auto expected = draw(scene, large);
+      CHECK(expected.counts.triangles_drawn > 65536);
+      scene.things.clear();
+      constexpr std::array<uint16_t, 3> kOne{0, 1, 2};
+      for (size_t i = 0; i < count; i++)
+        scene.things.push_back({.mesh = Mesh::of(std::span(vertices).subspan(3 * i, 3), kOne,
+                                                 std::span(colors).subspan(3 * i, 3)),
+                                .material = {.lit = false}});
+      const auto separate = draw(scene, large);
+      CHECK(separate.counts.meshes == count);
+      CHECK(separate.counts.meshes_drawn > 65536);
+      CHECK(separate.counts.left_out == 0);
+      CHECK(separate.counts.triangles_drawn == expected.counts.triangles_drawn);
+      CHECK(differing(separate, expected) == 0);
+    }
+  };
+  std::vector<uint32_t> numbers(3 * 67600);
+  std::iota(numbers.begin(), numbers.end(), 0U);
+  many(numbers);
+}
+
 TEST_CASE("a renderer in memory of one's own") {
   const Room room(1);
   const auto config = config_of(64, 48, 12);
   const size_t needed = Renderer::memory_needed(config);
   CHECK(needed > config.max_vertices * 24);
-  CHECK(needed < config.max_vertices * 24 + config.max_triangles * 8 + config.max_meshes * 64);
+  const size_t each_triangle = espp::render3d::kManyVertices ? 16 : 8;
+  CHECK(needed <
+        config.max_vertices * 24 + config.max_triangles * each_triangle + config.max_meshes * 64);
   // (all of it is used, up to the last byte)
   auto full = config;
   full.max_meshes = draw(room.scene, config).counts.meshes_drawn;
@@ -928,8 +1098,9 @@ TEST_CASE("what makes no sense draws nothing, and does no harm") {
        {Renderer::Config{.width = 0}, Renderer::Config{.height = -5},
         Renderer::Config{.width = 5000}, Renderer::Config{.strip_height = 0},
         Renderer::Config{.height = 2000, .strip_height = 2}, Renderer::Config{.max_vertices = 0},
-        Renderer::Config{.max_vertices = 100000}, Renderer::Config{.max_triangles = 0},
-        Renderer::Config{.max_meshes = 0}}) {
+        Renderer::Config{.max_vertices = kMostVertices + 1}, Renderer::Config{.max_triangles = 0},
+        Renderer::Config{.max_triangles = (1 << 24) + 1}, Renderer::Config{.max_meshes = 0},
+        Renderer::Config{.max_meshes = kMostVertices + 1}}) {
     CHECK(Renderer::memory_needed(config) == 0);
     Renderer renderer(config);
     CHECK(!renderer.is_valid());
