@@ -8,6 +8,7 @@ maintainers:
 documentation: "https://esp-cpp.github.io/espp/display/render3d.html"
 examples:
   - path: example
+  - path: crates_example
 tags:
   - cpp
   - Component

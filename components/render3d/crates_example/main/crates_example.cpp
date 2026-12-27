@@ -1,0 +1,195 @@
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <mutex>
+
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
+#include "esp-box.hpp"
+#include "logger.hpp"
+#include "task.hpp"
+
+#include "changes.hpp"
+#include "render3d.hpp"
+#include "room.hpp"
+
+using namespace std::chrono_literals;
+namespace render3d = espp::render3d;
+
+namespace {
+constexpr int kWidth = 320, kHeight = 240, kStripHeight = 24;
+constexpr size_t kStripPixels = kWidth * kStripHeight;
+
+/// How long the parts of a picture took, added up, us.
+struct Times {
+  std::atomic<uint32_t> simulating{0}, placing{0}, waiting{0};
+  std::array<std::atomic<uint32_t>, 2> making{}, comparing{}, sending{};
+  std::atomic<uint32_t> pixels{0}; ///< how many were sent
+};
+
+uint32_t now() { return static_cast<uint32_t>(esp_timer_get_time()); }
+
+template <typename T> T *internal(size_t count, uint32_t caps = MALLOC_CAP_INTERNAL) {
+  return static_cast<T *>(heap_caps_malloc(count * sizeof(T), caps | MALLOC_CAP_8BIT));
+}
+} // namespace
+
+extern "C" void app_main(void) {
+  espp::Logger logger({.tag = "Crates", .level = espp::Logger::Verbosity::INFO});
+
+  auto &box = espp::EspBox::get();
+  box.set_log_level(espp::Logger::Verbosity::WARN);
+  if (!box.initialize_lcd()) {
+    logger.error("Could not initialize the display");
+    return;
+  }
+  const bool has_imu = box.initialize_imu();
+  if (!has_imu)
+    logger.warn("No motion sensor: gravity stays as it is");
+
+  // everything that the pixels go through is in internal memory
+  const render3d::Renderer::Config config{.width = kWidth,
+                                          .height = kHeight,
+                                          .strip_height = kStripHeight,
+                                          .max_vertices = 1200,
+                                          .max_triangles = 1000,
+                                          .max_meshes = 24,
+                                          .background = std::nullopt, // there is a wall everywhere
+                                          .swap_bytes = true};
+  const size_t needed = render3d::Renderer::memory_needed(config);
+  render3d::Renderer renderer(config, {internal<std::byte>(needed), needed});
+  std::array<std::array<uint16_t *, 2>, 2> pixels{};
+  std::array<uint16_t *, 2> depths{};
+  bool enough = renderer.is_valid();
+  for (size_t core = 0; core < 2; core++) {
+    for (auto &buffer : pixels[core]) {
+      buffer = internal<uint16_t>(kStripPixels, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+      enough = enough && buffer != nullptr;
+    }
+    depths[core] = internal<uint16_t>(kStripPixels);
+    enough = enough && depths[core] != nullptr;
+  }
+  if (!enough) {
+    logger.error("There is not enough internal memory");
+    return;
+  }
+
+  static crates::Room room;
+  std::atomic<uint32_t> touched{0}; // x and y of a new touch, or 0
+  if (!box.initialize_touch([&](const auto &touch) {
+        static bool was_down = false;
+        const auto at = box.touchpad_convert(touch);
+        const bool down = at.num_touch_points > 0;
+        if (down && !was_down)
+          touched = 0x80000000U | static_cast<uint32_t>(at.x) << 12 | at.y;
+        was_down = down;
+      }))
+    logger.warn("No touchscreen");
+
+  // Each core makes strips and sends them, whichever is next, until there are none left. It has two
+  // buffers: while one is on its way to the display it fills the other.
+  // Where nothing moves the display already has what it needs, and the bus is slower than the
+  // cores.
+  Times times;
+  crates::Changes changes(kWidth, renderer.strips());
+  std::atomic<size_t> next_strip{0};
+  std::mutex display;
+  std::array<size_t, 2> free_buffer{}; // it goes on to the next picture, as what is on its way does
+  const auto make_strips = [&](size_t core) {
+    size_t &buffer = free_buffer[core];
+    for (size_t strip; (strip = next_strip++) < renderer.strips();) {
+      uint16_t *to = pixels[core][buffer];
+      const uint32_t start = now();
+      renderer.render(strip, {to, kStripPixels}, {depths[core], kStripPixels});
+      const uint32_t made = now();
+      const int first = renderer.first_line(strip), lines = renderer.lines(strip);
+      const auto changed = changes.find(strip, to, lines);
+      if (changed.count() > 0)
+        changes.gather(to, lines, changed);
+      const uint32_t compared = now();
+      times.making[core] += made - start;
+      times.comparing[core] += compared - made;
+      if (changed.count() == 0)
+        continue;
+      {
+        std::scoped_lock lock(display);
+        // (this waits until what was sent before is on the display, and not for this one)
+        box.write_lcd_lines(changed.first, first, changed.end - 1, first + lines - 1,
+                            reinterpret_cast<const uint8_t *>(to), 0);
+      }
+      buffer ^= 1;
+      times.sending[core] += now() - compared;
+      times.pixels += static_cast<uint32_t>(changed.count() * lines);
+    }
+  };
+  SemaphoreHandle_t begin = xSemaphoreCreateBinary(), done = xSemaphoreCreateBinary();
+  espp::Task other_core(
+      {.callback =
+           [&](auto &, auto &, auto &) {
+             if (xSemaphoreTake(begin, pdMS_TO_TICKS(100)) == pdTRUE) {
+               make_strips(1);
+               xSemaphoreGive(done);
+             }
+             return false;
+           },
+       .task_config = {.name = "strips", .stack_size_bytes = 4096, .priority = 5, .core_id = 1}});
+  other_core.start();
+
+  uint32_t last = now(), since = last;
+  int pictures = 0;
+  while (true) {
+    // The picture is placed, and the other core begins to make it. Meanwhile this one lets time go
+    // on for the next, and then helps with what is left
+    const uint32_t start = now();
+    room.draw(renderer);
+    const uint32_t placed = now();
+    next_strip = 0;
+    xSemaphoreGive(begin);
+
+    if (has_imu) {
+      std::error_code ec;
+      // in g and against gravity, x to the right, y down and z into the display
+      const auto felt = box.imu()->read_accelerometer(ec);
+      if (!ec)
+        room.world().gravity = espp::Vector3f(-felt.x, felt.y, felt.z) * 9.81f;
+    }
+    if (const uint32_t at = touched.exchange(0); at != 0)
+      room.throw_ball(static_cast<float>((at >> 12) & 0xfff) / (kWidth / 2) - 1,
+                      static_cast<float>(at & 0xfff) / (kHeight / 2) - 1);
+    // as long as the last picture took, in steps that are not too long
+    const float seconds = std::min(static_cast<float>(start - last) / 1e6f, 0.05f);
+    last = start;
+    const int steps = seconds > 0.022f ? 2 : 1;
+    for (int i = 0; i < steps; i++)
+      room.world().step(seconds / static_cast<float>(steps));
+    const uint32_t simulated = now();
+    make_strips(0);
+    const uint32_t helped = now();
+    xSemaphoreTake(done, portMAX_DELAY);
+
+    times.placing += placed - start;
+    times.simulating += simulated - placed;
+    times.waiting += now() - helped;
+    if (++pictures < 100)
+      continue;
+    const auto ms = [&](std::atomic<uint32_t> &us) {
+      return static_cast<float>(us.exchange(0)) / 1000 / static_cast<float>(pictures);
+    };
+    const float whole = static_cast<float>(now() - since) / 1000 / static_cast<float>(pictures);
+    const auto &counts = room.world().counts();
+    logger.info("{:.1f} pictures a second, {:.1f} ms each: place {:.1f}, simulate {:.1f}, wait "
+                "{:.1f}; make {:.1f} + {:.1f}, compare {:.1f} + {:.1f}, send {:.1f} + {:.1f}; {} % "
+                "sent, {} triangles, {} awake, {} contacts",
+                1000 / whole, whole, ms(times.placing), ms(times.simulating), ms(times.waiting),
+                ms(times.making[0]), ms(times.making[1]), ms(times.comparing[0]),
+                ms(times.comparing[1]), ms(times.sending[0]), ms(times.sending[1]),
+                times.pixels.exchange(0) / static_cast<uint32_t>(kWidth * kHeight * pictures / 100),
+                renderer.counts().triangles_drawn, counts.awake, counts.contacts);
+    pictures = 0;
+    since = now();
+  }
+}
