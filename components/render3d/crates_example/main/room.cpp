@@ -115,6 +115,16 @@ void Room::draw(render3d::Renderer &renderer) const {
   renderer.draw(room_meshes_[1], {}, {.texture = &kTileTexture, .lit = false});
 }
 
+void Room::stir(const Vector &way) {
+  for (size_t i = 0; i < kCrates + kBalls; i++) {
+    Body &body = world_.bodies()[kWalls + i];
+    const auto n = static_cast<float>(i);
+    body.velocity = body.velocity + way * (0.25f + 0.05f * static_cast<float>(i * 5 % 7));
+    body.spin = body.spin + Vector(std::sin(n), std::sin(2 * n), std::cos(n)) * 0.6f;
+    body.wake();
+  }
+}
+
 void Room::throw_ball(float x, float y) {
   Body &ball = world_.bodies()[kWalls + kCrates + next_ball_];
   next_ball_ = (next_ball_ + 1) % kBalls;

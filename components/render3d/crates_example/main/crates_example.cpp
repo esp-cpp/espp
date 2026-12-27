@@ -80,15 +80,24 @@ extern "C" void app_main(void) {
 
   static crates::Room room;
   std::atomic<uint32_t> touched{0}; // x and y of a new touch, or 0
+  std::atomic<bool> pressed{false}; // the button below the display, or the boot button
   if (!box.initialize_touch([&](const auto &touch) {
-        static bool was_down = false;
+        static bool was_down = false, was_pressed = false;
         const auto at = box.touchpad_convert(touch);
         const bool down = at.num_touch_points > 0;
         if (down && !was_down)
           touched = 0x80000000U | static_cast<uint32_t>(at.x) << 12 | at.y;
         was_down = down;
+        const bool press = at.btn_state != 0;
+        if (press && !was_pressed)
+          pressed = true;
+        was_pressed = press;
       }))
     logger.warn("No touchscreen");
+  box.initialize_boot_button([&](const auto &event) {
+    if (event.active)
+      pressed = true;
+  });
 
   // Each core makes strips and sends them, whichever is next, until there are none left. It has two
   // buffers: while one is on its way to the display it fills the other.
@@ -139,7 +148,9 @@ extern "C" void app_main(void) {
        .task_config = {.name = "strips", .stack_size_bytes = 4096, .priority = 5, .core_id = 1}});
   other_core.start();
 
-  uint32_t last = now(), since = last;
+  uint32_t last = now(), since = last, switched = last;
+  espp::Vector3f gravity = room.world().gravity;
+  bool has_gravity = true;
   int pictures = 0;
   while (true) {
     // The picture is placed, and the other core begins to make it. Meanwhile this one lets time go
@@ -155,8 +166,17 @@ extern "C" void app_main(void) {
       // in g and against gravity, x to the right, y down and z into the display
       const auto felt = box.imu()->read_accelerometer(ec);
       if (!ec)
-        room.world().gravity = espp::Vector3f(-felt.x, felt.y, felt.z) * 9.81f;
+        gravity = espp::Vector3f(-felt.x, felt.y, felt.z) * 9.81f;
     }
+    // (a button may bounce, so what comes right after a press is a part of it)
+    if (pressed.exchange(false) && start - switched > 250000) {
+      switched = start;
+      has_gravity = !has_gravity;
+      if (!has_gravity)
+        room.stir(gravity * (-1 / 9.81f));
+      logger.info("Gravity is {}", has_gravity ? "on" : "off");
+    }
+    room.world().gravity = has_gravity ? gravity : espp::Vector3f();
     if (const uint32_t at = touched.exchange(0); at != 0)
       room.throw_ball(static_cast<float>((at >> 12) & 0xfff) / (kWidth / 2) - 1,
                       static_cast<float>(at & 0xfff) / (kHeight / 2) - 1);

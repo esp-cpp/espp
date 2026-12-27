@@ -92,6 +92,7 @@ private:
   };
 
   void wake_in_other_gravity();
+  bool floats() const; ///< whether there is no gravity
   void find_contacts();
   bool may_touch(const Body &a, const Body &b) const;
   void look_at(Pair &pair);
