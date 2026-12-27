@@ -53,12 +53,13 @@ target_include_directories(espp_host_test_includes SYSTEM INTERFACE
   "${ESPP_ROOT}/components/state_machine/detail/magic_enum/include")
 foreach(header
     "${ESPP_ROOT}/components/format/detail/fmt/include/fmt/format.h"
+    "${ESPP_ROOT}/components/gltf/detail/cgltf/cgltf.h"
     "${ESPP_ROOT}/external/doctest/doctest/doctest.h")
   if(NOT EXISTS "${header}")
     message(FATAL_ERROR "${header} is missing: run git submodule update --init "
       "components/format/detail/fmt components/serialization/detail/alpaca "
       "components/hid-rp/detail/hid-rp components/state_machine/detail/magic_enum "
-      "external/doctest")
+      "components/gltf/detail/cgltf external/doctest")
   endif()
 endforeach()
 

@@ -202,6 +202,8 @@ jobs:
           command: 'IDF_COMPONENT_MANAGER=0 idf.py build'
         - path: 'components/gfps_service/example'
           target: esp32s3
+        - path: 'components/gltf/example'
+          target: esp32s3
         - path: 'components/gps/example'
           target: esp32s3
         - path: 'components/gt911/example'
@@ -298,6 +300,8 @@ jobs:
         - path: 'components/plant/example'
           target: esp32s3
         - path: 'components/ping/example'
+          target: esp32s3
+        - path: 'components/png/example'
           target: esp32s3
         - path: 'components/provisioning/example'
           target: esp32s3

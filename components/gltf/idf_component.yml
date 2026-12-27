@@ -1,0 +1,23 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "Reads 3D models from glTF 2.0 files (.glb, .gltf), with their textures, to draw them with espp's render3d, for ESP-IDF"
+url: "https://github.com/esp-cpp/espp/tree/main/components/gltf"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/display/gltf.html"
+examples:
+  - path: example
+tags:
+  - cpp
+  - Component
+  - glTF
+  - GLB
+  - 3D-Graphics
+  - Display
+  - Game
+dependencies:
+  idf:
+    version: '>=5.0'
+  espp/png: '>=1.0'
+  espp/render3d: '>=1.0'

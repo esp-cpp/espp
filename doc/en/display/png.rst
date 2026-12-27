@@ -1,0 +1,24 @@
+PNG APIs
+********
+
+PNG
+---
+
+The `png` component decodes PNG pictures, one row after another. It holds no more of the
+picture than two rows, so a large one can go to a display, or be made smaller, where there
+is no room for all of it. It needs no other library.
+
+* `info()` tells how large a picture is.
+* `decode()` hands over each row, as four bytes for each pixel: red, green, blue, and how
+  opaque it is.
+
+.. toctree::
+
+   png_example
+
+.. ---------------------------- API Reference ----------------------------------
+
+API Reference
+-------------
+
+.. include-build-file:: inc/png.inc

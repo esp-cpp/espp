@@ -131,6 +131,7 @@ jobs:
             components/ftp
             components/gamepad_map
             components/gfps_service
+            components/gltf
             components/gps
             components/gt911
             components/hid_service
@@ -176,6 +177,7 @@ jobs:
             components/plant
             components/control_loop
             components/ping
+            components/png
             components/provisioning
             components/qemu
             components/qmi8658

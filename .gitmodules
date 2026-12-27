@@ -49,3 +49,6 @@
 [submodule "external/doctest"]
 	path = external/doctest
 	url = https://github.com/doctest/doctest.git
+[submodule "components/gltf/detail/cgltf"]
+	path = components/gltf/detail/cgltf
+	url = https://github.com/jkuhlmann/cgltf
