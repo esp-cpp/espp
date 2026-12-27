@@ -315,6 +315,8 @@ jobs:
           target: esp32
         - path: 'components/remote_debug/example'
           target: esp32s3
+        - path: 'components/render3d/example'
+          target: esp32s3
         - path: 'components/rmt/example'
           target: esp32s3
         - path: 'components/rtps/example'

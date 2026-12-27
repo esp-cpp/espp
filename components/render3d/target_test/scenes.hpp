@@ -1,0 +1,108 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#include "render3d.hpp"
+
+/// What came out of drawing a scene.
+struct Drawn {
+  std::vector<uint16_t> pixels, depths;
+  size_t triangles{0};
+};
+
+/// A scene by its number, with the renderer that is made only of C++.
+Drawn draw_in_cpp(uint32_t scene);
+
+namespace {
+/// A scene by its number: a few things with any sort of texture, color, light and place, some of
+/// them only partly in view, on a picture of any size. (espp::render3d is not the same in each of
+/// the files that include this.)
+Drawn draw_scene(uint32_t scene) {
+  using namespace espp::render3d;
+  using espp::Vector3f;
+  uint32_t seed = scene;
+  const auto bits = [&] {
+    seed = seed * 1664525U + 1013904223U;
+    return seed >> 8;
+  };
+  const auto number = [&](float low, float high) {
+    return low + (high - low) * static_cast<float>(bits()) / 16777216.0f;
+  };
+  const auto one_of = [&](uint32_t count) { return static_cast<int>(bits() % count); };
+  const auto color = [&] { return static_cast<uint16_t>(bits()); };
+  const auto vector = [&](float most) {
+    const float x = number(-most, most), y = number(-most, most);
+    return Vector3f(x, y, number(-most, most));
+  };
+  constexpr int kLog2 = 13; // (there is hardly room for more than that twice)
+  constexpr size_t kTexels = size_t(1) << kLog2;
+  static const std::vector<uint16_t> texels = [] {
+    std::vector<uint16_t> any(kTexels);
+    std::generate(any.begin(), any.end(), [next = 1U]() mutable {
+      next = next * 1664525U + 1013904223U;
+      return static_cast<uint16_t>(next >> 12);
+    });
+    return any;
+  }();
+
+  const Renderer::Config config{.width = 1 + one_of(96),
+                                .height = 64,
+                                .strip_height = 1 + one_of(64),
+                                .max_vertices = 600,
+                                .max_triangles = 400,
+                                .max_meshes = 8,
+                                .background = color(),
+                                .swap_bytes = one_of(2) == 0};
+  Renderer renderer(config);
+  Camera camera;
+  camera.nearest = std::exp(number(-4, 1));
+  camera.furthest = camera.nearest * std::exp(number(3, 9));
+  camera.field_of_view = number(0.3f, 2.4f);
+  const Vector3f direction = vector(1);
+  renderer.begin(camera, {.direction = direction, .ambient = number(0, 1)});
+  for (int things = 1 + one_of(4); things > 0; things--) {
+    const float ahead = camera.nearest * std::exp(number(0.2f, 4));
+    const float size = ahead * number(0.1f, 2.5f), repeats = std::exp(number(-3, 4));
+    std::vector<Vertex> vertices(size_t(3) * (1 + one_of(12)));
+    std::vector<uint16_t> colors, indices;
+    for (auto &vertex : vertices) {
+      vertex.position = vector(size) + Vector3f(0, 0, ahead);
+      vertex.normal = vector(1).normalized();
+      vertex.u = number(-repeats, repeats);
+      vertex.v = number(-repeats, repeats);
+      colors.push_back(color());
+      indices.push_back(static_cast<uint16_t>(indices.size()));
+    }
+    Mesh mesh = Mesh::of(vertices, indices);
+    const int kind = one_of(6);
+    if (kind == 5)
+      mesh.colors = colors;
+    const int width = one_of(9), height = std::min(one_of(9), kLog2 - width);
+    Texture texture{texels.data(), static_cast<uint8_t>(width), static_cast<uint8_t>(height)};
+    if (kind == 3)
+      texture.transparent = texels[one_of(256)];
+    renderer.draw(mesh, {},
+                  {.texture = kind < 4 ? &texture : nullptr,
+                   .color = color(),
+                   .lit = one_of(2) == 0,
+                   .two_sided = one_of(4) > 0});
+  }
+
+  // the pixels begin at any even address, and there is one more on both sides
+  const size_t before = 1 + one_of(8);
+  constexpr uint16_t kUntouched = 0x5a3c;
+  Drawn drawn;
+  for (size_t strip = 0; strip < renderer.strips(); strip++) {
+    const size_t count = static_cast<size_t>(renderer.lines(strip) * config.width);
+    std::vector<uint16_t> pixels(before + count + 1, kUntouched), depths(count + 2, kUntouched);
+    renderer.render(strip, {pixels.data() + before, count}, {depths.data() + 1, count});
+    drawn.pixels.insert(drawn.pixels.end(), pixels.begin(), pixels.end());
+    drawn.depths.insert(drawn.depths.end(), depths.begin(), depths.end());
+  }
+  drawn.triangles = renderer.counts().triangles_drawn;
+  return drawn;
+}
+} // namespace
