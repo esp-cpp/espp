@@ -217,7 +217,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
             accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: "VEC3" }, { bufferView: 1, componentType: 5126, count: 4, type: "VEC2" }, { bufferView: 2, componentType: 5123, count: 6, type: "SCALAR" }] })], color + ".gltf");
         };
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-        const middle = async () => { dirty = true; await wait(100); const d = document.getElementById("view").getContext("2d").getImageData(160, 120, 1, 1).data; return d[0] > 200 && d[1] < 60 ? "red" : d[1] > 100 && d[0] < 60 ? "green" : "other " + d; };
+        const middle = async () => { dirty = true; for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r)); const d = document.getElementById("view").getContext("2d").getImageData(160, 120, 1, 1).data; return d[0] > 200 && d[1] < 60 ? "red" : d[1] > 100 && d[0] < 60 ? "green" : "other " + d; };
         const name = () => document.getElementById("fileName").textContent.split(" ")[0];
         const red = await square("red", "image/jpeg"), green = await square("green", "image/jpeg");
         const real = window.createImageBitmap, said = [];
