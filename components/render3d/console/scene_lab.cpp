@@ -23,7 +23,7 @@ namespace render3d = espp::render3d;
 namespace {
 constexpr int kStripHeight = 40; // as in the examples
 // What it is drawn with, which program() tells as well.
-constexpr std::array<int, 3> kBackground{32, 36, 48};
+constexpr std::array<uint8_t, 3> kBackground{32, 36, 48};
 constexpr float kFieldOfView = 0.9f; // from the top of the picture to its bottom, rad
 const Vector kLight(0.4f, 0.8f, 0.6f);
 constexpr float kAmbient = 0.4f;
