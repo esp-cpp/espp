@@ -9,7 +9,12 @@
 #endif
 // The ESP32 and ESP32-S3 have loops that take no time by themselves, but GCC does not make one of a
 // loop with a float whose bits are needed. So what most pixels go through is written out for them.
-#if defined(__XTENSA__) && !defined(__XTENSA_SOFT_FLOAT__)
+// (Not for an ESP32 before revision 3 with external memory: each store has to be followed by
+// something there, or it may be lost, and GCC does not add that to what is written out.)
+#if defined(ESPP_RENDER3D_XTENSA)
+// a test has chosen: see target_test
+#elif defined(__XTENSA__) && !defined(__XTENSA_SOFT_FLOAT__) &&                                    \
+    !defined(CONFIG_SPIRAM_CACHE_WORKAROUND)
 #include <xtensa/config/core-isa.h>
 #define ESPP_RENDER3D_XTENSA XCHAL_HAVE_LOOPS
 #else
@@ -57,7 +62,7 @@ inline int32_t bits(float v) {
 inline float reciprocal(float v) {
 #if defined(__XTENSA__) && !defined(__XTENSA_SOFT_FLOAT__)
   float result; // to 1/8 of itself, and each step squares what it is off by
-  asm("wfr %0, %1" : "=f"(result) : "a"(0x7ef311c7 - bits(v)));
+  asm("wfr %0, %1" : "=f"(result) : "a"(0x7ef311c7U - static_cast<uint32_t>(bits(v))));
   for (int step = 0; step < 3; step++)
     result += result * (1.0f - v * result);
   return result;
@@ -114,7 +119,7 @@ void swap_pixels(uint16_t *pixels, size_t count) {
     pixels++;
     count--;
   }
-#if CONFIG_IDF_TARGET_ESP32S3
+#if ESPP_RENDER3D_XTENSA && CONFIG_IDF_TARGET_ESP32S3
   // 16 at a time: apart into the upper and the lower bytes, and together the other way round
   while (count > 0 && reinterpret_cast<uintptr_t>(pixels) % 16 != 0) {
     *pixels = swap(*pixels);
@@ -132,7 +137,7 @@ void swap_pixels(uint16_t *pixels, size_t count) {
                  "ee.vst.128.ip q1, %[to], 16\n"
                  "ee.vst.128.ip q0, %[to], 16\n"
                  "1:\n"
-                 : [from] "+r"(from), [to] "+r"(pixels)
+                 : [from] "+&r"(from), [to] "+&r"(pixels)
                  : [times] "r"(times)
                  : "memory");
   }
@@ -303,12 +308,13 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
     points_[points_used_ + i] = project(corner(drawing, i), kFarBeside);
   points_used_ += vertices;
 
+  size_t triangles = 0;
   for (size_t i = 0; i + 2 < mesh.triangles.size(); i += 3) {
     const std::array<uint16_t, 3> of{mesh.triangles[i], mesh.triangles[i + 1],
                                      mesh.triangles[i + 2]};
     if (of[0] >= vertices || of[1] >= vertices || of[2] >= vertices)
       continue;
-    counts_.triangles++;
+    triangles++;
     const auto known = [&](uint16_t p) { return points_[drawing.first_point + p].inverse > 0; };
     if (known(of[0]) && known(of[1]) && known(of[2])) {
       put(drawing, {static_cast<uint16_t>(drawing.first_point + of[0]),
@@ -318,11 +324,12 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
       cut(drawing, of);
     }
   }
-  counts_.vertices = points_used_;
   if (batch.count == 0) { // nothing of it is to be seen
     points_used_ = drawing.first_point;
     return false;
   }
+  counts_.vertices = points_used_;
+  counts_.triangles += triangles;
   // the nearest first, so that most of what is hidden is not drawn before
   size_t place = batches_used_;
   for (; place > 0 && batches_[order_[place - 1]].nearest > batch.nearest; place--)
@@ -370,8 +377,10 @@ Renderer::Point Renderer::project(const Corner &from, float most_beside) const {
 }
 
 void Renderer::cut(const Drawing &drawing, const std::array<uint16_t, 3> &triangle) {
-  // each side of the view takes a piece off, and leaves at most one corner more than there was
-  constexpr size_t kSides = 6, kMost = 3 + kSides;
+  // Each side of the view takes a piece off, and leaves at most one corner more than there was. A
+  // triangle that lies along where two of them meet may get more by rounding: what does not fit is
+  // nothing to be seen. (Each step below puts in up to two.)
+  constexpr size_t kSides = 6, kMost = 3 + kSides + 1;
   std::array<Corner, kMost> corners, left;
   size_t count = 3;
   for (size_t i = 0; i < count; i++)
@@ -397,7 +406,7 @@ void Renderer::cut(const Drawing &drawing, const std::array<uint16_t, 3> &triang
   };
   for (size_t side = 0; side < kSides && count > 0; side++) {
     size_t kept = 0;
-    for (size_t i = 0; i < count; i++) {
+    for (size_t i = 0; i < count && kept + 2 <= kMost; i++) {
       const Corner &from = corners[i], &to = corners[i + 1 < count ? i + 1 : 0];
       const float a = inside(from.at, side), b = inside(to.at, side);
       if (a >= 0)
@@ -565,8 +574,8 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
     "addi   %[depth], %[depth], 2\n"                                                               \
     "addi   %[pixel], %[pixel], 2\n"
 #define ESPP_RENDER3D_OUT                                                                          \
-    [pixel] "+r"(run.pixel), [depth] "+r"(run.depth), [inverse] "+f"(run.inverse), [u] "+r"(u),    \
-    [v] "+r"(run.v), [a] "+r"(a), [b] "+r"(b), [c] "=&r"(c)
+    [pixel] "+&r"(run.pixel), [depth] "+&r"(run.depth), [inverse] "+&f"(run.inverse),              \
+    [u] "+&r"(u), [v] "+&r"(run.v), [a] "+&r"(a), [b] "+&r"(b), [c] "=&r"(c)
 #define ESPP_RENDER3D_IN                                                                           \
     [inverse_step] "f"(surface.inverse_step), [u_step] "r"(run.u_step << up),                      \
     [v_step] "r"(run.v_step), [v_mask] "r"(surface.v_mask), [texels] "r"(surface.texels)
@@ -586,7 +595,7 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
                    ESPP_RENDER3D_NEXT
                    "add    %[shade], %[shade], %[shade_step]\n"
                    "2:\n"
-                   : ESPP_RENDER3D_OUT, [shade] "+r"(run.shade)
+                   : ESPP_RENDER3D_OUT, [shade] "+&r"(run.shade)
                    : ESPP_RENDER3D_IN, [shade_step] "r"(surface.shade_step[0])
                    : "memory");
     } else {
@@ -661,10 +670,11 @@ void Renderer::draw_textured(const Surface &surface, const Start &start, int lef
     ahead = reciprocal(next);
     const int32_t u_there = to_fixed(u_over * ahead), v_there = to_fixed(v_over * ahead);
     const auto step = [&](int32_t from, int32_t to) {
-      const int32_t way =
-          static_cast<int32_t>(static_cast<uint32_t>(to) - static_cast<uint32_t>(from));
-      return static_cast<uint32_t>(steps == longest ? (way + (longest >> 1)) >> log2
-                                                    : (steps > 0 ? way / steps : 0));
+      const uint32_t way = static_cast<uint32_t>(to) - static_cast<uint32_t>(from);
+      const uint32_t half = 1U << log2 >> 1;
+      return static_cast<uint32_t>(steps == longest ? static_cast<int32_t>(way + half) >> log2
+                                   : steps > 0      ? static_cast<int32_t>(way) / steps
+                                                    : 0);
     };
     run.inverse = inverse;
     run.u = static_cast<uint32_t>(u_here);
@@ -698,16 +708,27 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   // What a value is over the triangle: at a, and how it changes to the right and down
   const float abx = b->x - a->x, aby = b->y - a->y, acx = c->x - a->x, acy = c->y - a->y;
   const float area = abx * acy - acx * aby;
-  // (one so thin that this is only rounding is the same all over)
-  const bool thin = std::abs(area) <= 1e-4f * (std::abs(abx * acy) + std::abs(acx * aby));
-  const float per_area = thin ? 0 : reciprocal(area);
+  // how much of what it is more at b than at a, and at c, there is to each pixel to the right
+  // and down
+  float b_right = 0, b_down = 0, c_right, c_down;
+  if (std::abs(area) > 1e-4f * (std::abs(abx * acy) + std::abs(acx * aby))) {
+    const float per_area = reciprocal(area);
+    b_right = acy * per_area;
+    b_down = -acx * per_area;
+    c_right = -aby * per_area;
+    c_down = abx * per_area;
+  } else { // so thin that this is only rounding: it changes along the longest side
+    const float per_length = 1 / (acx * acx + acy * acy);
+    c_right = acx * per_length;
+    c_down = acy * per_length;
+  }
   struct Slope {
     float at, right, down;
     float operator()(float x, float y) const { return at + x * right + y * down; }
   };
   const auto slope = [&](float at_a, float at_b, float at_c) {
     const float ab = at_b - at_a, ac = at_c - at_a;
-    return Slope{at_a, (ab * acy - ac * aby) * per_area, (ac * abx - ab * acx) * per_area};
+    return Slope{at_a, ab * b_right + ac * c_right, ab * b_down + ac * c_down};
   };
   const Slope inverse = slope(a->inverse, b->inverse, c->inverse);
   const auto [furthest, nearest] = std::minmax({a->inverse, b->inverse, c->inverse});

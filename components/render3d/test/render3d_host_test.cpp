@@ -663,6 +663,70 @@ TEST_CASE("a thing at the rim of the view is drawn as far as it is in view") {
   CHECK(partly > 20);
 }
 
+TEST_CASE("a triangle that is cut at every side") {
+  const std::array<uint16_t, 3> of{0, 1, 2};
+  const auto vertices_of = [&](const std::array<V, 3> &at, float furthest) {
+    std::array<Vertex, 3> corners{};
+    for (size_t i = 0; i < 3; i++)
+      corners[i] = {.position = at[i], .normal = V::unit_z()};
+    Scene scene{.camera = {.furthest = furthest},
+                .things = {{Mesh::of(corners, of), {}, {.lit = false, .two_sided = true}}}};
+    return draw(scene, config_of(320, 240, 240)).counts.vertices;
+  };
+  CHECK(vertices_of({V(-1, -1, 5), V(1, -1, 5), V(0, 1, 5)}, 100) == 3);
+  // each of the six sides takes a corner off, and none of the nine that are left is lost
+  CHECK(vertices_of(
+            {V(-761.5f, -1263.6f, 100.8f), V(-136.1f, 433.1f, -152.0f), V(1017.2f, 865.9f, 80.6f)},
+            100) == 3 + 9);
+  // This one lies along where two sides meet, so whether a point is within either is no more than
+  // rounding, and it goes in and out more often than a triangle can. (The sanitizer looks at this.)
+  CHECK(vertices_of({V(-0x1.40d07ap+13f, 0x1.40d07cp+13f, 0x1.13459ep+9f),
+                     V(-0x1.c94a1p+0f, 0x1.c94a12p+0f, 0x1.885f84p-4f),
+                     V(-0x1.75627cp+2f, 0x1.75628p+2f, 0x1.406122p-2f)},
+                    0x1.0839fcp+9f) <= 3 + 10);
+
+  // the colors are cut as well: of a wall from black to white, a mile wide, the middle is grey
+  std::array<Vertex, 4> corners{};
+  for (size_t i = 0; i < 4; i++)
+    corners[i].position = V(i % 2 ? 1600.0f : -1600.0f, i < 2 ? -9.0f : 9.0f, 1);
+  const std::array<uint16_t, 6> both{0, 1, 2, 2, 1, 3};
+  const std::array<uint16_t, 4> colors{0, 0xffff, 0, 0xffff};
+  const auto wall =
+      draw({.things = {{Mesh::of(corners, both, colors), {}, {.lit = false, .two_sided = true}}}});
+  CHECK(wall.counts.vertices > 8);
+  for (const int x : {0, 40, 79})
+    CHECK(std::abs((wall.at(x, 30) >> 5 & 63) - 32) <= 1);
+}
+
+TEST_CASE("a sheet that is seen edge-on is no nearer than it is") {
+  // A wall that fills the picture, 2 ahead, and behind it a large sheet, almost in a plane with the
+  // camera. Its nearest corner is beside the picture; all that could be seen of it is 3.7 away.
+  const Shape wall = espp::render3d::make_box(V(20, 20, 0.05f), V(0, 0, 2.05f));
+  const std::array<uint16_t, 3> of{0, 1, 2};
+  Renderer renderer(config_of(320, 240, 240));
+  size_t seen = 0;
+  for (int turn = 0; turn < 12; turn++) {
+    for (int n = -50; n <= 50; n++) {
+      const float tilt = 0.2f + 0.1f * float(turn), off = 8e-6f * float(n);
+      const auto at = [&](float ahead, float beside) {
+        return V(std::cos(tilt), std::sin(tilt), 0) * (-1.3125f - 0.375f * ahead) +
+               V(-std::sin(tilt), std::cos(tilt), 0) * beside + V(0, 0, ahead);
+      };
+      const std::array<Vertex, 3> sheet{Vertex{.position = at(0.5f, 0)},
+                                        Vertex{.position = at(40, 40 * off)},
+                                        Vertex{.position = at(8, -8 * off)}};
+      const auto picture = draw({.things = {{wall.mesh(), {}, {.color = 0x001f, .lit = false}},
+                                            {Mesh::of(sheet, of),
+                                             {},
+                                             {.color = 0xf800, .lit = false, .two_sided = true}}}},
+                                renderer);
+      seen += std::any_of(picture.pixels.begin(), picture.pixels.end(),
+                          [](uint16_t p) { return p == 0xf800; });
+    }
+  }
+  CHECK(seen == 0);
+}
+
 TEST_CASE("a texture is upright, repeats, and may leave pixels out") {
   constexpr uint16_t kRed = 0xf800, kGreen = 0x07e0, kBlue = 0x001f, kWhite = 0xffff;
   const std::array<uint16_t, 4> texels{kRed, kGreen, kBlue, kWhite};
@@ -809,6 +873,15 @@ TEST_CASE("what does not fit is left out, and counted") {
   Renderer renderer(config);
   for (int i = 0; i < 3; i++)
     CHECK(draw(scene, renderer).counts.triangles_drawn == 50);
+  // what is not to be seen in the end counts for nothing: the floor from below, but for a box on it
+  const Shape box = espp::render3d::make_box(V(1, 1, 1));
+  const auto from_below = draw({.camera = camera_at(V(0, -5, 0.1f)),
+                                .things = {{.mesh = box.mesh()}, {.mesh = floor.mesh()}}})
+                              .counts;
+  CHECK(from_below.meshes == 2);
+  CHECK(from_below.meshes_drawn == 1);
+  CHECK(from_below.triangles == 12);
+  CHECK(from_below.vertices == 24);
 }
 
 TEST_CASE("a renderer in memory of one's own") {
@@ -817,12 +890,22 @@ TEST_CASE("a renderer in memory of one's own") {
   const size_t needed = Renderer::memory_needed(config);
   CHECK(needed > config.max_vertices * 24);
   CHECK(needed < config.max_vertices * 24 + config.max_triangles * 8 + config.max_meshes * 64);
+  // (all of it is used, up to the last byte)
+  auto full = config;
+  full.max_meshes = draw(room.scene, config).counts.meshes_drawn;
+  const size_t enough = Renderer::memory_needed(full);
+  REQUIRE(full.max_meshes > 1);
   std::vector<std::byte> memory(needed + 64, std::byte{0x5a});
   for (size_t off = 0; off < 9; off++) { // however it is aligned
     Renderer renderer(config, std::span(memory).subspan(off, needed));
     REQUIRE(renderer.is_valid());
     CHECK(differing(draw(room.scene, renderer), draw(room.scene, config)) == 0);
     CHECK(std::all_of(memory.begin() + static_cast<std::ptrdiff_t>(off + needed), memory.end(),
+                      [](std::byte b) { return b == std::byte{0x5a}; }));
+    std::fill(memory.begin(), memory.end(), std::byte{0x5a});
+    Renderer no_larger(full, std::span(memory).subspan(off, enough));
+    CHECK(differing(draw(room.scene, no_larger), draw(room.scene, config)) == 0);
+    CHECK(std::all_of(memory.begin() + static_cast<std::ptrdiff_t>(off + enough), memory.end(),
                       [](std::byte b) { return b == std::byte{0x5a}; }));
     std::fill(memory.begin(), memory.end(), std::byte{0x5a});
   }
@@ -855,9 +938,15 @@ TEST_CASE("what makes no sense draws nothing, and does no harm") {
   CHECK(!renderer.render(0, std::span(pixels).first(pixels.size() - 1), depths));
   CHECK(!renderer.render(0, pixels, std::span(depths).first(depths.size() - 1)));
   CHECK(renderer.render(0, pixels, depths));
+  for (const size_t strip : {renderer.strips(), size_t(1000000000), ~size_t(0)}) {
+    CHECK(renderer.first_line(strip) == 0);
+    CHECK(renderer.lines(strip) == 0);
+  }
+  CHECK(renderer.lines(renderer.strips() - 1) == 60 - 3 * 16);
+  CHECK(Renderer({.strip_height = -4}).lines(0) == 0);
 
   // cameras
-  std::vector<Camera> cameras(9, room.scene.camera);
+  std::vector<Camera> cameras(11, room.scene.camera);
   cameras[0].nearest = 0;
   cameras[1].nearest = -1;
   cameras[2].furthest = cameras[2].nearest;
@@ -867,6 +956,8 @@ TEST_CASE("what makes no sense draws nothing, and does no harm") {
   cameras[6].field_of_view = kNan;
   cameras[7].nearest = kNan;
   cameras[8].furthest = kInfinity;
+  cameras[9] = Camera::looking(V(1, 2, 3), V(1, 2, 3)); // which way?
+  cameras[10].frame.origin.y(kNan);
   for (const auto &camera : cameras) {
     CHECK(!camera.is_valid());
     Scene scene = room.scene;
@@ -879,6 +970,34 @@ TEST_CASE("what makes no sense draws nothing, and does no harm") {
     shape.triangles[7] = which;
     CHECK(draw({.camera = camera_at(V(3, 3, 3)), .things = {{.mesh = shape.mesh()}}})
               .counts.triangles == 11);
+    shape.triangles[7] = 0;
+    shape.triangles[8] = which;
+    CHECK(draw({.camera = camera_at(V(3, 3, 3)), .things = {{.mesh = shape.mesh()}}})
+              .counts.triangles == 11);
+  }
+  // no texture, one that is too large, and fewer colors than vertices: as if there were none
+  {
+    const Shape box = espp::render3d::make_box(V(1, 1, 1));
+    const std::vector<uint16_t> texels(512), few(box.vertices.size() - 1, 0x1234);
+    const Texture none{}, large{.texels = texels.data(), .log2_width = 9, .log2_height = 0};
+    Scene scene{.camera = camera_at(V(3, 3, 3)),
+                .things = {{.mesh = box.mesh(), .material = {.color = 0x4321}}}};
+    const auto plain = draw(scene);
+    for (const Texture *texture : {&none, &large}) {
+      scene.things[0].material.texture = texture;
+      CHECK(differing(draw(scene), plain) == 0);
+    }
+    scene.things[0].material.texture = nullptr;
+    scene.things[0].mesh.colors = few;
+    CHECK(differing(draw(scene), plain) == 0);
+    // and light from all round is from none to all of it
+    scene.things[0].mesh.colors = {};
+    for (const auto &[ambient, same] : {std::pair{-3.0f, 0.0f}, std::pair{7.0f, 1.0f}}) {
+      scene.light.ambient = same;
+      const auto expected = draw(scene);
+      scene.light.ambient = ambient;
+      CHECK(differing(draw(scene), expected) == 0);
+    }
   }
   // numbers that are none, or endless, or huge, anywhere
   Random random(5);

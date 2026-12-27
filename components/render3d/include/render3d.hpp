@@ -24,7 +24,7 @@ namespace render3d {
  * the strips, into the same buffers again and again or into two by turns, one of which is on its
  * way to the display meanwhile. render() changes nothing of the renderer: two tasks, one on
  * each core, can each do some of the strips, with buffers of their own, which takes little more
- * than half the time.
+ * than half the time. Both have to be done before the next begin() or draw(), which do change it.
  *
  * What is nearer hides what is further away, whatever the order they are drawn in. Things that
  * reach out of the picture or behind the camera are cut off where they do.
@@ -41,11 +41,11 @@ public:
   struct Config {
     int width{320};            ///< of the picture, pixels, up to 2048
     int height{240};           ///< of the picture, pixels, up to 2048
-    int strip_height{40};      ///< lines in a strip; the last one may have fewer
+    int strip_height{40};      ///< lines in a strip, for up to 250 strips; the last may have fewer
     size_t max_vertices{2048}; ///< of all that is in view, 24 bytes each, up to 65536
     /// Of all that is in view and faces the camera, 8 bytes each.
     size_t max_triangles{2048};
-    size_t max_meshes{128}; ///< how many things there are in view, 48 bytes each
+    size_t max_meshes{128}; ///< how many things there are in view, 30 bytes each
     /// The color where there is nothing. Without one the strip is drawn over what is in it, with
     /// the low byte of a pixel first.
     std::optional<uint16_t> background{0};
@@ -96,11 +96,16 @@ public:
   }
   /// @brief The first line of a strip.
   /// @param strip Which one, from 0 at the top.
-  int first_line(size_t strip) const { return static_cast<int>(strip) * config_.strip_height; }
+  /// @return The line, or 0 if there is no such strip.
+  int first_line(size_t strip) const {
+    return strip < strips() ? static_cast<int>(strip) * config_.strip_height : 0;
+  }
   /// @brief How many lines there are in a strip.
   /// @param strip Which one.
+  /// @return That many, or 0 if there is no such strip.
   int lines(size_t strip) const {
-    return std::clamp(config_.height - first_line(strip), 0, config_.strip_height);
+    return strip < strips() ? std::min(config_.height - first_line(strip), config_.strip_height)
+                            : 0;
   }
 
   /// @brief Begin a new picture: nothing is in it.
@@ -112,7 +117,7 @@ public:
   /// @param mesh Its surface.
   /// @param frame Where it is.
   /// @param material What it looks like. It is copied, but its texture has to stay where it is.
-  /// @return Whether any of it is in view.
+  /// @return Whether any of it is to be seen: it is in view, and there was room for it.
   bool draw(const Mesh &mesh, const Frame &frame, const Material &material = {});
 
   /// @brief Make one strip of the picture.

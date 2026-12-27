@@ -45,7 +45,8 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 - **`draw()`** puts a thing into the picture. The order does not matter: what is nearer
   hides what is behind it. What is out of view is left out at once.
 - **`render()`** makes one strip, in RGB565. `Config::swap_bytes` gives the pixels the
-  way that most displays on SPI want them.
+  way that most displays on SPI want them. On a board with external memory take the buffers
+  from internal memory (`MALLOC_CAP_INTERNAL`), where a `std::vector` as large may not be.
 
 A renderer allocates when it is made and never again, or takes memory that you give it
 (`memory_needed()`). It has room for as many vertices, triangles and things as its `Config`
@@ -59,8 +60,8 @@ it looks like is its `Material`: a `Texture`, one color, or a color for each ver
 (`Mesh::colors`), lit or not.
 
 - **Textures** are RGB565 and up to 256 x 256 pixels, a power of two each way. They repeat
-  beyond their edges, up to 16 times in one triangle. `Texture::transparent` is a color that is
-  left out, for a leaf or a fence.
+  beyond their edges: one of 256 x 256 up to 15 times in one triangle, a smaller one more often.
+  `Texture::transparent` is a color that is left out, for a leaf or a fence.
 - **Only the front** of a triangle is drawn. For a sheet that is seen from both sides
   set `Material::two_sided`.
 
@@ -99,7 +100,8 @@ its way.)
 
 `render()` changes nothing of the renderer. So two tasks, one on each core, can take one
 strip after another until there are none left, each with buffers of its own. The
-[example](./example) shows how.
+[example](./example) shows how. `begin()` and `draw()` do change the renderer, so both tasks
+have to be done with one picture before the next begins.
 
 ## What it costs
 
@@ -108,7 +110,7 @@ external memory, until its last strip is made:
 
 | What there is to see | triangles | on one core | on two | on two, lit |
 |---|---|---|---|---|
-| a room and a crate, textures all over the picture | 36 | 15 ms | 9 ms | 12 ms |
+| a room and a crate, textures all over the picture | 36 | 16 ms | 9 ms | 12 ms |
 | a room full of furniture | 972 | 21 ms | 14 ms | 17 ms |
 | a thing near by | 108 | 12 ms | 7 ms | 9 ms |
 | a figure | 352 | 9 ms | 6 ms | 7 ms |
@@ -118,13 +120,13 @@ Giving the pixels to the display the other way round (`Config::swap_bytes`) take
 the vector instructions of an ESP32-S3, and 2 ms on one core without them.
 
 **The display** may take longer than all of that. One on SPI at 40 MHz takes 31 ms for as many
-pixels, so there are no more than 30 pictures a second however fast they are made. Where only a
+pixels, so there are about 30 pictures a second at the most however fast they are made. Where only a
 part of the picture changes it helps a lot to send no more than that.
 
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
-for each triangle and 48 for each thing in view. `render()` takes about 1 KB of stack.
-**Flash:** 9 KB.
+for each triangle and 30 for each thing in view. `render()` takes about 1 KB of stack.
+**Flash:** 9 KB on an ESP32 or ESP32-S3.
 
 What makes a difference:
 
@@ -139,10 +141,14 @@ What makes a difference:
 ## What it does not do
 
 - **No shadows, mirrors or fog,** one light, and nothing half transparent.
+- **Light and the colors of vertices** go evenly over the picture from corner to corner, and not
+  over the surface as a texture does. On a large triangle that reaches far ahead they are in the
+  wrong place: make it of smaller ones.
 - **Pixels of a texture stay pixels** from near by, and from far away it may flicker.
 - **It loads no files.** Meshes and textures are arrays.
 - The depth is known to 1/4096 of itself, so what is nearer together than that may show
-  through.
+  through. (On a picture much wider than 320 it is less exact at the far end of a triangle that
+  reaches from right before the camera to far away.)
 
 ## Example
 

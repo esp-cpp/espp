@@ -31,7 +31,8 @@ constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
 /// @brief A picture to put on a mesh. Its width and height are powers of two, up to 256 each, and
 ///        it repeats beyond its edges.
 ///
-/// The pixels stay where they are, such as in flash.
+/// The pixels stay where they are, such as in flash. In one triangle a texture of 256 x 256 may
+/// repeat up to 15 times, and a smaller one more often: beyond that it is wrong.
 struct Texture {
   const uint16_t *texels{nullptr}; ///< RGB565, row by row from the top
   uint8_t log2_width{0};           ///< 6 for 64 pixels
@@ -64,8 +65,8 @@ struct Vertex {
 struct Mesh {
   std::span<const Vertex> vertices{};    ///< up to 65536
   std::span<const uint16_t> triangles{}; ///< three vertices for each
-  /// The color of each vertex, or none: then Material::color is that of all of them. It counts
-  /// only where there is no texture.
+  /// The color of each vertex, or none: then Material::color is that of all of them, as it is with
+  /// fewer than there are vertices. It counts only where there is no texture.
   std::span<const uint16_t> colors{};
   Vector center{}; ///< the middle of a sphere round it
   float radius{0}; ///< that sphere's radius: what is out of view is told by it
@@ -118,7 +119,7 @@ struct Light {
 struct Camera {
   /// Where it is: x is to the right in the picture, y down and z ahead.
   Frame frame{};
-  float field_of_view{1.0f}; ///< from the top of the picture to the bottom, rad, less than pi
+  float field_of_view{1.0f}; ///< from the top of the picture to the bottom, rad, 0.01 to 3.1
   float nearest{0.1f};       ///< nothing nearer than this is drawn, > 0
   float furthest{1000.0f};   ///< and nothing further away, up to 16384 times `nearest`
 
@@ -136,10 +137,11 @@ struct Camera {
     return {.frame = {.origin = from, .axes = {right, ahead.cross(right), ahead}}};
   }
 
-  /// @brief Whether a picture can be made with it.
+  /// @brief Whether a picture can be made with it: not if it looks at the place where it is.
   bool is_valid() const {
     return field_of_view > 0.01f && field_of_view < 3.1f && nearest > 0 && furthest > nearest &&
-           furthest <= 16384 * nearest;
+           furthest <= 16384 * nearest && frame.axes[2].magnitude_squared() > 0.5f &&
+           std::isfinite(frame.origin.magnitude_squared());
   }
 };
 } // namespace render3d

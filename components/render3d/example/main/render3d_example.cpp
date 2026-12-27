@@ -105,7 +105,7 @@ extern "C" void app_main(void) {
   Buffers others = mine;
   const auto nowhere = [](size_t, const std::vector<uint16_t> &) {}; // there is no display here
 
-  // the other core does its part when it is told to
+  // the other core, if there is one, does its part when it is told to
   SemaphoreHandle_t begin = xSemaphoreCreateBinary(), done = xSemaphoreCreateBinary();
   espp::Task helper({.callback =
                          [&](auto &, auto &, auto &) {
@@ -115,7 +115,11 @@ extern "C" void app_main(void) {
                            }
                            return false; // go on
                          },
-                     .task_config = {.name = "strips", .stack_size_bytes = 4096, .core_id = 1}});
+                     // (with priority 0 it would share the core with the idle task)
+                     .task_config = {.name = "strips",
+                                     .stack_size_bytes = 4096,
+                                     .priority = 1,
+                                     .core_id = portNUM_PROCESSORS - 1}});
   helper.start();
 
   const auto milliseconds = [] { return static_cast<float>(esp_timer_get_time()) / 1000; };
@@ -140,9 +144,11 @@ extern "C" void app_main(void) {
   const auto &counts = renderer.counts();
   logger.info("{} of {} triangles are in view and face the camera", counts.triangles_drawn,
               counts.triangles);
-  logger.info("a picture of {} x {} takes {:.1f} ms on one core and {:.1f} ms on two",
+  logger.info("a picture of {} x {} takes {:.1f} ms with one task and {:.1f} ms with two, on {} "
+              "core{}",
               renderer.config().width, renderer.config().height, (placing + alone) / kPictures,
-              (placing + together) / kPictures);
+              (placing + together) / kPictures, portNUM_PROCESSORS,
+              portNUM_PROCESSORS > 1 ? "s" : "");
 
   // the last one, for want of a display: a character for each 5 x 10 pixels
   std::vector<std::string> text(24, std::string(64, ' '));
