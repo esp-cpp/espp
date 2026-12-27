@@ -15,7 +15,7 @@ component draws.
 * It keeps the places that the file gives things, so a model of many pieces comes out as one.
 
 From Python (the `espp` package) this is `espp.gltf`. `python/render_model.py` draws a model
-into a file as a microcontroller would, and tells how much memory it takes.
+into a file with the code that runs on a microcontroller, and tells what it takes.
 
 .. toctree::
 

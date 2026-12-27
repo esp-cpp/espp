@@ -392,7 +392,7 @@ set(ESPP_SOURCES
 )
 
 # cgltf's header is only for gltf's own sources: no header of espp includes it, so it is neither on
-# the include path nor installed.
+# the include path nor installed. (Its functions have other names there too: see parser.hpp.)
 set_source_files_properties(
   ${ESPP_COMPONENTS}/gltf/src/cgltf.cpp
   ${ESPP_COMPONENTS}/gltf/src/gltf.cpp
@@ -452,7 +452,8 @@ set(ESPP_PYTHON_SOURCES
 # All third-party deps (reflect-cpp, magic_enum, tabulate, fmt, alpaca, cli,
 # csv2, hid-rp, cdr) are VENDORED: their headers are installed under
 # <prefix>/include and their objects are compiled into libespp_pc.a, so a
-# consumer needs no extra find_package for them. The only non-bundled PUBLIC
+# consumer needs no extra find_package for them. (cgltf is compiled in as well,
+# but its header is not installed.) The only non-bundled PUBLIC
 # dependency is the system threads library (handled via find_dependency(Threads)
 # in esppConfig.cmake.in; on Windows the ws2_32/winmm/iphlpapi/user32/advapi32
 # system libs resolve automatically).

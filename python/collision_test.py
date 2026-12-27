@@ -196,7 +196,20 @@ def test_contacts(s, tol):
           f"{s}: contacts the other way round")
     above = Frame((0, 0.102, 0)[:dims])
     ball = Ball(radius=0.1)
-    check(len(collision.contacts(ground, Frame(), ball, above, within=0.005)) == 1, f"{s}: a ball")
+    one = collision.contacts(ground, Frame(), ball, above, within=0.005)
+    check(len(one) == len(one.contacts) == len(list(one)) == 1, f"{s}: a ball")
+    check(near_points(one.contacts[0].position, (0, 0.001, 0)[:dims], 10 * tol), f"{s}: {one.contacts}")
+    # one that is tilted a little: the first place is the deepest
+    half = 0.002
+    tilted = (Frame((0, 0.249), yaw=2 * half) if dims == 2
+              else Frame((0, 0.249, 0), rotation=(math.cos(half), 0, 0, math.sin(half))))
+    found_there = collision.contacts(ground, Frame(), crate, tilted, within=0.005)
+    places = found_there.contacts
+    check([repr(c) for c in found_there] == [repr(c) for c in places], f"{s}: one after another")
+    distances = [c.distance for c in places]
+    check(len(places) == 2 ** (dims - 1) and distances[0] == min(distances) and max(distances) - distances[0] > 0.001,
+          f"{s}: the deepest is the first: {distances}")
+    check(places[0].position[0] < 0, f"{s}: which is at the left: {places}")
     check(len(collision.contacts(ground, Frame(), ball, above)) == 0, f"{s}: it does not touch")
     check(len(collision.contacts(ground, Frame(), Ball(radius=math.nan), above)) == 0, f"{s}: no ball")
     check(raises(TypeError, lambda: collision.contacts(None, Frame(), ball, above)), f"{s}: contacts of None")

@@ -94,8 +94,8 @@ characters like emoji in names.
 ## Python
 
 The `espp` package has it in `espp.gltf`, to look at a model before it is on a board.
-[`render_model.py`](../../python/render_model.py) draws one into a PNG file as a microcontroller
-would, and tells what was left out and how much memory it takes:
+[`render_model.py`](../../python/render_model.py) draws one into a PNG file with the code that runs
+on a microcontroller, and tells what was left out and what it takes:
 
 ```console
 python render_model.py model.glb --texture 64 --size 320x240

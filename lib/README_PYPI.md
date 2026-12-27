@@ -34,7 +34,7 @@ Building from source requires CMake (>= 3.20) and a C++23 compiler.
 - **Serialization**: alpaca-based binary serialization
 - **Math**: vectors, Bézier curves, range mapping, fast approximations, filters (lowpass, Butterworth, ...), PID
 - **Collision**: how far apart convex shapes are, how deep in each other, and where they touch, in 2D and 3D
-- **3D**: a small software renderer, and glTF and PNG files, with the same pixels as on a microcontroller
+- **3D**: a small software renderer, and glTF and PNG files: the code that draws on a microcontroller
 - **Utilities**: logger, event manager, state machine, FTP, joystick, color, ...
 
 The package ships complete type stubs (`py.typed`), so you get full

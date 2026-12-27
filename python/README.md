@@ -85,9 +85,9 @@ This section gives a brief overview of what the scripts in this folder do.
   strips against the whole picture, textures with holes, the shapes of
   `espp.collision`, models from files and from bytes, pictures that a python
   function decodes, and what cannot be read. Part of the wheel test command.
-- `render_model.py`: Draws a 3D model (`.glb`, `.gltf`) into a PNG file as a
-  microcontroller would, with the code that runs on one, and tells how much memory
-  it takes: `python render_model.py model.glb --texture 64 --size 320x240`.
+- `render_model.py`: Draws a 3D model (`.glb`, `.gltf`) into a PNG file with the
+  code that runs on a microcontroller, and tells what it takes:
+  `python render_model.py model.glb --texture 64 --size 320x240`.
 - `rtsp_client.py` and `rtsp_server.py`: These scripts demonstrate how to use the
   `espp` library to create an RTSP client and server. The server streams MJPEG
   video from a webcam or display capture. The camera path captures live

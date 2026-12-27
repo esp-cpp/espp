@@ -6,12 +6,13 @@ import collections.abc
 import espp._espp.collision
 import espp._espp.gltf
 import typing
+import typing_extensions
 __all__: list[str] = ['Camera', 'Counts', 'Mesh', 'Renderer', 'Texture', 'make_ball', 'make_box', 'make_capsule', 'make_floor', 'make_shape', 'rgb565']
 class Texture:
     """
     A picture to put on a mesh: a power of two pixels each way, up to 256, and it repeats.
     """
-    def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, pixels: bytes, *, holes: bool = False) -> None:
+    def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, pixels: typing_extensions.Buffer, *, holes: bool = False) -> None:
         """
         pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() gives them. holes: leave out those that are less than half opaque.
         """
@@ -29,7 +30,7 @@ class Mesh:
     """
     def __init__(self, vertices: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]], triangles: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], *, normals: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]] | None = None, places: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]] | None = None, colors: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] | None = None) -> None:
         """
-        vertices: up to 65536 points. triangles: the numbers of three of them for each. For each vertex there can be its normal, a unit vector, its place on a texture, 0 to 1 each way, and its color, as rgb565() makes it.
+        vertices: up to 65536 points. triangles: the numbers of three of them for each. For each vertex there can be its normal, a unit vector, its place on a texture, 0 to 1 each way, and its color, as rgb565() makes it. Without normals the light does not reach it, so draw it with lit=False.
         """
     def __repr__(self) -> str:
         ...
@@ -37,6 +38,21 @@ class Mesh:
     def center(self) -> tuple[float, float, float]:
         """
         The middle of a sphere round it
+        """
+    @property
+    def colors(self) -> list[int] | None:
+        """
+        The color of each vertex (a copy), or None
+        """
+    @property
+    def normals(self) -> list[tuple[float, float, float]]:
+        """
+        The normal of each vertex (a copy)
+        """
+    @property
+    def places(self) -> list[tuple[float, float]]:
+        """
+        The place of each vertex on a texture (a copy)
         """
     @property
     def radius(self) -> float:
@@ -59,7 +75,7 @@ class Camera:
     """
     def __init__(self, eye: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], at: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, up: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 1.0, 0.0), field_of_view: typing.SupportsFloat | typing.SupportsIndex = 1.0, nearest: typing.SupportsFloat | typing.SupportsIndex = 0.10000000149011612, furthest: typing.SupportsFloat | typing.SupportsIndex = 1000.0) -> None:
         """
-        eye: where it is. at: what is in the middle of the picture. field_of_view: from its top to its bottom, rad. nearest, furthest: nothing nearer or further away is drawn; the one is up to 16384 times the other.
+        eye: where it is. at: what is in the middle of the picture. field_of_view: from its top to its bottom, rad. nearest, furthest: nothing nearer or further away is drawn. The furthest is up to 16384 times as far as the nearest.
         """
     @property
     def field_of_view(self) -> float:
@@ -111,7 +127,7 @@ class Counts:
         """
 class Renderer:
     """
-    Draws meshes as a microcontroller does, with the same pixels: begin() a picture, draw() what is in it, and get the picture() or one strip after another.
+    Draws meshes with the code that runs on a microcontroller: begin() a picture, draw() what is in it, and get the picture() or one strip after another. What there is no room for is left out: see counts.
     """
     def __init__(self, width: typing.SupportsInt | typing.SupportsIndex = 320, height: typing.SupportsInt | typing.SupportsIndex = 240, *, strip_height: typing.SupportsInt | typing.SupportsIndex = 40, max_vertices: typing.SupportsInt | typing.SupportsIndex = 2048, max_triangles: typing.SupportsInt | typing.SupportsIndex = 2048, max_meshes: typing.SupportsInt | typing.SupportsIndex = 128, background: typing.SupportsInt | typing.SupportsIndex | None = 0, swap_bytes: bool = False) -> None:
         """
@@ -163,23 +179,23 @@ class Renderer:
         ...
 def make_ball(radius: typing.SupportsFloat | typing.SupportsIndex, *, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), around: typing.SupportsInt | typing.SupportsIndex = 16) -> Mesh:
     """
-    A ball. around: how many corners it has round its middle.
+    A ball. around: how many corners it has round its middle, 3 to 64.
     """
 def make_box(half: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), repeat: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> Mesh:
     """
     A box. half: half its size along each axis. repeat: how often a texture is on each side.
     """
-def make_capsule(start: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], end: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], radius: typing.SupportsFloat | typing.SupportsIndex, *, around: typing.SupportsInt | typing.SupportsIndex = 16) -> Mesh:
+def make_capsule(start: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], end: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], radius: typing.SupportsFloat | typing.SupportsIndex, *, around: typing.SupportsInt | typing.SupportsIndex = 12) -> Mesh:
     """
-    A bar with round ends.
+    A bar with round ends. around: how many corners it has round it, 3 to 64.
     """
 def make_floor(half_x: typing.SupportsFloat | typing.SupportsIndex, half_z: typing.SupportsFloat | typing.SupportsIndex, *, repeat: typing.SupportsFloat | typing.SupportsIndex = 1.0, pieces: typing.SupportsInt | typing.SupportsIndex = 1) -> Mesh:
     """
-    A flat floor, seen from above. pieces: how many squares it is made of to a side.
+    A flat floor, seen from above. pieces: how many squares it is made of to a side, 1 to 64.
     """
 def make_shape(shape: espp._espp.collision.Box3f | espp._espp.collision.Ball3f | espp._espp.collision.Capsule3f) -> Mesh:
     """
-    What a shape of espp.collision looks like.
+    What a shape of espp.collision looks like: a box, a ball or a capsule.
     """
 def rgb565(red: typing.SupportsInt | typing.SupportsIndex, green: typing.SupportsInt | typing.SupportsIndex, blue: typing.SupportsInt | typing.SupportsIndex) -> int:
     """

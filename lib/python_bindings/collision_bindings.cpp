@@ -339,8 +339,14 @@ template <collision::Vector V> void bind(py::module &m, const std::string &suffi
           "From the first shape to the second, a unit vector")
       .def_property_readonly(
           "contacts", [](const Contacts &c) { return std::vector<Contact>(c.begin(), c.end()); },
-          "The places, the deepest first")
+          "The places; the first of them is the deepest")
       .def("__len__", [](const Contacts &c) { return c.count; })
+      .def(
+          "__iter__",
+          [](const Contacts &c) {
+            return py::make_iterator<py::return_value_policy::copy>(c.begin(), c.end());
+          },
+          py::keep_alive<0, 1>())
       .def("__repr__", [n = name("Contacts")](const Contacts &c) {
         return fmt::format("<collision.{}: {} places>", n, c.count);
       });

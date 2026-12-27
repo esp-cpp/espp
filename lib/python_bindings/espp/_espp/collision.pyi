@@ -281,6 +281,8 @@ class Contacts2d:
         ...
     def __deepcopy__(self, memo: dict) -> Contacts2d:
         ...
+    def __iter__(self) -> collections.abc.Iterator[Contact2d]:
+        ...
     def __len__(self) -> int:
         ...
     def __repr__(self) -> str:
@@ -288,7 +290,7 @@ class Contacts2d:
     @property
     def contacts(self) -> list[Contact2d]:
         """
-        The places, the deepest first
+        The places; the first of them is the deepest
         """
     @property
     def known(self) -> Known:
@@ -523,6 +525,8 @@ class Contacts3d:
         ...
     def __deepcopy__(self, memo: dict) -> Contacts3d:
         ...
+    def __iter__(self) -> collections.abc.Iterator[Contact3d]:
+        ...
     def __len__(self) -> int:
         ...
     def __repr__(self) -> str:
@@ -530,7 +534,7 @@ class Contacts3d:
     @property
     def contacts(self) -> list[Contact3d]:
         """
-        The places, the deepest first
+        The places; the first of them is the deepest
         """
     @property
     def known(self) -> Known:
@@ -765,6 +769,8 @@ class Contacts2f:
         ...
     def __deepcopy__(self, memo: dict) -> Contacts2f:
         ...
+    def __iter__(self) -> collections.abc.Iterator[Contact2f]:
+        ...
     def __len__(self) -> int:
         ...
     def __repr__(self) -> str:
@@ -772,7 +778,7 @@ class Contacts2f:
     @property
     def contacts(self) -> list[Contact2f]:
         """
-        The places, the deepest first
+        The places; the first of them is the deepest
         """
     @property
     def known(self) -> Known:
@@ -1007,6 +1013,8 @@ class Contacts3f:
         ...
     def __deepcopy__(self, memo: dict) -> Contacts3f:
         ...
+    def __iter__(self) -> collections.abc.Iterator[Contact3f]:
+        ...
     def __len__(self) -> int:
         ...
     def __repr__(self) -> str:
@@ -1014,7 +1022,7 @@ class Contacts3f:
     @property
     def contacts(self) -> list[Contact3f]:
         """
-        The places, the deepest first
+        The places; the first of them is the deepest
         """
     @property
     def known(self) -> Known:

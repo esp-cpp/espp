@@ -136,6 +136,40 @@ for holes in (False, True):
     found = [view.at(x, y) for x, y in ((28, 20), (36, 20), (28, 28), (36, 28))]
     third = (0, 0, 255) if holes else (0, 0, 0)
     check(found == [(255, 0, 0), (0, 255, 0), third, (255, 255, 255)], f"a texture, holes {holes}: {found}")
+
+def texture_seen(texture, across=(-0.75, -0.25, 0.25, 0.75), up=(0.5, -0.5)):
+    """The colors on the square, in rows from its top."""
+    renderer = view.begin()
+    renderer.draw(square, texture=texture, lit=False)
+    # (the square is 2 wide, and 5 away 48 lines are 2 * 5 * tan(0.5) high)
+    pixels_per_unit = 48 / (10 * math.tan(0.5))
+    return [view.at(int(32 + x * pixels_per_unit), int(24 - y * pixels_per_unit)) for y in up for x in across]
+
+
+# four pixels wide and two high: red, green, blue, white over their opposites
+wide = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255), (0, 255, 255), (255, 0, 255), (255, 255, 0), (0, 0, 0)]
+eight = b"".join(bytes(c) + b"\xff" for c in wide)
+check(texture_seen(render3d.Texture(4, 2, eight)) == wide, "a texture that is wider than high")
+tall = render3d.Texture(2, 4, eight)
+check((tall.width, tall.height) == (2, 4), "its size")
+check(texture_seen(tall, (-0.5, 0.5), (0.75, 0.25, -0.25, -0.75)) == wide, "one that is higher than wide")
+# what is opaque enough is there, also what has the color that means a hole
+alphas = b"".join(bytes(c) for c in ((255, 0, 0, 127), (255, 0, 0, 128), (255, 0, 255, 255), (255, 0, 255, 0)))
+found = texture_seen(render3d.Texture(2, 2, alphas, holes=True), (-0.5, 0.5))
+check(found[0] == found[3] == (0, 0, 255) and found[1] == (255, 0, 0), f"half opaque: {found}")
+check(found[2][0] == 255 and found[2][1] == 0 and found[2][2] >= 240, f"magenta that is there: {found[2]}")
+check(texture_seen(render3d.Texture(2, 2, bytearray(four)), (-0.5, 0.5))[0] == (255, 0, 0), "from a bytearray")
+check(texture_seen(render3d.Texture(2, 2, memoryview(four)), (-0.5, 0.5))[0] == (255, 0, 0), "from a memoryview")
+
+# many textures that nothing keeps but the picture: none may be where another one was
+r = view.begin()
+for i in range(40):
+    r.draw(square, collision.Frame3f((0, 0, 0.001 * i)), lit=False,
+           texture=render3d.Texture(16, 16, bytes((255 if i == 39 else 0, 255 if i < 39 else 0, 0, 255)) * 256))
+others = [render3d.Texture(16, 16, bytes((0, 0, 255, 255)) * 256) for _ in range(200)]
+check(view.at(32, 24) == (255, 0, 0), "a texture is kept until the picture is made")
+del others
+
 r = view.begin()
 r.draw(square, collision.Frame3f(rotation=(0, 0, 1, 0)), color=RED)
 check(view.at(32, 24) == (0, 0, 255), "from behind it is not to be seen")
@@ -147,6 +181,95 @@ r = view.begin()
 r.draw(colored, lit=False)
 left, right = view.at(24, 24), view.at(40, 24)
 check(left[0] > 180 > 70 > left[1] and right[1] > 180 > 70 > right[0], f"colors of vertices: {left}, {right}")
+
+# what a mesh is made of comes out again, and its normals are what the light looks at
+half = math.sqrt(0.5)
+for normal, lightness in (((0, 0, 1), 255), ((half, 0, half), 180), ((0, 0, -1), 0)):
+    lit = render3d.Mesh(square.vertices, square.triangles, normals=[normal] * 4)
+    r = view.begin(light=(0, 0, 1), ambient=0)
+    r.draw(lit)
+    check(abs(view.at(32, 24)[0] - lightness) <= 6, f"a normal {normal}: {view.at(32, 24)}")
+check(square.vertices[0] == (-1, 1, 0) and square.triangles == [0, 1, 2, 0, 2, 3], "vertices and triangles")
+check(square.normals == [(0, 0, 1)] * 4 and square.places == [(0, 0), (0, 1), (1, 1), (1, 0)], "normals and places")
+check(square.colors is None and colored.colors == [RED, RED, GREEN, GREEN], "colors")
+ball = render3d.make_ball(1)
+again = render3d.Mesh(ball.vertices, ball.triangles, normals=ball.normals, places=ball.places,
+                      colors=[RED] * len(ball.vertices))
+r = view.begin()
+r.draw(ball, color=RED)
+first = r.picture()
+r = view.begin()
+r.draw(again)
+check(r.picture() == first, "a ball that is made again, with colors")
+
+# --- the camera, and what is not said ----------------------------------------------------
+
+
+def seen(camera=None, frame=None, mesh=box, renderer=None, begin=None, **draw):
+    """A picture of the box."""
+    renderer = renderer or view.renderer
+    renderer.begin(camera or view.camera, **(begin or {}))
+    renderer.draw(mesh, frame, **draw)
+    return renderer.picture()
+
+
+def width_of(picture, y=24):
+    """How many pixels of a line are not the background."""
+    return sum(picture[3 * (64 * y + x) : 3 * (64 * y + x) + 3] != b"\0\0\xff" for x in range(64))
+
+
+wide_view = seen(render3d.Camera((0, 0, 5), (0, 0, 0), field_of_view=1.5))
+# at 4 from the camera the box is 2 wide, and there are 48 lines for 2 * 4 * tan(field of view / 2)
+check(abs(width_of(seen()) - 48 / (4 * math.tan(0.5))) <= 1.5, "how large the box is")
+check(abs(width_of(wide_view) - 48 / (4 * math.tan(0.75))) <= 1.5, "a wide field of view")
+check(width_of(seen(render3d.Camera((0, 0, 5), (0, 0, 0), furthest=3.9))) == 0, "further than the furthest")
+check(width_of(seen(render3d.Camera((0, 0, 5), (0, 0, 0), nearest=6.1))) == 0, "nearer than the nearest")
+bar = render3d.make_box((1, 0.1, 0.1))
+check(width_of(seen(mesh=bar)) > 15 and width_of(seen(render3d.Camera((0, 0, 5), (0, 0, 0), up=(1, 0, 0)), mesh=bar)) < 6,
+      "which way is up")
+camera = render3d.Camera((1, 2, 3), (1, 2, 0), field_of_view=0.7, nearest=0.5, furthest=50)
+check(collision.are_apart(collision.Ball3f(), camera.frame, collision.Ball3f((1, 2, 3)), collision.Frame3f(), -1e-6)
+      and abs(camera.field_of_view - 0.7) < 1e-6 and (camera.nearest, camera.furthest) == (0.5, 50), "a camera")
+
+# what is not said is as in C++
+turned = collision.Frame3f(rotation=(0.9, 0.3, 0.3, 0.1))
+said = dict(texture=None, color=0xFFFF, lit=True, two_sided=False)
+light = dict(light=(0.4, 0.8, 0.45), ambient=0.35)
+check(seen(frame=turned) == seen(frame=turned, begin=light, **said), "the defaults of a picture")
+check(seen(mesh=square, frame=collision.Frame3f(rotation=(0, 0, 1, 0))) == seen(frame=collision.Frame3f((0, 0, 99))),
+      "one side by default")
+check(render3d.Renderer().width == 320 and render3d.Renderer().height == 240, "the default size")
+black = render3d.Renderer(64, 48, background=None)
+check(seen(renderer=black, frame=collision.Frame3f((0, 0, 99))) == bytes(3 * 64 * 48), "no background")
+
+# --- shapes, with everything that they take ----------------------------------------------
+
+
+def box_round(mesh):
+    """The smallest box round it: its lowest and highest corner."""
+    return tuple(tuple(round(f(v[i] for v in mesh.vertices), 3) for i in range(3)) for f in (min, max))
+
+
+check(box_round(render3d.make_box((1, 2, 3), center=(1, 0, -1))) == ((0, -2, -4), (2, 2, 2)), "a box somewhere")
+check(max(p[0] for p in render3d.make_box((1, 1, 1), repeat=3).places) == 3, "a texture three times on each side")
+check(box_round(render3d.make_ball(2, center=(1, 0, 0), around=32)) == ((-1, -2, -2), (3, 2, 2)), "a ball somewhere")
+check(len(render3d.make_ball(1, around=32).vertices) > 3 * len(ball.vertices), "a rounder ball")
+low, high = box_round(render3d.make_capsule((0, 0, 0), (0, 1, 0), 0.5))
+check((low[1], high[1]) == (-0.5, 1.5) and high[0] <= 0.5 and high[0] > 0.45, f"a capsule: {low}, {high}")
+check(len(render3d.make_capsule((0, 0, 0), (0, 1, 0), 0.5).vertices)
+      == len(render3d.make_shape(collision.Capsule3f((0, 0, 0), (0, 1, 0), radius=0.5)).vertices), "as round as its shape")
+floor = render3d.make_floor(3, 5, repeat=4)
+check(box_round(floor) == ((-3, 0, -5), (3, 0, 5)) and max(p[0] for p in floor.places) == 4, "a floor")
+tiny = render3d.Renderer(64, 48, max_triangles=1)
+tiny.begin(view.camera)
+check(not tiny.draw(ball) or tiny.counts.left_out > 0, "what there is no room for is left out")
+check(tiny.counts.left_out > 0, "and counted")
+r = view.begin()
+r.draw(ball)
+r.draw(ball, collision.Frame3f((0, 0, 50)))
+c = r.counts
+check((c.meshes, c.meshes_drawn, c.triangles, c.left_out) == (2, 1, len(ball.triangles) // 3, 0)
+      and 0 < c.triangles_drawn < c.triangles and c.vertices == len(ball.vertices), "all counts")
 
 # --- the shapes of collision -------------------------------------------------------------
 
@@ -162,8 +285,7 @@ for shape in (
         for p in mesh.vertices
     )
     check(off < (0.08 if isinstance(shape, collision.Box3f) else 1e-3), f"{shape}: {off} off")
-check(len(render3d.make_floor(3, 3, pieces=2).triangles) == 24, "a floor")
-check(len(render3d.make_capsule((0, 0, 0), (0, 1, 0), 0.2).vertices) > 20, "a capsule")
+check(len(render3d.make_floor(3, 3, pieces=2).triangles) == 24, "a floor of four squares")
 
 # --- pictures ----------------------------------------------------------------------------
 
@@ -171,6 +293,8 @@ data = png_of(2, 2, four)
 info = png.info(data)
 check((info.width, info.height, info.transparent) == (2, 2, True), "png.info")
 check(png.decode(data) == (2, 2, four), "png.decode")
+check(png.decode(png_of(4, 2, eight)) == (4, 2, eight), "one that is wider than high")
+check(png.decode(bytearray(data)) == png.decode(memoryview(data)) == (2, 2, four), "from other kinds of bytes")
 check(png.info(b"something else") is None, "no PNG")
 check(raises(ValueError, lambda: png.decode(b"something else")), "no PNG to decode")
 check(raises(ValueError, lambda: png.decode(data[:-20])), "a PNG that is cut off")
@@ -188,6 +312,9 @@ check(body.textured and body.lit and not body.two_sided and body.triangles == 18
 check(not nozzle.textured and nozzle.two_sided and not flame.lit, "the nozzle and the flame")
 counts = rocket.counts
 check((counts.triangles, counts.textures, counts.left_out, counts.pictures_left_out) == (344, 1, 0, 0), "counts")
+check(counts.vertices == sum(p.vertices for p in rocket.parts) == 333, "how many vertices")
+check(15000 < counts.bytes < 30000, f"how much memory: {counts.bytes}")
+check(nozzle.color == render3d.rgb565(98, 100, 107) and body.color == 0xFFFF, f"a part's color: {nozzle.color:#x}")
 check(max(map(abs, rocket.center)) < 1e-5 and 1.6 < rocket.half[1] < 1.7, "where it is")
 by_path = gltf.load_file(path, largest_texture=64, to_middle=True)
 pictures = []
@@ -198,21 +325,32 @@ for model in (rocket, by_path):
 check(pictures[0] == pictures[1] and len(set(pictures[0])) > 20, "the same from bytes and from a file")
 large = gltf.load(path.read_bytes(), scale=10)
 check(abs(large.half[1] / rocket.half[1] - 10) < 1e-3, "ten times as large")
+check(gltf.load(path.read_bytes(), largest_texture=8).counts.bytes < counts.bytes - 7000, "a small texture")
+small = gltf.load(path.read_bytes(), largest_picture=16)
+check(small.counts.pictures_left_out == 1 and not small.parts[0].textured, "a picture that is too large")
+check(gltf.load(bytearray(path.read_bytes())).half == gltf.load(path.read_bytes()).half, "from a bytearray")
+r = view.begin()
+r.draw(rocket, collision.Frame3f((-1.5, 0, 0)))
+moved = r.picture()
+check(moved != pictures[0] and view.at(60, 24) == (0, 0, 255) and view.at(16, 24) != (0, 0, 255), "a model elsewhere")
 # a part keeps its model, and a picture what is in it
 part = gltf.load(path.read_bytes()).parts[0]
 r = view.begin()
 r.draw(gltf.load(path.read_bytes(), to_middle=True, largest_texture=64))
 gc.collect()
-check(part.name == "body" and part.vertices > 0, "a part without its model")
+others = [render3d.Texture(64, 64, bytes((0, 0, 255, 255)) * 64 * 64) for _ in range(200)]
+more = [gltf.load(path.read_bytes(), scale=0.1 + 0.01 * i, largest_texture=64) for i in range(10)]
+check(part.name == "body" and part.vertices > 0 and part.triangles == 182, "a part without its model")
 check(r.picture() == pictures[0], "a picture of a model that nothing else keeps")
+del more, others
 
 
-def glb(picture, kind):
+def glb(picture, kind, name="W\\u00fcrfel", version="2.0", mode=4):
     """A square with a picture on it."""
     numbers = struct.pack("<12f", -1, 1, 0, -1, -1, 0, 1, -1, 0, 1, 1, 0) + struct.pack("<8f", 0, 0, 0, 1, 1, 1, 1, 0)
     numbers += struct.pack("<6H", 0, 1, 2, 0, 2, 3)
     text = (
-        '{"asset":{"version":"2.0"},"nodes":[{"mesh":0,"name":"W\\u00fcrfel"}],"meshes":[{"primitives":[{"attributes":'
+        '{"asset":{"version":"%s"},"nodes":[{"mesh":0,"name":"%s"}],"meshes":[{"primitives":[{"mode":%d,"attributes":'
         '{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],"materials":[{"pbrMetallicRoughness":'
         '{"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_unlit":{}}}],"textures":[{"source":0}],'
         '"images":[{"bufferView":3,"mimeType":"%s"}],"accessors":['
@@ -221,8 +359,8 @@ def glb(picture, kind):
         '{"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}],"bufferViews":['
         '{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},'
         '{"buffer":0,"byteOffset":80,"byteLength":12},{"buffer":0,"byteOffset":92,"byteLength":%d}],'
-        '"buffers":[{"byteLength":%d}]}' % (kind, len(picture), 92 + len(picture))
-    ).encode()
+        '"buffers":[{"byteLength":%d}]}' % (version, name, mode, kind, len(picture), 92 + len(picture))
+    ).encode("utf-8", "surrogateescape")
     text += b" " * (-len(text) % 4)
     binary = numbers + picture + b"\0" * (-len(picture) % 4)
     size = 28 + len(text) + len(binary)
@@ -240,10 +378,14 @@ def corners(model):
     return [view.at(x, y) for x, y in ((28, 20), (36, 20), (28, 28), (36, 28))]
 
 
-seen = [(255, 0, 0), (0, 255, 0), (0, 0, 0), (255, 255, 255)]
+seen_corners = [(255, 0, 0), (0, 255, 0), (0, 0, 0), (255, 255, 255)]
 model = gltf.load(glb(data, "image/png"))
-check(corners(model) == seen, "a PNG in a model")
+check(corners(model) == seen_corners, "a PNG in a model")
 check(model.parts[0].name == "Würfel", "a name with an umlaut")
+# names are text, whatever a file has there (an emoji is often written as two halves)
+for name, is_so in (("\\ud83d\\ude80", "\U0001f680"), ("\U0001f680", "\U0001f680"), ("\\ud83d", "\ufffd"), ("a\udcff", "a\ufffd")):
+    part = gltf.load(glb(data, "image/png", name)).parts[0]
+    check(part.name == is_so and is_so in repr(part), f"a name: {part.name!r}")
 asked = []
 
 
@@ -253,12 +395,18 @@ def decode_other(picture):
 
 
 model = gltf.load(glb(b"a JPEG", "image/jpeg"), decode_picture=decode_other)
-check(asked == [b"a JPEG"] and corners(model) == seen, "a picture that python decodes")
+check(asked == [b"a JPEG"] and corners(model) == seen_corners, "a picture that python decodes")
 model = gltf.load(glb(b"not one", "image/jpeg"), decode_picture=decode_other)
 check(model.counts.pictures_left_out == 1 and not model.parts[0].textured, "one that it does not know")
 check(gltf.load(glb(b"a JPEG", "image/jpeg")).counts.pictures_left_out == 1, "without such a function")
 check(raises(ValueError, lambda: gltf.load(glb(b"a JPEG", "x"), decode_picture=lambda p: (3, 3, four))),
       "a picture that is not as large as it is said to be")
+for wrong in (5, (2, 2), (2.5, 2, four), (2, 2, "text"), "abc", (2, 2, four, 1)):
+    check(raises(TypeError, lambda: gltf.load(glb(b"a JPEG", "x"), decode_picture=lambda p: wrong)),
+          f"decode_picture returns {wrong!r}")
+for kind in (bytearray, memoryview):
+    model = gltf.load(glb(b"a JPEG", "x"), decode_picture=lambda p: (2, 2, kind(four)))
+    check(corners(model) == seen_corners, f"decode_picture returns a {kind.__name__}")
 check(raises(ZeroDivisionError, lambda: gltf.load(glb(b"a JPEG", "x"), decode_picture=lambda p: 1 // 0)),
       "an error in such a function")
 
@@ -268,9 +416,45 @@ check(raises(ValueError, lambda: gltf.load(b"")), "no data")
 check(raises(ValueError, lambda: gltf.load(b"something else, which is long enough")), "no glTF")
 check(raises(ValueError, lambda: gltf.load(path.read_bytes()[:5000])), "a file that is cut off")
 check(raises(MemoryError, lambda: gltf.load(path.read_bytes(), most_bytes=1000)), "more than it may take")
+check(raises(ValueError, lambda: gltf.load(glb(data, "image/png", version="1.0"))), "an old file")
+check(raises(ValueError, lambda: gltf.load(glb(data, "image/png", mode=0))), "only points")
+needs = path.read_bytes().replace(b'"asset"', b'"extensionsRequired":["KHR_draco_mesh_compression"],"asset"', 1)
+needs = needs[:8] + struct.pack("<I", len(needs)) + struct.pack("<I", struct.unpack("<I", needs[12:16])[0]
+                                                               + len(needs) - len(path.read_bytes())) + needs[16:]
+check(raises(ValueError, lambda: gltf.load(needs)), "one that needs an extension")
+for scale in (0, math.nan, math.inf, 1e30):
+    check(raises(ValueError, lambda: gltf.load(path.read_bytes(), scale=scale)), f"a scale of {scale}")
+mirrored = gltf.load(path.read_bytes(), scale=-1, largest_texture=64)
+r = view.begin()
+check(r.draw(mirrored) and r.counts.triangles_drawn > 100, "a mirrored model")
+
+
+def error_of(call):
+    """The error that it raises."""
+    try:
+        call()
+    except Exception as error:
+        return error
+    return None
+
+
 with tempfile.TemporaryDirectory() as folder:
-    check(raises(FileNotFoundError, lambda: gltf.load_file(folder + "/nothing.glb")), "no file")
-check(raises(ValueError, lambda: gltf.load(path.read_bytes(), scale=math.nan)), "a scale that is no number")
+    # a file that cannot be read says what open() does
+    for what in (folder + "/nothing.glb", folder, pathlib.Path(folder) / "n\u00f6"):
+        ours, theirs = error_of(lambda: gltf.load_file(what)), error_of(lambda: open(what, "rb"))
+        check(isinstance(ours, OSError) and type(ours) is type(theirs) and ours.errno == theirs.errno
+              and str(ours.filename) == str(theirs.filename), f"{what}: {ours!r}, open(): {theirs!r}")
+    # one that needs another one
+    text = ('{"asset":{"version":"2.0"},"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],'
+            '"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],'
+            '"bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36,"uri":"points.bin"}]}').encode()
+    file = pathlib.Path(folder) / "model.gltf"
+    file.write_bytes(text)
+    error = error_of(lambda: gltf.load_file(file))
+    check(isinstance(error, FileNotFoundError) and "refers to" in str(error), f"without its other file: {error!r}")
+    check(isinstance(error_of(lambda: gltf.load(text)), ValueError), "bytes that need another file")
+    (pathlib.Path(folder) / "points.bin").write_bytes(struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0))
+    check(gltf.load_file(file).counts.triangles == 1, "with it")
 check(raises(ValueError, lambda: render3d.Renderer(0, 10)), "a renderer without a size")
 check(raises(ValueError, lambda: render3d.Renderer(max_vertices=70000)), "one for too many vertices")
 check(raises(ValueError, lambda: render3d.Camera((1, 2, 3), (1, 2, 3))), "a camera that looks nowhere")
@@ -279,7 +463,9 @@ check(raises(ValueError, lambda: render3d.Texture(3, 2, bytes(24))), "a texture 
 check(raises(ValueError, lambda: render3d.Texture(2, 2, bytes(15))), "a texture with too few bytes")
 check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 3, [0, 1, 3])), "a corner that is no vertex")
 check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 3, [0, 1])), "two corners")
-check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 3, [0, 1, 2], colors=[1])), "too few colors")
+for wrong in (dict(colors=[1]), dict(normals=[(0, 0, 1)]), dict(places=[(0, 0)] * 4)):
+    check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 3, [0, 1, 2], **wrong)), f"not one for each: {wrong}")
+check(raises(ValueError, lambda: render3d.Mesh([(0, 0, 0)] * 65537, [0, 1, 2])), "too many vertices")
 check(raises(TypeError, lambda: render3d.make_shape(None)), "no shape")
 check(raises(TypeError, lambda: view.begin().draw(None)), "nothing to draw")
 for thing in (box, view.renderer, rocket, body, info, render3d.Texture(2, 2, four)):

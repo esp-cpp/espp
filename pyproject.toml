@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Python bindings for the cross-platform components of espp (ESP-CPP): tasks, timers, sockets, RTSP, RTPS, CDR, COBS, serialization, math, and more"
 readme = "lib/README_PYPI.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "components/gltf/detail/cgltf/LICENSE"]
 authors = [{ name = "William Emfinger", email = "waemfinger@gmail.com" }]
 requires-python = ">=3.10"
 keywords = ["espp", "esp-cpp", "embedded", "rtsp", "rtps", "cdr", "cobs", "sockets", "odrive"]

@@ -154,8 +154,9 @@ What makes a difference:
 
 ## Python
 
-The `espp` package has it in `espp.render3d`. It is the same code, so the pixels are the same as on a
-microcontroller, and one can see what a display will show before there is one:
+The `espp` package has it in `espp.render3d`. It is the same code, so one can see what a display will
+show before there is one. (Only a pixel here and there is another, as numbers are not rounded quite
+the same everywhere.)
 
 ```python
 from espp import collision, render3d

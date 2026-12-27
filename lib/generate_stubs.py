@@ -123,6 +123,10 @@ _FIXES = [
      r"\1: str | bytes", "_espp/stream_frame.pyi"),
     ("Dispatcher.feed takes bytes", re.compile(r"^(    def feed\(self, data): str(\) -> None:)$", re.MULTILINE),
      r"\1: str | bytes\2", "_espp/__init__.pyi"),
+    # collections.abc has Buffer since python 3.12 only; type checkers always know typing_extensions.
+    ("Buffer import", re.compile(r"^import typing\n(?=(?:.*\n)*?.*\bcollections\.abc\.Buffer\b)", re.MULTILINE),
+     "import typing\nimport typing_extensions\n"),
+    ("Buffer", re.compile(r"\bcollections\.abc\.Buffer\b"), "typing_extensions.Buffer"),
     # wdi.HostUuid has a bytes() method, which hides the builtin in the class body.
     ("wdi bytes", re.compile(r"(?<=-> )bytes\b|(?<=: )bytes\b|(?<=\[)bytes\b|(?<=\| )bytes\b"),
      "builtins.bytes", "_espp/wdi.pyi"),
