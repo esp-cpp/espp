@@ -5,7 +5,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdlib.h>
-#include <utility>
 #include <vector>
 
 #include <esp_heap_caps.h>
@@ -298,12 +297,6 @@ extern "C" void app_main(void) {
          auto orientation = imu->get_orientation();
          auto gravity_vector = imu->get_gravity_vector();
 
-         auto box_type = box.box_type();
-         if (box_type == espp::EspBox::BoxType::BOX) {
-           std::swap(gravity_vector.x, gravity_vector.y);
-           gravity_vector.y = -gravity_vector.y;
-         }
-
          std::string text;
          text += fmt::format("Accel: {:02.2f} {:02.2f} {:02.2f}\n", accel.x, accel.y, accel.z);
          text += fmt::format("Gyro: {:03.2f} {:03.2f} {:03.2f}\n", espp::deg_to_rad(gyro.x),
@@ -318,11 +311,6 @@ extern "C" void app_main(void) {
          float pitch = madgwick_orientation.pitch;
          float vx = sin(pitch);
          float vy = -cos(pitch) * sin(roll);
-
-         if (box_type == espp::EspBox::BoxType::BOX) {
-           std::swap(vx, vy);
-           vy = -vy;
-         }
 
          // update the GUI with the new data; the Gui handles remapping the
          // vectors for the current display rotation

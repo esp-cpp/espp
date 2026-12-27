@@ -500,6 +500,10 @@ public:
   /////////////////////////////////////////////////////////////////////////////
 
   /// Initialize the IMU
+  /// \note On all boxes the values of the IMU are along the axes of the
+  ///       display as it is mounted (LV_DISPLAY_ROTATION_0): x to the right, y
+  ///       down, and z into it. The accelerometer measures what holds the box
+  ///       up, so upright on a table it gives about (0, -1, 0) g.
   /// \param orientation_filter The orientation filter, if provided
   /// \param imu_config The IMU configuration
   /// \return true if the IMU was successfully initialized, false otherwise

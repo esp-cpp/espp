@@ -20,6 +20,10 @@ adjustable gain via `microphone_volume()`) at the speaker's sample rate.
 `initialize_sound()`, `enable_sound()` and `initialize_microphone()` are kept
 as deprecated forwarders.
 
+`initialize_imu()` makes the motion sensor available as `imu()`. It is mounted a
+quarter turn apart on the two boxes, which the component takes care of: on both,
+its values are along the axes of the display (x to the right, y down, z into it).
+
 ## Example
 
 The [example](./example) shows how to use the `espp::EspBox` hardware
