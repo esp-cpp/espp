@@ -102,16 +102,28 @@ public:
   /// @return The filtered orientation data in radians
   typedef std::function<Value(float, const Value &, const Value &)> filter_fn; ///< Filter function
 
+  /// Function that turns a measurement from the axes of the sensor to those of
+  /// the board or the device that it is mounted in
+  /// @param value What was measured, along the sensor's own axes
+  /// @return The same along the axes to use
+  /// @note The new axes have to be right-handed as well, so that the gyroscope's
+  ///       values are right too: turn the axes, and do not mirror them.
+  typedef std::function<Value(const Value &)> axis_remap_fn;
+
   /// Configuration struct for the ICM42607
   struct Config {
     uint8_t device_address = DEFAULT_ADDRESS; ///< I2C address of the ICM42607
     BasePeripheral<uint8_t, Interface == icm42607::Interface::I2C>::write_fn write =
         nullptr; ///< Write function
     BasePeripheral<uint8_t, Interface == icm42607::Interface::I2C>::read_fn read =
-        nullptr;                                          ///< Read function
-    ImuConfig imu_config;                                 ///< IMU configuration
-    filter_fn orientation_filter = nullptr;               ///< Filter function for orientation
-    bool auto_init{true};                                 ///< Automatically initialize the ICM42607
+        nullptr;                            ///< Read function
+    ImuConfig imu_config;                   ///< IMU configuration
+    filter_fn orientation_filter = nullptr; ///< Filter function for orientation
+    axis_remap_fn axis_remap =
+        nullptr;          ///< How the sensor is mounted; it applies to the accelerometer
+                          ///< and the gyroscope, and so to what the filter gets. If not
+                          ///< set, the values are along the sensor's own axes.
+    bool auto_init{true}; ///< Automatically initialize the ICM42607
     Logger::Verbosity log_level{Logger::Verbosity::WARN}; ///< Log level
   };
 
@@ -121,6 +133,7 @@ public:
       : BasePeripheral<uint8_t, Interface == icm42607::Interface::I2C>({}, "Icm42607",
                                                                        config.log_level)
       , orientation_filter_(config.orientation_filter)
+      , axis_remap_(config.axis_remap)
       , imu_config_(config.imu_config) {
     if constexpr (Interface == icm42607::Interface::I2C) {
       set_address(config.device_address);
@@ -388,6 +401,9 @@ public:
         static_cast<float>(raw.y) / sensitivity,
         static_cast<float>(raw.z) / sensitivity,
     };
+    if (axis_remap_) {
+      v = axis_remap_(v);
+    }
     // update accel values
     accel_values_ = v;
     return v;
@@ -414,6 +430,9 @@ public:
         static_cast<float>(raw.y) / sensitivity,
         static_cast<float>(raw.z) / sensitivity,
     };
+    if (axis_remap_) {
+      v = axis_remap_(v);
+    }
     // update gyro values
     gyro_values_ = v;
     return v;
@@ -820,6 +839,7 @@ protected:
   Value orientation_{};
   Value gravity_vector_{};
   filter_fn orientation_filter_{nullptr};
+  axis_remap_fn axis_remap_{nullptr};
   ImuConfig imu_config_{}; ///< IMU configuration
 };                         // class Icm42607
 } // namespace espp

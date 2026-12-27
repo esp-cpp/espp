@@ -23,12 +23,20 @@ bool EspBox::initialize_imu(const EspBox::Imu::filter_fn &orientation_filter,
     return false;
   }
 
+  // On the original BOX the sensor is a quarter turn from where it is on the
+  // BOX-3, where its axes are those of the display.
+  Imu::axis_remap_fn axis_remap = nullptr;
+  if (box_type_ == BoxType::BOX) {
+    axis_remap = [](const Imu::Value &v) -> Imu::Value { return {v.y, -v.x, v.z}; };
+  }
+
   Imu::Config config{
       .device_address = Imu::DEFAULT_ADDRESS,
       .write = espp::make_i2c_addressed_write(imu_i2c_device_),
       .read = espp::make_i2c_addressed_read(imu_i2c_device_),
       .imu_config = imu_config,
       .orientation_filter = orientation_filter,
+      .axis_remap = axis_remap,
       .auto_init = true,
   };
 
