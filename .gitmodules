@@ -51,4 +51,4 @@
 	url = https://github.com/doctest/doctest.git
 [submodule "components/gltf/detail/cgltf"]
 	path = components/gltf/detail/cgltf
-	url = https://github.com/jkuhlmann/cgltf
+	url = https://github.com/esp-cpp/cgltf

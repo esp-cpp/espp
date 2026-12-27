@@ -86,7 +86,8 @@ Measured on an ESP32-S3-BOX-3 at 240 MHz, built with `-O2`:
 `load_file()` needs as much more as the file has while it reads it. Reading takes 2 to 3 KB of stack.
 **Flash:** 57 KB with `png`.
 
-It uses [cgltf](https://github.com/jkuhlmann/cgltf) for the text of the file.
+It uses [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) for the text of the file, with a
+[fix](https://github.com/jkuhlmann/cgltf/pull/320) for when there is no memory left.
 
 ## Example
 

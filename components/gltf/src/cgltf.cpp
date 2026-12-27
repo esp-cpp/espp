@@ -1,4 +1,5 @@
-/* The parser itself is one header, https://github.com/jkuhlmann/cgltf (MIT license). */
+/* The parser itself is one header, https://github.com/jkuhlmann/cgltf (MIT license), with a fix for
+   when there is no memory left: https://github.com/esp-cpp/cgltf, branch espp. */
 #if defined(_MSC_VER)
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
