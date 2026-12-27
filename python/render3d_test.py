@@ -180,7 +180,7 @@ colored = render3d.Mesh(square.vertices, square.triangles, colors=[RED, RED, GRE
 r = view.begin()
 r.draw(colored, lit=False)
 left, right = view.at(24, 24), view.at(40, 24)
-check(left[0] > 180 > 70 > left[1] and right[1] > 180 > 70 > right[0], f"colors of vertices: {left}, {right}")
+check(left[0] > 180 and left[1] < 70 and right[1] > 180 and right[0] < 70, f"colors of vertices: {left}, {right}")
 
 # what a mesh is made of comes out again, and its normals are what the light looks at
 half = math.sqrt(0.5)
@@ -438,12 +438,20 @@ def error_of(call):
     return None
 
 
+def open_and_close(name):
+    with open(name, "rb"):
+        pass
+
+
 with tempfile.TemporaryDirectory() as folder:
     # a file that cannot be read says what open() does
     for what in (folder + "/nothing.glb", folder, pathlib.Path(folder) / "n\u00f6"):
-        ours, theirs = error_of(lambda: gltf.load_file(what)), error_of(lambda: open(what, "rb"))
-        check(isinstance(ours, OSError) and type(ours) is type(theirs) and ours.errno == theirs.errno
-              and str(ours.filename) == str(theirs.filename), f"{what}: {ours!r}, open(): {theirs!r}")
+        ours, theirs = error_of(lambda: gltf.load_file(what)), error_of(lambda: open_and_close(what))
+        check(isinstance(ours, OSError) and type(ours) is type(theirs) and ours.errno == theirs.errno,
+              f"{what}: {ours!r}, open(): {theirs!r}")
+        # the same file, though on Windows it may be written with the other kind of slash
+        names = [str(getattr(error, "filename", None)) for error in (ours, theirs)]
+        check(pathlib.Path(names[0]) == pathlib.Path(names[1]) == pathlib.Path(what), f"{what}: the names are {names}")
     # one that needs another one
     text = ('{"asset":{"version":"2.0"},"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],'
             '"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],'
