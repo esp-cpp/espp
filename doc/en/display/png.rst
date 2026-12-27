@@ -12,6 +12,8 @@ is no room for all of it. It needs no other library.
 * `decode()` hands over each row, as four bytes for each pixel: red, green, blue, and how
   opaque it is.
 
+From Python (the `espp` package) this is `espp.png`.
+
 .. toctree::
 
    png_example

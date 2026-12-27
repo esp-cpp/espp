@@ -78,8 +78,16 @@ This section gives a brief overview of what the scripts in this folder do.
   changed behind a workspace's back. Part of the wheel test command.
 - `collision_test.py`: Self-checking test of the collision bindings: distances
   worked out by hand in the plane and in space, every pair of shapes both ways
-  round, frames, hints, limits, float against double, and what is not a shape.
-  Part of the wheel test command.
+  round, frames, hints, limits, the places where two shapes touch, float against
+  double, and what is not a shape. Part of the wheel test command.
+- `render3d_test.py`: Self-checking test of the bindings that draw in 3D
+  (`espp.render3d`, `espp.gltf`, `espp.png`): what is to be seen of simple things,
+  strips against the whole picture, textures with holes, the shapes of
+  `espp.collision`, models from files and from bytes, pictures that a python
+  function decodes, and what cannot be read. Part of the wheel test command.
+- `render_model.py`: Draws a 3D model (`.glb`, `.gltf`) into a PNG file as a
+  microcontroller would, with the code that runs on one, and tells how much memory
+  it takes: `python render_model.py model.glb --texture 64 --size 320x240`.
 - `rtsp_client.py` and `rtsp_server.py`: These scripts demonstrate how to use the
   `espp` library to create an RTSP client and server. The server streams MJPEG
   video from a webcam or display capture. The camera path captures live

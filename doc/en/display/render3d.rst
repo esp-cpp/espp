@@ -19,6 +19,9 @@ each can go to the display as soon as it is done.
 * `Frame` is where a thing is. It is the one that `collision` uses, so what is drawn at
   one collides there as well.
 
+From Python (the `espp` package) all of this is in `espp.render3d`, with the same pixels:
+`picture()` gives all of the picture at once.
+
 .. toctree::
 
    render3d_example

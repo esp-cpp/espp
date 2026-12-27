@@ -6,7 +6,8 @@
 //   Frame2d, Ball2d, Capsule2d, Box2d, Hull2d, Hint2d, Distance2d   (the plane)
 //   Frame3d, Ball3d, Capsule3d, Box3d, Hull3d, Hint3d, Distance3d   (space)
 //   the same with f for d: in float, with the rounding of a microcontroller
-//   Known, distance(), signed_distance(), are_apart()
+//   Contact2d, Contacts2d and so on
+//   Known, distance(), signed_distance(), are_apart(), contacts()
 //
 // Points are (x, y) or (x, y, z) tuples. Shapes and frames cannot be changed once
 // made: something that moves gets a new frame. A hint is written, by all of the
@@ -29,6 +30,7 @@
 #include "format.hpp"
 
 #include "collision.hpp"
+#include "collision_contacts.hpp"
 
 namespace py = pybind11;
 namespace collision = espp::collision;
@@ -312,6 +314,53 @@ template <collision::Vector V> void bind(py::module &m, const std::string &suffi
       py::arg("a").none(false), py::arg("frame_a"), py::arg("b").none(false), py::arg("frame_b"),
       py::arg("keep") = T(0), py::kw_only(), py::arg("hint") = static_cast<Hint *>(nullptr),
       "Whether two convex shapes are `keep` apart or further.");
+
+  using Contact = collision::Contact<V>;
+  using Contacts = collision::Contacts<V>;
+  py::class_<Contact> contact(m, name("Contact").c_str(), "A place where two shapes touch.");
+  add_copy(contact);
+  contact
+      .def_property_readonly(
+          "position", [](const Contact &c) { return P::to(c.position); },
+          "In the world, half way between the two surfaces")
+      .def_readonly(
+          "distance", &Contact::distance,
+          "How far they are apart there, along the normal; below 0 that deep in each other")
+      .def("__repr__", [n = name("Contact")](const Contact &c) {
+        return fmt::format("<collision.{}: {} at {}>", n, c.distance, P::text(c.position));
+      });
+  py::class_<Contacts> places(
+      m, name("Contacts").c_str(),
+      "Where two shapes touch: a crate on a floor does at its four corners.");
+  add_copy(places);
+  places.def_readonly("known", &Contacts::known, "What is known of them, as for a distance")
+      .def_property_readonly(
+          "normal", [](const Contacts &c) { return P::to(c.normal); },
+          "From the first shape to the second, a unit vector")
+      .def_property_readonly(
+          "contacts", [](const Contacts &c) { return std::vector<Contact>(c.begin(), c.end()); },
+          "The places, the deepest first")
+      .def("__len__", [](const Contacts &c) { return c.count; })
+      .def("__repr__", [n = name("Contacts")](const Contacts &c) {
+        return fmt::format("<collision.{}: {} places>", n, c.count);
+      });
+  m.def(
+      "contacts",
+      [](const AnyShape &a, const Frame &frame_a, const AnyShape &b, const Frame &frame_b, T within,
+         Hint *hint) {
+        Hint none;
+        return std::visit(
+            [&](const auto *one, const auto *other) {
+              return collision::contacts(*one, frame_a, *other, frame_b, within,
+                                         hint != nullptr ? *hint : none);
+            },
+            a, b);
+      },
+      py::arg("a").none(false), py::arg("frame_a"), py::arg("b").none(false), py::arg("frame_b"),
+      py::kw_only(), py::arg("within") = T(0), py::arg("hint") = static_cast<Hint *>(nullptr),
+      "All the places where two convex shapes touch, up to two in the plane and four in space, for "
+      "a "
+      "simulation that pushes them apart. within: how near to each other they touch already.");
 }
 } // namespace
 

@@ -173,6 +173,37 @@ def test_flat(s):
               f"{s}: lines with a radius of {radius}")
 
 
+def test_contacts(s, tol):
+    dims = int(s[0])
+    zero, size = (0,) * dims, (0.25,) * dims
+    Ball, Box, Frame, Hint = (of(n, s) for n in ("Ball", "Box", "Frame", "Hint"))
+    # a crate that is 1 mm deep in the floor, which it touches at its corners
+    ground = Box((5, 0.5, 5)[:dims], center=(0, -0.5, 0)[:dims])
+    crate, there = Box(size), Frame((1, 0.249, 2)[:dims])
+    hint = Hint()
+    for _ in range(2):
+        found = collision.contacts(ground, Frame(), crate, there, within=0.005, hint=hint)
+        check(found.known == Known.Overlap or found.known == Known.Exactly, f"{s}: {found.known}")
+        check(near_points(found.normal, (0, 1, 0)[:dims], 10 * tol), f"{s}: normal {found.normal}")
+        check(len(found) == len(found.contacts) == 2 ** (dims - 1), f"{s}: {found}")
+        corners = {tuple(round(x, 2) for x in (c.position[0], *c.position[2:])) for c in found.contacts}
+        beside = {(0.75, 1.75), (0.75, 2.25), (1.25, 1.75), (1.25, 2.25)} if dims == 3 else {(0.75,), (1.25,)}
+        check(corners == beside, f"{s}: corners {corners}")
+        check(all(near(c.distance, -0.001, 10 * tol) and near(c.position[1], -0.0005, 10 * tol)
+                  for c in found.contacts), f"{s}: {found.contacts}")
+    # the other way round, a ball, and two that are too far from each other
+    check(near(collision.contacts(crate, there, ground, Frame(), within=0.005).normal[1], -1, tol),
+          f"{s}: contacts the other way round")
+    above = Frame((0, 0.102, 0)[:dims])
+    ball = Ball(radius=0.1)
+    check(len(collision.contacts(ground, Frame(), ball, above, within=0.005)) == 1, f"{s}: a ball")
+    check(len(collision.contacts(ground, Frame(), ball, above)) == 0, f"{s}: it does not touch")
+    check(len(collision.contacts(ground, Frame(), Ball(radius=math.nan), above)) == 0, f"{s}: no ball")
+    check(raises(TypeError, lambda: collision.contacts(None, Frame(), ball, above)), f"{s}: contacts of None")
+    check(repr(copy.copy(found)) == repr(found) and s in repr(found) and s in repr(found.contacts[0]),
+          f"{s}: {found!r}")
+
+
 def test_values(s):
     dims = int(s[0])
     zero = (0,) * dims
@@ -212,6 +243,7 @@ for tolerance, precision in ((1e-9, "d"), (1e-6, "f")):
         test_every_pair(dimensions + precision, tolerance)
         test_depth(dimensions + precision, 4 * tolerance)
         test_flat(dimensions + precision)
+        test_contacts(dimensions + precision, tolerance)
         test_values(dimensions + precision)
 
 # in float it is rounded as on a microcontroller
