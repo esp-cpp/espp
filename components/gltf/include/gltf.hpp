@@ -110,7 +110,7 @@ public:
   struct Config {
     /// How many pixels a texture has at the most each way, up to 256. Larger ones are made smaller.
     int largest_texture{128};
-    float scale{1};        ///< how much larger it is than in the file
+    float scale{1}; ///< how much larger it is than in the file; below 0 mirrors it, 0 is no size
     bool to_middle{false}; ///< whether to put its middle at its origin, wherever it is in the file
     /// How much memory the model may take, bytes. (While it is read it takes some more.)
     size_t most_bytes{std::numeric_limits<size_t>::max()};

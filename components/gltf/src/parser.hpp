@@ -1,0 +1,44 @@
+#pragma once
+
+/* The parser, with names of its own for its functions: a program may have another cgltf as well, of
+   any version, and would not link with two that have the same names. (For a list of them after an
+   update: nm -g on the object of cgltf.cpp.) */
+#define cgltf_accessor_index espp_cgltf_accessor_index
+#define cgltf_accessor_read_float espp_cgltf_accessor_read_float
+#define cgltf_accessor_read_index espp_cgltf_accessor_read_index
+#define cgltf_accessor_read_uint espp_cgltf_accessor_read_uint
+#define cgltf_accessor_unpack_floats espp_cgltf_accessor_unpack_floats
+#define cgltf_accessor_unpack_indices espp_cgltf_accessor_unpack_indices
+#define cgltf_animation_channel_index espp_cgltf_animation_channel_index
+#define cgltf_animation_index espp_cgltf_animation_index
+#define cgltf_animation_sampler_index espp_cgltf_animation_sampler_index
+#define cgltf_buffer_index espp_cgltf_buffer_index
+#define cgltf_buffer_view_data espp_cgltf_buffer_view_data
+#define cgltf_buffer_view_index espp_cgltf_buffer_view_index
+#define cgltf_calc_size espp_cgltf_calc_size
+#define cgltf_camera_index espp_cgltf_camera_index
+#define cgltf_component_size espp_cgltf_component_size
+#define cgltf_copy_extras_json espp_cgltf_copy_extras_json
+#define cgltf_decode_string espp_cgltf_decode_string
+#define cgltf_decode_uri espp_cgltf_decode_uri
+#define cgltf_find_accessor espp_cgltf_find_accessor
+#define cgltf_free espp_cgltf_free
+#define cgltf_image_index espp_cgltf_image_index
+#define cgltf_light_index espp_cgltf_light_index
+#define cgltf_load_buffer_base64 espp_cgltf_load_buffer_base64
+#define cgltf_load_buffers espp_cgltf_load_buffers
+#define cgltf_material_index espp_cgltf_material_index
+#define cgltf_mesh_index espp_cgltf_mesh_index
+#define cgltf_node_index espp_cgltf_node_index
+#define cgltf_node_transform_local espp_cgltf_node_transform_local
+#define cgltf_node_transform_world espp_cgltf_node_transform_world
+#define cgltf_num_components espp_cgltf_num_components
+#define cgltf_parse espp_cgltf_parse
+#define cgltf_parse_file espp_cgltf_parse_file
+#define cgltf_sampler_index espp_cgltf_sampler_index
+#define cgltf_scene_index espp_cgltf_scene_index
+#define cgltf_skin_index espp_cgltf_skin_index
+#define cgltf_texture_index espp_cgltf_texture_index
+#define cgltf_validate espp_cgltf_validate
+
+#include "cgltf.h"

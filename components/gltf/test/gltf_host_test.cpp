@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -576,6 +577,10 @@ TEST_CASE("a texture times a color, moved, and used twice") {
   REQUIRE(model.load(textured(png_of(2, 2, pixels), ",\"baseColorFactor\":[1,0.5,0,1]}")) ==
           Result::Good);
   CHECK(texels_of(model)[0] == render3d::rgb565(188, 137, 0));
+  // a file may say anything
+  REQUIRE(model.load(textured(png_of(2, 2, pixels),
+                              ",\"baseColorFactor\":[1e999,-1e999,1e30,1]}")) == Result::Good);
+  CHECK(texels_of(model)[0] == render3d::rgb565(255, 0, 255));
 
   REQUIRE(model.load(textured(png_of(2, 2, pixels), "}", {0, 0, 0, 1, 1, 1, 1, 0},
                               R"(,"extensions":{"KHR_texture_transform":{"offset":[0.5,0.25],
@@ -749,6 +754,62 @@ TEST_CASE("as large as it can be") {
   CHECK(model.counts().pictures_left_out == 1);
 }
 
+TEST_CASE("a scale mirrors, or is none") {
+  File file;
+  const int points = file.points(kTriangle);
+  const Bytes data = file.glb(
+      "\"meshes\":[{\"primitives\":[{\"attributes\":{" + attribute("POSITION", points) +
+      "}}]}],\"nodes\":[{\"mesh\":0,\"translation\":[1,2,3]},{\"mesh\":0,\"scale\":[1,1,-1]}]");
+  Model model, mirrored;
+  REQUIRE(model.load(data, {.scale = 2}) == Result::Good);
+  REQUIRE(mirrored.load(data, {.scale = -2}) == Result::Good);
+  REQUIRE(mirrored.parts().size() == 2);
+  CHECK((mirrored.center() + model.center()).magnitude() < 1e-5f);
+  CHECK((mirrored.half() - model.half()).magnitude() < 1e-5f);
+  for (size_t p = 0; p < 2; p++) {
+    const auto &mesh = mirrored.parts()[p].mesh;
+    REQUIRE(mesh.triangles.size() == 3);
+    // what is outside is so still: its corners go round as its normal says
+    const auto at = [&](size_t i) { return mesh.vertices[mesh.triangles[i]].position; };
+    const V out = (at(1) - at(0)).cross(at(2) - at(0)).normalized();
+    CHECK((out - mesh.vertices[mesh.triangles[0]].normal).magnitude() < 1e-5f);
+  }
+  constexpr float kNone = std::numeric_limits<float>::quiet_NaN();
+  constexpr float kInfinite = std::numeric_limits<float>::infinity();
+  for (const float scale : {0.0f, kNone, kInfinite, -kInfinite, 1e30f}) {
+    CAPTURE(scale);
+    CHECK(model.load(data, {.scale = scale}) == Result::Empty);
+    CHECK(model.counts().left_out == 2);
+  }
+}
+
+TEST_CASE("numbers are read the same wherever the program's user lives") {
+  File file;
+  const int points = file.points(kTriangle);
+  const Bytes data = file.glb(
+      "\"meshes\":[{\"primitives\":[{\"attributes\":{" + attribute("POSITION", points) +
+      "},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":"
+      "[0.25,0.5,7.5e-1,1]}}],\"nodes\":[{\"mesh\":0,\"translation\":[1.25,-0.0625,33e-1]}]");
+  Model model, there;
+  REQUIRE(model.load(data) == Result::Good);
+  const std::string before = std::setlocale(LC_NUMERIC, nullptr);
+  const char *found = nullptr;
+  for (const char *const name : {"de_DE.UTF-8", "de_DE.utf8", "de_DE", "fr_FR.UTF-8", "de-DE"}) {
+    if (found == nullptr)
+      found = std::setlocale(LC_NUMERIC, name);
+  }
+  if (found == nullptr || std::string_view(std::localeconv()->decimal_point) == ".") {
+    std::setlocale(LC_NUMERIC, before.c_str());
+    MESSAGE("this computer knows none with a comma");
+    return;
+  }
+  const Result result = there.load(data);
+  std::setlocale(LC_NUMERIC, before.c_str());
+  REQUIRE(result == Result::Good);
+  CHECK(there.center() == model.center());
+  CHECK(there.parts()[0].material.color == model.parts()[0].material.color);
+}
+
 TEST_CASE("names and addresses with more than plain letters") {
   File file;
   const int points = file.points(kTriangle);
@@ -757,8 +818,10 @@ TEST_CASE("names and addresses with more than plain letters") {
       attribute("POSITION", points) + "}}]}],";
   Model model;
   REQUIRE(model.load(file.glb(mesh + R"("nodes":[{"mesh":0,"name":"W\u00fcrfel"},{"mesh":0},
-                                       {"mesh":0,"name":"Würfel \u2713"}])")) == Result::Good);
-  REQUIRE(model.parts().size() == 3);
+                                       {"mesh":0,"name":"Würfel \u2713"},
+                                       {"mesh":0,"name":"\ud83d\ude80\ud83d"}])")) == Result::Good);
+  REQUIRE(model.parts().size() == 4);
+  CHECK(model.parts()[3].name == "\xf0\x9f\x9a\x80\xef\xbf\xbd"); // (half of a pair is none)
   CHECK(model.parts()[0].name == "W\xc3\xbcrfel");
   CHECK(model.parts()[1].name == "a\"b\\");
   CHECK(model.parts()[2].name == "W\xc3\xbcrfel \xe2\x9c\x93");

@@ -10,7 +10,7 @@
 #include <new>
 #include <optional>
 
-#include "cgltf.h"
+#include "parser.hpp"
 #include "png.hpp"
 
 using namespace espp::gltf;
@@ -127,13 +127,20 @@ struct Placement {
   std::array<Vector, 3> normal_axes{}; ///< square to two of the axes each, for the normals
   bool mirrors{false};
 
-  /// Where it is in the file, or nothing if that makes no sense.
-  static std::optional<Placement> of(const cgltf_node &node) {
+  /// Where it is in the file, with all of that so much larger, or nothing if that makes no sense.
+  static std::optional<Placement> of(const cgltf_node &node, float scale) {
     std::array<float, 16> matrix{};
     cgltf_node_transform_world(&node, matrix.data());
-    if (!std::all_of(matrix.begin(), matrix.end(), is_near))
+    const auto is_good = [&](float number) { return is_near(number) && is_near(number * scale); };
+    if (scale == 0 || !std::all_of(matrix.begin(), matrix.end(), is_good))
       return std::nullopt;
-    return Placement(matrix);
+    Placement placement(matrix);
+    auto &axes = placement.axes;
+    axes = {axes[0] * scale, axes[1] * scale, axes[2] * scale};
+    placement.origin = placement.origin * scale;
+    if (scale < 0)
+      placement.mirrors = !placement.mirrors;
+    return placement;
   }
   explicit Placement(const std::array<float, 16> &m) {
     for (size_t i = 0; i < 3; i++)
@@ -307,8 +314,9 @@ private:
   }
   /// What looks the most like an amount of light, 0 to 255.
   uint8_t look_of(float light) const {
-    // (its first digits say from where on to look)
-    uint8_t look = light > 0 ? begins_[static_cast<size_t>(std::min(light, 1.0f) * 256)] : 0;
+    light = std::min(light, 1.0f); // (a file may make it as bright as it likes, also infinitely)
+    // its first digits say from where on to look
+    uint8_t look = light > 0 ? begins_[static_cast<size_t>(light * 256)] : 0;
     while (light >= steps_[look])
       look++;
     return look;
@@ -436,7 +444,7 @@ private:
       const cgltf_node &node = data_->nodes[i];
       if (!is_to_draw(node))
         continue;
-      const auto placement = Placement::of(node);
+      const auto placement = Placement::of(node, config_.scale);
       if (!placement) // (there is no room for its name either: see make_room())
         continue;
       const char *const of = name_of(node);
@@ -564,7 +572,7 @@ private:
                        *const end = first + node.mesh->primitives_count;
       const auto drawn = static_cast<uint64_t>(std::count(first, end, Use::Draw));
       left_out += static_cast<uint64_t>(std::count(first, end, Use::LeaveOut));
-      if (!Placement::of(node)) {
+      if (!Placement::of(node, config_.scale)) {
         left_out += drawn;
         continue;
       }
@@ -709,7 +717,7 @@ private:
         material.texture != nullptr ? view_of(from.material) : nullptr;
     const auto put = [&](size_t i, size_t to) {
       render3d::Vertex &vertex = shape.vertices[to];
-      vertex.position = placement.place(piece->positions->vector(i)) * config_.scale;
+      vertex.position = placement.place(piece->positions->vector(i));
       if (piece->normals)
         vertex.normal = placement.turn_normal(piece->normals->vector(i));
       if (view != nullptr && piece->places) {
