@@ -244,6 +244,14 @@ check(seen(mesh=square, frame=collision.Frame3f(rotation=(0, 0, 1, 0))) == seen(
 check(render3d.Renderer().width == 320 and render3d.Renderer().height == 240, "the default size")
 black = render3d.Renderer(64, 48, background=None)
 check(seen(renderer=black, frame=collision.Frame3f((0, 0, 99))) == bytes(3 * 64 * 48), "no background")
+# (and what is in one strip is not to be seen in others)
+black = render3d.Renderer(64, 48, strip_height=5, background=None)
+black.begin(view.camera)
+black.draw(square, collision.Frame3f((0, 1.8, 0)), color=RED, lit=False)
+red = bytes(v for i in range(black.strips) for pixel in struct.unpack(f"<{64 * black.lines(i)}H", black.render(i))
+            for v in ((255, 0, 0) if pixel == RED else (0, 0, 0)))
+check(0 < sum(red) < 255 * 64 * 24, "a part of the picture is red")
+check(all(black.picture(threads=n) == red for n in (0, 1, 1, 2, 3, 10)), "no background round it")
 
 # --- shapes, with everything that they take ----------------------------------------------
 
@@ -419,18 +427,47 @@ check(len(set(zip(expected[::2], expected[1::2]))) >= 16, "each has another text
 start = time.perf_counter()
 large.render(0)
 took = time.perf_counter() - start
-for i in range(5):
+many_squares()
+for make in (lambda: large.render(0), lambda: large.picture(threads=1)):
+    expected = make()
+    for i in range(5):
+        many_squares()
+        found = []
+        maker = threading.Thread(target=lambda into, how: into.append(how()), args=(found, make))
+        maker.start()
+        time.sleep(took * i / 5)
+        large.begin(view.camera)
+        others = textures(0)  # where those of the picture were, if they are gone
+        maker.join()
+        nothing = found[0] == bytes(len(expected))  # (it was begun before)
+        check(nothing or found[0] == expected, "a picture is made to its end before the next one begins")
     many_squares()
-    found = []
-    maker = threading.Thread(target=lambda into: into.append(large.render(0)), args=(found,))
-    maker.start()
-    time.sleep(took * i / 5)
-    large.begin(view.camera)
-    others = textures(0)  # where those of the picture were, if they are gone
-    maker.join()
-    nothing = large.counts.meshes == 0 and found[0] == bytes(len(expected))  # it was begun before
-    check(nothing or found[0] == expected, "a picture is made to its end before the next one begins")
 del others
+
+
+def begin_during_a_picture(waited):
+    """Begin the next picture while another thread makes one, and tell how long that had to wait."""
+    maker = threading.Thread(target=lambda: large.picture(threads=1))
+    maker.start()
+    time.sleep(0.002)
+    start = time.perf_counter()
+    large.begin(view.camera)
+    waited.append(time.perf_counter() - start)
+    maker.join()
+
+
+# Who waits for that does not keep others from going on. (Only when it had to wait: the picture may
+# also be made before, or not be begun yet.)
+waits = []
+for _ in range(20):
+    many_squares()
+    waited = []
+    longest, _ = longest_wait(lambda told=waited: begin_during_a_picture(told))
+    waits.append((longest, waited[0]))
+    if longest < waited[0] / 3 and waited[0] > took / 4:
+        break
+check(any(longest < waited / 3 and waited > took / 4 for longest, waited in waits),
+      f"python goes on while begin() waits: {waits}")
 
 # and what they do to the same renderer waits for its turn, and does no harm
 failed = []

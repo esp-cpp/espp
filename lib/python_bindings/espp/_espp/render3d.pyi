@@ -131,7 +131,7 @@ class Renderer:
     """
     def __init__(self, width: typing.SupportsInt | typing.SupportsIndex = 320, height: typing.SupportsInt | typing.SupportsIndex = 240, *, strip_height: typing.SupportsInt | typing.SupportsIndex = 40, max_vertices: typing.SupportsInt | typing.SupportsIndex = 2048, max_triangles: typing.SupportsInt | typing.SupportsIndex = 2048, max_meshes: typing.SupportsInt | typing.SupportsIndex = 128, background: typing.SupportsInt | typing.SupportsIndex | None = 0, swap_bytes: bool = False) -> None:
         """
-        background: the color where there is nothing, or None. swap_bytes: whether render() gives the high byte of a pixel first, as most displays want it.
+        background: the color where there is nothing, or None, which is black here. swap_bytes: whether render() gives the high byte of a pixel first, as most displays want it.
         """
     def begin(self, camera: Camera, *, light: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.4000000059604645, 0.800000011920929, 0.44999998807907104), ambient: typing.SupportsFloat | typing.SupportsIndex = 0.3499999940395355) -> None:
         """

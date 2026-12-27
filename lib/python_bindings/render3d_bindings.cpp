@@ -27,7 +27,6 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -82,8 +81,8 @@ struct Renderer {
   render3d::Renderer renderer;
   std::vector<std::shared_ptr<const void>> kept{};
   /// Strips are made without python's lock, so another thread could begin the next picture
-  /// meanwhile. begin() and draw() wait for this one, with python's lock. So whoever has this one
-  /// must never wait for python's.
+  /// meanwhile: begin() and draw() have to wait for this one. Who has this one must never wait for
+  /// python's, or two threads would wait for each other: see to_change().
   std::shared_mutex in_use{};
   explicit Renderer(const render3d::Renderer::Config &config)
       : renderer(config) {}
@@ -206,6 +205,20 @@ template <typename T> std::vector<T> values_of(const Mesh &mesh, const auto &wha
   return values;
 }
 
+/// Wait until no strips of a renderer are made any more, with python's lock before and after that,
+/// but not meanwhile, so that other threads go on.
+std::unique_lock<std::shared_mutex> to_change(Renderer &r) {
+  std::unique_lock lock(r.in_use, std::try_to_lock);
+  while (!lock.owns_lock()) {
+    {
+      const py::gil_scoped_release release;
+      const std::unique_lock wait(r.in_use); // (and let it go before python's lock is taken)
+    }
+    lock.try_lock();
+  }
+  return lock;
+}
+
 /// Bytes that are still to be written, which only who has just made them may do.
 py::bytes empty_bytes(size_t size) { return py::bytes(static_cast<const char *>(nullptr), size); }
 uint8_t *writable(const py::bytes &bytes) {
@@ -266,6 +279,8 @@ py::bytes picture_of(Renderer &r, int wanted_threads) {
       const auto pixels = std::span(buffers).subspan(2 * which * size, size),
                  depths = std::span(buffers).subspan((2 * which + 1) * size, size);
       for (size_t strip = next++; strip < renderer.strips(); strip = next++) {
+        if (!config.background) // what is in there from the strip before would be seen
+          std::fill(pixels.begin(), pixels.end(), uint16_t(0));
         renderer.render(strip, pixels, depths);
         const size_t count = static_cast<size_t>(renderer.lines(strip)) * width;
         uint8_t *at = to + 3 * static_cast<size_t>(renderer.first_line(strip)) * width;
@@ -284,7 +299,7 @@ py::bytes picture_of(Renderer &r, int wanted_threads) {
     try {
       while (others.size() + 1 < threads)
         others.emplace_back(work, others.size() + 1);
-    } catch (const std::system_error &) {
+    } catch (...) {
       // there can be no more, so those that there are do it all
     }
     work(0);
@@ -461,12 +476,13 @@ void bind_render3d(py::module &m) {
            py::arg("max_triangles") = 2048, py::arg("max_meshes") = 128,
            py::arg("background") = std::optional<uint16_t>(uint16_t(0)),
            py::arg("swap_bytes") = false,
-           "background: the color where there is nothing, or None. swap_bytes: whether render() "
+           "background: the color where there is nothing, or None, which is black here. "
+           "swap_bytes: whether render() "
            "gives the high byte of a pixel first, as most displays want it.")
       .def(
           "begin",
           [](Renderer &r, const render3d::Camera &camera, const Point &light, float ambient) {
-            const std::unique_lock lock(r.in_use);
+            const auto lock = to_change(r);
             r.renderer.begin(camera, {.direction = from(light), .ambient = ambient});
             r.kept.clear();
           },
@@ -479,7 +495,7 @@ void bind_render3d(py::module &m) {
           "draw",
           [](Renderer &r, const Mesh &mesh, const std::optional<Frame> &frame,
              const std::shared_ptr<Texture> &texture, uint16_t color, bool lit, bool two_sided) {
-            const std::unique_lock lock(r.in_use);
+            const auto lock = to_change(r);
             if (texture != nullptr)
               r.kept.push_back(texture); // it is looked at when the strips are made
             return r.renderer.draw(mesh.look, frame.value_or(Frame{}),
@@ -498,7 +514,7 @@ void bind_render3d(py::module &m) {
           "draw",
           [](Renderer &r, const std::shared_ptr<gltf::Model> &model,
              const std::optional<Frame> &frame) {
-            const std::unique_lock lock(r.in_use);
+            const auto lock = to_change(r);
             r.kept.push_back(model);
             return model->draw(r.renderer, frame.value_or(Frame{}));
           },

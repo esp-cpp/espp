@@ -158,7 +158,8 @@ As many threads as you like can each make strips of a picture, just as the two c
 3 ms with eight.
 
 What is to be drawn on a microcontroller as well has to do without that. To see with C++ what it
-would do, define `ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER` for all that is compiled.
+would do, define `ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER` for all that is compiled. (With the
+`espp` library, which is compiled without it, it does not link.)
 
 ## What it does not do
 

@@ -15,7 +15,7 @@
 #include "vector3d.hpp"
 
 namespace espp {
-/// A with_16 3D renderer that needs no frame buffer.
+/// A small 3D renderer that needs no frame buffer.
 namespace render3d {
 using Vector = Vector3d<float>; ///< a point or a direction
 /// Where a thing is, and how it is turned. It is the type that collision uses, so what is drawn at
@@ -41,6 +41,11 @@ using Number = std::conditional_t<kManyVertices, uint32_t, uint16_t>;
 class EitherNumbers : public std::variant<std::span<const uint16_t>, std::span<const uint32_t>> {
 public:
   using variant::variant;
+  constexpr EitherNumbers() = default;
+  constexpr EitherNumbers(const uint16_t *numbers, size_t count)
+      : variant(std::span(numbers, count)) {}
+  constexpr EitherNumbers(const uint32_t *numbers, size_t count)
+      : variant(std::span(numbers, count)) {}
   constexpr size_t size() const {
     const auto *const with_16 = std::get_if<0>(this);
     return with_16 != nullptr ? with_16->size() : std::get_if<1>(this)->size();
@@ -126,6 +131,10 @@ struct Vertex {
   float v{0};        ///< and 0 at the top, 1 at the bottom
 };
 
+#if defined(ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER)
+// A mesh is not as large then, so what is compiled without that must not link with it.
+inline namespace as_on_a_microcontroller {
+#endif
 /**
  * @brief The surface of a thing: triangles between its vertices. It only looks at them, so they
  *        can be in flash, and have to stay where they are while it is drawn.
@@ -168,6 +177,10 @@ struct Mesh {
     return mesh;
   }
 };
+
+#if defined(ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER)
+} // namespace as_on_a_microcontroller
+#endif
 
 /// @brief What a mesh looks like.
 struct Material {

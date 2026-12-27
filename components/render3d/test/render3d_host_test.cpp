@@ -978,6 +978,28 @@ TEST_CASE("more vertices than 16 bits can count") {
     }
   };
   in_one(Field<uint32_t>(0, 299));
+
+  // What is cut at the edges of the view has more vertices, after all the others: a floor that goes
+  // on behind the camera, before and after the rest.
+  if (kMany) {
+    const Shape floor = espp::render3d::make_floor(50, 50, 1, 4);
+    const Thing cut{.mesh = floor.mesh(),
+                    .frame = {.origin = V(0, -0.5f, 0)},
+                    .material = {.color = 0x07e0, .lit = false}};
+    scene.camera = camera_at(V(0, 0.4f, 1.6f), V(0, 0, 0));
+    scene.things = {cut, pieces[0].thing(), pieces[1].thing(), pieces[2].thing()};
+    const auto first = draw(scene, config);
+    CHECK(first.counts.vertices > 90600 + floor.vertices.size());
+    CHECK(first.counts.left_out == 0);
+    CHECK(std::count(first.pixels.begin(), first.pixels.end(), 0x07e0) > 1000);
+    std::rotate(scene.things.begin(), scene.things.begin() + 1, scene.things.end());
+    CHECK(differing(draw(scene, config), first) == 0);
+  }
+  // however the numbers are given
+  constexpr std::array<uint16_t, 3> kThree{0, 1, 2};
+  CHECK(Mesh{.triangles = {kThree.data(), kThree.size()}}.triangles.size() == 3);
+  CHECK(Mesh::of({}, {kThree.data(), 2}).triangles[1] == 1);
+  CHECK(Mesh{}.triangles.empty());
   static_assert(std::ranges::forward_range<const espp::render3d::Triangles>);
   static_assert(std::ranges::sized_range<const espp::render3d::Triangles>);
 }

@@ -384,8 +384,8 @@ they use types it registers, such as `Logger.Verbosity`, `UdpSocket` and
   submodule (`espp.render3d`, `espp.gltf`, `espp.png`). The C++ classes look at
   vertices, pixels and files that the caller owns; here they are copied or kept
   alive. Frames are `espp.collision.Frame3f`, and pictures are `bytes`. Pictures are
-  made without the GIL, by several threads, while `begin()` and `draw()` of the same
-  renderer wait.
+  made without the GIL, by several threads. `begin()` and `draw()` of the same
+  renderer wait until they are done, and other threads go on meanwhile.
 
 `cdr` has no python bindings: python uses a pycdr2 dataclass with the same wire
 format (see components/cdr/README.md). Edit the hand-written files directly;
