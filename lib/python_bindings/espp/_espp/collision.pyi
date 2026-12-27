@@ -4,7 +4,7 @@ Convex shapes, in the plane and in space, and how far apart they are or how deep
 from __future__ import annotations
 import collections.abc
 import typing
-__all__: list[str] = ['Ball2d', 'Ball2f', 'Ball3d', 'Ball3f', 'Box2d', 'Box2f', 'Box3d', 'Box3f', 'Capsule2d', 'Capsule2f', 'Capsule3d', 'Capsule3f', 'Distance2d', 'Distance2f', 'Distance3d', 'Distance3f', 'Frame2d', 'Frame2f', 'Frame3d', 'Frame3f', 'Hint2d', 'Hint2f', 'Hint3d', 'Hint3f', 'Hull2d', 'Hull2f', 'Hull3d', 'Hull3f', 'Known', 'are_apart', 'distance', 'signed_distance']
+__all__: list[str] = ['Ball2d', 'Ball2f', 'Ball3d', 'Ball3f', 'Box2d', 'Box2f', 'Box3d', 'Box3f', 'Capsule2d', 'Capsule2f', 'Capsule3d', 'Capsule3f', 'Contact2d', 'Contact2f', 'Contact3d', 'Contact3f', 'Contacts2d', 'Contacts2f', 'Contacts3d', 'Contacts3f', 'Distance2d', 'Distance2f', 'Distance3d', 'Distance3f', 'Frame2d', 'Frame2f', 'Frame3d', 'Frame3f', 'Hint2d', 'Hint2f', 'Hint3d', 'Hint3f', 'Hull2d', 'Hull2f', 'Hull3d', 'Hull3f', 'Known', 'are_apart', 'contacts', 'distance', 'signed_distance']
 class Known:
     """
     What a distance is worth.
@@ -253,6 +253,55 @@ class Distance2d:
         """
         How many steps that took
         """
+class Contact2d:
+    """
+    A place where two shapes touch.
+    """
+    def __copy__(self) -> Contact2d:
+        ...
+    def __deepcopy__(self, memo: dict) -> Contact2d:
+        ...
+    def __repr__(self) -> str:
+        ...
+    @property
+    def distance(self) -> float:
+        """
+        How far they are apart there, along the normal; below 0 that deep in each other
+        """
+    @property
+    def position(self) -> tuple[float, float]:
+        """
+        In the world, half way between the two surfaces
+        """
+class Contacts2d:
+    """
+    Where two shapes touch: a crate on a floor does at its four corners.
+    """
+    def __copy__(self) -> Contacts2d:
+        ...
+    def __deepcopy__(self, memo: dict) -> Contacts2d:
+        ...
+    def __iter__(self) -> collections.abc.Iterator[Contact2d]:
+        ...
+    def __len__(self) -> int:
+        ...
+    def __repr__(self) -> str:
+        ...
+    @property
+    def contacts(self) -> list[Contact2d]:
+        """
+        The places; the first of them is the deepest
+        """
+    @property
+    def known(self) -> Known:
+        """
+        What is known of them, as for a distance
+        """
+    @property
+    def normal(self) -> tuple[float, float]:
+        """
+        From the first shape to the second, a unit vector
+        """
 class Frame3d:
     """
     Where a body is, and which way it is turned.
@@ -447,6 +496,55 @@ class Distance3d:
     def steps(self) -> int:
         """
         How many steps that took
+        """
+class Contact3d:
+    """
+    A place where two shapes touch.
+    """
+    def __copy__(self) -> Contact3d:
+        ...
+    def __deepcopy__(self, memo: dict) -> Contact3d:
+        ...
+    def __repr__(self) -> str:
+        ...
+    @property
+    def distance(self) -> float:
+        """
+        How far they are apart there, along the normal; below 0 that deep in each other
+        """
+    @property
+    def position(self) -> tuple[float, float, float]:
+        """
+        In the world, half way between the two surfaces
+        """
+class Contacts3d:
+    """
+    Where two shapes touch: a crate on a floor does at its four corners.
+    """
+    def __copy__(self) -> Contacts3d:
+        ...
+    def __deepcopy__(self, memo: dict) -> Contacts3d:
+        ...
+    def __iter__(self) -> collections.abc.Iterator[Contact3d]:
+        ...
+    def __len__(self) -> int:
+        ...
+    def __repr__(self) -> str:
+        ...
+    @property
+    def contacts(self) -> list[Contact3d]:
+        """
+        The places; the first of them is the deepest
+        """
+    @property
+    def known(self) -> Known:
+        """
+        What is known of them, as for a distance
+        """
+    @property
+    def normal(self) -> tuple[float, float, float]:
+        """
+        From the first shape to the second, a unit vector
         """
 class Frame2f:
     """
@@ -643,6 +741,55 @@ class Distance2f:
         """
         How many steps that took
         """
+class Contact2f:
+    """
+    A place where two shapes touch.
+    """
+    def __copy__(self) -> Contact2f:
+        ...
+    def __deepcopy__(self, memo: dict) -> Contact2f:
+        ...
+    def __repr__(self) -> str:
+        ...
+    @property
+    def distance(self) -> float:
+        """
+        How far they are apart there, along the normal; below 0 that deep in each other
+        """
+    @property
+    def position(self) -> tuple[float, float]:
+        """
+        In the world, half way between the two surfaces
+        """
+class Contacts2f:
+    """
+    Where two shapes touch: a crate on a floor does at its four corners.
+    """
+    def __copy__(self) -> Contacts2f:
+        ...
+    def __deepcopy__(self, memo: dict) -> Contacts2f:
+        ...
+    def __iter__(self) -> collections.abc.Iterator[Contact2f]:
+        ...
+    def __len__(self) -> int:
+        ...
+    def __repr__(self) -> str:
+        ...
+    @property
+    def contacts(self) -> list[Contact2f]:
+        """
+        The places; the first of them is the deepest
+        """
+    @property
+    def known(self) -> Known:
+        """
+        What is known of them, as for a distance
+        """
+    @property
+    def normal(self) -> tuple[float, float]:
+        """
+        From the first shape to the second, a unit vector
+        """
 class Frame3f:
     """
     Where a body is, and which way it is turned.
@@ -838,6 +985,55 @@ class Distance3f:
         """
         How many steps that took
         """
+class Contact3f:
+    """
+    A place where two shapes touch.
+    """
+    def __copy__(self) -> Contact3f:
+        ...
+    def __deepcopy__(self, memo: dict) -> Contact3f:
+        ...
+    def __repr__(self) -> str:
+        ...
+    @property
+    def distance(self) -> float:
+        """
+        How far they are apart there, along the normal; below 0 that deep in each other
+        """
+    @property
+    def position(self) -> tuple[float, float, float]:
+        """
+        In the world, half way between the two surfaces
+        """
+class Contacts3f:
+    """
+    Where two shapes touch: a crate on a floor does at its four corners.
+    """
+    def __copy__(self) -> Contacts3f:
+        ...
+    def __deepcopy__(self, memo: dict) -> Contacts3f:
+        ...
+    def __iter__(self) -> collections.abc.Iterator[Contact3f]:
+        ...
+    def __len__(self) -> int:
+        ...
+    def __repr__(self) -> str:
+        ...
+    @property
+    def contacts(self) -> list[Contact3f]:
+        """
+        The places; the first of them is the deepest
+        """
+    @property
+    def known(self) -> Known:
+        """
+        What is known of them, as for a distance
+        """
+    @property
+    def normal(self) -> tuple[float, float, float]:
+        """
+        From the first shape to the second, a unit vector
+        """
 @typing.overload
 def are_apart(a: Ball2d | Capsule2d | Box2d | Hull2d, frame_a: Frame2d, b: Ball2d | Capsule2d | Box2d | Hull2d, frame_b: Frame2d, keep: typing.SupportsFloat | typing.SupportsIndex = 0.0, *, hint: Hint2d | None = None) -> bool:
     """
@@ -857,6 +1053,26 @@ def are_apart(a: Ball2f | Capsule2f | Box2f | Hull2f, frame_a: Frame2f, b: Ball2
 def are_apart(a: Ball3f | Capsule3f | Box3f | Hull3f, frame_a: Frame3f, b: Ball3f | Capsule3f | Box3f | Hull3f, frame_b: Frame3f, keep: typing.SupportsFloat | typing.SupportsIndex = 0.0, *, hint: Hint3f | None = None) -> bool:
     """
     Whether two convex shapes are `keep` apart or further.
+    """
+@typing.overload
+def contacts(a: Ball2d | Capsule2d | Box2d | Hull2d, frame_a: Frame2d, b: Ball2d | Capsule2d | Box2d | Hull2d, frame_b: Frame2d, *, within: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint2d | None = None) -> Contacts2d:
+    """
+    All the places where two convex shapes touch, up to two in the plane and four in space, for a simulation that pushes them apart. within: how near to each other they touch already.
+    """
+@typing.overload
+def contacts(a: Ball3d | Capsule3d | Box3d | Hull3d, frame_a: Frame3d, b: Ball3d | Capsule3d | Box3d | Hull3d, frame_b: Frame3d, *, within: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint3d | None = None) -> Contacts3d:
+    """
+    All the places where two convex shapes touch, up to two in the plane and four in space, for a simulation that pushes them apart. within: how near to each other they touch already.
+    """
+@typing.overload
+def contacts(a: Ball2f | Capsule2f | Box2f | Hull2f, frame_a: Frame2f, b: Ball2f | Capsule2f | Box2f | Hull2f, frame_b: Frame2f, *, within: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint2f | None = None) -> Contacts2f:
+    """
+    All the places where two convex shapes touch, up to two in the plane and four in space, for a simulation that pushes them apart. within: how near to each other they touch already.
+    """
+@typing.overload
+def contacts(a: Ball3f | Capsule3f | Box3f | Hull3f, frame_a: Frame3f, b: Ball3f | Capsule3f | Box3f | Hull3f, frame_b: Frame3f, *, within: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint3f | None = None) -> Contacts3f:
+    """
+    All the places where two convex shapes touch, up to two in the plane and four in space, for a simulation that pushes them apart. within: how near to each other they touch already.
     """
 @typing.overload
 def distance(a: Ball2d | Capsule2d | Box2d | Hull2d, frame_a: Frame2d, b: Ball2d | Capsule2d | Box2d | Hull2d, frame_b: Frame2d, *, enough: typing.SupportsFloat | typing.SupportsIndex = ..., tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0, hint: Hint2d | None = None) -> Distance2d:

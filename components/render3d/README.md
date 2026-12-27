@@ -20,6 +20,7 @@ and each can go to the display as soon as it is done.
   - [On two cores](#on-two-cores)
   - [What it costs](#what-it-costs)
   - [What it does not do](#what-it-does-not-do)
+  - [Python](#python)
   - [Example](#example)
 
 <!-- markdown-toc end -->
@@ -150,6 +151,23 @@ What makes a difference:
 - The depth is known to 1/4096 of itself, so what is nearer together than that may show
   through. (On a picture much wider than 320 it is less exact at the far end of a triangle that
   reaches from right before the camera to far away.)
+
+## Python
+
+The `espp` package has it in `espp.render3d`. It is the same code, so one can see what a display will
+show before there is one. (Only a pixel here and there is another, as numbers are not rounded quite
+the same everywhere.)
+
+```python
+from espp import collision, render3d
+
+renderer = render3d.Renderer(320, 240)
+renderer.begin(render3d.Camera((0, 2, 5), (0, 0, 0)))
+crate = collision.Box3f((0.5, 0.5, 0.5), radius=0.05)
+renderer.draw(render3d.make_shape(crate), collision.Frame3f((1, 0, 0)), color=render3d.rgb565(200, 140, 60))
+with open("picture.ppm", "wb") as file:
+    file.write(b"P6 320 240 255\n" + renderer.picture())
+```
 
 ## Example
 

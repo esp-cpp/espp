@@ -14,6 +14,9 @@ component draws.
   pictures are read by the :doc:`png <png>` component, and others by a function of yours.
 * It keeps the places that the file gives things, so a model of many pieces comes out as one.
 
+From Python (the `espp` package) this is `espp.gltf`. `python/render_model.py` draws a model
+into a file with the code that runs on a microcontroller, and tells what it takes.
+
 .. toctree::
 
    gltf_example

@@ -16,6 +16,7 @@ component draws.
   - [What becomes of it](#what-becomes-of-it)
   - [What it does not read](#what-it-does-not-read)
   - [What it costs](#what-it-costs)
+  - [Python](#python)
   - [Example](#example)
 
 <!-- markdown-toc end -->
@@ -89,6 +90,16 @@ Measured on an ESP32-S3-BOX-3 at 240 MHz, built with `-O2`:
 It uses [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) for the text of the file, with
 [fixes](https://github.com/esp-cpp/cgltf/tree/espp) for when there is no memory left and for
 characters like emoji in names.
+
+## Python
+
+The `espp` package has it in `espp.gltf`, to look at a model before it is on a board.
+[`render_model.py`](../../python/render_model.py) draws one into a PNG file with the code that runs
+on a microcontroller, and tells what was left out and what it takes:
+
+```console
+python render_model.py model.glb --texture 64 --size 320x240
+```
 
 ## Example
 

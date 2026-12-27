@@ -305,6 +305,7 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/ftp/include
   ${ESPP_COMPONENTS}/format/include
   ${ESPP_COMPONENTS}/gamepad_map/include
+  ${ESPP_COMPONENTS}/gltf/include
   ${ESPP_COMPONENTS}/hid-rp/include
   ${ESPP_COMPONENTS}/joystick/include
   ${ESPP_COMPONENTS}/linkage/include
@@ -316,6 +317,8 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/persistent_data/include
   ${ESPP_COMPONENTS}/pid/include
   ${ESPP_COMPONENTS}/plant/include
+  ${ESPP_COMPONENTS}/png/include
+  ${ESPP_COMPONENTS}/render3d/include
   ${ESPP_COMPONENTS}/rtps/include
   ${ESPP_COMPONENTS}/rtsp/include
   ${ESPP_COMPONENTS}/serialization/include
@@ -343,7 +346,11 @@ set(ESPP_SOURCES
   ${ESPP_COMPONENTS}/file_system/src/file_system.cpp
   ${ESPP_COMPONENTS}/filters/src/lowpass_filter.cpp
   ${ESPP_COMPONENTS}/filters/src/simple_lowpass_filter.cpp
+  ${ESPP_COMPONENTS}/gltf/src/cgltf.cpp
+  ${ESPP_COMPONENTS}/gltf/src/gltf.cpp
   ${ESPP_COMPONENTS}/joystick/src/joystick.cpp
+  ${ESPP_COMPONENTS}/png/src/png.cpp
+  ${ESPP_COMPONENTS}/render3d/src/render3d.cpp
   ${ESPP_COMPONENTS}/rtps/src/rtps_participant.cpp
   ${ESPP_COMPONENTS}/rtps/src/communication/EsppTransport.cpp
   ${ESPP_COMPONENTS}/rtps/src/discovery/ParticipantProxyData.cpp
@@ -384,6 +391,13 @@ set(ESPP_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/host_gamepad.cpp
 )
 
+# cgltf's header is only for gltf's own sources: no header of espp includes it, so it is neither on
+# the include path nor installed. (Its functions have other names there too: see parser.hpp.)
+set_source_files_properties(
+  ${ESPP_COMPONENTS}/gltf/src/cgltf.cpp
+  ${ESPP_COMPONENTS}/gltf/src/gltf.cpp
+  PROPERTIES INCLUDE_DIRECTORIES ${ESPP_COMPONENTS}/gltf/detail/cgltf)
+
 set(ESPP_INCLUDE_DIRS
   ${ESPP_INCLUDES}
   ${ESPP_EXTERNAL_INCLUDES}
@@ -421,6 +435,7 @@ set(ESPP_PYTHON_SOURCES
   ${ESPP_PYTHON_BINDINGS_DIR}/workspace_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/odrive_native_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/planar_bindings.cpp
+  ${ESPP_PYTHON_BINDINGS_DIR}/render3d_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/rtps_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/socket_reactor_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/wdi_bindings.cpp
@@ -437,7 +452,8 @@ set(ESPP_PYTHON_SOURCES
 # All third-party deps (reflect-cpp, magic_enum, tabulate, fmt, alpaca, cli,
 # csv2, hid-rp, cdr) are VENDORED: their headers are installed under
 # <prefix>/include and their objects are compiled into libespp_pc.a, so a
-# consumer needs no extra find_package for them. The only non-bundled PUBLIC
+# consumer needs no extra find_package for them. (cgltf is compiled in as well,
+# but its header is not installed.) The only non-bundled PUBLIC
 # dependency is the system threads library (handled via find_dependency(Threads)
 # in esppConfig.cmake.in; on Windows the ws2_32/winmm/iphlpapi/user32/advapi32
 # system libs resolve automatically).
