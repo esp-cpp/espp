@@ -1,0 +1,20 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "Decodes PNG pictures row by row, with little memory and no other library, for ESP-IDF"
+url: "https://github.com/esp-cpp/espp/tree/main/components/png"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/display/png.html"
+examples:
+  - path: example
+tags:
+  - cpp
+  - Component
+  - PNG
+  - Image
+  - Decoder
+  - Display
+dependencies:
+  idf:
+    version: '>=5.0'

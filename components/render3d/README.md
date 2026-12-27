@@ -145,7 +145,8 @@ What makes a difference:
   over the surface as a texture does. On a large triangle that reaches far ahead they are in the
   wrong place: make it of smaller ones.
 - **Pixels of a texture stay pixels** from near by, and from far away it may flicker.
-- **It loads no files.** Meshes and textures are arrays.
+- **It loads no files.** Meshes and textures are arrays. The [`gltf`](../gltf) component makes them
+  from .glb and .gltf files.
 - The depth is known to 1/4096 of itself, so what is nearer together than that may show
   through. (On a picture much wider than 320 it is less exact at the far end of a triangle that
   reaches from right before the camera to far away.)

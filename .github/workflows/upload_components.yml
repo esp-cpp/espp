@@ -176,6 +176,7 @@ jobs:
             components/plant
             components/control_loop
             components/ping
+            components/png
             components/provisioning
             components/qemu
             components/qmi8658
@@ -184,6 +185,7 @@ jobs:
             components/reflect_cpp
             components/remote_debug
             components/render3d
+            components/gltf
             components/rmt
             components/rtps
             components/rtsp

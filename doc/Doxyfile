@@ -138,6 +138,7 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/gamepad_map/example/main/gamepad_map_example.cpp \
   $(PROJECT_PATH)/components/gamepad_map/webapp_example/main/gamepad_map_webapp_example.cpp \
   $(PROJECT_PATH)/components/gfps_service/example/main/gfps_service_example.cpp \
+  $(PROJECT_PATH)/components/gltf/example/main/gltf_example.cpp \
   $(PROJECT_PATH)/components/gps/example/main/gps_example.cpp \
   $(PROJECT_PATH)/components/gt911/example/main/gt911_example.cpp \
   $(PROJECT_PATH)/components/hid-rp/example/main/hid_rp_example.cpp \
@@ -182,6 +183,7 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/plant/example/main/plant_example.cpp \
   $(PROJECT_PATH)/components/control_loop/drive_example/main/drive_example.cpp \
   $(PROJECT_PATH)/components/control_loop/example/main/control_loop_example.cpp \
+  $(PROJECT_PATH)/components/png/example/main/png_example.cpp \
   $(PROJECT_PATH)/components/provisioning/example/main/provisioning_example.cpp \
   $(PROJECT_PATH)/components/qtpy/example/main/qtpy_example.cpp \
   $(PROJECT_PATH)/components/qmi8658/example/main/qmi8658_example.cpp \
@@ -391,6 +393,7 @@ INPUT = \
   $(PROJECT_PATH)/components/gfps_service/include/gfps.hpp \
   $(PROJECT_PATH)/components/gfps_service/include/gfps_characteristic_callbacks.hpp \
   $(PROJECT_PATH)/components/gfps_service/include/gfps_service.hpp \
+  $(PROJECT_PATH)/components/gltf/include/gltf.hpp \
   $(PROJECT_PATH)/components/gps/include/gps.hpp \
   $(PROJECT_PATH)/components/gps/include/gps_fix.hpp \
   $(PROJECT_PATH)/components/gps/include/nmea_parser.hpp \
@@ -494,6 +497,7 @@ INPUT = \
   $(PROJECT_PATH)/components/control_loop/include/differential_drive.hpp \
   $(PROJECT_PATH)/components/control_loop/include/drive_service.hpp \
   $(PROJECT_PATH)/components/ping/include/ping.hpp \
+  $(PROJECT_PATH)/components/png/include/png.hpp \
   $(PROJECT_PATH)/components/provisioning/include/provisioning.hpp \
   $(PROJECT_PATH)/components/qmi8658/include/qmi8658.hpp \
   $(PROJECT_PATH)/components/qmi8658/include/qmi8658_detail.hpp \

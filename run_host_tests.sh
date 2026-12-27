@@ -17,11 +17,11 @@
 #   ./run_host_tests.sh --no-python  # skip the python package tests
 #   PYTHON=python3.12 ./run_host_tests.sh
 #
-# Needs cmake, the fmt, alpaca, hid-rp, magic_enum and doctest submodules
+# Needs cmake, the fmt, alpaca, hid-rp, magic_enum, cgltf and doctest submodules
 # (git submodule update --init components/format/detail/fmt
 #  components/serialization/detail/alpaca components/hid-rp/detail/hid-rp
-#  components/state_machine/detail/magic_enum external/doctest), node for the
-# web tests, and python 3 for the python package tests.
+#  components/state_machine/detail/magic_enum components/gltf/detail/cgltf
+#  external/doctest), node for the web tests, and python 3 for the python package tests.
 set -uo pipefail
 
 cd "$(dirname "$0")"

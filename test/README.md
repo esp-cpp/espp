@@ -52,7 +52,8 @@ The submodules the tests need:
 ```
 git submodule update --init components/format/detail/fmt \
   components/serialization/detail/alpaca components/hid-rp/detail/hid-rp \
-  components/state_machine/detail/magic_enum external/doctest
+  components/state_machine/detail/magic_enum components/gltf/detail/cgltf \
+  external/doctest
 ```
 
 ## Writing a test

@@ -62,6 +62,7 @@ jobs:
             components/format/detail/fmt \
             components/serialization/detail/alpaca \
             components/hid-rp/detail/hid-rp \
+            components/gltf/detail/cgltf \
             components/state_machine/detail/magic_enum \
             external/doctest
       - uses: actions/setup-node@v4
@@ -98,6 +99,7 @@ jobs:
             components/format/detail/fmt \
             components/serialization/detail/alpaca \
             components/hid-rp/detail/hid-rp \
+            components/gltf/detail/cgltf \
             components/state_machine/detail/magic_enum \
             external/doctest
       - name: Build and run the C++ host tests under ASan + UBSan
