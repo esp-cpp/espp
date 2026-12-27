@@ -98,6 +98,18 @@ std::vector<uint8_t> with_pixels(const std::vector<uint8_t> &file,
   changed.insert(changed.end(), 4, uint8_t(0));
   return changed;
 }
+/// Give the piece at a place in a file the checksum that it has to have.
+void seal(std::vector<uint8_t> &file, size_t at) {
+  const size_t end = at + 8 + (static_cast<size_t>(file[at + 2]) << 8 | file[at + 3]);
+  uint32_t sum = ~0U;
+  for (size_t i = at + 4; i < end; i++) {
+    sum ^= file[i];
+    for (int bit = 0; bit < 8; bit++)
+      sum = sum >> 1 ^ (sum & 1 ? 0xedb88320U : 0U);
+  }
+  for (size_t i = 0; i < 4; i++)
+    file[end + i] = static_cast<uint8_t>(~sum >> (24 - 8 * i));
+}
 } // namespace
 
 TEST_CASE("pixels of every kind") {
@@ -144,6 +156,19 @@ TEST_CASE("the one who takes the rows can stop it") {
           return y < 4;
         }) == Result::Stopped);
   CHECK(rows == 5);
+  CHECK(decode(read("6_8"), nullptr) == Result::Stopped);
+}
+
+TEST_CASE("another color in the palette, or another size, does not go unnoticed") {
+  for (const char *name : {"PLTE", "tRNS", "IHDR"}) {
+    auto file = read("3_4_clear");
+    const std::string text = name;
+    const auto at = std::search(file.begin(), file.end(), text.begin(), text.end());
+    REQUIRE(at != file.end());
+    *(at + 7) ^= 1;
+    CAPTURE(name);
+    CHECK(only(file) == Result::Damaged);
+  }
 }
 
 TEST_CASE("a color for a display") {
@@ -159,9 +184,10 @@ TEST_CASE("what is no picture, or not one that it reads") {
   file[1] = 'J';
   CHECK(only(file) == Result::NotPng);
   CHECK(!info(file).has_value());
-  const auto changed = [](size_t at, std::vector<uint8_t> to) {
+  const auto changed = [](size_t at, const std::vector<uint8_t> &to) {
     auto picture = read("6_8");
     std::copy(to.begin(), to.end(), picture.begin() + static_cast<std::ptrdiff_t>(at));
+    seal(picture, 8); // (so that it is not the checksum that tells)
     return picture;
   };
   constexpr size_t kWidthAt = 16, kHeightAt = 20, kBitsAt = 24, kKindAt = 25, kLaceAt = 28;
@@ -194,6 +220,56 @@ TEST_CASE("codes that make no sense") {
   CHECK(with({0x78, 0x9c, 3, 0, 0, 0, 0, 1}) == Result::Damaged); // nothing in it
   // a copy from before the beginning: the fixed codes 257 and 0
   CHECK(with({0x78, 0x9c, 0x03, 0x02, 0, 0, 0, 1}) == Result::Damaged);
+}
+
+TEST_CASE("a set of codes has to be whole") {
+  // the picture, all of it 0, with codes of its own: for 0, for the end, and one for a distance
+  const auto with_codes = [](uint32_t bits_of_0, uint32_t bits_of_end, bool distance) {
+    std::vector<uint8_t> data{0x78, 0x9c};
+    size_t filled = 0;
+    const auto put = [&](uint32_t value, int bits) {
+      for (int i = 0; i < bits; i++, filled++) {
+        if (filled % 8 == 0)
+          data.push_back(0);
+        data.back() |= static_cast<uint8_t>((value >> i & 1) << filled % 8);
+      }
+    };
+    put(1, 1); // the last block
+    put(2, 2); // with its own codes: 257 symbols, 1 distance, and the lengths of 18 of the codes
+    put(0, 5); // that their lengths have: 1 bit for 18 (many zeros), and 2 for the lengths 1 and 2
+    put(0, 5);
+    put(14, 4);
+    for (const uint32_t bits : {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2})
+      put(bits, 3);
+    const auto length = [&](uint32_t bits) { put(bits == 1 ? 0b01 : 0b11, 2); };
+    const auto zeros = [&](uint32_t times) {
+      put(0, 1);
+      put(times - 11, 7);
+    };
+    length(bits_of_0);
+    zeros(138);
+    zeros(117);
+    length(bits_of_end);
+    if (distance)
+      length(1);
+    else
+      length(2);
+    const size_t size = (kWidth * 4 + 1) * kHeight;
+    // (the shorter code is the first, and of two as long the one of the lower symbol is)
+    const bool zero_first = bits_of_0 <= bits_of_end;
+    for (size_t i = 0; i < size; i++)
+      put(zero_first ? 0 : 1, static_cast<int>(bits_of_0));
+    put(zero_first ? 1 : 0, static_cast<int>(bits_of_end));
+    for (const uint32_t byte :
+         {static_cast<uint32_t>(size >> 8), static_cast<uint32_t>(size & 255), 0U, 1U})
+      data.push_back(static_cast<uint8_t>(byte)); // the checksum of as many zeros
+    return only(with_pixels(read("6_8"), data));
+  };
+  CHECK(with_codes(1, 1, true) == Result::Good);
+  CHECK(with_codes(1, 2, true) == Result::Damaged); // there could be one more of 2 bits
+  CHECK(with_codes(2, 1, true) == Result::Damaged);
+  CHECK(with_codes(2, 2, true) == Result::Damaged);
+  CHECK(with_codes(1, 1, false) == Result::Damaged); // a single one has 1 bit
 }
 
 TEST_CASE("damaged files do no harm") {

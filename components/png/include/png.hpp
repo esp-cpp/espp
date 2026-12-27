@@ -23,7 +23,7 @@ enum class Result {
   Unsupported, ///< it is interlaced, or larger than 32767 pixels
   Damaged,     ///< it ends too early, or it is not what it was
   NoMemory,    ///< there is not enough for the decoder
-  Stopped,     ///< the function that takes the rows said so
+  Stopped,     ///< the function that takes the rows said so, or there is none
 };
 
 /// @brief Takes a row of a picture.
@@ -41,16 +41,18 @@ std::optional<Info> info(std::span<const uint8_t> file);
 /**
  * @brief Decode a picture, one row after another.
  *
- * It holds no more of the picture than two rows, so a large one can go to a display, or be made
+ * It holds no more of the picture than a few rows, so a large one can go to a display, or be made
  * smaller, where there is no room for all of it. It does need the 32 KB that the format looks back
- * by, or less for a small picture, and 4 KB more. It gives them back when it is done.
+ * by, or less for a small picture, 4 KB more, and up to 12 bytes for each pixel of a row. It gives
+ * them back when it is done.
  *
  * It reads all kinds of pixels: grey, color, with a palette, with 1 to 16 bits (of which it keeps
  * 8), and with more or less transparent ones. It does not read interlaced pictures.
  *
- * What it is given can be anything: a damaged file is told as one, and does no harm. That shows
- * at its end for certain, so what the rows were used for is worth nothing if the result is not
- * Result::Good.
+ * What it is given can be anything: a damaged file is told as one, and does no harm. That may show
+ * only at its end, so what the rows were used for is worth nothing if the result is not
+ * Result::Good. A small file can have a very large picture in it, so look at its info() first
+ * where that matters.
  *
  * \section png_ex1 Example
  * \snippet png_example.cpp png example

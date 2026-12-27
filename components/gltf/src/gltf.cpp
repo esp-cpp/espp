@@ -7,12 +7,14 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <optional>
 
 #include "cgltf.h"
 #include "png.hpp"
 
 using namespace espp::gltf;
+using espp::gltf::detail::Buffer;
 namespace render3d = espp::render3d;
 using render3d::Vector;
 
@@ -27,8 +29,8 @@ float to_look(float light) {
 float to_light(float look) {
   return look <= 0.04045f ? look / 12.92f : std::pow((look + 0.055f) / 1.055f, 2.4f);
 }
-uint8_t to_byte(float share) {
-  return static_cast<uint8_t>(std::clamp(share, 0.0f, 1.0f) * 255 + 0.5f);
+uint8_t to_byte(float share) { // (0 for what is no number)
+  return share > 0 ? static_cast<uint8_t>(std::min(share, 1.0f) * 255 + 0.5f) : uint8_t(0);
 }
 uint16_t to_color(float red, float green, float blue) {
   return render3d::rgb565(to_byte(to_look(red)), to_byte(to_look(green)), to_byte(to_look(blue)));
@@ -37,8 +39,7 @@ uint16_t to_color(float red, float green, float blue) {
 /// What a part of the file holds, if all of it is there.
 std::optional<Bytes> bytes_of(const cgltf_buffer_view *view) {
   if (view == nullptr || view->buffer == nullptr || view->buffer->data == nullptr ||
-      view->has_meshopt_compression || view->offset > view->buffer->size ||
-      view->size > view->buffer->size - view->offset)
+      view->offset > view->buffer->size || view->size > view->buffer->size - view->offset)
     return std::nullopt;
   return Bytes(static_cast<const uint8_t *>(view->buffer->data) + view->offset, view->size);
 }
@@ -52,8 +53,10 @@ public:
     if (from == nullptr || from->is_sparse || from->count == 0)
       return std::nullopt;
     const auto bytes = bytes_of(from->buffer_view);
+    if (!bytes || from->count > bytes->size() || from->count > std::numeric_limits<uint32_t>::max())
+      return std::nullopt;
     const size_t each = cgltf_component_size(from->component_type);
-    if (!bytes || each == 0 || cgltf_num_components(from->type) < size)
+    if (each == 0 || cgltf_num_components(from->type) < size)
       return std::nullopt;
     const uint64_t needed =
         uint64_t(from->offset) + uint64_t(from->stride) * (uint64_t(from->count) - 1) + size * each;
@@ -113,6 +116,10 @@ private:
   bool normalized_{false};
 };
 
+/// Whether a number can be a place. One that is further away than this is a mistake, and what is
+/// worked out with it would soon be no number any more. (Nor is that one that is none.)
+bool is_near(float number) { return std::abs(number) < 1e8f; }
+
 /// Where a node puts what it has: three axes, which may be of any length, and a place.
 struct Placement {
   std::array<Vector, 3> axes{};
@@ -120,6 +127,14 @@ struct Placement {
   std::array<Vector, 3> normal_axes{}; ///< square to two of the axes each, for the normals
   bool mirrors{false};
 
+  /// Where it is in the file, or nothing if that makes no sense.
+  static std::optional<Placement> of(const cgltf_node &node) {
+    std::array<float, 16> matrix{};
+    cgltf_node_transform_world(&node, matrix.data());
+    if (!std::all_of(matrix.begin(), matrix.end(), is_near))
+      return std::nullopt;
+    return Placement(matrix);
+  }
   explicit Placement(const std::array<float, 16> &m) {
     for (size_t i = 0; i < 3; i++)
       axes[i] = Vector(m[4 * i], m[4 * i + 1], m[4 * i + 2]);
@@ -137,73 +152,64 @@ struct Placement {
   }
 };
 
-/// Makes a texture out of the rows of a picture of any size.
+/// Makes a texture out of the rows of a picture of any size: each of its pixels is the mean of the
+/// part of the picture that it covers, as amounts of light.
 class Shrinker {
 public:
-  /// What each channel of a pixel becomes, and how opaque it has to be to be there.
+  /// What a pixel becomes, and how opaque it has to be to be there.
   struct Look {
     std::array<float, 4> factor{1, 1, 1, 1};
     bool holes{false};
     float least{0.5f};
   };
 
+  /// It is of use only if it is_good(): there was room for it.
   Shrinker(int width, int height, int largest, const Look &look)
       : from_width_(width)
       , from_height_(height)
       , width_(near_power(width, largest))
       , height_(near_power(height, largest))
-      , holes_(look.holes)
-      , least_(static_cast<uint32_t>(std::clamp(look.least, 0.0f, 1.0f) * 255))
-      , opaque_(look.factor[3])
-      , sums_(static_cast<size_t>(width_) * 4)
-      , texels_(static_cast<size_t>(width_) * static_cast<size_t>(height_)) {
-    for (size_t c = 0; c < 3; c++) {
-      for (size_t i = 0; i < 256; i++) {
-        const auto light = static_cast<uint8_t>(i);
-        looks_[c][i] =
-            look.factor[c] == 1
-                ? light
-                : to_byte(to_look(to_light(static_cast<float>(i) / 255) * look.factor[c]));
-      }
-    }
-  }
+      , look_(look)
+      , as_it_is_(width == width_ && height == height_ &&
+                  look.factor == std::array<float, 4>{1, 1, 1, 1})
+      , good_(texels_.make(static_cast<size_t>(width_) * static_cast<size_t>(height_)) &&
+              (as_it_is_ || make_tables())) {}
 
   /// Take the next row.
   bool add(int y, Bytes pixels) {
-    if (y != rows_ || y >= from_height_ || pixels.size() < 4 * static_cast<size_t>(from_width_))
+    if (!good_ || y != rows_ || y >= from_height_ ||
+        pixels.size() < 4 * static_cast<size_t>(from_width_))
       return false;
     rows_++;
-    for (int x = 0; x < width_; x++) {
-      const int begin = first(x, from_width_, width_);
-      const int end = std::max(first(x + 1, from_width_, width_), begin + 1);
-      uint64_t *sum = &sums_[4 * static_cast<size_t>(x)];
-      for (int from = begin; from < end; from++) {
-        const uint8_t *pixel = &pixels[4 * static_cast<size_t>(from)];
-        // (what is not there has no color)
-        const uint32_t weight = holes_ ? pixel[3] : 255;
-        sum[0] += pixel[0] * weight;
-        sum[1] += pixel[1] * weight;
-        sum[2] += pixel[2] * weight;
-        sum[3] += weight;
-      }
+    if (as_it_is_) {
+      uint16_t *to = &texels_[static_cast<size_t>(made_++) * static_cast<size_t>(width_)];
+      for (const uint8_t *pixel = pixels.data(), *end = pixel + 4 * width_; pixel != end;
+           pixel += 4)
+        *to++ = texel(render3d::rgb565(pixel[0], pixel[1], pixel[2]), pixel[3]);
+      return true;
     }
-    summed_++;
-    // the rows that end with this one: more than one, if there are fewer in the picture
-    for (; made_ < height_ && std::max(first(made_ + 1, from_height_, height_),
-                                       first(made_, from_height_, height_) + 1) <= rows_;
-         made_++) {
-      make_row();
-      const bool again = made_ + 1 < height_ && first(made_ + 1, from_height_, height_) < rows_;
-      if (!again) {
-        std::fill(sums_.begin(), sums_.end(), 0);
-        summed_ = 0;
+    add_up(pixels);
+    // it is a part of one row of the texture or of two, or of more if that has more of them
+    while (made_ < height_) {
+      const float row_end = edge(made_ + 1, from_height_, height_);
+      const float begin = std::max(edge(made_, from_height_, height_), static_cast<float>(y));
+      const float end = std::min(row_end, static_cast<float>(rows_));
+      if (end > begin) {
+        for (size_t x = 0; x < sums_.size(); x++)
+          sums_[x].add(line_[x], end - begin);
       }
+      if (row_end > static_cast<float>(rows_))
+        break;
+      make_row();
+      made_++;
+      std::fill(sums_.begin(), sums_.end(), Sum());
     }
     return true;
   }
+  bool is_good() const { return good_; }
   bool is_done() const { return made_ == height_; }
 
-  std::vector<uint16_t> take() { return std::move(texels_); }
+  Buffer<uint16_t> take() { return std::move(texels_); }
   render3d::Texture texture() const {
     render3d::Texture texture{
         .texels = nullptr,
@@ -217,48 +223,137 @@ public:
 private:
   static constexpr uint16_t kHole = 0xf81f;
 
+  /// Some pixels together. What is not there has no color, so each counts by how opaque it is.
+  struct Sum {
+    float red{0}, green{0}, blue{0}, opaque{0}, all{0};
+    void add(const Sum &other, float share) {
+      red += other.red * share;
+      green += other.green * share;
+      blue += other.blue * share;
+      opaque += other.opaque * share;
+      all += other.all * share;
+    }
+  };
+  /// The pixels of a row that are in one of the texture. The first and the last may be so only in
+  /// part.
+  struct Column {
+    int first{0}, last{0};
+    float first_share{0}, last_share{0}, all{0};
+  };
+
+  bool make_tables() {
+    const auto columns = static_cast<size_t>(width_);
+    if (!columns_.make(columns) || !line_.make(columns) || !sums_.make(columns) ||
+        !lights_.make(256) || !steps_.make(256) || !begins_.make(257))
+      return false;
+    for (int x = 0; x < width_; x++) {
+      const float begin = edge(x, from_width_, width_), end = edge(x + 1, from_width_, width_);
+      Column &column = columns_[static_cast<size_t>(x)];
+      column.first = static_cast<int>(begin);
+      column.last = std::min(static_cast<int>(std::ceil(end)), from_width_) - 1;
+      const bool one = column.first == column.last;
+      column.first_share = (one ? end : static_cast<float>(column.first + 1)) - begin;
+      column.last_share = one ? 0 : end - static_cast<float>(column.last);
+      column.all = end - begin;
+    }
+    for (size_t i = 0; i < 256; i++) {
+      lights_[i] = to_light(static_cast<float>(i) / 255);
+      steps_[i] = i < 255 ? to_light((static_cast<float>(i) + 0.5f) / 255)
+                          : std::numeric_limits<float>::infinity();
+    }
+    for (size_t i = 0; i < begins_.size(); i++)
+      begins_[i] = static_cast<uint8_t>(
+          std::upper_bound(steps_.begin(), steps_.end(), static_cast<float>(i) / 256) -
+          steps_.begin());
+    return true;
+  }
+
   /// The power of two that is the nearest, but no more than there may be.
   static int near_power(int size, int largest) {
     const auto below = std::bit_floor(static_cast<uint32_t>(size));
     const bool up = 2 * uint64_t(size) > 3 * uint64_t(below);
     return static_cast<int>(std::min(up ? 2 * below : below, static_cast<uint32_t>(largest)));
   }
-  /// The first pixel of the picture that is in one of the texture.
-  static int first(int to, int from_size, int to_size) {
-    return static_cast<int>(int64_t(to) * from_size / to_size);
+  /// Where a pixel of the texture begins in the picture. (Neither has more than 2^15 of them, and
+  /// the texture no more than 2^8.)
+  static float edge(int to, int from_size, int to_size) {
+    return static_cast<float>(to * from_size) / static_cast<float>(to_size);
+  }
+  /// Make a row of the picture as wide as the texture.
+  void add_up(Bytes pixels) {
+    const float *const lights = lights_.begin();
+    const uint8_t *const row = pixels.data();
+    Sum *to = line_.begin();
+    for (const Column &column : columns_) {
+      Sum sum;
+      const auto count = [&](const uint8_t *pixel, float share) {
+        const float opaque = look_.holes ? share * static_cast<float>(pixel[3]) : share * 255;
+        sum.red += lights[pixel[0]] * opaque;
+        sum.green += lights[pixel[1]] * opaque;
+        sum.blue += lights[pixel[2]] * opaque;
+        sum.opaque += opaque;
+      };
+      const uint8_t *pixel = row + 4 * column.first;
+      const uint8_t *const last = row + 4 * column.last;
+      count(pixel, column.first_share);
+      if (pixel != last) {
+        for (pixel += 4; pixel != last; pixel += 4)
+          count(pixel, 1);
+        count(last, column.last_share);
+      }
+      sum.all = column.all;
+      *to++ = sum;
+    }
+  }
+  /// What looks the most like an amount of light, 0 to 255.
+  uint8_t look_of(float light) const {
+    // (its first digits say from where on to look)
+    uint8_t look = light > 0 ? begins_[static_cast<size_t>(std::min(light, 1.0f) * 256)] : 0;
+    while (light >= steps_[look])
+      look++;
+    return look;
   }
   void make_row() {
     uint16_t *to = &texels_[static_cast<size_t>(made_) * static_cast<size_t>(width_)];
-    for (int x = 0; x < width_; x++) {
-      const uint64_t *sum = &sums_[4 * static_cast<size_t>(x)];
-      const int begin = first(x, from_width_, width_);
-      const int count = std::max(first(x + 1, from_width_, width_) - begin, 1);
-      const auto pixels = static_cast<uint64_t>(count) * static_cast<uint64_t>(summed_);
-      const float opaque = static_cast<float>(sum[3]) / static_cast<float>(pixels) * opaque_;
-      if (holes_ && (sum[3] == 0 || opaque < static_cast<float>(least_))) {
-        to[x] = kHole;
-        has_holes_ = true;
+    const auto &factor = look_.factor;
+    for (const Sum &sum : sums_) {
+      if (!(sum.opaque > 0)) {
+        *to++ = texel(0, 0);
         continue;
       }
-      const auto channel = [&](size_t c) {
-        return looks_[c][static_cast<size_t>((sum[c] + sum[3] / 2) / sum[3])];
-      };
-      const uint16_t color = render3d::rgb565(channel(0), channel(1), channel(2));
-      // (one that is there must not look like one that is not)
-      to[x] = holes_ && color == kHole ? static_cast<uint16_t>(kHole - 1) : color;
+      const float share = 1 / sum.opaque;
+      const uint16_t color = render3d::rgb565(look_of(sum.red * share * factor[0]),
+                                              look_of(sum.green * share * factor[1]),
+                                              look_of(sum.blue * share * factor[2]));
+      *to++ = texel(color, sum.opaque / sum.all * factor[3]);
     }
+  }
+  /// A color, or that of a hole if it is not opaque enough. (A hair less will do, for what is
+  /// rounded.)
+  uint16_t texel(uint16_t color, float opaque) {
+    if (!look_.holes)
+      return color;
+    if (!(opaque > 0) || opaque < look_.least * 255 - 0.01f) {
+      has_holes_ = true;
+      return kHole;
+    }
+    // (one that is there must not look like one that is not)
+    return color == kHole ? static_cast<uint16_t>(kHole - 1) : color;
   }
 
   int from_width_, from_height_, width_, height_;
-  bool holes_, has_holes_{false};
-  uint32_t least_;
-  float opaque_;
-  int rows_{0};   ///< how many there were
-  int summed_{0}; ///< and how many of those are in the sums
-  int made_{0};
-  std::vector<uint64_t> sums_;
-  std::vector<uint16_t> texels_;
-  std::array<std::array<uint8_t, 256>, 3> looks_{};
+  Look look_;
+  bool as_it_is_; ///< the picture is the texture already
+  bool has_holes_{false};
+  int rows_{0}; ///< how many there were
+  int made_{0}; ///< and how many of the texture are done
+  Buffer<uint16_t> texels_{};
+  Buffer<Column> columns_{};
+  Buffer<Sum> line_{}, sums_{};
+  Buffer<float> lights_{};   ///< how much light each byte is
+  Buffer<float> steps_{};    ///< and from where on it is the next one
+  Buffer<uint8_t> begins_{}; ///< which byte the light begins at, for each 1/256 of it
+  bool good_;
 };
 } // namespace
 
@@ -270,6 +365,7 @@ public:
       , config_(config) {
     const int largest = std::clamp(config.largest_texture, 1, 256);
     config_.largest_texture = static_cast<int>(std::bit_floor(static_cast<uint32_t>(largest)));
+    config_.largest_picture = std::clamp(config.largest_picture, 0, 32767);
   }
   ~Loader() { cgltf_free(data_); }
   Loader(const Loader &) = delete;
@@ -277,7 +373,29 @@ public:
 
   Result load(Bytes file, const std::string &path) {
     path_ = path;
+    const Result result = read(file);
+    return no_memory_ ? Result::NoMemory : result;
+  }
+  Result load_file(const std::string &path) {
+    Buffer<uint8_t> file;
+    if (!read_file(path, file))
+      return no_memory_ ? Result::NoMemory : Result::NoFile;
+    return load(file, path);
+  }
+
+private:
+  /// What there is to do with a piece of a mesh.
+  enum class Use : uint8_t { Draw, Unseen, LeaveOut };
+  /// What its numbers are, if all of them are there.
+  struct Piece {
+    std::optional<Numbers> positions{}, normals{}, places{}, colors{}, indices{};
+    size_t triangles{0};
+    bool flat{false}; ///< whether each triangle has corners of its own
+  };
+
+  Result read(Bytes file) {
     cgltf_options options{};
+    options.memory = {.alloc_func = allocate, .free_func = release, .user_data = this};
     const cgltf_result parsed = cgltf_parse(&options, file.data(), file.size(), &data_);
     if (parsed != cgltf_result_success) {
       data_ = nullptr;
@@ -285,51 +403,119 @@ public:
                  ? Result::Damaged
                  : Result::NotGltf;
     }
+    if (!is_of_version_2(data_->asset))
+      return Result::NotGltf;
     for (size_t i = 0; i < data_->extensions_required_count; i++) {
       if (!knows(data_->extensions_required[i]))
         return Result::Unsupported;
     }
+    undo_escapes();
     const cgltf_result loaded =
-        cgltf_load_buffers(&options, data_, path.empty() ? nullptr : path.c_str());
+        cgltf_load_buffers(&options, data_, path_.empty() ? nullptr : path_.c_str());
     if (loaded != cgltf_result_success)
       return loaded == cgltf_result_file_not_found || loaded == cgltf_result_unknown_format
                  ? Result::NoFile
                  : Result::Damaged;
+    // A file has its numbers for something, so there is a limit to how often they are looked at.
+    work_ = 1000000 + 64 * uint64_t(file.size());
+    for (size_t i = 0; i < data_->buffers_count; i++)
+      work_ += 64 * uint64_t(data_->buffers[i].size);
+    const uint64_t side = static_cast<uint64_t>(config_.largest_picture);
+    pixels_ = 4 * side * side;
+
+    // first look at it all, and count, so that everything is made only once
     if (!nodes_are_a_tree())
       return Result::Damaged;
+    if (!look_at_meshes() || !make_room())
+      return Result::NoMemory;
+    if (model_.parts_.size() == 0)
+      return Result::Empty;
+    size_t part = 0;
+    char *name = model_.names_.begin();
     for (size_t i = 0; i < data_->nodes_count; i++) {
       const cgltf_node &node = data_->nodes[i];
-      if (node.mesh == nullptr || !is_in_scene(node))
+      if (!is_to_draw(node))
         continue;
-      std::array<float, 16> matrix{};
-      cgltf_node_transform_world(&node, matrix.data());
-      const Placement placement(matrix);
+      const char *const of = name_of(node);
+      const size_t letters = std::strlen(of);
+      std::copy_n(of, letters, name);
+      const auto placement = Placement::of(node);
+      if (!placement)
+        continue;
+      const size_t first = first_of(*node.mesh);
       for (size_t p = 0; p < node.mesh->primitives_count; p++) {
-        if (!add(node, node.mesh->primitives[p], placement))
-          model_.counts_.left_out++;
+        if (uses_[first + p] != Use::Draw)
+          continue;
+        model_.parts_[part].name = {name, letters};
+        if (!make(part++, node.mesh->primitives[p], *placement))
+          return Result::NoMemory;
       }
+      name += letters;
     }
-    return finish();
+    finish();
+    return Result::Good;
   }
 
-private:
+  // cgltf's memory. (It takes nothing for no memory, but malloc(0) may give that.)
+  static void *allocate(void *loader, cgltf_size size) {
+    void *const memory = std::malloc(std::max<size_t>(size, 1));
+    if (memory == nullptr)
+      static_cast<Loader *>(loader)->no_memory_ = true;
+    return memory;
+  }
+  static void release(void *, void *memory) { std::free(memory); }
+  /// Memory for the model, of which it may have so much.
+  template <typename T> bool make_buffer(Buffer<T> &buffer, size_t count) {
+    const uint64_t size = uint64_t(count) * sizeof(T);
+    if (!is_room(size <= config_.most_bytes - bytes_ && buffer.make(count)))
+      return false;
+    bytes_ += static_cast<size_t>(size);
+    return true;
+  }
+
+  static bool is_of_version_2(const cgltf_asset &asset) {
+    // (a file may be of a later one, and say from which on it can be read)
+    const char *const least = asset.min_version != nullptr ? asset.min_version : "2.0";
+    return asset.version != nullptr && std::string_view(asset.version).starts_with("2.") &&
+           std::string_view(least) == "2.0";
+  }
+  /// Names and addresses are as they are in the text, with "\\u00fc" and the like in them.
+  void undo_escapes() {
+    const auto undo = [](char *text) {
+      if (text != nullptr)
+        cgltf_decode_string(text);
+    };
+    for (size_t i = 0; i < data_->nodes_count; i++)
+      undo(data_->nodes[i].name);
+    for (size_t i = 0; i < data_->meshes_count; i++)
+      undo(data_->meshes[i].name);
+    for (size_t i = 0; i < data_->buffers_count; i++)
+      undo(data_->buffers[i].uri);
+    for (size_t i = 0; i < data_->images_count; i++)
+      undo(data_->images[i].uri);
+  }
   static bool knows(const char *extension) {
     constexpr std::array<std::string_view, 5> kKnown{"KHR_mesh_quantization",
                                                      "KHR_texture_transform", "KHR_materials_unlit",
                                                      "KHR_materials_specular", "KHR_materials_ior"};
     return std::find(kKnown.begin(), kKnown.end(), extension) != kKnown.end();
   }
+  /// (and not one that goes deeper than any that is of use)
   bool nodes_are_a_tree() const {
+    constexpr int kDeepest = 256;
     for (size_t i = 0; i < data_->nodes_count; i++) {
-      size_t up = 0;
+      int up = 0;
       for (const cgltf_node *node = &data_->nodes[i]; node != nullptr; node = node->parent) {
-        if (up++ > data_->nodes_count)
+        if (up++ > kDeepest)
           return false;
       }
     }
     return true;
   }
-  bool is_in_scene(const cgltf_node &node) const {
+  /// Whether something has to be drawn for a node: it is in the scene, and has a mesh.
+  bool is_to_draw(const cgltf_node &node) const {
+    if (node.mesh == nullptr)
+      return false;
     const cgltf_scene *scene = data_->scene != nullptr   ? data_->scene
                                : data_->scenes_count > 0 ? data_->scenes
                                                          : nullptr;
@@ -338,252 +524,381 @@ private:
     const cgltf_node *top = &node;
     while (top->parent != nullptr)
       top = top->parent;
+    // (a node knows only its parent, so look for it)
     return std::find(scene->nodes, scene->nodes + scene->nodes_count, top) !=
            scene->nodes + scene->nodes_count;
   }
+  static const char *name_of(const cgltf_node &node) {
+    return node.name != nullptr ? node.name : node.mesh->name != nullptr ? node.mesh->name : "";
+  }
+  /// Where the pieces of a mesh are in uses_.
+  size_t first_of(const cgltf_mesh &mesh) const {
+    return firsts_[static_cast<size_t>(&mesh - data_->meshes)];
+  }
 
-  /// The three corners of each triangle.
-  static bool triangles_of(const cgltf_primitive &from, size_t vertices,
-                           std::vector<uint16_t> &triangles) {
-    std::optional<Numbers> indices;
-    if (from.indices != nullptr) {
-      indices = Numbers::of(from.indices, 1);
-      if (!indices || from.indices->component_type == cgltf_component_type_r_32f)
-        return false;
+  /// See what there is to do with each piece of each mesh, which is the same wherever it is put.
+  bool look_at_meshes() {
+    size_t count = 0;
+    if (!is_room(firsts_.make(data_->meshes_count)))
+      return false;
+    for (size_t m = 0; m < data_->meshes_count; m++) {
+      firsts_[m] = count;
+      count += data_->meshes[m].primitives_count;
     }
+    if (!is_room(uses_.make(count)))
+      return false;
+    for (size_t m = 0; m < data_->meshes_count; m++) {
+      for (size_t p = 0; p < data_->meshes[m].primitives_count; p++)
+        uses_[firsts_[m] + p] = look_at(data_->meshes[m].primitives[p]);
+    }
+    return true;
+  }
+  /// Make room for all the parts, which are as many as pieces that are drawn at all the nodes.
+  bool make_room() {
+    uint64_t parts = 0, letters = 0, left_out = 0;
+    for (size_t i = 0; i < data_->nodes_count; i++) {
+      const cgltf_node &node = data_->nodes[i];
+      if (!is_to_draw(node))
+        continue;
+      const Use *const first = uses_.begin() + first_of(*node.mesh),
+                       *const end = first + node.mesh->primitives_count;
+      const auto drawn = static_cast<uint64_t>(std::count(first, end, Use::Draw));
+      left_out += static_cast<uint64_t>(std::count(first, end, Use::LeaveOut));
+      if (!Placement::of(node)) {
+        left_out += drawn;
+        continue;
+      }
+      parts += drawn;
+      letters += std::strlen(name_of(node));
+    }
+    model_.counts_.left_out = static_cast<size_t>(left_out);
+    if (!is_room(parts <= std::numeric_limits<uint32_t>::max() / sizeof(Part) &&
+                 letters <= std::numeric_limits<uint32_t>::max()))
+      return false;
+    return make_buffer(model_.parts_, static_cast<size_t>(parts)) &&
+           make_buffer(model_.shapes_, static_cast<size_t>(parts)) &&
+           make_buffer(model_.names_, static_cast<size_t>(letters)) &&
+           make_buffer(model_.pictures_, data_->materials_count) &&
+           is_room(textures_.make(data_->materials_count));
+  }
+  /// Whether there was room for something. If not, that is what will be told in the end.
+  bool is_room(bool there_was) {
+    no_memory_ = no_memory_ || !there_was;
+    return there_was;
+  }
+
+  /// Go through the corners of each triangle. It ends when `with` says so, or at one that there is
+  /// not.
+  static bool for_each_triangle(const cgltf_primitive &from, const std::optional<Numbers> &indices,
+                                size_t vertices, const auto &with) {
     const size_t count = indices ? indices->count() : vertices;
-    const auto add = [&](size_t a, size_t b, size_t c) {
-      const std::array<size_t, 3> of{indices ? indices->index(a) : a,
-                                     indices ? indices->index(b) : b,
-                                     indices ? indices->index(c) : c};
-      if (*std::max_element(of.begin(), of.end()) >= vertices)
-        return false;
-      if (of[0] != of[1] && of[1] != of[2] && of[2] != of[0]) // (strips have some that are none)
-        std::for_each(of.begin(), of.end(),
-                      [&](size_t i) { triangles.push_back(static_cast<uint16_t>(i)); });
-      return true;
-    };
+    const auto corner = [&](size_t i) { return indices ? indices->index(i) : i; };
     const bool list = from.type == cgltf_primitive_type_triangles,
                strip = from.type == cgltf_primitive_type_triangle_strip,
                fan = from.type == cgltf_primitive_type_triangle_fan;
     if (!list && !strip && !fan)
       return false;
-    triangles.reserve(list ? count : count < 3 ? 0 : 3 * (count - 2));
     for (size_t i = 0; i + 2 < count; i += list ? 3 : 1) {
       const size_t odd = strip ? i % 2 : 0;
-      if (!add(fan ? 0 : i + odd, i + 1 - odd, i + 2))
+      const std::array<size_t, 3> of{corner(fan ? 0 : i + odd), corner(i + 1 - odd), corner(i + 2)};
+      if (*std::max_element(of.begin(), of.end()) >= vertices)
         return false;
+      if (of[0] != of[1] && of[1] != of[2] && of[2] != of[0]) // (strips have some that are none)
+        with(of);
     }
-    return !triangles.empty();
+    return true;
+  }
+  /// Its numbers, if they can be read: none of them may be there and not be good.
+  static std::optional<Piece> piece_of(const cgltf_primitive &from) {
+    Piece piece;
+    bool good = true;
+    const auto find = [&](cgltf_attribute_type type, int which, size_t size, size_t count) {
+      const cgltf_accessor *const numbers = cgltf_find_accessor(&from, type, which);
+      const auto found = Numbers::of(numbers, size);
+      good = good && (numbers == nullptr || (found && (count == 0 || found->count() == count)));
+      return found;
+    };
+    piece.positions = find(cgltf_attribute_type_position, 0, 3, 0);
+    if (!piece.positions || piece.positions->count() > 65536)
+      return std::nullopt;
+    const size_t count = piece.positions->count();
+    piece.normals = find(cgltf_attribute_type_normal, 0, 3, count);
+    piece.colors = find(cgltf_attribute_type_color, 0, 3, count);
+    int which = 0;
+    if (const cgltf_texture_view *view = view_of(from.material))
+      which = view->has_transform && view->transform.has_texcoord ? view->transform.texcoord
+                                                                  : view->texcoord;
+    piece.places = find(cgltf_attribute_type_texcoord, which, 2, count);
+    if (from.indices != nullptr) {
+      piece.indices = Numbers::of(from.indices, 1);
+      good = good && piece.indices && from.indices->component_type != cgltf_component_type_r_32f;
+    }
+    return good ? std::optional(piece) : std::nullopt;
+  }
+  static const cgltf_texture_view *view_of(const cgltf_material *material) {
+    return material != nullptr && material->has_pbr_metallic_roughness &&
+                   material->pbr_metallic_roughness.base_color_texture.texture != nullptr
+               ? &material->pbr_metallic_roughness.base_color_texture
+               : nullptr;
+  }
+  static Shrinker::Look look_of(const cgltf_material *material) {
+    Shrinker::Look look;
+    if (material == nullptr)
+      return look;
+    if (material->has_pbr_metallic_roughness)
+      std::copy_n(material->pbr_metallic_roughness.base_color_factor, 4, look.factor.begin());
+    look.holes = material->alpha_mode != cgltf_alpha_mode_opaque;
+    if (material->alpha_mode == cgltf_alpha_mode_mask)
+      look.least = material->alpha_cutoff;
+    return look;
+  }
+  Use look_at(const cgltf_primitive &from) {
+    auto piece = piece_of(from);
+    if (!piece)
+      return Use::LeaveOut;
+    const size_t count = piece->positions->count();
+    const uint64_t work = count + (piece->indices ? piece->indices->count() : 0);
+    if (work > work_)
+      return Use::LeaveOut;
+    work_ -= work;
+    for (size_t i = 0; i < count; i++) {
+      const Vector at = piece->positions->vector(i);
+      if (!is_near(at.x()) || !is_near(at.y()) || !is_near(at.z()))
+        return Use::LeaveOut;
+    }
+    size_t triangles = 0;
+    if (!for_each_triangle(from, piece->indices, count, [&](const auto &) { triangles++; }) ||
+        triangles == 0)
+      return Use::LeaveOut;
+    const Shrinker::Look look = look_of(from.material);
+    if (look.holes && view_of(from.material) == nullptr && look.factor[3] < look.least)
+      return Use::Unseen;
+    return Use::Draw;
   }
 
-  /// Something that is one mesh with one material.
-  bool add(const cgltf_node &node, const cgltf_primitive &from, const Placement &placement) {
-    if (from.has_draco_mesh_compression)
-      return false;
-    const auto find = [&](cgltf_attribute_type type, int which, size_t size) {
-      return Numbers::of(cgltf_find_accessor(&from, type, which), size);
-    };
-    const auto positions = find(cgltf_attribute_type_position, 0, 3);
-    if (!positions || positions->count() > 65536)
-      return false;
-    const size_t count = positions->count();
-    Shape shape;
-    if (!triangles_of(from, count, shape.triangles))
-      return false;
-
-    render3d::Material material{.color = 0xffff};
-    std::array<float, 4> factor{1, 1, 1, 1};
-    const cgltf_texture_view *view = nullptr;
-    if (const cgltf_material *of = from.material; of != nullptr) {
-      material.two_sided = of->double_sided != 0;
-      material.lit = of->unlit == 0;
-      if (of->has_pbr_metallic_roughness) {
-        const auto &surface = of->pbr_metallic_roughness;
-        std::copy_n(surface.base_color_factor, 4, factor.begin());
-        view = &surface.base_color_texture;
-      }
-      const bool holes = of->alpha_mode != cgltf_alpha_mode_opaque;
-      const float least = of->alpha_mode == cgltf_alpha_mode_mask ? of->alpha_cutoff : 0.5f;
-      if (view != nullptr && view->texture != nullptr)
-        material.texture = texture_of(view->texture->image, {factor, holes, least});
-      if (holes && material.texture == nullptr && factor[3] < least)
-        return true; // it is not to be seen
+  /// Make a part. False only if there is no room.
+  bool make(size_t index, const cgltf_primitive &from, const Placement &placement) {
+    const auto piece = piece_of(from);
+    if (!piece)
+      return false; // (it was there before)
+    Part &part = model_.parts_[index];
+    Shape &shape = model_.shapes_[index];
+    const Shrinker::Look look = look_of(from.material);
+    render3d::Material &material = part.material;
+    material.color = to_color(look.factor[0], look.factor[1], look.factor[2]);
+    if (from.material != nullptr) {
+      material.two_sided = from.material->double_sided != 0;
+      material.lit = from.material->unlit == 0;
+      if (!make_texture(*from.material, look, material.texture))
+        return false;
     }
-    material.color = to_color(factor[0], factor[1], factor[2]);
 
-    const auto normals = find(cgltf_attribute_type_normal, 0, 3);
-    const auto colors = find(cgltf_attribute_type_color, 0, 3);
-    int which = view != nullptr ? view->texcoord : 0;
-    if (view != nullptr && view->has_transform && view->transform.has_texcoord)
-      which = view->transform.texcoord;
-    const auto places = find(cgltf_attribute_type_texcoord, which, 2);
-    shape.vertices.resize(count);
-    for (size_t i = 0; i < count; i++) {
-      render3d::Vertex &vertex = shape.vertices[i];
-      vertex.position = placement.place(positions->vector(i)) * config_.scale;
-      if (normals && i < normals->count())
-        vertex.normal = placement.turn_normal(normals->vector(i));
-      if (places && i < places->count() && material.texture != nullptr) {
-        vertex.u = places->number(i, 0);
-        vertex.v = places->number(i, 1);
+    const size_t count = piece->positions->count();
+    size_t triangles = 0;
+    for_each_triangle(from, piece->indices, count, [&](const auto &) { triangles++; });
+    // Without normals each triangle is flat, so it has corners of its own. Where there cannot be as
+    // many it is round.
+    const bool no_normals = !piece->normals && material.lit;
+    const bool flat = no_normals && 3 * triangles <= 65536;
+    const bool colored = piece->colors && material.texture == nullptr;
+    if (!make_buffer(shape.vertices, flat ? 3 * triangles : count) ||
+        !make_buffer(shape.triangles, 3 * triangles) ||
+        !make_buffer(shape.colors, colored ? shape.vertices.size() : 0))
+      return false;
+    const cgltf_texture_view *const view =
+        material.texture != nullptr ? view_of(from.material) : nullptr;
+    const auto put = [&](size_t i, size_t to) {
+      render3d::Vertex &vertex = shape.vertices[to];
+      vertex.position = placement.place(piece->positions->vector(i)) * config_.scale;
+      if (piece->normals)
+        vertex.normal = placement.turn_normal(piece->normals->vector(i));
+      if (view != nullptr && piece->places) {
+        vertex.u = piece->places->number(i, 0);
+        vertex.v = piece->places->number(i, 1);
         if (view->has_transform)
           move_on_texture(view->transform, vertex);
       }
-    }
-    if (colors && colors->count() >= count && material.texture == nullptr) {
-      shape.colors.resize(count);
-      for (size_t i = 0; i < count; i++)
-        shape.colors[i] =
-            to_color(colors->number(i, 0) * factor[0], colors->number(i, 1) * factor[1],
-                     colors->number(i, 2) * factor[2]);
-    }
-    if (placement.mirrors) { // then it goes round the other way
-      for (size_t i = 0; i + 2 < shape.triangles.size(); i += 3)
-        std::swap(shape.triangles[i + 1], shape.triangles[i + 2]);
-    }
-    if (!normals && material.lit)
-      make_flat(shape);
-
-    const char *name = node.name != nullptr ? node.name : node.mesh->name;
-    model_.parts_.push_back(
-        {.mesh = {}, .material = material, .name = name != nullptr ? name : ""});
-    model_.shapes_.push_back(std::move(shape));
+      if (colored)
+        shape.colors[to] = to_color(piece->colors->number(i, 0) * look.factor[0],
+                                    piece->colors->number(i, 1) * look.factor[1],
+                                    piece->colors->number(i, 2) * look.factor[2]);
+    };
+    for (size_t i = 0; !flat && i < count; i++)
+      put(i, i);
+    size_t at = 0;
+    for_each_triangle(from, piece->indices, count, [&](std::array<size_t, 3> of) {
+      if (placement.mirrors) // then it goes round the other way
+        std::swap(of[1], of[2]);
+      for (size_t c = 0; c < 3; c++) {
+        if (flat)
+          put(of[c], at + c);
+        shape.triangles[at + c] = static_cast<uint16_t>(flat ? at + c : of[c]);
+      }
+      if (no_normals) { // (that of a larger triangle counts for more, where they are added up)
+        const auto corner = [&](size_t c) -> render3d::Vertex & {
+          return shape.vertices[shape.triangles[at + c]];
+        };
+        const Vector out = (corner(1).position - corner(0).position)
+                               .cross(corner(2).position - corner(0).position);
+        for (size_t c = 0; c < 3; c++)
+          corner(c).normal = corner(c).normal + out;
+      }
+      at += 3;
+    });
+    for (size_t i = 0; no_normals && i < shape.vertices.size(); i++)
+      shape.vertices[i].normal = shape.vertices[i].normal.normalized();
     return true;
   }
   static void move_on_texture(const cgltf_texture_transform &by, render3d::Vertex &vertex) {
+    // (The matrix in the text of KHR_texture_transform turns the other way than its description. It
+    // is as Khronos' own renderer and others do it.)
     const float u = vertex.u * by.scale[0], v = vertex.v * by.scale[1];
     const float cosine = std::cos(by.rotation), sine = std::sin(by.rotation);
     vertex.u = cosine * u + sine * v + by.offset[0];
     vertex.v = -sine * u + cosine * v + by.offset[1];
   }
-  /// Without normals each triangle is flat, so it has corners of its own, as long as there is room.
-  static void make_flat(Shape &shape) {
-    const size_t count = shape.triangles.size();
-    if (count > 65536)
-      return;
-    Shape flat;
-    flat.vertices.resize(count);
-    flat.triangles.resize(count);
-    if (!shape.colors.empty())
-      flat.colors.resize(count);
-    for (size_t i = 0; i + 2 < count; i += 3) {
-      const auto corner = [&](size_t c) { return shape.vertices[shape.triangles[i + c]]; };
-      const Vector a = corner(0).position;
-      const Vector out = (corner(1).position - a).cross(corner(2).position - a).normalized();
-      for (size_t c = 0; c < 3; c++) {
-        flat.vertices[i + c] = corner(c);
-        flat.vertices[i + c].normal = out;
-        flat.triangles[i + c] = static_cast<uint16_t>(i + c);
-        if (!shape.colors.empty())
-          flat.colors[i + c] = shape.colors[shape.triangles[i + c]];
-      }
-    }
-    shape = std::move(flat);
-  }
 
-  /// The texture that a picture makes, which is made once for all that have it with the same look.
-  const render3d::Texture *texture_of(const cgltf_image *image, const Shrinker::Look &look) {
+  /// The texture of a material, which is made once for all that have the same picture and the same
+  /// look. False only if there is no room.
+  bool make_texture(const cgltf_material &material, const Shrinker::Look &look,
+                    const render3d::Texture *&texture) {
+    Made &made = textures_[static_cast<size_t>(&material - data_->materials)];
+    const cgltf_texture_view *const view = view_of(&material);
+    const cgltf_image *const image = view != nullptr ? image_of(*view->texture) : nullptr;
     if (image == nullptr)
-      return nullptr;
-    for (const auto &[of, with, texture] : made_) {
-      if (of == image && with.factor == look.factor && with.holes == look.holes &&
-          (!look.holes || with.least == look.least))
-        return texture;
+      return true;
+    if (made.image == nullptr) {
+      const auto same = std::find_if(textures_.begin(), textures_.end(), [&](const Made &other) {
+        return other.image == image && other.look.factor == look.factor &&
+               other.look.holes == look.holes && (!look.holes || other.look.least == look.least);
+      });
+      const render3d::Texture *found = nullptr;
+      if (same != textures_.end()) {
+        found = same->texture;
+      } else {
+        found = decode(*image, look);
+        if (no_memory_)
+          return false;
+        model_.counts_.pictures_left_out += found == nullptr ? 1 : 0;
+      }
+      made = {image, look, found};
     }
-    const render3d::Texture *texture = make_texture(*image, look);
-    if (texture == nullptr)
-      model_.counts_.pictures_left_out++;
-    made_.push_back({image, look, texture});
-    return texture;
+    texture = made.texture;
+    return true;
   }
-  const render3d::Texture *make_texture(const cgltf_image &image, const Shrinker::Look &look) {
-    std::vector<uint8_t> own;
-    Bytes file;
-    if (const auto bytes = bytes_of(image.buffer_view)) {
-      file = *bytes;
-    } else if (image.uri != nullptr) {
-      own = read_uri(image.uri);
-      file = own;
-    }
+  /// The picture of a texture. One of a kind that glTF itself does not have goes to the function
+  /// for the others.
+  static const cgltf_image *image_of(const cgltf_texture &texture) {
+    return texture.image != nullptr        ? texture.image
+           : texture.webp_image != nullptr ? texture.webp_image
+                                           : texture.basisu_image;
+  }
+  const render3d::Texture *decode(const cgltf_image &image, const Shrinker::Look &look) {
+    if (const auto bytes = bytes_of(image.buffer_view))
+      return decode(*bytes, look);
+    Buffer<uint8_t> own;
+    if (image.uri == nullptr || !read_uri(image.uri, own))
+      return nullptr;
+    return decode(own, look);
+  }
+  const render3d::Texture *decode(Bytes file, const Shrinker::Look &look) {
     if (file.empty())
       return nullptr;
     std::optional<Shrinker> shrinker;
     const auto size = [&](int width, int height) {
-      if (width < 1 || height < 1 || width > 32767 || height > 32767)
+      const uint64_t pixels = uint64_t(uint32_t(width)) * uint32_t(height);
+      if (shrinker || width < 1 || height < 1 || width > config_.largest_picture ||
+          height > config_.largest_picture || pixels > pixels_)
         return false;
+      pixels_ -= pixels;
       shrinker.emplace(width, height, config_.largest_texture, look);
-      return true;
+      return is_room(shrinker->is_good());
     };
-    const auto row = [&](int y, Bytes pixels) {
-      return shrinker.has_value() && shrinker->add(y, pixels);
-    };
-    if (const auto info = png::info(file)) {
-      if (!size(info->width, info->height) || png::decode(file, row) != png::Result::Good)
+    const auto row = [&](int y, Bytes pixels) { return shrinker && shrinker->add(y, pixels); };
+    auto result = png::decode(file, nullptr); // (is it one that can be read?)
+    if (result == png::Result::Stopped) {
+      const auto info = png::info(file);
+      if (info && size(info->width, info->height))
+        result = png::decode(file, row);
+      is_room(result != png::Result::NoMemory);
+      if (result != png::Result::Good)
         return nullptr;
     } else if (config_.decode_picture == nullptr || !config_.decode_picture(file, size, row)) {
       return nullptr;
     }
-    if (!shrinker || !shrinker->is_done())
+    if (no_memory_ || !shrinker || !shrinker->is_done())
       return nullptr;
-    auto picture = std::make_unique<Picture>();
-    picture->texels = shrinker->take();
-    picture->texture = shrinker->texture();
-    picture->texture.texels = picture->texels.data();
-    model_.pictures_.push_back(std::move(picture));
-    return &model_.pictures_.back()->texture;
+    Picture &picture = model_.pictures_[model_.counts_.textures++];
+    picture.texels = shrinker->take();
+    bytes_ += picture.texels.size() * sizeof(uint16_t);
+    if (!is_room(bytes_ <= config_.most_bytes))
+      return nullptr;
+    picture.texture = shrinker->texture();
+    picture.texture.texels = picture.texels.begin();
+    return &picture.texture;
   }
+
   /// What is at an address: in the address itself, or in a file beside this one.
-  std::vector<uint8_t> read_uri(const char *uri) const {
+  bool read_uri(const char *uri, Buffer<uint8_t> &bytes) {
     const std::string_view at(uri);
     if (at.starts_with("data:")) {
       const size_t comma = at.find(',');
-      if (comma == std::string_view::npos || !at.substr(0, comma).ends_with(";base64"))
-        return {};
-      return from_base64(at.substr(comma + 1));
+      return comma != std::string_view::npos && at.substr(0, comma).ends_with(";base64") &&
+             from_base64(at.substr(comma + 1), bytes);
     }
-    if (path_.empty() || at.find("://") != std::string_view::npos)
-      return {};
+    if (path_.empty() || at.find("://") != std::string_view::npos || at.size() > 1000)
+      return false;
     std::string name(at);
     name.resize(cgltf_decode_uri(name.data()));
     const size_t slash = path_.find_last_of("/\\");
-    std::vector<uint8_t> file;
-    read_file(slash == std::string::npos ? name : path_.substr(0, slash + 1) + name, file);
-    return file;
+    return read_file(slash == std::string::npos ? name : path_.substr(0, slash + 1) + name, bytes);
   }
-  static std::vector<uint8_t> from_base64(std::string_view text) {
-    std::vector<uint8_t> bytes;
-    bytes.reserve(text.size() * 3 / 4);
+  bool from_base64(std::string_view text, Buffer<uint8_t> &bytes) {
+    text = text.substr(0, text.find('='));
+    if (!is_room(bytes.make(text.size() / 4 * 3 + text.size() % 4 * 3 / 4)))
+      return false;
     uint32_t bits = 0;
     int filled = 0;
+    size_t size = 0;
     for (const char c : text) {
-      int value = 0;
+      uint32_t value = 0;
       if (c >= 'A' && c <= 'Z')
-        value = c - 'A';
+        value = static_cast<uint32_t>(c - 'A');
       else if (c >= 'a' && c <= 'z')
-        value = c - 'a' + 26;
+        value = static_cast<uint32_t>(c - 'a' + 26);
       else if (c >= '0' && c <= '9')
-        value = c - '0' + 52;
-      else if (c == '+')
-        value = 62;
-      else if (c == '/')
-        value = 63;
+        value = static_cast<uint32_t>(c - '0' + 52);
+      else if (c == '+' || c == '/')
+        value = c == '+' ? 62 : 63;
       else
-        break;
-      bits = bits << 6 | static_cast<uint32_t>(value);
+        return false;
+      bits = bits << 6 | value;
       filled += 6;
       if (filled >= 8) {
         filled -= 8;
-        bytes.push_back(static_cast<uint8_t>(bits >> filled));
+        bytes[size++] = static_cast<uint8_t>(bits >> filled);
       }
     }
-    return bytes;
+    return true;
+  }
+  bool read_file(const std::string &path, Buffer<uint8_t> &bytes) {
+    struct Close {
+      void operator()(std::FILE *file) const { std::fclose(file); }
+    };
+    const std::unique_ptr<std::FILE, Close> file(std::fopen(path.c_str(), "rb"));
+    if (file == nullptr || std::fseek(file.get(), 0, SEEK_END) != 0)
+      return false;
+    const long size = std::ftell(file.get());
+    if (size < 0 || size == std::numeric_limits<long>::max() ||
+        std::fseek(file.get(), 0, SEEK_SET) != 0)
+      return false; // (a directory may be opened as well, and have any size)
+    if (!is_room(bytes.make(static_cast<size_t>(size))))
+      return false;
+    return std::fread(bytes.begin(), 1, bytes.size(), file.get()) == bytes.size();
   }
 
   /// Put it to its place, and make the meshes, now that nothing of it moves any more.
-  Result finish() {
-    if (model_.parts_.empty())
-      return Result::Empty;
+  void finish() {
     constexpr float kFar = std::numeric_limits<float>::max();
     Vector low(kFar, kFar, kFar), high(-kFar, -kFar, -kFar);
     for (const Shape &shape : model_.shapes_) {
@@ -603,20 +918,13 @@ private:
       }
       model_.center_ = {};
     }
-    auto &counts = model_.counts_;
     for (size_t i = 0; i < model_.parts_.size(); i++) {
-      Shape &shape = model_.shapes_[i];
-      shape.triangles.shrink_to_fit();
+      const Shape &shape = model_.shapes_[i];
       model_.parts_[i].mesh = render3d::Mesh::of(shape.vertices, shape.triangles, shape.colors);
-      counts.vertices += shape.vertices.size();
-      counts.triangles += shape.triangles.size() / 3;
-      counts.bytes += shape.vertices.size() * sizeof(render3d::Vertex) +
-                      (shape.triangles.size() + shape.colors.size()) * sizeof(uint16_t);
+      model_.counts_.vertices += shape.vertices.size();
+      model_.counts_.triangles += shape.triangles.size() / 3;
     }
-    counts.textures = model_.pictures_.size();
-    for (const auto &picture : model_.pictures_)
-      counts.bytes += picture->texels.size() * sizeof(uint16_t);
-    return Result::Good;
+    model_.counts_.bytes = bytes_;
   }
 
   struct Made {
@@ -629,39 +937,33 @@ private:
   Config config_;
   std::string path_{};
   cgltf_data *data_{nullptr};
-  std::vector<Made> made_{};
-
-public:
-  static bool read_file(const std::string &path, std::vector<uint8_t> &bytes) {
-    const std::unique_ptr<std::FILE, int (*)(std::FILE *)> file(std::fopen(path.c_str(), "rb"),
-                                                                std::fclose);
-    if (file == nullptr || std::fseek(file.get(), 0, SEEK_END) != 0)
-      return false;
-    const long size = std::ftell(file.get());
-    if (size < 0 || std::fseek(file.get(), 0, SEEK_SET) != 0)
-      return false;
-    bytes.resize(static_cast<size_t>(size));
-    return std::fread(bytes.data(), 1, bytes.size(), file.get()) == bytes.size();
-  }
+  Buffer<size_t> firsts_{};
+  Buffer<Use> uses_{};
+  Buffer<Made> textures_{}; ///< of each material
+  size_t bytes_{0};         ///< how much the model takes until now
+  uint64_t work_{0};        ///< how many numbers there still are to look at
+  uint64_t pixels_{0};      ///< and pixels to decode
+  bool no_memory_{false};
 };
 
 Result Model::load(std::span<const uint8_t> file, const Config &config) {
   *this = Model();
   const Result result = Loader(*this, config).load(file, "");
-  if (result != Result::Good)
-    *this = Model();
-  return result;
+  return result == Result::Good ? result : give_up(result);
 }
 
 Result Model::load_file(const std::string &path, const Config &config) {
   *this = Model();
-  std::vector<uint8_t> file;
-  if (!Loader::read_file(path, file))
-    return Result::NoFile;
-  const Result result = Loader(*this, config).load(file, path);
-  if (result != Result::Good)
-    *this = Model();
-  return result;
+  const Result result = Loader(*this, config).load_file(path);
+  return result == Result::Good ? result : give_up(result);
+}
+
+Result Model::give_up(Result why) {
+  const size_t left_out = counts_.left_out;
+  *this = Model();
+  if (why == Result::Empty)
+    counts_.left_out = left_out; // that may be why
+  return why;
 }
 
 bool Model::draw(render3d::Renderer &renderer, const render3d::Frame &frame) const {

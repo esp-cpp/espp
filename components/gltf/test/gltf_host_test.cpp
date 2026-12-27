@@ -107,7 +107,7 @@ private:
 };
 
 using Pixel = std::array<uint8_t, 4>;
-/// A PNG that is not packed. Its checksums of the pieces are not looked at.
+/// A PNG that is not packed.
 Bytes png_of(int width, int height, const std::vector<Pixel> &pixels) {
   Bytes raw;
   for (int y = 0; y < height; y++) {
@@ -138,9 +138,16 @@ Bytes png_of(int width, int height, const std::vector<Pixel> &pixels) {
   Bytes file{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
   const auto piece = [&](const std::string &name, const Bytes &data) {
     big(file, static_cast<uint32_t>(data.size()));
+    const auto begin = static_cast<std::ptrdiff_t>(file.size());
     put_text(file, name);
     file.insert(file.end(), data.begin(), data.end());
-    big(file, 0);
+    uint32_t sum = ~0U;
+    std::for_each(file.begin() + begin, file.end(), [&](uint8_t byte) {
+      sum ^= byte;
+      for (int bit = 0; bit < 8; bit++)
+        sum = sum >> 1 ^ (sum & 1 ? 0xedb88320U : 0U);
+    });
+    big(file, ~sum);
   };
   Bytes header;
   big(header, static_cast<uint32_t>(width));
@@ -450,8 +457,10 @@ TEST_CASE("textures of a power of two stay as they are") {
   CHECK(part.mesh.vertices[2].u == 1);
   CHECK(part.mesh.vertices[2].v == 1);
   CHECK(model.counts().textures == 1);
-  CHECK(model.counts().bytes ==
-        4 * sizeof(render3d::Vertex) + 6 * 2 + 32 * 2 + 2 * sizeof(render3d::Vertex));
+  // (there is a little more than what there is to draw)
+  const size_t least = 6 * sizeof(render3d::Vertex) + 6 * sizeof(uint16_t) + 32 * sizeof(uint16_t);
+  CHECK(model.counts().bytes >= least);
+  CHECK(model.counts().bytes < least + 1000);
 
   // with holes
   for (const char *mode : {"},\"alphaMode\":\"MASK\"", "},\"alphaMode\":\"BLEND\""}) {
@@ -482,6 +491,12 @@ TEST_CASE("textures of a power of two stay as they are") {
   CHECK(holes("},\"alphaMode\":\"MASK\",\"alphaCutoff\":0.2") == 0);
   CHECK(holes("},\"alphaMode\":\"MASK\",\"alphaCutoff\":0.9") == 2);
   CHECK(holes(",\"baseColorFactor\":[1,1,1,0.5]},\"alphaMode\":\"BLEND\"") == 2);
+  // 127 of 255 is less than half, and 128 is not; above 1 there is nothing left
+  REQUIRE(model.load(textured(png_of(2, 1, {{9, 9, 9, 127}, {9, 9, 9, 128}}),
+                              "},\"alphaMode\":\"MASK\"")) == Result::Good);
+  CHECK(texels_of(model)[0] == *model.parts()[0].material.texture->transparent);
+  CHECK(texels_of(model)[1] != *model.parts()[0].material.texture->transparent);
+  CHECK(holes("},\"alphaMode\":\"MASK\",\"alphaCutoff\":1.5") == 2);
 }
 
 TEST_CASE("other textures are made to be of a power of two") {
@@ -503,30 +518,50 @@ TEST_CASE("other textures are made to be of a power of two") {
   CHECK(size_of(16, 16, 0) == std::pair{1, 1});
   CHECK(size_of(700, 5, 100000) == std::pair{256, 4});
 
-  // each is the mean of what it is made of
+  // each is the mean of what it is made of, as amounts of light: black and white are 188 together
   std::vector<Pixel> pixels;
   for (int y = 0; y < 8; y++)
     for (int x = 0; x < 8; x++)
-      pixels.push_back({static_cast<uint8_t>(x * 32), static_cast<uint8_t>(y * 32),
+      pixels.push_back({x < 4 ? uint8_t(100) : uint8_t(20), y < 4 ? uint8_t(200) : uint8_t(0),
                         static_cast<uint8_t>((x + y) % 2 * 255), 255});
   Model model;
   REQUIRE(model.load(textured(png_of(8, 8, pixels), "}"), {.largest_texture = 2}) == Result::Good);
   CHECK(texels_of(model) ==
-        std::vector<uint16_t>{render3d::rgb565(48, 48, 128), render3d::rgb565(176, 48, 128),
-                              render3d::rgb565(48, 176, 128), render3d::rgb565(176, 176, 128)});
+        std::vector<uint16_t>{render3d::rgb565(100, 200, 188), render3d::rgb565(20, 200, 188),
+                              render3d::rgb565(100, 0, 188), render3d::rgb565(20, 0, 188)});
   // and what is not there does not count
   for (size_t i = 0; i < pixels.size(); i++)
     pixels[i] = i % 2 ? Pixel{200, 0, 0, 255} : Pixel{0, 255, 255, 0};
   REQUIRE(model.load(textured(png_of(8, 8, pixels), "},\"alphaMode\":\"MASK\",\"alphaCutoff\":0.4"),
                      {.largest_texture = 1}) == Result::Good);
   CHECK(texels_of(model) == std::vector<uint16_t>{render3d::rgb565(200, 0, 0)});
-  // larger ones have each pixel again
+  // where the sizes do not divide, a pixel counts by how much of it is in there: here 5 are 4
+  const std::array<float, 5> light{0.9f, 0.1f, 0.5f, 0.3f, 0.7f};
+  const auto look = [](float share) {
+    return static_cast<uint8_t>(255 * (1.055f * std::pow(share, 1 / 2.4f) - 0.055f) + 0.5f);
+  };
+  for (const bool upright : {false, true}) {
+    pixels.resize(light.size());
+    std::transform(light.begin(), light.end(), pixels.begin(), [&](float share) {
+      return Pixel{look(share), look(share), look(share), 255};
+    });
+    REQUIRE(model.load(textured(upright ? png_of(1, 5, pixels) : png_of(5, 1, pixels), "}")) ==
+            Result::Good);
+    const auto four = texels_of(model);
+    REQUIRE(four.size() == 4);
+    for (size_t i = 0; i < 4; i++) {
+      const auto f = static_cast<float>(i);
+      const float mean = ((1 - 0.25f * f) * light[i] + 0.25f * (f + 1) * light[i + 1]) / 1.25f;
+      CHECK(std::abs((four[i] >> 5 & 63) - (look(mean) >> 2)) <= 1);
+    }
+  }
+  // larger ones have each pixel again, or something between two
   pixels = {{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}};
   REQUIRE(model.load(textured(png_of(1, 3, pixels), "}")) == Result::Good);
   CHECK(texels_of(model).size() == 2);
   pixels.assign(7, {0, 0, 0, 255});
   for (int i = 0; i < 7; i++)
-    pixels[static_cast<size_t>(i)][0] = static_cast<uint8_t>(i * 8);
+    pixels[static_cast<size_t>(i)][0] = static_cast<uint8_t>(i * 40);
   REQUIRE(model.load(textured(png_of(1, 7, pixels), "}")) == Result::Good);
   const auto more = texels_of(model);
   REQUIRE(more.size() == 8);
@@ -572,6 +607,168 @@ TEST_CASE("a texture times a color, moved, and used twice") {
   CHECK(model.parts()[0].material.texture == model.parts()[1].material.texture);
   CHECK(model.parts()[0].material.texture == model.parts()[3].material.texture);
   CHECK(model.parts()[0].material.texture != model.parts()[2].material.texture);
+}
+
+TEST_CASE("which part of a texture, and which look of a picture") {
+  File file;
+  const int points = file.points(kTriangle);
+  const int first = file.numbers(std::vector<float>{0, 0, 0, 0, 0, 0}, File::kFloat, "VEC2", 2);
+  const int second = file.numbers(std::vector<uint16_t>{0, 0, 65535, 0, 0, 13107}, File::kUShort,
+                                  "VEC2", 2, ",\"normalized\":true");
+  const int image = file.view(png_of(2, 1, {{50, 50, 50, 100}, {50, 50, 50, 255}}));
+  const std::string attributes = attribute("POSITION", points) + "," +
+                                 attribute("TEXCOORD_0", first) + "," +
+                                 attribute("TEXCOORD_1", second);
+  const auto model_of = [&](const std::string &materials, const std::string &more = "") {
+    const auto count = static_cast<size_t>(std::count(materials.begin(), materials.end(), '#'));
+    std::string pieces, text = materials;
+    for (size_t i = 0; i < count; i++) {
+      pieces += (i > 0 ? ",{\"attributes\":{" : "{\"attributes\":{") + attributes +
+                "},\"material\":" + to_string(i) + "}";
+      text.replace(text.find('#'), 1, "\"baseColorTexture\":{\"index\":0");
+    }
+    Model model;
+    REQUIRE(model.load(file.glb("\"meshes\":[{\"primitives\":[" + pieces +
+                                "]}],\"nodes\":[{\"mesh\":0}],\"textures\":[{\"source\":0}]," +
+                                "\"images\":[{\"bufferView\":" + to_string(image) +
+                                "}],\"materials\":[" + text + "]" + more)) == Result::Good);
+    REQUIRE(model.parts().size() == count);
+    return model;
+  };
+  const auto u_of = [](const Model &model) { return model.parts()[0].mesh.vertices[1].u; };
+  CHECK(u_of(model_of(R"({"pbrMetallicRoughness":{#}}})")) == 0);
+  const Model other = model_of(R"({"pbrMetallicRoughness":{#,"texCoord":1}}})");
+  CHECK(u_of(other) == 1);
+  CHECK(other.parts()[0].mesh.vertices[2].v == doctest::Approx(0.2));
+  // (what the extension says is what counts)
+  CHECK(
+      u_of(model_of(
+          R"({"pbrMetallicRoughness":{#,"extensions":{"KHR_texture_transform":{"texCoord":1}}}}})",
+          ",\"extensionsRequired\":[\"KHR_texture_transform\",\"KHR_materials_ior\"]")) == 1);
+  // one picture is a texture for each look of it
+  const Model looks = model_of(R"({"pbrMetallicRoughness":{#}}},
+      {"alphaMode":"MASK","pbrMetallicRoughness":{#}}},
+      {"alphaMode":"MASK","alphaCutoff":0.2,"pbrMetallicRoughness":{#}}},
+      {"alphaMode":"BLEND","pbrMetallicRoughness":{#}}},
+      {"alphaMode":"OPAQUE","alphaCutoff":0.7,"pbrMetallicRoughness":{#}}})");
+  const auto texture = [&](size_t i) { return looks.parts()[i].material.texture; };
+  CHECK(looks.counts().textures == 3);
+  CHECK(!texture(0)->transparent.has_value());
+  CHECK(texture(1)->texels[0] == *texture(1)->transparent);
+  CHECK(!texture(2)->transparent.has_value());
+  CHECK(texture(2) != texture(0));
+  CHECK(texture(3) == texture(1)); // half there is the least for both
+  CHECK(texture(4) == texture(0));
+}
+
+TEST_CASE("colors of vertices, and the numbers that they are of") {
+  File file;
+  const int points = file.points(kTriangle);
+  const int colors =
+      file.numbers(std::vector<uint16_t>{65535, 65535, 65535, 0, 65535, 0, 0, 0, 65535},
+                   File::kUShort, "VEC3", 3, ",\"normalized\":true");
+  const int normals = file.numbers(std::vector<int8_t>{0, 0, 127, 0, 127, 0, 0, 0, -128, 0, 0, 0},
+                                   File::kByte, "VEC4", 4, ",\"normalized\":true");
+  const std::string red =
+      R"(,"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0,1,1]}}])";
+  for (const bool flat : {false, true}) { // (without normals the corners are others)
+    Model model;
+    REQUIRE(model.load(file.glb(one_mesh(attribute("POSITION", points) + "," +
+                                             attribute("COLOR_0", colors) +
+                                             (flat ? "" : "," + attribute("NORMAL", normals)),
+                                         ",\"material\":0") +
+                                red)) == Result::Good);
+    const auto &mesh = model.parts()[0].mesh;
+    REQUIRE(mesh.colors.size() == 3);
+    CHECK(mesh.colors[mesh.triangles[0]] == 0xf81f);
+    CHECK(mesh.colors[mesh.triangles[1]] == 0);
+    CHECK(mesh.colors[mesh.triangles[2]] == 0x001f);
+    if (!flat) {
+      CHECK(mesh.vertices[0].normal.distance(V(0, 0, 1)) < 1e-5f);
+      CHECK(mesh.vertices[1].normal.distance(V(1, 0, 0)) < 1e-5f);
+      CHECK(mesh.vertices[2].normal.distance(V(-1, 0, 0)) < 1e-5f);
+    }
+  }
+}
+
+TEST_CASE("as large as it can be") {
+  // a square of n x n vertices, without normals
+  const auto square = [](int n) {
+    std::vector<V> points;
+    std::vector<uint16_t> triangles;
+    for (int y = 0; y < n; y++) {
+      for (int x = 0; x < n; x++) {
+        points.push_back(V(float(x), float(y), 0));
+        if (x == 0 || y == 0)
+          continue;
+        const int d = y * n + x, c = d - 1, b = d - n, a = b - 1;
+        for (const int corner : {a, b, d, a, d, c})
+          triangles.push_back(static_cast<uint16_t>(corner));
+      }
+    }
+    File file;
+    const int at = file.points(points), of = file.indices(triangles);
+    return file.glb(one_mesh(attribute("POSITION", at), ",\"indices\":" + to_string(of)));
+  };
+  Model model;
+  for (const int n : {100, 120, 256}) { // the last two have more corners than there can be vertices
+    REQUIRE(model.load(square(n)) == Result::Good);
+    CAPTURE(n);
+    const auto &mesh = model.parts()[0].mesh;
+    CHECK(mesh.triangles.size() == static_cast<size_t>(6 * (n - 1) * (n - 1)));
+    CHECK(mesh.vertices.size() == (n == 100 ? mesh.triangles.size() : static_cast<size_t>(n * n)));
+    CHECK(std::all_of(mesh.vertices.begin(), mesh.vertices.end(),
+                      [](const auto &v) { return v.normal.distance(V(0, 0, 1)) < 1e-5f; }));
+  }
+  // one row more than that is too much, which is told, though there is nothing else
+  File file;
+  const int at = file.points(std::vector<V>(65537, V(1, 2, 3)));
+  CHECK(model.load(file.glb(one_mesh(attribute("POSITION", at)))) == Result::Empty);
+  CHECK(model.counts().left_out == 1);
+
+  // it takes no more memory than it may
+  const Bytes some = square(20);
+  REQUIRE(model.load(some) == Result::Good);
+  CHECK(model.load(some, {.most_bytes = 1000}) == Result::NoMemory);
+  CHECK(model.parts().empty());
+  size_t least = 1000, enough = 1000000;
+  while (least + 1 < enough) {
+    const size_t middle = (least + enough) / 2;
+    (model.load(some, {.most_bytes = middle}) == Result::Good ? enough : least) = middle;
+  }
+  REQUIRE(model.load(some, {.most_bytes = enough}) == Result::Good);
+  CHECK(model.counts().bytes == enough);
+  const Bytes with_texture = textured(png_of(64, 64, std::vector<Pixel>(64 * 64)), "}");
+  CHECK(model.load(with_texture, {.most_bytes = 9000}) == Result::Good);
+  CHECK(model.load(with_texture, {.most_bytes = 8000}) == Result::NoMemory);
+  // and a picture has no more pixels
+  REQUIRE(model.load(with_texture, {.largest_picture = 64}) == Result::Good);
+  CHECK(model.counts().textures == 1);
+  REQUIRE(model.load(with_texture, {.largest_picture = 63}) == Result::Good);
+  CHECK(model.counts().textures == 0);
+  CHECK(model.counts().pictures_left_out == 1);
+}
+
+TEST_CASE("names and addresses with more than plain letters") {
+  File file;
+  const int points = file.points(kTriangle);
+  const std::string mesh =
+      "\"meshes\":[{\"name\":\"a\\\"b\\\\\",\"primitives\":[{\"attributes\":{" +
+      attribute("POSITION", points) + "}}]}],";
+  Model model;
+  REQUIRE(model.load(file.glb(mesh + R"("nodes":[{"mesh":0,"name":"W\u00fcrfel"},{"mesh":0},
+                                       {"mesh":0,"name":"Würfel \u2713"}])")) == Result::Good);
+  REQUIRE(model.parts().size() == 3);
+  CHECK(model.parts()[0].name == "W\xc3\xbcrfel");
+  CHECK(model.parts()[1].name == "a\"b\\");
+  CHECK(model.parts()[2].name == "W\xc3\xbcrfel \xe2\x9c\x93");
+  // (a slash can be written as \/)
+  std::string address = "data:application/octet-stream;base64," + base64(file.data());
+  for (size_t at = 0; (at = address.find('/', at)) != std::string::npos; at += 2)
+    address.insert(at, 1, '\\');
+  const std::string text =
+      file.json(mesh + "\"nodes\":[{\"mesh\":0}]", ",\"uri\":\"" + address + "\"");
+  CHECK(model.load(Bytes(text.begin(), text.end())) == Result::Good);
 }
 
 TEST_CASE("files beside it, and data in the text") {
@@ -647,6 +844,16 @@ TEST_CASE("pictures that are not PNG go to the one who knows them") {
   rows = 2;
   REQUIRE(model.load(textured(other, "}"), {.decode_picture = decode}) == Result::Good);
   CHECK(texels_of(model) == std::vector<uint16_t>{0, 0, 0xffff, 0xffff});
+  // one that is a PNG, but interlaced, as well
+  Bytes interlaced = png_of(1, 1, {{1, 2, 3, 255}});
+  interlaced[28] = 1; // (which its checksum has to say, too)
+  const std::array<uint8_t, 4> sum{0x68, 0x12, 0xf4, 0x1f};
+  std::copy(sum.begin(), sum.end(), interlaced.begin() + 29);
+  const auto fine = [&](std::span<const uint8_t> bytes, const auto &size, const auto &row) {
+    return bytes.size() == interlaced.size() && size(1, 1) && row(0, Bytes{255, 0, 0, 255});
+  };
+  REQUIRE(model.load(textured(interlaced, "}"), {.decode_picture = fine}) == Result::Good);
+  CHECK(texels_of(model) == std::vector<uint16_t>{0xf800});
   for (const int not_right : {0, 1, 3}) {
     rows = not_right;
     REQUIRE(model.load(textured(other, "}"), {.decode_picture = decode}) == Result::Good);
@@ -669,6 +876,35 @@ TEST_CASE("what cannot be drawn is left out, and told") {
   CHECK(counts_of(",\"mode\":0") == 1);
   const int beyond = file.indices({0, 1, 3});
   CHECK(counts_of(",\"indices\":" + to_string(beyond)) == 1);
+  // and what is only partly there, or is no number
+  const int two = file.points({V(0, 0, 1), V(0, 0, 1)});
+  const std::string good = "{\"attributes\":{" + attribute("POSITION", points);
+  const auto left_out = [&](const std::string &attributes) {
+    Model model;
+    REQUIRE(model.load(file.glb("\"meshes\":[{\"primitives\":[" + good + "}},{\"attributes\":{" +
+                                attributes + "}}]}],\"nodes\":[{\"mesh\":0},{\"mesh\":0}]")) ==
+            Result::Good);
+    return model.counts().left_out;
+  };
+  CHECK(left_out(attribute("POSITION", points) + "," + attribute("NORMAL", points)) == 0);
+  CHECK(left_out(attribute("POSITION", points) + "," + attribute("NORMAL", two)) == 2);
+  CHECK(left_out(attribute("POSITION", points) + "," + attribute("COLOR_0", two)) == 2);
+  for (const float bad :
+       {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 1e30f}) {
+    const int wrong = file.points({V(0, 0, 0), V(1, bad, 0), V(0, 1, 0)});
+    CHECK(left_out(attribute("POSITION", wrong)) == 2);
+  }
+  for (const char *wrong : {"\"translation\":[0,1e30,0]", "\"scale\":[1,1e999,1]",
+                            "\"matrix\":[1e20,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]"}) {
+    Model model;
+    CAPTURE(wrong);
+    REQUIRE(model.load(file.glb("\"meshes\":[{\"primitives\":[" + good + "}}," + good +
+                                "}}]}],\"nodes\":[{\"mesh\":0},{\"mesh\":0," + wrong + "}]")) ==
+            Result::Good);
+    CHECK(model.parts().size() == 2);
+    CHECK(model.counts().left_out == 2);
+    CHECK(std::isfinite(model.half().magnitude()));
+  }
   const int floats = file.numbers(std::vector<float>{0, 1, 2}, File::kFloat, "SCALAR", 1);
   CHECK(counts_of(",\"indices\":" + to_string(floats)) == 1);
 
@@ -679,6 +915,35 @@ TEST_CASE("what cannot be drawn is left out, and told") {
   CHECK(model.load(file.glb(mesh + ",\"extensionsRequired\":[\"KHR_draco_mesh_compression\"]")) ==
         Result::Unsupported);
   CHECK(model.load(file.glb("\"nodes\":[{}]")) == Result::Empty);
+  // plain numbers that could be read packed as well
+  CHECK(model.load(file.glb(one_mesh(attribute("POSITION", points),
+                                     R"(,"extensions":{"KHR_draco_mesh_compression":{
+                                        "bufferView":0,"attributes":{"POSITION":0}}})"))) ==
+        Result::Good);
+  // versions
+  const auto of_version = [&](const std::string &version) {
+    Bytes bytes = file.glb(mesh);
+    const std::string old = "\"version\":\"2.0\"";
+    std::string text(bytes.begin() + 20, bytes.end());
+    text.replace(text.find(old), old.size(), version);
+    const auto more = static_cast<uint32_t>(version.size() - old.size());
+    text.insert(text.find("BIN") - 8, (4 - more % 4) % 4, ' ');
+    const uint32_t added = more + (4 - more % 4) % 4;
+    for (const size_t at : {size_t(8), size_t(12)}) {
+      uint32_t size = 0;
+      std::memcpy(&size, &bytes[at], 4);
+      size += added;
+      std::memcpy(&bytes[at], &size, 4);
+    }
+    bytes.resize(20);
+    put_text(bytes, text);
+    return model.load(bytes);
+  };
+  CHECK(of_version("\"version\":\"2.0\"") == Result::Good);
+  CHECK(of_version("\"version\":\"2.1\"") == Result::Good);
+  CHECK(of_version("\"version\":\"2.1\",\"minVersion\":\"2.0\"") == Result::Good);
+  CHECK(of_version("\"version\":\"2.1\",\"minVersion\":\"2.1\"") == Result::NotGltf);
+  CHECK(of_version("\"version\":\"3.0\"") == Result::NotGltf);
   CHECK(model.load({}) == Result::Damaged);
   CHECK(model.load(Bytes(100, 7)) == Result::NotGltf);
 }
@@ -692,7 +957,8 @@ TEST_CASE("files that contradict themselves") {
        {"\"bufferView\":0,\"count\":4", "\"bufferView\":0,\"count\":4294967295",
         "\"bufferView\":0,\"count\":357913943", "\"bufferView\":0,\"count\":3,\"byteOffset\":4",
         "\"bufferView\":0,\"count\":3,\"byteOffset\":4294967292", "\"bufferView\":0,\"count\":0",
-        "\"bufferView\":0,\"count\":-1", "\"count\":3", "\"count\":2000000000"}) {
+        "\"bufferView\":0,\"count\":-1", "\"count\":3", "\"count\":2000000000",
+        "\"bufferView\":0,\"count\":562949953421313"}) {
     CAPTURE(what);
     const int wrong =
         file.accessor(std::string(what) + ",\"componentType\":5126,\"type\":\"VEC3\"");
@@ -705,6 +971,14 @@ TEST_CASE("files that contradict themselves") {
   CHECK(model.load(file.glb(mesh + R"("nodes":[{"mesh":0,"children":[1]},{"children":[0]}])")) ==
         Result::Damaged);
   CHECK(model.load(file.glb(mesh + R"("nodes":[{"mesh":0,"children":[0]}])")) == Result::Damaged);
+  // and ones that are in each other a few times, or more often than anything of use
+  for (const int deep : {200, 300}) {
+    std::string nodes = "{\"mesh\":0}";
+    for (int i = 0; i < deep; i++)
+      nodes += ",{\"translation\":[1,0,0],\"children\":[" + to_string(i) + "]}";
+    CHECK(model.load(file.glb(mesh + "\"nodes\":[" + nodes + "]")) ==
+          (deep == 200 ? Result::Good : Result::Damaged));
+  }
 }
 
 TEST_CASE("damaged files do no harm") {

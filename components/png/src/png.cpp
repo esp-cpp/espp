@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <new>
 
@@ -12,6 +11,20 @@ using namespace espp::png;
 
 namespace {
 using Bytes = std::span<const uint8_t>;
+
+// Memory that says so when there is none. (Without exceptions, as programs for these chips mostly
+// are, new ends the program then, also the one with std::nothrow.)
+struct Free {
+  void operator()(uint8_t *memory) const { std::free(memory); }
+};
+using Memory = std::unique_ptr<uint8_t[], Free>;
+Memory allocate(size_t size) { return Memory(static_cast<uint8_t *>(std::calloc(size, 1))); }
+
+#if defined(__GNUC__)
+using Pixel = uint32_t __attribute__((may_alias));
+#else
+using Pixel = uint32_t;
+#endif
 
 uint32_t read_u32(const uint8_t *at) {
   return static_cast<uint32_t>(at[0]) << 24 | static_cast<uint32_t>(at[1]) << 16 |
@@ -39,14 +52,30 @@ public:
       return false;
     kind_ = read_u32(left_.data() + 4);
     data_ = left_.subspan(8, size);
+    sum_ = read_u32(left_.data() + 8 + size);
     left_ = left_.subspan(12 + static_cast<size_t>(size));
     return true;
+  }
+  /// Whether it is what it was. That takes a while, so it is only for the short ones: the pixels
+  /// have a checksum of their own.
+  bool is_whole() const {
+    uint32_t sum = ~0U;
+    const auto add = [&sum](uint32_t byte) {
+      sum ^= byte;
+      for (int bit = 0; bit < 8; bit++)
+        sum = sum >> 1 ^ (sum & 1 ? 0xedb88320U : 0U);
+    };
+    for (const int shift : {24, 16, 8, 0})
+      add(kind_ >> shift & 0xff);
+    std::for_each(data_.begin(), data_.end(), add);
+    return ~sum == sum_;
   }
 
 private:
   Bytes left_;
   uint32_t kind_{0};
   Bytes data_{};
+  uint32_t sum_{0};
 };
 
 /// What is said of the picture ahead of its pixels.
@@ -76,7 +105,8 @@ Result read_header(Bytes file, Header &header, Chunks &chunks) {
       !std::equal(kSignature.begin(), kSignature.end(), file.begin()))
     return Result::NotPng;
   chunks = Chunks(file.subspan(kSignature.size()));
-  if (!chunks.next() || chunks.kind() != kind("IHDR") || chunks.data().size() != 13)
+  if (!chunks.next() || chunks.kind() != kind("IHDR") || chunks.data().size() != 13 ||
+      !chunks.is_whole())
     return Result::Damaged;
   const uint8_t *at = chunks.data().data();
   const uint32_t width = read_u32(at), height = read_u32(at + 4);
@@ -112,10 +142,12 @@ Result read_header(Bytes file, Header &header, Chunks &chunks) {
 }
 Result read_colors(Header &header, Chunks &chunks) {
   while (chunks.next() && chunks.kind() != kind("IDAT")) {
-    if (chunks.kind() == kind("PLTE"))
-      header.palette = chunks.data();
-    else if (chunks.kind() == kind("tRNS"))
-      header.transparency = chunks.data();
+    const bool colors = chunks.kind() == kind("PLTE");
+    if (!colors && chunks.kind() != kind("tRNS"))
+      continue;
+    if (chunks.data().size() > 3 * 256 || !chunks.is_whole())
+      return Result::Damaged;
+    (colors ? header.palette : header.transparency) = chunks.data();
   }
   if (chunks.kind() != kind("IDAT"))
     return Result::Damaged;
@@ -135,8 +167,9 @@ class Codes {
 public:
   static constexpr int kMostBits = 15;
 
-  /// Make them from how long the code of each symbol is, 0 for those that have none.
-  bool make(std::span<const uint8_t> lengths) {
+  /// Make them from how long the code of each symbol is, 0 for those that have none. Not all that
+  /// there can be have to be in use only if `may_lack` or if there is no more than one, of one bit.
+  bool make(std::span<const uint8_t> lengths, bool may_lack) {
     counts_.fill(0);
     for (const uint8_t length : lengths)
       counts_[length]++;
@@ -149,6 +182,9 @@ public:
         return false;
       first[bits + 1] = static_cast<uint16_t>(first[bits] + counts_[bits]);
     }
+    const bool one = first[kMostBits + 1] == counts_[1] && counts_[1] <= 1;
+    if (left > 0 && !may_lack && !one)
+      return false;
     for (size_t symbol = 0; symbol < lengths.size(); symbol++) {
       if (lengths[symbol] != 0)
         symbols_[first[lengths[symbol]]++] = static_cast<uint16_t>(symbol);
@@ -216,10 +252,10 @@ public:
     const uint64_t all = uint64_t(row_size_) * static_cast<uint64_t>(header_.height);
     window_size_ = static_cast<size_t>(
         std::bit_ceil(std::clamp<uint64_t>(all, 256, uint64_t(256) << (method >> 4))));
-    window_.reset(new (std::nothrow) uint8_t[window_size_]);
-    rows_.reset(new (std::nothrow) uint8_t[2 * row_size_]());
-    pixels_.reset(new (std::nothrow) uint8_t[4 * static_cast<size_t>(header_.width)]);
-    if (window_ == nullptr || rows_ == nullptr || pixels_ == nullptr)
+    window_ = allocate(window_size_);
+    rows_ = allocate(2 * row_size_);
+    pixels_ = allocate(4 * static_cast<size_t>(header_.width));
+    if (window_ == nullptr || rows_ == nullptr || pixels_ == nullptr || !make_table())
       return Result::NoMemory;
     now_ = rows_.get();
     above_ = now_ + row_size_;
@@ -325,9 +361,9 @@ private:
     std::fill(lengths.begin() + 144, lengths.begin() + 256, uint8_t(9));
     std::fill(lengths.begin() + 256, lengths.begin() + 280, uint8_t(7));
     std::fill(lengths.begin() + 280, lengths.end(), uint8_t(8));
-    symbols_.make(lengths);
+    symbols_.make(lengths, false);
     std::fill(lengths.begin(), lengths.begin() + 30, uint8_t(5));
-    distances_.make(std::span(lengths).first(30));
+    distances_.make(std::span(lengths).first(30), true);
   }
   bool own_codes() {
     const uint32_t symbols = take(5) + 257, distances = take(5) + 1, orders = take(4) + 4;
@@ -338,7 +374,7 @@ private:
     std::array<uint8_t, 286 + 30> lengths{};
     for (uint32_t i = 0; i < orders; i++)
       lengths[kOrder[i]] = static_cast<uint8_t>(take(3));
-    if (!symbols_.make(std::span(lengths).first(kOrder.size())))
+    if (!symbols_.make(std::span(lengths).first(kOrder.size()), false))
       return false;
     lengths.fill(0);
     for (uint32_t i = 0; i < symbols + distances;) {
@@ -358,8 +394,8 @@ private:
       std::fill_n(lengths.begin() + i, times, again);
       i += times;
     }
-    return lengths[256] != 0 && symbols_.make(std::span(lengths).first(symbols)) &&
-           distances_.make(std::span(lengths).subspan(symbols, distances));
+    return lengths[256] != 0 && symbols_.make(std::span(lengths).first(symbols), false) &&
+           distances_.make(std::span(lengths).subspan(symbols, distances), false);
   }
   void coded() {
     // what is copied: how long, and from how far back
@@ -389,19 +425,39 @@ private:
       const size_t distance = kDistance[of_distance] + take(bits);
       if (distance > done_ || distance > window_size_)
         return damaged();
-      for (uint32_t i = 0; i < length && result_ == Result::Good; i++)
-        put(window_[(done_ - distance) % window_size_]);
+      copy(distance, length);
     }
   }
 
   /// A byte of the picture's rows.
   void put(uint8_t byte) {
     if (line_ == header_.height)
-      return damaged(); // more than there is
-    window_[done_++ % window_size_] = byte;
+      return damaged();                           // more than there is
+    window_[done_++ & (window_size_ - 1)] = byte; // (a power of two)
     now_[in_row_++] = byte;
     if (in_row_ == row_size_)
       finish_row();
+  }
+  /// As many as there were before, again. (They may go on into what is only just being copied.)
+  void copy(size_t distance, size_t length) {
+    while (length > 0 && result_ == Result::Good) {
+      if (line_ == header_.height)
+        return damaged();
+      const size_t count = std::min(length, row_size_ - in_row_), mask = window_size_ - 1;
+      uint8_t *const window = window_.get();
+      uint8_t *to = now_ + in_row_;
+      size_t at = done_;
+      for (const size_t end = at + count; at != end; at++) {
+        const uint8_t byte = window[(at - distance) & mask];
+        window[at & mask] = byte;
+        *to++ = byte;
+      }
+      done_ = at;
+      in_row_ += count;
+      length -= count;
+      if (in_row_ == row_size_)
+        finish_row();
+    }
   }
   void finish_row() {
     for (size_t i = 0; i < row_size_;) { // (they fit into 32 bits for as many without dividing)
@@ -458,67 +514,87 @@ private:
     }
     return true;
   }
+  /// What each value of a pixel stands for that is one number of up to 8 bits.
+  bool make_table() {
+    if ((header_.kind != Header::Grey && header_.kind != Header::Palette) || header_.bits > 8)
+      return true;
+    const size_t count = size_t(1) << header_.bits;
+    table_ = allocate(4 * count);
+    if (table_ == nullptr)
+      return false;
+    const Bytes palette = header_.palette, clear = header_.transparency;
+    for (size_t value = 0; value < count; value++) {
+      uint8_t *to = table_.get() + 4 * value;
+      if (header_.kind == Header::Palette) { // (a color that there is not is black, as elsewhere)
+        if (3 * value < palette.size())
+          std::copy_n(palette.data() + 3 * value, 3, to);
+        to[3] = value < clear.size() ? clear[value] : uint8_t(255);
+      } else {
+        std::fill_n(to, 3, static_cast<uint8_t>(value * 255 / (count - 1)));
+        to[3] = !clear.empty() && static_cast<size_t>(clear[0] << 8 | clear[1]) == value ? 0 : 255;
+      }
+    }
+    return true;
+  }
   void to_pixels() {
     const uint8_t *from = now_ + 1;
     uint8_t *to = pixels_.get();
-    const int bits = header_.bits;
-    const size_t step = bits == 16 ? 2 : 1;
-    const Bytes clear = header_.transparency;
-    const auto set = [&to](uint8_t red, uint8_t green, uint8_t blue, uint8_t opaque) {
-      to[0] = red;
-      to[1] = green;
-      to[2] = blue;
-      to[3] = opaque;
-      to += 4;
-    };
-    for (int x = 0; x < header_.width; x++) {
-      switch (header_.kind) {
-      case Header::Grey:
-      case Header::Palette: {
-        uint32_t value = 0;
-        if (bits < 8) {
-          const int first = x * bits;
-          value =
-              static_cast<uint32_t>(from[first / 8] >> (8 - bits - first % 8)) & ((1U << bits) - 1);
-        } else {
-          value = from[0];
-          from += step;
-        }
-        if (header_.kind == Header::Palette) {
-          // (a color that there is not is black, as elsewhere)
-          const bool there = 3 * value < header_.palette.size();
-          const uint8_t *color = header_.palette.data() + 3 * value;
-          set(there ? color[0] : uint8_t(0), there ? color[1] : uint8_t(0),
-              there ? color[2] : uint8_t(0), value < clear.size() ? clear[value] : uint8_t(255));
-          break;
-        }
-        const bool is_clear =
-            !clear.empty() &&
-            (bits == 16 ? std::equal(from - 2, from, clear.begin())
-                        : static_cast<uint32_t>(clear[0] << 8 | clear[1]) == value);
-        const auto grey =
-            static_cast<uint8_t>(bits < 8 ? value * (255U / ((1U << bits) - 1)) : value);
-        set(grey, grey, grey, is_clear ? 0 : 255);
-        break;
+    const uint8_t *const end = to + 4 * static_cast<size_t>(header_.width);
+    const size_t step = header_.bits == 16 ? 2 : 1; // (of 16 bits the first 8 are the upper ones)
+    if (table_ != nullptr) {
+      const int bits = header_.bits;
+      const uint32_t most = (1U << bits) - 1;
+      // (all four bytes at once, which are where they can be)
+      const auto *const table = reinterpret_cast<const Pixel *>(table_.get());
+      auto *pixel = reinterpret_cast<Pixel *>(to);
+      for (const auto *const last = pixel + header_.width; pixel != last; from++) {
+        for (int shift = 8 - bits; shift >= 0 && pixel != last; shift -= bits)
+          *pixel++ = table[static_cast<uint32_t>(*from) >> shift & most];
       }
-      case Header::GreyAlpha:
-        set(from[0], from[0], from[0], from[step]);
-        from += 2 * step;
-        break;
-      case Header::Color: {
-        bool is_clear = !clear.empty();
-        for (size_t c = 0; is_clear && c < 3; c++)
-          is_clear = bits == 16 ? std::equal(from + 2 * c, from + 2 * c + 2, clear.data() + 2 * c)
-                                : clear[2 * c] == 0 && clear[2 * c + 1] == from[c];
-        set(from[0], from[step], from[2 * step], is_clear ? 0 : 255);
-        from += 3 * step;
-        break;
+      return;
+    }
+    switch (header_.kind) {
+    case Header::Grey:
+      for (; to != end; to += 4, from += step) {
+        to[0] = to[1] = to[2] = from[0];
+        to[3] = is_clear(from) ? 0 : 255;
       }
-      default:
-        set(from[0], from[step], from[2 * step], from[3 * step]);
-        from += 4 * step;
+      break;
+    case Header::GreyAlpha:
+      for (; to != end; to += 4, from += 2 * step) {
+        to[0] = to[1] = to[2] = from[0];
+        to[3] = from[step];
+      }
+      break;
+    case Header::Color:
+      for (; to != end; to += 4, from += 3 * step) {
+        to[0] = from[0];
+        to[1] = from[step];
+        to[2] = from[2 * step];
+        to[3] = is_clear(from) ? 0 : 255;
+      }
+      break;
+    default:
+      for (; to != end; to += 4, from += 4 * step) {
+        to[0] = from[0];
+        to[1] = from[step];
+        to[2] = from[2 * step];
+        to[3] = from[3 * step];
       }
     }
+  }
+  /// Whether a pixel is of the color that is transparent, which has 16 bits for each channel.
+  bool is_clear(const uint8_t *pixel) const {
+    const uint8_t *clear = header_.transparency.data();
+    if (header_.transparency.empty())
+      return false;
+    for (int c = header_.channels(); c > 0; c--, clear += 2) {
+      if (header_.bits == 16 && *pixel++ != clear[0])
+        return false;
+      if (*pixel++ != clear[1] || (header_.bits == 8 && clear[0] != 0))
+        return false;
+    }
+    return true;
   }
 
   const Header &header_;
@@ -532,7 +608,7 @@ private:
   int filled_{0};  ///< how many bits there are in it
   int missing_{0}; ///< and how many of those there were not
 
-  std::unique_ptr<uint8_t[]> window_{}, rows_{}, pixels_{};
+  Memory window_{}, rows_{}, pixels_{}, table_{};
   size_t window_size_{0};
   size_t done_{0}; ///< how many bytes there were
   uint8_t *now_{nullptr}, *above_{nullptr};
@@ -564,7 +640,17 @@ Result espp::png::decode(std::span<const uint8_t> file, const RowFunction &row) 
     result = read_colors(header, chunks);
   if (result != Result::Good)
     return result;
+  if (!row)
+    return Result::Stopped;
   // (it is too large for the stack of a task)
-  const std::unique_ptr<Decoder> decoder(new (std::nothrow) Decoder(header, chunks, row));
-  return decoder == nullptr ? Result::NoMemory : decoder->run();
+  static_assert(alignof(Decoder) <= alignof(std::max_align_t));
+  const Memory memory = allocate(sizeof(Decoder));
+  if (memory == nullptr)
+    return Result::NoMemory;
+  struct Destroy {
+    void operator()(Decoder *decoder) const { std::destroy_at(decoder); }
+  };
+  const std::unique_ptr<Decoder, Destroy> decoder(::new (memory.get())
+                                                      Decoder(header, chunks, row));
+  return decoder->run();
 }

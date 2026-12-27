@@ -32,5 +32,37 @@ See the Getting Started Guide for full steps to configure and use ESP-IDF to bui
 On an ESP32-S3-BOX-3 at 240 MHz:
 
 ```
-@OUTPUT@
+I: read 11596 bytes in 10.3 ms: 333 vertices, 344 triangles and 1 texture, 21622 bytes
+I:   body: 182 triangles, with a texture
+I:   nozzle: 56 triangles, in one color
+I:   flame: 70 triangles, with a color for each vertex
+I:   fin 1: 12 triangles, in one color
+I:   fin 2: 12 triangles, in one color
+I:   fin 3: 12 triangles, in one color
+I: drew it in 6.5 ms, with the text:
+I:
+I:
+I:
+I:
+I:                                             -----
+I:                                       %%%%*----:
+I:                                   ##########*::
+I:                                ############**=
+I:                              ########****:+=+
+I:                  :::::::::....###******:--:=
+I:               ::::::::::*....******+++:-:-
+I:                   :::::*******+..++++==-
+I:                      +***+++....+====-
+I:                      -++++++===----.
+I:                    ----====-----.
+I:                  #%@---::------
+I:                 *##%%@:: -----
+I:                +**      ----:
+I:                        --:
+I:                        :
+I:
+I:
+I:
+I:
+I: glTF example complete!
 ```

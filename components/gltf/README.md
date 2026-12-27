@@ -41,15 +41,22 @@ rocket.draw(renderer, frame);
 
 The model holds everything, so it has to be there as long as it is drawn. It can be moved.
 
+What it is given can be anything: a damaged file is told as one, and does no harm. Nor does a model
+that is too large for the memory: that is `Result::NoMemory`, and `Config::most_bytes` says how much
+it may take at all.
+
 ## What becomes of it
 
 - **Shapes** are put to the places that their nodes have in the scene, so a model of many pieces
-  comes out as one. Those without normals are flat at each triangle, as the format has it.
+  comes out as one. Those without normals are flat at each triangle, as the format has it, or
+  round, if they have more than 21845 of them.
 - **Textures** become ones of a power of two pixels each way, and no more than
   `Config::largest_texture`, by the mean of the pixels. 64 or 128 is plenty on a small display.
-  What is less than half opaque is a hole.
+  Where a material is not opaque, what is less than half so is a hole, or less than its
+  `alphaCutoff`.
 - **Pictures** can be in the file or beside it. PNG is read by the [`png`](../png) component. For
-  others, such as JPEG, give it a function (`Config::decode_picture`).
+  others, such as JPEG, WebP, or a PNG that is interlaced, give it a function
+  (`Config::decode_picture`).
 - **Colors** are those of the material, or of each vertex where there is no texture. The file gives
   them as amounts of light, and they become what a display takes.
 - **`KHR_materials_unlit`**, `KHR_texture_transform` and `KHR_mesh_quantization` are known.
@@ -60,13 +67,24 @@ The model holds everything, so it has to be there as long as it is drawn. It can
   their own.
 - **What is packed** by Draco or meshopt: export without compression.
 - Shine, bumps and other textures than that of the color, lights and cameras.
-- Lines and points, and pieces with more than 65536 vertices, are left out: `counts().left_out`.
-
-What it is given can be anything: a damaged file is told as one, and does no harm.
+- A texture always repeats beyond its edges, also where the file says that it should not.
+- The colors of vertices where there is a texture, and how opaque they are.
+- Lines and points, pieces with more than 65536 vertices, and ones with sparse accessors are left
+  out. `counts().left_out` says how many, also when nothing is left (`Result::Empty`).
 
 ## What it costs
 
-@COSTS@
+Measured on an ESP32-S3-BOX-3 at 240 MHz, built with `-O2`:
+
+| Model | File | Triangles | Textures | Time | Memory | At the most meanwhile |
+|---|---|---|---|---|---|---|
+| the rocket of the example | 12 KB | 344 | 1 of 64 x 64 | 8 ms | 22 KB | 41 KB |
+| a room full of furniture | 69 KB | 972 | 1 of 128 x 128 | 25 ms | 97 KB | 101 KB |
+| a figure | 35 KB | 352 | 3, made to be 64 x 64 | 44 ms | 52 KB | 80 KB |
+| a more detailed one | 174 KB | 628 | 10, made to be 64 x 64 | 0.4 s | 130 KB | 204 KB |
+
+`load_file()` needs as much more as the file has while it reads it. Reading takes 2 to 3 KB of stack.
+**Flash:** 57 KB with `png`.
 
 It uses [cgltf](https://github.com/jkuhlmann/cgltf) for the text of the file.
 

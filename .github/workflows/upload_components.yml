@@ -131,7 +131,6 @@ jobs:
             components/ftp
             components/gamepad_map
             components/gfps_service
-            components/gltf
             components/gps
             components/gt911
             components/hid_service
@@ -186,6 +185,7 @@ jobs:
             components/reflect_cpp
             components/remote_debug
             components/render3d
+            components/gltf
             components/rmt
             components/rtps
             components/rtsp
