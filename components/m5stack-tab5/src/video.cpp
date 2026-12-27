@@ -1574,14 +1574,17 @@ bool IRAM_ATTR M5StackTab5::notify_ppa_trans_done(ppa_client_handle_t client,
 }
 
 // The completion callbacks below call lv_display_flush_ready(), which lives in
-// flash: they must never run while the flash cache is disabled. Refuse the
-// configurations that would make the DSI / PPA (2D-DMA) ISRs run in that state
-// rather than ship a firmware that hard-faults on the first SPI-flash write
-// during a flush.
-#if defined(CONFIG_LCD_DSI_ISR_CACHE_SAFE) && CONFIG_LCD_DSI_ISR_CACHE_SAFE
-#error                                                                                             \
-    "m5stack-tab5: CONFIG_LCD_DSI_ISR_CACHE_SAFE runs the DSI transfer-done callback with the flash cache disabled, but it calls lv_display_flush_ready() (in flash); disable it"
-#endif
+// flash: they must never run while the flash cache is disabled. They are called
+// from the 2D-DMA's interrupt (the PPA's rotation, and draw_bitmap's copy, which
+// raises on_color_trans_done) or on the drawing task, so refuse the
+// configuration that would make that interrupt run in that state rather than
+// ship a firmware that hard-faults on the first SPI-flash write during a flush.
+//
+// CONFIG_LCD_DSI_ISR_CACHE_SAFE is fine, and good to have: the interrupts it
+// keeps running are the panel's refresh (the DW-GDMA's and the DSI bridge's),
+// which only call notify_frame_done() here, in IRAM. Without it nothing restarts
+// the frame buffer's DMA while the flash is written: during an OTA update's
+// erase (some seconds) frames came up to 0.1 s apart and the panel flashed blue.
 #if defined(CONFIG_DMA2D_ISR_IRAM_SAFE) && CONFIG_DMA2D_ISR_IRAM_SAFE
 #error                                                                                             \
     "m5stack-tab5: CONFIG_DMA2D_ISR_IRAM_SAFE runs the PPA transfer-done callback with the flash cache disabled, but it calls lv_display_flush_ready() (in flash); disable it"
@@ -1599,9 +1602,8 @@ void IRAM_ATTR M5StackTab5::complete_transfer(BaseType_t *higher_priority_task_w
   // lv_display_flush_ready() only clears two flags on the display, which is
   // what the pre-serialization code called from the DSI ISR as well. It lives
   // in flash, so these callbacks must not run while the flash cache is
-  // disabled: the #error guards above refuse the configurations that would
-  // (CONFIG_LCD_DSI_ISR_CACHE_SAFE for the DSI callback,
-  // CONFIG_DMA2D_ISR_IRAM_SAFE for the PPA's), both off by default.
+  // disabled: the #error guard above refuses the configuration that would
+  // (CONFIG_DMA2D_ISR_IRAM_SAFE, off by default).
   // acquire pairs with the release store of the flag in flush(), ordering the
   // display pointer read after it
   if (lvgl_flush_pending_.exchange(false, std::memory_order_acq_rel)) {
