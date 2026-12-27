@@ -127,8 +127,9 @@ public:
     size_t triangles{0};
     size_t textures{0};
     size_t bytes{0}; ///< how much memory all of that takes
-    /// Pieces that cannot be drawn: lines and points, ones with more than 65536 vertices, ones that
-    /// are packed in a way it does not know, and ones whose numbers are not all there, or are none.
+    /// Pieces that cannot be drawn: lines and points, ones with more than 65536 vertices (on a
+    /// computer 16 million), ones that are packed in a way it does not know, and ones whose numbers
+    /// are not all there, or are none.
     size_t left_out{0};
     size_t pictures_left_out{0}; ///< pictures that it could not read
   };
@@ -183,6 +184,7 @@ private:
   struct Shape {
     detail::Buffer<render3d::Vertex> vertices{};
     detail::Buffer<uint16_t> triangles{};
+    detail::Buffer<uint32_t> many_triangles{}; ///< or these, if there are more than 65536 vertices
     detail::Buffer<uint16_t> colors{};
   };
   struct Picture {

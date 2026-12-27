@@ -698,21 +698,25 @@ TEST_CASE("colors of vertices, and the numbers that they are of") {
 
 TEST_CASE("as large as it can be") {
   // a square of n x n vertices, without normals
-  const auto square = [](int n) {
-    std::vector<V> points;
-    std::vector<uint16_t> triangles;
-    for (int y = 0; y < n; y++) {
-      for (int x = 0; x < n; x++) {
-        points.push_back(V(float(x), float(y), 0));
-        if (x == 0 || y == 0)
-          continue;
+  const auto numbers_of = [](int n) {
+    std::vector<uint32_t> triangles;
+    for (int y = 1; y < n; y++) {
+      for (int x = 1; x < n; x++) {
         const int d = y * n + x, c = d - 1, b = d - n, a = b - 1;
         for (const int corner : {a, b, d, a, d, c})
-          triangles.push_back(static_cast<uint16_t>(corner));
+          triangles.push_back(static_cast<uint32_t>(corner));
       }
     }
+    return triangles;
+  };
+  const auto square = [&](int n) {
+    std::vector<V> points;
+    for (int y = 0; y < n; y++) {
+      for (int x = 0; x < n; x++)
+        points.push_back(V(float(x), float(y), 0));
+    }
     File file;
-    const int at = file.points(points), of = file.indices(triangles);
+    const int at = file.points(points), of = file.numbers(numbers_of(n), File::kUInt, "SCALAR", 1);
     return file.glb(one_mesh(attribute("POSITION", at), ",\"indices\":" + to_string(of)));
   };
   Model model;
@@ -725,11 +729,45 @@ TEST_CASE("as large as it can be") {
     CHECK(std::all_of(mesh.vertices.begin(), mesh.vertices.end(),
                       [](const auto &v) { return v.normal.distance(V(0, 0, 1)) < 1e-5f; }));
   }
-  // one row more than that is too much, which is told, though there is nothing else
+  // one row more than that is too much for a microcontroller, which is told, though there is
+  // nothing else, but not for a computer
   File file;
   const int at = file.points(std::vector<V>(65537, V(1, 2, 3)));
-  CHECK(model.load(file.glb(one_mesh(attribute("POSITION", at)))) == Result::Empty);
-  CHECK(model.counts().left_out == 1);
+  for (const Bytes &bytes :
+       {file.glb(one_mesh(attribute("POSITION", at))), square(257), square(300)}) {
+    const Result result = model.load(bytes);
+    if (!espp::render3d::kManyVertices) {
+      CHECK(result == Result::Empty);
+      CHECK(model.counts().left_out == 1);
+      continue;
+    }
+    REQUIRE(result == Result::Good);
+    CHECK(model.counts().left_out == 0);
+    const auto &mesh = model.parts()[0].mesh;
+    CHECK(model.counts().vertices == mesh.vertices.size());
+    CHECK(model.counts().triangles == mesh.triangles.size() / 3);
+  }
+  if (espp::render3d::kManyVertices) { // the last of them, all of it, and from the other side
+    const auto expected = numbers_of(300);
+    for (const float scale : {1.0f, -1.0f}) {
+      Model::Config config;
+      config.scale = scale;
+      REQUIRE(model.load(square(300), config) == Result::Good);
+      const auto &mesh = model.parts()[0].mesh;
+      CHECK(mesh.vertices.size() == 90000);
+      CHECK(model.counts().bytes > 90000 * sizeof(mesh.vertices[0]) + 4 * expected.size());
+      REQUIRE(mesh.triangles.size() == expected.size());
+      size_t wrong = 0;
+      for (size_t i = 0; i < expected.size(); i += 3) {
+        wrong += mesh.triangles[i] != expected[i];
+        wrong += mesh.triangles[i + (scale > 0 ? 1 : 2)] != expected[i + 1];
+        wrong += mesh.triangles[i + (scale > 0 ? 2 : 1)] != expected[i + 2];
+      }
+      CHECK(wrong == 0);
+      CHECK(std::all_of(mesh.vertices.begin(), mesh.vertices.end(),
+                        [&](const auto &v) { return v.normal.distance(V(0, 0, scale)) < 1e-5f; }));
+    }
+  }
 
   // it takes no more memory than it may
   const Bytes some = square(20);

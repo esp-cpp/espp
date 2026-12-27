@@ -16,6 +16,8 @@ import zlib
 
 import espp
 
+MOST_VERTICES = 65536  # that a microcontroller can have in a mesh, and in a picture
+
 
 def write_png(path, width, height, rgb):
     """A PNG file of three bytes for each pixel."""
@@ -60,8 +62,12 @@ def main():
     # (a model's texture often has the same name as the model)
     picture = args.picture or args.model.with_name(args.model.stem + "_picture.png")
     counts = model.counts
+    too_large = sum(part.vertices > MOST_VERTICES for part in model.parts)
     print(f"{len(model.parts)} parts, {counts.vertices} vertices, {counts.triangles} triangles, "
-          f"{counts.textures} textures: {counts.bytes / 1024:.0f} KB of memory, on a microcontroller a little less")
+          f"{counts.textures} textures: {counts.bytes / 1024:.0f} KB of memory"
+          + (", on a microcontroller a little less" if too_large == 0 else ""))
+    if too_large:
+        print(f"a microcontroller leaves out {too_large} of the parts, which have more than {MOST_VERTICES} vertices")
     if counts.left_out or counts.pictures_left_out:
         print(f"left out: {counts.left_out} parts and {counts.pictures_left_out} pictures that cannot be read")
 
@@ -74,8 +80,10 @@ def main():
     eye = (away * math.cos(above) * math.sin(turn), away * math.sin(above), away * math.cos(above) * math.cos(turn))
     camera = espp.render3d.Camera(eye, (0, 0, 0), field_of_view=view, nearest=max(away - size, away / 50),
                                   furthest=away + size)
-    renderer = espp.render3d.Renderer(width, height, max_vertices=65536, max_triangles=1000000,
-                                      max_meshes=min(len(model.parts), 65536),
+    # (what is cut off at the edges of the view takes some more)
+    renderer = espp.render3d.Renderer(width, height, max_vertices=min(counts.vertices + 65536, 2**24),
+                                      max_triangles=min(counts.triangles + 65536, 2**24),
+                                      max_meshes=min(len(model.parts), 2**24),
                                       background=espp.render3d.rgb565(32, 36, 48))
     renderer.begin(camera, light=(0.4, 0.8, 0.6), ambient=0.4)
     renderer.draw(model)
@@ -85,6 +93,8 @@ def main():
     write_png(picture, width, height, renderer.picture())
     print(f"wrote {picture}; seen like this it takes a renderer with room for {drawn.vertices} vertices "
           f"and {drawn.triangles_drawn} triangles")
+    if drawn.vertices > MOST_VERTICES:
+        print(f"a microcontroller can have no more than {MOST_VERTICES} vertices in a picture")
 
 
 if __name__ == "__main__":

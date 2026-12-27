@@ -627,7 +627,7 @@ private:
       return found;
     };
     piece.positions = find(cgltf_attribute_type_position, 0, 3, 0);
-    if (!piece.positions || piece.positions->count() > 65536)
+    if (!piece.positions || piece.positions->count() > render3d::kMostVertices)
       return std::nullopt;
     const size_t count = piece.positions->count();
     piece.normals = find(cgltf_attribute_type_normal, 0, 3, count);
@@ -704,13 +704,16 @@ private:
     const size_t count = piece->positions->count();
     size_t triangles = 0;
     for_each_triangle(from, piece->indices, count, [&](const auto &) { triangles++; });
-    // Without normals each triangle is flat, so it has corners of its own. Where there cannot be as
-    // many it is round.
+    // Without normals each triangle is flat, so it has corners of its own. Where a microcontroller
+    // cannot have as many it is round, on a computer too, so that it looks the same.
+    constexpr size_t kMostWith16Bits = 65536;
     const bool no_normals = !piece->normals && material.lit;
-    const bool flat = no_normals && 3 * triangles <= 65536;
+    const bool flat = no_normals && 3 * triangles <= kMostWith16Bits;
     const bool colored = piece->colors && material.texture == nullptr;
+    const bool many = render3d::kManyVertices && !flat && count > kMostWith16Bits;
     if (!make_buffer(shape.vertices, flat ? 3 * triangles : count) ||
-        !make_buffer(shape.triangles, 3 * triangles) ||
+        !make_buffer(shape.triangles, many ? 0 : 3 * triangles) ||
+        !make_buffer(shape.many_triangles, many ? 3 * triangles : 0) ||
         !make_buffer(shape.colors, colored ? shape.vertices.size() : 0))
       return false;
     const cgltf_texture_view *const view =
@@ -738,14 +741,17 @@ private:
       if (placement.mirrors) // then it goes round the other way
         std::swap(of[1], of[2]);
       for (size_t c = 0; c < 3; c++) {
-        if (flat)
+        if (flat) {
           put(of[c], at + c);
-        shape.triangles[at + c] = static_cast<uint16_t>(flat ? at + c : of[c]);
+          of[c] = at + c;
+        }
+        if (many)
+          shape.many_triangles[at + c] = static_cast<uint32_t>(of[c]);
+        else
+          shape.triangles[at + c] = static_cast<uint16_t>(of[c]);
       }
       if (no_normals) { // (that of a larger triangle counts for more, where they are added up)
-        const auto corner = [&](size_t c) -> render3d::Vertex & {
-          return shape.vertices[shape.triangles[at + c]];
-        };
+        const auto corner = [&](size_t c) -> render3d::Vertex & { return shape.vertices[of[c]]; };
         const Vector out = (corner(1).position - corner(0).position)
                                .cross(corner(2).position - corner(0).position);
         for (size_t c = 0; c < 3; c++)
@@ -928,11 +934,21 @@ private:
     }
     for (size_t i = 0; i < model_.parts_.size(); i++) {
       const Shape &shape = model_.shapes_[i];
-      model_.parts_[i].mesh = render3d::Mesh::of(shape.vertices, shape.triangles, shape.colors);
-      model_.counts_.vertices += shape.vertices.size();
-      model_.counts_.triangles += shape.triangles.size() / 3;
+      const render3d::Mesh mesh =
+          render3d::Mesh::of(shape.vertices, triangles_of(shape), shape.colors);
+      model_.parts_[i].mesh = mesh;
+      model_.counts_.vertices += mesh.vertices.size();
+      model_.counts_.triangles += mesh.triangles.size() / 3;
     }
     model_.counts_.bytes = bytes_;
+  }
+  /// (It is a template so that a microcontroller, which has no such meshes, leaves that part out.)
+  static render3d::Triangles triangles_of(const auto &shape) {
+    if constexpr (render3d::kManyVertices) {
+      if (shape.many_triangles.size() > 0)
+        return shape.many_triangles;
+    }
+    return shape.triangles;
   }
 
   struct Made {

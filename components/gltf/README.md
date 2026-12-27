@@ -70,8 +70,8 @@ it may take at all.
 - Shine, bumps and other textures than that of the color, lights and cameras.
 - A texture always repeats beyond its edges, also where the file says that it should not.
 - The colors of vertices where there is a texture, and how opaque they are.
-- Lines and points, pieces with more than 65536 vertices, and ones with sparse accessors are left
-  out. `counts().left_out` says how many, also when nothing is left (`Result::Empty`).
+- Lines and points, pieces with more than 65536 vertices (on a computer 16 million), and ones with
+  sparse accessors are left out. `counts().left_out` says how many, also when nothing is left (`Result::Empty`).
 
 ## What it costs
 

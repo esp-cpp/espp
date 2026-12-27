@@ -27,6 +27,7 @@
 #endif
 
 using namespace espp::render3d;
+using espp::render3d::detail::Number;
 
 namespace {
 /// How many bits of a texture's coordinates are below its pixels.
@@ -220,12 +221,12 @@ size_t Renderer::memory_needed(const Config &config) {
   if (!within(config.width, 1, 2048) || !within(config.height, 1, 2048) ||
       !within(config.strip_height, 1, 2048) ||
       (config.height + config.strip_height - 1) / config.strip_height > 250 ||
-      !within(config.max_vertices, size_t(3), size_t(65536)) ||
+      !within(config.max_vertices, size_t(3), kMostVertices) ||
       !within(config.max_triangles, size_t(1), size_t(1) << 24) ||
-      !within(config.max_meshes, size_t(1), size_t(65536)))
+      !within(config.max_meshes, size_t(1), kMostVertices))
     return 0;
   return config.max_vertices * sizeof(Point) + config.max_triangles * sizeof(Triangle) +
-         config.max_meshes * (sizeof(Batch) + sizeof(uint16_t)) + alignof(Batch);
+         config.max_meshes * (sizeof(Batch) + sizeof(Number)) + alignof(Batch);
 }
 
 void Renderer::set_up(std::span<std::byte> memory) {
@@ -310,16 +311,15 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
 
   size_t triangles = 0;
   for (size_t i = 0; i + 2 < mesh.triangles.size(); i += 3) {
-    const std::array<uint16_t, 3> of{mesh.triangles[i], mesh.triangles[i + 1],
-                                     mesh.triangles[i + 2]};
+    const std::array<Number, 3> of{mesh.triangles[i], mesh.triangles[i + 1], mesh.triangles[i + 2]};
     if (of[0] >= vertices || of[1] >= vertices || of[2] >= vertices)
       continue;
     triangles++;
-    const auto known = [&](uint16_t p) { return points_[drawing.first_point + p].inverse > 0; };
+    const auto known = [&](Number p) { return points_[drawing.first_point + p].inverse > 0; };
     if (known(of[0]) && known(of[1]) && known(of[2])) {
-      put(drawing, {static_cast<uint16_t>(drawing.first_point + of[0]),
-                    static_cast<uint16_t>(drawing.first_point + of[1]),
-                    static_cast<uint16_t>(drawing.first_point + of[2])});
+      put(drawing, {static_cast<Number>(drawing.first_point + of[0]),
+                    static_cast<Number>(drawing.first_point + of[1]),
+                    static_cast<Number>(drawing.first_point + of[2])});
     } else {
       cut(drawing, of);
     }
@@ -331,10 +331,13 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
   counts_.vertices = points_used_;
   counts_.triangles += triangles;
   // the nearest first, so that most of what is hidden is not drawn before
-  size_t place = batches_used_;
-  for (; place > 0 && batches_[order_[place - 1]].nearest > batch.nearest; place--)
-    order_[place] = order_[place - 1];
-  order_[place] = static_cast<uint16_t>(batches_used_++);
+  Number *const end = order_ + batches_used_;
+  Number *const place =
+      std::upper_bound(order_, end, batch.nearest, [this](float nearest, Number other) {
+        return nearest < batches_[other].nearest;
+      });
+  std::move_backward(place, end, end + 1);
+  *place = static_cast<Number>(batches_used_++);
   counts_.meshes_drawn++;
   return true;
 }
@@ -376,7 +379,7 @@ Renderer::Point Renderer::project(const Corner &from, float most_beside) const {
   return point;
 }
 
-void Renderer::cut(const Drawing &drawing, const std::array<uint16_t, 3> &triangle) {
+void Renderer::cut(const Drawing &drawing, const std::array<Number, 3> &triangle) {
   // Each side of the view takes a piece off, and leaves at most one corner more than there was. A
   // triangle that lies along where two of them meet may get more by rounding: what does not fit is
   // nothing to be seen. (Each step below puts in up to two.)
@@ -440,11 +443,11 @@ void Renderer::cut(const Drawing &drawing, const std::array<uint16_t, 3> &triang
       return; // not a number
   }
   for (size_t i = 1; i + 1 < count; i++)
-    put(drawing, {static_cast<uint16_t>(first), static_cast<uint16_t>(first + i),
-                  static_cast<uint16_t>(first + i + 1)});
+    put(drawing, {static_cast<Number>(first), static_cast<Number>(first + i),
+                  static_cast<Number>(first + i + 1)});
 }
 
-void Renderer::put(const Drawing &drawing, const std::array<uint16_t, 3> &points) {
+void Renderer::put(const Drawing &drawing, const std::array<Number, 3> &points) {
   const Point &a = points_[points[0]], &b = points_[points[1]], &c = points_[points[2]];
   // (y is down, so counter-clockwise is less than 0)
   const float area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);

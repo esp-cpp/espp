@@ -139,6 +139,27 @@ What makes a difference:
   `CONFIG_ESP32S3_DATA_CACHE_64KB`). The component itself is always optimized for speed.
 - **Where textures are** makes none, up to 128 x 128 pixels: flash is as good as memory.
 
+## On a computer
+
+It is the same code in the `espp` library for C++ and Python, but there can be more in a picture:
+
+| | on a microcontroller | on a computer |
+|---|---|---|
+| vertices in a mesh | 65,536 | 16,777,216 |
+| vertices in view | 65,536 | 16,777,216 |
+| meshes in view | 65,536 | 16,777,216 |
+| the vertices of a triangle in a `Mesh` | `uint16_t` | `uint16_t` or `uint32_t` |
+
+The `Config` has room for 2048 vertices unless it says so, there too. A picture has up to 2048 x 2048
+pixels, and a texture 256 x 256, on both.
+
+As many threads as you like can each make strips of a picture, just as the two cores do. On a laptop
+(Apple M1 Pro) 2,700 boxes with textures on 1920 x 1080 pixels take about 10 ms with one thread and
+3 ms with eight.
+
+What is to be drawn on a microcontroller as well has to do without that. To see with C++ what it
+would do, define `ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER` for all that is compiled.
+
 ## What it does not do
 
 - **No shadows, mirrors or fog,** one light, and nothing half transparent.
@@ -168,6 +189,10 @@ renderer.draw(render3d.make_shape(crate), collision.Frame3f((1, 0, 0)), color=re
 with open("picture.ppm", "wb") as file:
     file.write(b"P6 320 240 255\n" + renderer.picture())
 ```
+
+`picture()` makes use of several threads by itself, and other threads of Python go on meanwhile. For a
+large scene give the renderer room: `render3d.Renderer(1920, 1080, max_vertices=2_000_000,
+max_triangles=1_000_000, max_meshes=50_000)`. `renderer.counts.left_out` is 0 if it was enough.
 
 ## Example
 

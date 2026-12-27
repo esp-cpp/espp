@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <type_traits>
+#include <variant>
 
 #include "collision_shapes.hpp"
 #include "vector3d.hpp"
@@ -18,6 +20,61 @@ using Vector = Vector3d<float>; ///< a point or a direction
 /// Where a thing is, and how it is turned. It is the type that collision uses, so what is drawn at
 /// a frame collides there as well.
 using Frame = collision::Frame3<float>;
+
+/// Whether there may be more than 65536 vertices, in a mesh and in a picture: on a computer, but
+/// not on a microcontroller, where numbers of 16 bits take half as much memory.
+#if defined(ESP_PLATFORM) || defined(ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER)
+inline constexpr bool kManyVertices = false;
+#else
+inline constexpr bool kManyVertices = true;
+#endif
+/// How many vertices there can be in a mesh, or in a picture.
+inline constexpr size_t kMostVertices = kManyVertices ? size_t(1) << 24 : 65536;
+
+namespace detail {
+/// The number of a vertex in a picture.
+using Number = std::conditional_t<kManyVertices, uint32_t, uint16_t>;
+
+/// A look at numbers of 16 bits or of 32, whichever they are: it is made of what a span of either
+/// can be made of, such as a vector or an array.
+class EitherNumbers : public std::variant<std::span<const uint16_t>, std::span<const uint32_t>> {
+public:
+  using variant::variant;
+  constexpr size_t size() const {
+    const auto *const small = std::get_if<0>(this);
+    return small != nullptr ? small->size() : std::get_if<1>(this)->size();
+  }
+  constexpr bool empty() const { return size() == 0; }
+  constexpr uint32_t operator[](size_t i) const {
+    const auto *const small = std::get_if<0>(this);
+    return small != nullptr ? (*small)[i] : (*std::get_if<1>(this))[i];
+  }
+
+  class Iterator {
+  public:
+    constexpr Iterator(const EitherNumbers &of, size_t at)
+        : of_(&of)
+        , at_(at) {}
+    constexpr uint32_t operator*() const { return (*of_)[at_]; }
+    constexpr Iterator &operator++() {
+      at_++;
+      return *this;
+    }
+    constexpr bool operator==(const Iterator &) const = default;
+
+  private:
+    const EitherNumbers *of_;
+    size_t at_;
+  };
+  constexpr Iterator begin() const { return {*this, 0}; }
+  constexpr Iterator end() const { return {*this, size()}; }
+};
+} // namespace detail
+
+/// Which vertices the corners of triangles are, three for each: an array of `uint16_t`. On a
+/// computer it can be one of `uint32_t` as well.
+using Triangles =
+    std::conditional_t<kManyVertices, detail::EitherNumbers, std::span<const uint16_t>>;
 
 /// @brief A color as displays take it: 5 bits of red, 6 of green and 5 of blue.
 /// @param red Red, 0 to 255.
@@ -63,8 +120,8 @@ struct Vertex {
  * The corners of a triangle go counter-clockwise when it is seen from outside.
  */
 struct Mesh {
-  std::span<const Vertex> vertices{};    ///< up to 65536
-  std::span<const uint16_t> triangles{}; ///< three vertices for each
+  std::span<const Vertex> vertices{}; ///< up to 65536, or 16 million on a computer
+  Triangles triangles{};              ///< three vertices for each
   /// The color of each vertex, or none: then Material::color is that of all of them, as it is with
   /// fewer than there are vertices. It counts only where there is no texture.
   std::span<const uint16_t> colors{};
@@ -76,7 +133,7 @@ struct Mesh {
   /// @param triangles Three of them for each triangle.
   /// @param colors A color for each vertex, or none.
   /// @return The mesh.
-  static Mesh of(std::span<const Vertex> vertices, std::span<const uint16_t> triangles,
+  static Mesh of(std::span<const Vertex> vertices, Triangles triangles,
                  std::span<const uint16_t> colors = {}) {
     Mesh mesh{.vertices = vertices, .triangles = triangles, .colors = colors};
     if (vertices.empty())
