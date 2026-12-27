@@ -882,6 +882,15 @@ TEST_CASE("what does not fit is left out, and counted") {
   CHECK(from_below.meshes_drawn == 1);
   CHECK(from_below.triangles == 12);
   CHECK(from_below.vertices == 24);
+  // and takes no room from what comes after it
+  auto for_the_box = config_of();
+  for_the_box.max_vertices = 24;
+  const auto both = draw({.camera = camera_at(V(0, -5, 0.1f)),
+                          .things = {{.mesh = floor.mesh()}, {.mesh = box.mesh()}}},
+                         for_the_box)
+                        .counts;
+  CHECK(both.meshes_drawn == 1);
+  CHECK(both.left_out == 0);
 }
 
 TEST_CASE("a renderer in memory of one's own") {
