@@ -16,6 +16,7 @@
 #include <numbers>
 #include <numeric>
 #include <random>
+#include <ranges>
 #include <thread>
 #include <vector>
 
@@ -977,6 +978,8 @@ TEST_CASE("more vertices than 16 bits can count") {
     }
   };
   in_one(Field<uint32_t>(0, 299));
+  static_assert(std::ranges::forward_range<const espp::render3d::Triangles>);
+  static_assert(std::ranges::sized_range<const espp::render3d::Triangles>);
 }
 
 TEST_CASE("the order of many things") {

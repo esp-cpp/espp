@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <type_traits>
@@ -52,6 +53,13 @@ public:
 
   class Iterator {
   public:
+    using iterator_concept = std::forward_iterator_tag;
+    using iterator_category = std::input_iterator_tag; // (it gives values, and no references)
+    using value_type = uint32_t;
+    using difference_type = std::ptrdiff_t;
+    using pointer = void;
+    using reference = uint32_t;
+    constexpr Iterator() = default;
     constexpr Iterator(const EitherNumbers &of, size_t at)
         : of_(&of)
         , at_(at) {}
@@ -60,11 +68,16 @@ public:
       at_++;
       return *this;
     }
+    constexpr Iterator operator++(int) {
+      const Iterator before = *this;
+      ++*this;
+      return before;
+    }
     constexpr bool operator==(const Iterator &) const = default;
 
   private:
-    const EitherNumbers *of_;
-    size_t at_;
+    const EitherNumbers *of_{nullptr};
+    size_t at_{0};
   };
   constexpr Iterator begin() const { return {*this, 0}; }
   constexpr Iterator end() const { return {*this, size()}; }
