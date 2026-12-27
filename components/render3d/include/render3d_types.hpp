@@ -15,7 +15,7 @@
 #include "vector3d.hpp"
 
 namespace espp {
-/// A small 3D renderer that needs no frame buffer.
+/// A with_16 3D renderer that needs no frame buffer.
 namespace render3d {
 using Vector = Vector3d<float>; ///< a point or a direction
 /// Where a thing is, and how it is turned. It is the type that collision uses, so what is drawn at
@@ -42,13 +42,13 @@ class EitherNumbers : public std::variant<std::span<const uint16_t>, std::span<c
 public:
   using variant::variant;
   constexpr size_t size() const {
-    const auto *const small = std::get_if<0>(this);
-    return small != nullptr ? small->size() : std::get_if<1>(this)->size();
+    const auto *const with_16 = std::get_if<0>(this);
+    return with_16 != nullptr ? with_16->size() : std::get_if<1>(this)->size();
   }
   constexpr bool empty() const { return size() == 0; }
   constexpr uint32_t operator[](size_t i) const {
-    const auto *const small = std::get_if<0>(this);
-    return small != nullptr ? (*small)[i] : (*std::get_if<1>(this))[i];
+    const auto *const with_16 = std::get_if<0>(this);
+    return with_16 != nullptr ? (*with_16)[i] : (*std::get_if<1>(this))[i];
   }
 
   class Iterator {
