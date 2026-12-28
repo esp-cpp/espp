@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <clocale>
 #include <cmath>
 #include <cstdint>
@@ -10,9 +11,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -1052,65 +1055,288 @@ TEST_CASE("what cannot be drawn is left out, and told") {
   CHECK(model.load(Bytes(100, 7)) == Result::NotGltf);
 }
 
+namespace {
+/// `count` nodes with a mesh of so many pieces, each a little further to the right.
+std::string many_nodes(int count, const std::string &pieces, const std::string &more = "",
+                       bool in_scene = false) {
+  std::string nodes, all;
+  for (int i = 0; i < count; i++) {
+    const std::string comma = i > 0 ? "," : "";
+    nodes += comma + "{\"mesh\":0,\"translation\":[" + to_string(i) + ",0,0]" + more + "}";
+    all += comma + to_string(i);
+  }
+  return "\"nodes\":[" + nodes + "],\"meshes\":[{\"name\":\"many\",\"primitives\":[" + pieces +
+         "]}]" + (in_scene ? ",\"scenes\":[{\"nodes\":[" + all + "]}]" : "");
+}
+/// How long it takes to read a file, when nothing else gets in its way.
+double seconds_of(const Bytes &file, size_t parts) {
+  double least = std::numeric_limits<double>::max();
+  for (int i = 0; i < 5; i++) {
+    Model model;
+    const auto begin = std::chrono::steady_clock::now();
+    REQUIRE(model.load(file) == Result::Good);
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - begin;
+    REQUIRE(model.parts().size() == parts);
+    least = std::min(least, took.count());
+  }
+  return least;
+}
+} // namespace
+
 TEST_CASE("a mesh at many nodes") {
-  // `count` nodes that have the same mesh, each a little further to the right, as `root` in a scene
-  const auto nodes = [](int count, bool in_scene) {
-    std::string text = "\"nodes\":[", all;
+  File file;
+  const int at = file.points(kTriangle);
+  const std::string piece = "{" + ("\"attributes\":{" + attribute("POSITION", at)) + "}";
+  Model model;
+  // pieces that are not drawn are told at each node, and those beside them are drawn
+  for (const bool in_scene : {false, true}) {
+    const std::string pieces =
+        piece + ",\"mode\":1}," + piece + "}," + piece + ",\"mode\":0}," + piece + ",\"mode\":5}";
+    REQUIRE(model.load(file.glb(many_nodes(3000, pieces, "", in_scene))) == Result::Good);
+    CHECK(model.counts().left_out == 6000);
+    REQUIRE(model.parts().size() == 6000);
+    size_t wrong = 0;
+    for (size_t i = 0; i < 6000; i++) {
+      const auto &part = model.parts()[i];
+      const float x = part.mesh.vertices[0].position.x();
+      wrong += part.name != "many" || std::abs(x - static_cast<float>(i / 2)) > 1e-3f;
+    }
+    CHECK(wrong == 0);
+  }
+  // what has nothing to draw takes no memory for its name, and none of the time of the others
+  const std::string rest = many_nodes(1, piece + "}");
+  REQUIRE(model.load(file.glb(rest)) == Result::Good);
+  const size_t bytes = model.counts().bytes;
+  const std::string unseen = ",\"name\":\"" + std::string(1000, 'n') + "\"";
+  std::string with = rest;
+  with.insert(with.find(']', with.find("\"translation\"")) + 2, ",{\"mesh\":1" + unseen + "}");
+  with.insert(with.size() - 1, ",{\"primitives\":[" + piece + ",\"mode\":0}]}");
+  REQUIRE(model.load(file.glb(with)) == Result::Good);
+  CHECK(model.counts().left_out == 1);
+  CHECK(model.counts().bytes == bytes);
+}
+
+TEST_CASE("each node has the pieces of its mesh") {
+  File file;
+  std::array<std::string, 5> pieces;
+  for (size_t i = 0; i < pieces.size(); i++) {
+    const float size = static_cast<float>(i + 1);
+    const int at = file.points({V(0, 0, 0), V(size, 0, 0), V(0, 1, 0)});
+    pieces[i] = "{\"attributes\":{" + attribute("POSITION", at) + "}";
+  }
+  // of the second mesh one is not seen, which is not the same as left out, and one is of lines
+  const std::string text = "\"meshes\":[{\"primitives\":[" + pieces[0] + "}," + pieces[1] +
+                           "}]},{\"primitives\":[" + pieces[2] + ",\"material\":0}," + pieces[2] +
+                           ",\"mode\":1}," + pieces[3] + "}]},{\"primitives\":[" + pieces[4] +
+                           "}]}],\"nodes\":[{\"mesh\":2},{\"mesh\":1}," +
+                           "{\"mesh\":0},{\"mesh\":1}],\"materials\":[{\"alphaMode\":\"MASK\"," +
+                           "\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,0.1]}}]";
+  Model model;
+  REQUIRE(model.load(file.glb(text)) == Result::Good);
+  CHECK(model.counts().left_out == 2);
+  const std::array<float, 5> sizes{5, 4, 1, 2, 4};
+  REQUIRE(model.parts().size() == sizes.size());
+  for (size_t i = 0; i < sizes.size(); i++)
+    CHECK(model.parts()[i].mesh.vertices[1].position.x() == sizes[i]);
+}
+
+TEST_CASE("how much is looked at does not depend on what a file says of itself") {
+  File file;
+  std::vector<uint8_t> corners(100000, 0);
+  corners[1] = 1;
+  corners[2] = 2;
+  const std::string piece =
+      "{\"attributes\":{" + attribute("POSITION", file.points(kTriangle)) +
+      "},\"indices\":" + to_string(file.numbers(corners, File::kUByte, "SCALAR", 1)) + "}";
+  std::string pieces = piece;
+  for (int i = 0; i < 2000; i++)
+    pieces += "," + piece;
+  const std::string rest = many_nodes(1, pieces);
+  Model model;
+  REQUIRE(model.load(file.glb(rest)) == Result::Good);
+  const size_t left_out = model.counts().left_out;
+  CHECK(left_out > 1000);
+  // another buffer that is not there, and says that it is very large
+  std::string text = file.json(rest);
+  text.insert(text.find("}],\"bufferViews\"") + 1, ",{\"byteLength\":4000000000}");
+  Bytes data = file.data();
+  text.resize((text.size() + 3) / 4 * 4, ' ');
+  data.resize((data.size() + 3) / 4 * 4);
+  Bytes glb;
+  put_text(glb, "glTF");
+  put_u32(glb, 2);
+  put_u32(glb, static_cast<uint32_t>(12 + 8 + text.size() + 8 + data.size()));
+  put_u32(glb, static_cast<uint32_t>(text.size()));
+  put_text(glb, "JSON" + text);
+  put_u32(glb, static_cast<uint32_t>(data.size()));
+  put_text(glb, std::string("BIN\0", 4));
+  glb.insert(glb.end(), data.begin(), data.end());
+  REQUIRE(model.load(glb) == Result::Good);
+  CHECK(model.counts().left_out <= left_out);
+  CHECK(model.counts().left_out + 10 > left_out);
+}
+
+TEST_CASE("corners that make no triangle change nothing, wherever the mesh is") {
+  std::mt19937 random(11);
+  const auto number = [&](int below) { return static_cast<uint16_t>(random() % below); };
+  const auto some = [&]() { return static_cast<float>(number(100)) * 0.01f; };
+  for (const bool normals : {false, true}) {
+    for (const int mode : {4, 5, 6}) {
+      std::vector<V> points, outs;
+      for (int i = 0; i < 40; i++) {
+        points.push_back(V(some(), some(), some()));
+        outs.push_back(V(some() + 0.1f, some(), some()));
+      }
+      // corners of which most are there many times, and the triangles that they make, as a list
+      std::vector<uint16_t> with, list;
+      while (with.size() < 1200)
+        with.insert(with.end(), with.size() % 46 < 6 ? size_t(1) : size_t(40), number(40));
+      for (size_t i = 0; i + 2 < with.size(); i += mode == 4 ? 3 : 1) {
+        const bool turned = mode == 5 && i % 2 == 1;
+        const uint16_t a = with[mode == 6 ? 0
+                                : turned  ? i + 1
+                                          : i],
+                       b = with[turned ? i : i + 1], c = with[i + 2];
+        if (a != b && b != c && c != a)
+          list.insert(list.end(), {a, b, c});
+      }
+      REQUIRE(list.size() > 60);
+      REQUIRE(list.size() < with.size() / 2);
+      const auto model_of = [&](const std::vector<uint16_t> &corners, int as) {
+        File file;
+        std::string attributes = attribute("POSITION", file.points(points));
+        if (normals)
+          attributes += "," + attribute("NORMAL", file.points(outs));
+        const std::string piece = "{\"attributes\":{" + attributes +
+                                  "},\"indices\":" + to_string(file.indices(corners)) +
+                                  ",\"mode\":" + to_string(as) + "}";
+        std::string text = many_nodes(6, piece);
+        // some of them are mirrored, also the first
+        for (const char *const node : {"[0,", "[2,", "[5,"})
+          text.insert(text.find(node) - 14, "\"scale\":[-1,2,1],");
+        Model model;
+        REQUIRE(model.load(file.glb(text)) == Result::Good);
+        return model;
+      };
+      CAPTURE(normals);
+      CAPTURE(mode);
+      const Model is = model_of(with, mode), should_be = model_of(list, 4);
+      REQUIRE(is.parts().size() == 6);
+      CHECK(is.counts().bytes == should_be.counts().bytes);
+      for (size_t p = 0; p < 6; p++) {
+        const auto &a = is.parts()[p].mesh, &b = should_be.parts()[p].mesh;
+        REQUIRE(a.triangles.size() == list.size());
+        REQUIRE(a.triangles.size() == b.triangles.size());
+        REQUIRE(a.vertices.size() == b.vertices.size());
+        size_t wrong = 0;
+        for (size_t i = 0; i < a.triangles.size(); i++) {
+          const auto &one = a.vertices[a.triangles[i]], &other = b.vertices[b.triangles[i]];
+          wrong += one.position != other.position || one.normal != other.normal;
+        }
+        CHECK(wrong == 0);
+      }
+    }
+  }
+}
+
+TEST_CASE("what is of no use is not gone through again and again") {
+  // a mesh with it at many nodes takes about as long as it takes once, and the nodes without it:
+  // hundreds of times as long if each node went through it
+  const auto is_quick = [](int count, const auto &file_with) {
+    const double with = seconds_of(file_with(count, true), static_cast<size_t>(count)),
+                 once = seconds_of(file_with(1, true), 1),
+                 without = seconds_of(file_with(count, false), static_cast<size_t>(count));
+    CAPTURE(with);
+    CAPTURE(once);
+    CAPTURE(without);
+    CHECK(with < 10 * (once + without));
+  };
+  for (const int mode : {4, 5, 6}) {
+    is_quick(1000, [&](int count, bool with) {
+      File file;
+      std::vector<uint8_t> corners(with ? 300000 : 3, 0);
+      corners[1] = 1;
+      corners[2] = 2;
+      const std::string position = attribute("POSITION", file.points(kTriangle));
+      return file.glb(many_nodes(
+          count, "{\"attributes\":{" + position + "},\"mode\":" + to_string(mode) +
+                     ",\"indices\":" + to_string(file.numbers(corners, File::kUByte, "SCALAR", 1)) +
+                     "}"));
+    });
+  }
+  is_quick(4000, [&](int count, bool with) {
+    File file;
+    std::string attributes;
+    for (int i = 0; with && i < 60000; i++)
+      attributes += "\"_\":0,";
+    attributes += attribute("POSITION", file.points(kTriangle));
+    return file.glb(many_nodes(count, "{\"attributes\":{" + attributes + "}}"));
+  });
+}
+
+namespace {
+/// Reads any picture as one of two pixels each way, if it can, and counts how often.
+struct Reader {
+  int calls{0};
+  bool can{false};
+  bool operator()(std::span<const uint8_t>, const std::function<bool(int, int)> &size,
+                  const espp::gltf::RowFunction &row) {
+    calls++;
+    const Bytes pixels(2 * 4, 100);
+    return can && size(2, 2) && row(0, pixels) && row(1, pixels);
+  }
+};
+} // namespace
+
+TEST_CASE("a picture is not read again and again") {
+  // so many materials with the same picture, each with another color
+  const auto file_with = [](int count, const Bytes &picture) {
+    File file;
+    const std::string piece = "{\"attributes\":{" + attribute("POSITION", file.points(kTriangle));
+    std::string pieces, materials;
     for (int i = 0; i < count; i++) {
       const std::string comma = i > 0 ? "," : "";
-      text += comma + "{\"mesh\":0,\"translation\":[" + to_string(i) + ",0,0],\"name\":\"n" +
-              to_string(i) + "\"}";
-      all += comma + to_string(i);
+      pieces += comma + piece + "},\"material\":" + to_string(i) + "}";
+      materials += comma +
+                   "{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0},"
+                   "\"baseColorFactor\":[" +
+                   to_string(static_cast<float>(i) / static_cast<float>(count)) + ",1,1,1]}}";
     }
-    return text + "]" + (in_scene ? ",\"scenes\":[{\"nodes\":[" + all + "]}]" : "");
-  };
-  // a triangle, and then so many corners that make none
-  const auto glb = [&](int count, size_t idle, bool in_scene) {
-    File file;
-    std::vector<uint8_t> corners(3 + idle, 0);
-    corners[1] = 1;
-    corners[2] = 2;
-    const int at = file.points({V(0, 0, 0), V(1, 0, 0), V(0, 1, 0)}),
-              of = file.numbers(corners, File::kUByte, "SCALAR", 1);
-    return file.glb(nodes(count, in_scene) +
-                    ",\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":" + to_string(at) +
-                    "},\"indices\":" + to_string(of) + "}]}]");
+    return file.glb(many_nodes(1, pieces) + ",\"materials\":[" + materials +
+                    "],\"textures\":[{\"source\":0}],\"images\":[{\"mimeType\":\"image/png\"," +
+                    "\"bufferView\":" + to_string(file.view(picture)) + "}]");
   };
   Model model;
-  // however often it is there, all of them are drawn, also when a part of it is of no use
-  for (const bool in_scene : {false, true}) {
-    for (const auto &[count, idle] : {std::pair{3000, 0}, {2000, 300}, {2, 300000}}) {
-      REQUIRE(model.load(glb(count, static_cast<size_t>(idle), in_scene)) == Result::Good);
-      CHECK(model.counts().left_out == 0);
-      REQUIRE(model.parts().size() == static_cast<size_t>(count));
-      CHECK(model.parts().back().name == "n" + to_string(count - 1));
-      CHECK(model.parts().back().mesh.vertices[0].position.x() == doctest::Approx(count - 1));
-    }
-  }
-  // but not when nearly all that there is to do is of no use: that would take 300 million steps
-  const auto idle = glb(1500, 200001, false);
-  REQUIRE(model.load(idle) == Result::Good);
-  const size_t drawn = model.parts().size();
-  CHECK(drawn > 20);
-  CHECK(drawn < 500);
-  CHECK(model.counts().left_out == 1500 - drawn);
-  CHECK(model.counts().triangles == drawn);
-  size_t wrong = 0;
-  for (size_t i = 0; i < drawn; i++) {
-    const auto &part = model.parts()[i];
-    wrong += part.name != "n" + to_string(i) || part.mesh.triangles.size() != 3 ||
-             std::abs(part.mesh.vertices[1].position.x() - float(i) - 1) > 1e-4f;
-  }
-  CHECK(wrong == 0);
-  // pieces that are not drawn are told at each node, and those beside them are drawn
-  File file;
-  const int at = file.points({V(0, 0, 0), V(1, 0, 0), V(0, 1, 0)});
-  const std::string piece = "{\"attributes\":{\"POSITION\":" + to_string(at) + "}";
-  REQUIRE(model.load(file.glb(nodes(50, true) + ",\"meshes\":[{\"primitives\":[" + piece +
-                              ",\"mode\":1}," + piece + "}," + piece + ",\"mode\":0}," + piece +
-                              "}]}]")) == Result::Good);
-  CHECK(model.parts().size() == 100);
-  CHECK(model.counts().left_out == 100);
+  Reader reader;
+  // one that cannot be read is told once, and not tried again
+  REQUIRE(model.load(file_with(50, Bytes(1000, 1)), {.decode_picture = std::ref(reader)}) ==
+          Result::Good);
+  CHECK(reader.calls == 1);
+  CHECK(model.counts().pictures_left_out == 1);
+  CHECK(model.counts().textures == 0);
+  CHECK(model.parts().size() == 50);
+  // one that can is made for each of the colors
+  reader = {.can = true};
+  REQUIRE(model.load(file_with(50, Bytes(1000, 1)), {.decode_picture = std::ref(reader)}) ==
+          Result::Good);
+  CHECK(reader.calls == 50);
+  CHECK(model.counts().pictures_left_out == 0);
+  CHECK(model.counts().textures == 50);
+  // but not for all of them if it has very much that is no pixel
+  reader = {.can = true};
+  REQUIRE(model.load(file_with(1000, Bytes(300000, 1)), {.decode_picture = std::ref(reader)}) ==
+          Result::Good);
+  CHECK(reader.calls > 10);
+  CHECK(reader.calls < 50);
+  CHECK(model.counts().textures == static_cast<size_t>(reader.calls));
+  CHECK(model.counts().pictures_left_out == 1);
+  CHECK(model.parts().size() == 1000);
+  // what are pixels does not count for that, however often
+  const std::vector<Pixel> pixels(160 * 160, Pixel{200, 100, 50, 255});
+  REQUIRE(model.load(file_with(300, png_of(160, 160, pixels)), {.largest_texture = 4}) ==
+          Result::Good);
+  CHECK(model.counts().textures == 300);
+  CHECK(model.counts().pictures_left_out == 0);
 }
 
 TEST_CASE("files that contradict themselves") {
