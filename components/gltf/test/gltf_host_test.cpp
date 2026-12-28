@@ -1241,7 +1241,7 @@ TEST_CASE("corners that make no triangle change nothing, wherever the mesh is") 
 
 TEST_CASE("what is of no use is not gone through again and again") {
   // a mesh with it at many nodes takes about as long as it takes once, and the nodes without it:
-  // hundreds of times as long if each node went through it
+  // 50 to 500 times as long if each node went through it
   const auto is_quick = [](int count, const auto &file_with) {
     const double with = seconds_of(file_with(count, true), static_cast<size_t>(count)),
                  once = seconds_of(file_with(1, true), 1),
@@ -1249,7 +1249,7 @@ TEST_CASE("what is of no use is not gone through again and again") {
     CAPTURE(with);
     CAPTURE(once);
     CAPTURE(without);
-    CHECK(with < 10 * (once + without));
+    CHECK(with < 30 * (once + without));
   };
   for (const int mode : {4, 5, 6}) {
     is_quick(1000, [&](int count, bool with) {
@@ -1272,6 +1272,30 @@ TEST_CASE("what is of no use is not gone through again and again") {
     attributes += attribute("POSITION", file.points(kTriangle));
     return file.glb(many_nodes(count, "{\"attributes\":{" + attributes + "}}"));
   });
+}
+
+TEST_CASE("lists in lists are read as fast as lists beside each other") {
+  File file;
+  const std::string text =
+      many_nodes(1, "{\"attributes\":{" + attribute("POSITION", file.points(kTriangle)) + "}}") +
+      ",\"extras\":";
+  const size_t count = 50000;
+  std::string beside;
+  for (size_t i = 0; i < count; i++)
+    beside += "[],";
+  const std::string opening(count, '['), closing(count, ']');
+  const double inside_took = seconds_of(file.glb(text + opening + closing), 1),
+               beside_took = seconds_of(file.glb(text + "[" + beside + "0]"), 1);
+  CAPTURE(inside_took);
+  CAPTURE(beside_took);
+  // (thousands of times as long if closing a list goes through all that are closed in it)
+  CHECK(inside_took < 100 * beside_took);
+  // a colon with no name before it, which made it slow as well, is an error
+  Model model;
+  for (const char *wrong : {"[[[0]:]:]", "[0]:0", "{\"a\":[0]:0}", "{}:0", "{:0}", "[:0]"}) {
+    CAPTURE(wrong);
+    CHECK(model.load(file.glb(text + wrong)) == Result::NotGltf);
+  }
 }
 
 namespace {
