@@ -5,6 +5,13 @@ espp_add_component_test(render3d_host_test DOCTEST SOURCES render3d_host_test.cp
 espp_add_component_test(render3d_16_bit_host_test DOCTEST SOURCES render3d_host_test.cpp ../src/render3d.cpp
   TIMEOUT 300)
 target_compile_definitions(render3d_16_bit_host_test PRIVATE ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER)
+# The room of the crates example (../crates_example), and how a finger moves what is in it.
+espp_add_component_test(crates_host_test
+  DOCTEST
+  SOURCES crates_host_test.cpp ../crates_example/main/world.cpp ../crates_example/main/room.cpp
+          ../src/render3d.cpp
+  INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../crates_example/main
+  TIMEOUT 300) # for the sanitizers
 # The Scene Lab's C++ side (../console), which the web app runs in WebAssembly, with the functions
 # that the page calls.
 espp_add_component_test(scene_lab_host_test

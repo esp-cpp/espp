@@ -767,30 +767,15 @@ int Lab::grab(float x, float y) {
   if (!sight)
     return -1;
   const Vector from = camera_.frame.origin, way = *sight;
-  // whether the line of sight gets that far without meeting it
-  const auto passes = [&](const crates::Body &one, float ahead) {
-    const collision::Capsule3<float> line{.from = from, .to = from + way * ahead};
-    return std::visit(
-        [&](const auto &shape) {
-          return collision::are_apart(line, Frame{}, shape, one.frame, 0.0f);
-        },
-        one.shape);
-  };
-  float nearest = kFar;
-  for (size_t i = 0; i < things_.size(); i++) {
-    if (passes(body(i), nearest))
-      continue;
-    float before = 0, there = nearest;
-    for (int halves = 0; halves < 24; halves++) {
-      const float middle = (before + there) / 2;
-      (passes(body(i), middle) ? before : there) = middle;
-    }
-    nearest = there;
-    const Vector at = from + way * there;
-    held_ = Held{
-        .id = things_[i]->id, .ahead = there, .height = at.y(), .offset = body(i).position - at};
-  }
-  return held_ ? held_->id : -1;
+  const auto met = world_->first_met(from, way, kFar);
+  if (!met)
+    return -1;
+  const Vector at = from + way * met->ahead;
+  held_ = Held{.id = things_[met->body - walls()]->id,
+               .ahead = met->ahead,
+               .height = at.y(),
+               .offset = world_->bodies()[met->body].position - at};
+  return held_->id;
 }
 
 bool Lab::drag(float x, float y, bool level, bool settle) {
@@ -875,14 +860,9 @@ void Lab::step(float seconds) {
   const int steps = seconds > 0.02f ? 2 : 1;
   for (int i = 0; i < steps; i++) {
     const auto index = held_ && held_->to ? index_of(held_->id) : std::nullopt;
-    if (index) { // it is pulled to where it is to be
-      crates::Body &one = body(*index);
-      const Vector way = (*held_->to - one.position) * 12;
-      const float fast = way.magnitude();
-      one.velocity = fast > 6 ? way * (6 / fast) : way;
-      one.spin = one.spin * 0.9f;
-      one.wake();
-    }
+    world_->pull.reset();
+    if (index)
+      world_->pull = crates::World::Pull{.body = walls() + *index, .to = *held_->to};
     world_->step(seconds / static_cast<float>(steps));
   }
 }

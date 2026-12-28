@@ -1,5 +1,6 @@
 #include "room.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace crates;
@@ -9,6 +10,15 @@ namespace {
 /// Half its size, m. The picture is as wide as high as this is.
 const Vector kHalf(1.6f, 1.2f, 1.2f);
 constexpr size_t kWalls = 6;
+constexpr float kThroughTheRoom = 6; // is further than from the camera to its back wall, m
+constexpr float kFinger = 0.06f;     // how far beside something a finger may be, m
+
+float half_of_thinnest(const Body &body) {
+  if (const auto *ball = std::get_if<espp::collision::Ball3<float>>(&body.shape))
+    return ball->radius;
+  const auto &box = std::get<espp::collision::Box3<float>>(body.shape);
+  return std::min({box.half.x(), box.half.y(), box.half.z()}) + box.radius;
+}
 
 /// Textures of 32 x 32 pixels, made when they are compiled.
 constexpr int kSize = 32;
@@ -110,8 +120,11 @@ Room::Room()
 
 void Room::draw(render3d::Renderer &renderer) const {
   renderer.begin(camera_, {.direction = Vector(0.3f, 0.9f, 0.5f), .ambient = 0.4f});
-  for (const auto &look : looks_)
-    renderer.draw(look.mesh, world_.bodies()[look.body].frame, look.material);
+  for (const auto &look : looks_) {
+    auto material = look.material;
+    material.lit = !(held_ && held_->body == look.body); // what is held is bright all over
+    renderer.draw(look.mesh, world_.bodies()[look.body].frame, material);
+  }
   renderer.draw(room_meshes_[0], {}, {.texture = &kBrickTexture, .lit = false});
   renderer.draw(room_meshes_[1], {}, {.texture = &kTileTexture, .lit = false});
 }
@@ -130,9 +143,7 @@ void Room::throw_ball(float x, float y) {
   Body &ball = world_.bodies()[kWalls + kCrates + next_ball_];
   next_ball_ = (next_ball_ + 1) % kBalls;
   // where the touched point's line of sight comes into the room
-  const float high = std::tan(camera_.field_of_view / 2), wide = high * kHalf.x() / kHalf.y();
-  const auto &[right, down, ahead] = camera_.frame.axes;
-  const Vector way = (ahead + right * (x * wide) + down * (y * high)).normalized();
+  const Vector way = way_to(x, y).normalized();
   const float front = kHalf.z() - ball.reach - 0.02f;
   Vector from = camera_.frame.origin + way * ((front - camera_.frame.origin.z()) / way.z());
   const float beside = kHalf.x() - ball.reach - 0.02f;
@@ -143,4 +154,51 @@ void Room::throw_ball(float x, float y) {
   ball.velocity = way * 8;
   ball.spin = {};
   ball.wake();
+}
+
+Vector Room::way_to(float x, float y) const {
+  const float high = std::tan(camera_.field_of_view / 2), wide = high * kHalf.x() / kHalf.y();
+  const auto &[right, down, ahead] = camera_.frame.axes;
+  return ahead + right * (x * wide) + down * (y * high);
+}
+
+bool Room::grab(float x, float y) {
+  held_.reset();
+  const Vector from = camera_.frame.origin, way = way_to(x, y);
+  for (const float beside : {0.0f, kFinger}) {
+    if (const auto met = world_.first_met(from, way, kThroughTheRoom, beside)) {
+      const Vector on_it = world_.bodies()[met->body].frame.to_body(from + way * met->ahead);
+      held_ = Held{.body = met->body, .on_it = on_it, .ahead = met->ahead, .way = way};
+      return true;
+    }
+  }
+  return false;
+}
+
+void Room::drag(float x, float y) {
+  if (held_)
+    held_->way = way_to(x, y);
+}
+
+Vector Room::place_of_held() const {
+  const Body &body = world_.bodies()[held_->body];
+  // where its middle can be when it lies flat against a wall
+  const float inside = half_of_thinnest(body);
+  const Vector low(-kHalf.x() + inside, inside, -kHalf.z() + inside),
+      high(kHalf.x() - inside, 2 * kHalf.y() - inside, kHalf.z() - inside);
+  const Vector from = camera_.frame.origin - body.frame.turn_to_world(held_->on_it);
+  const Vector &way = held_->way;
+  float ahead = held_->ahead;
+  for (size_t i = 0; i < 3; i++) {
+    if (std::abs(way[i]) > 1e-6f)
+      ahead = std::min(ahead, ((way[i] > 0 ? high[i] : low[i]) - from[i]) / way[i]);
+  }
+  return from + way * ahead;
+}
+
+void Room::step(float seconds) {
+  world_.pull.reset();
+  if (held_)
+    world_.pull = World::Pull{.body = held_->body, .to = place_of_held()};
+  world_.step(seconds);
 }

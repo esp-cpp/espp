@@ -1,8 +1,13 @@
 # Crates Example
 
-A room full of crates and balls on an ESP32-S3-BOX-3. Tilt it, and everything slides and
-tumbles to where down is now. Touch the display, and a ball flies in. The round button below
-the display switches gravity off, and on again, and so does the boot button.
+A room full of crates and balls on an ESP32-S3-BOX-3 or an ESP32-S3-BOX.
+
+- **Tilt it**, and everything slides and tumbles to where down is now.
+- **Drag a crate or a ball**, and it goes with your finger and pushes away what is in its way. Let
+  go of it, and it falls, or flies on if you swing it. While you hold it, it is bright all over.
+- **Touch beside them**, and a ball flies in.
+- **The round button** below the display switches gravity off, and on again, and so does the boot
+  button.
 
 ![The room, tilted to the right](./picture.png)
 
@@ -13,7 +18,11 @@ What makes it:
   the places, so that a crate lies on another one and a pile stands.
 - `world.hpp` is a small simulation on top of that. It pushes things apart, lets them rub
   against each other, and leaves alone what lies still, until something touches it or it is
-  tilted. It is a part of this example.
+  tilted. It also finds what a finger points at, and pulls it along. It is a part of this example,
+  and the [Scene Lab](https://esp-cpp.github.io/espp/apps/scene_lab.html) in the browser runs it
+  as well.
+- `room.hpp` is what there is in the room, what it looks like, and what a finger does. What you hold
+  stays as far away as it was, or comes nearer where it would be in the floor or in a wall.
 - `changes.hpp` finds out which part of a strip is not as it was, and only that is sent.
 - The [ESP-BOX](../../esp-box/README.md)'s motion sensor says where down is.
 
@@ -21,8 +30,7 @@ What makes it:
 
 ### Hardware Required
 
-An ESP32-S3-BOX-3, or an ESP32-S3-BOX. (Its motion sensor may be mounted another way round
-there: this was only tried on a BOX-3.)
+An ESP32-S3-BOX-3, or an ESP32-S3-BOX.
 
 ### Build and Flash
 
@@ -58,4 +66,5 @@ strip is compared with checksums of what was there before, and only the columns 
 first to the last that changed are sent. Then it is 58 to 85 pictures a second.
 
 While one picture is made the simulation already works on the next one. It takes about 5 ms
-when nothing lies still, with 14 things and 70 contacts.
+when nothing lies still, with 14 things and 70 contacts. To find out what a finger points at takes
+about 1 ms, once for each touch.
