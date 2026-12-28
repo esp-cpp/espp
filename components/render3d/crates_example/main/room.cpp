@@ -64,7 +64,8 @@ Room::Room()
   for (size_t i = 0; i < kCrates; i++) {
     const auto n = static_cast<float>(i);
     if (i < 6) {
-      const float level = i < 3 ? 0 : (i < 5 ? 1 : 2), place = i < 3 ? n : (i < 5 ? n - 3 : 0);
+      const float level = i < 3 ? 0.0f : (i < 5 ? 1.0f : 2.0f),
+                  place = i < 3 ? n : (i < 5 ? n - 3 : 0.0f);
       world_.add(Body::box(
           Vector(0.2f, 0.2f, 0.2f),
           Vector(-0.5f + 0.42f * place + 0.21f * level, 0.2f + 0.4f * level, -0.5f), 200));

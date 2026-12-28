@@ -19,7 +19,9 @@ and each can go to the display as soon as it is done.
   - [On a display](#on-a-display)
   - [On two cores](#on-two-cores)
   - [What it costs](#what-it-costs)
+  - [On a computer](#on-a-computer)
   - [What it does not do](#what-it-does-not-do)
+  - [Scene Lab](#scene-lab)
   - [Python](#python)
   - [Example](#example)
 
@@ -173,6 +175,19 @@ would do, define `ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER` for all that is compile
 - The depth is known to 1/4096 of itself, so what is nearer together than that may show
   through. (On a picture much wider than 320 it is less exact at the far end of a triangle that
   reaches from right before the camera to far away.)
+
+## Scene Lab
+
+`web/scene_lab.html` shows a model from a .glb or .gltf file as a small display does, pixel by pixel:
+turn it, pick the size of the display and of the textures, and read how much memory it takes, also
+while the file is read, and the C++ that draws the same picture. Its other tab is the room of the [crates example](./crates_example), with the same
+simulation: put boxes, balls, capsules and the model in, tilt the room and throw balls, or stop the
+time, move things about and see how far they are apart and where they touch.
+
+It is published with the other [web apps](https://esp-cpp.github.io/espp/apps/scene_lab.html). The
+loader, the renderer, the collisions and the simulation are the same C++ as on a microcontroller,
+compiled to WebAssembly by `console/build_wasm.sh` (with Emscripten), so to open the page from a
+checkout run that first.
 
 ## Python
 
