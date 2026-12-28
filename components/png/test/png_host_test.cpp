@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -205,6 +206,98 @@ TEST_CASE("what is no picture, or not one that it reads") {
   CHECK(only(changed(kHeightAt + 3, {kHeight + 1})) == Result::Damaged);
   CHECK(only(changed(kHeightAt + 3, {kHeight - 1})) == Result::Damaged);
   CHECK(only(changed(kHeightAt, {0, 0, 0x7f, 0xff})) == Result::Damaged);
+}
+
+namespace {
+/// Makes blocks: those with the codes that every file can use, and those with their own.
+class Blocks {
+public:
+  Blocks()
+      : bytes_{0x78, 0x01} {}
+  /// So many bytes that are 0.
+  void fixed(int zeros) {
+    put(0b010, 3);
+    for (int i = 0; i < zeros; i++)
+      put(0b00001100, 8);
+    put(0, 7);
+  }
+  void own(int zeros) {
+    put(0b100, 3);
+    put(0, 5 + 5);
+    put(14, 4);
+    for (const int symbol : {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1})
+      put(symbol == 18 || symbol == 1 ? 1 : 0, 3); // one bit each: 0 for 1, and 1 for 18
+    put(0, 1);                                     // the byte 0 has a code of one bit,
+    put(1 | (138 - 11) << 1, 8);                   // 255 others have none,
+    put(1 | (117 - 11) << 1, 8);
+    put(0, 2); // and the end has one, as has the only distance
+    for (int i = 0; i < zeros; i++)
+      put(0, 1);
+    put(1, 1);
+  }
+  /// All of it, with the last block and the checksum of so many bytes that are 0.
+  std::vector<uint8_t> done(uint32_t zeros) {
+    put(0b011, 3);
+    put(0, 7);
+    put(0, (8 - count_) % 8);
+    const uint32_t sum = zeros % 65521 << 16 | 1;
+    for (const int shift : {24, 16, 8, 0})
+      bytes_.push_back(static_cast<uint8_t>(sum >> shift));
+    return bytes_;
+  }
+
+private:
+  void put(int bits, int count) { // the lowest first
+    now_ |= static_cast<uint32_t>(bits) << count_;
+    for (count_ += count; count_ >= 8; count_ -= 8, now_ >>= 8)
+      bytes_.push_back(static_cast<uint8_t>(now_));
+  }
+  std::vector<uint8_t> bytes_;
+  uint32_t now_{0};
+  int count_{0};
+};
+} // namespace
+
+TEST_CASE("blocks with their own codes and without, one after the other") {
+  const auto file = read("6_8");
+  constexpr int kAll = (4 * kWidth + 1) * kHeight;
+  Blocks blocks;
+  blocks.fixed(100);
+  blocks.fixed(1);
+  blocks.own(200);
+  blocks.fixed(7);
+  blocks.own(0);
+  blocks.own(20);
+  blocks.fixed(kAll - 328);
+  int rows = 0, others = 0;
+  CHECK(decode(with_pixels(file, blocks.done(kAll)), [&](int, std::span<const uint8_t> pixels) {
+          rows++;
+          others += static_cast<int>(
+              std::count_if(pixels.begin(), pixels.end(), [](uint8_t byte) { return byte != 0; }));
+          return true;
+        }) == Result::Good);
+  CHECK(rows == kHeight);
+  CHECK(others == 0);
+}
+
+TEST_CASE("very many blocks with nothing in them do not take long") {
+  // as many with their own codes, which have to be made each time, take much longer
+  const auto seconds_of = [&](bool own) {
+    Blocks blocks;
+    for (int i = 0; i < 50000; i++)
+      own ? blocks.own(0) : blocks.fixed(0);
+    blocks.fixed((4 * kWidth + 1) * kHeight);
+    const auto file = with_pixels(read("6_8"), blocks.done((4 * kWidth + 1) * kHeight));
+    double least = 1e9;
+    for (int i = 0; i < 5; i++) {
+      const auto begin = std::chrono::steady_clock::now();
+      REQUIRE(only(file) == Result::Good);
+      const std::chrono::duration<double> took = std::chrono::steady_clock::now() - begin;
+      least = std::min(least, took.count());
+    }
+    return least;
+  };
+  CHECK(seconds_of(false) < 0.3 * seconds_of(true));
 }
 
 TEST_CASE("codes that make no sense") {

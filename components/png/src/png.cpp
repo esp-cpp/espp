@@ -268,7 +268,8 @@ public:
         stored();
         break;
       case 1:
-        fixed_codes();
+        if (!fixed_) // (there may be very many of these blocks, with next to nothing in them)
+          fixed_codes();
         coded();
         break;
       case 2:
@@ -364,8 +365,10 @@ private:
     symbols_.make(lengths, false);
     std::fill(lengths.begin(), lengths.begin() + 30, uint8_t(5));
     distances_.make(std::span(lengths).first(30), true);
+    fixed_ = true;
   }
   bool own_codes() {
+    fixed_ = false;
     const uint32_t symbols = take(5) + 257, distances = take(5) + 1, orders = take(4) + 4;
     if (symbols > 286 || distances > 30)
       return false;
@@ -616,6 +619,7 @@ private:
   int line_{0};
   uint32_t sum_a_{1}, sum_b_{0};
   Codes symbols_{}, distances_{};
+  bool fixed_{false}; ///< they are those that every file can use
 };
 } // namespace
 

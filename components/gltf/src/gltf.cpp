@@ -397,8 +397,24 @@ private:
   /// What its numbers are, if all of them are there.
   struct Piece {
     std::optional<Numbers> positions{}, normals{}, places{}, colors{}, indices{};
+  };
+  /// Where they are in the file. A piece may have many others, so they are looked for only once.
+  struct Sources {
+    const cgltf_accessor *positions{nullptr}, *normals{nullptr}, *places{nullptr}, *colors{nullptr},
+        *indices{nullptr};
+  };
+  /// A piece that is drawn.
+  struct Drawn {
+    const cgltf_primitive *from{nullptr};
+    Sources sources{};
     size_t triangles{0};
-    bool flat{false}; ///< whether each triangle has corners of its own
+    Buffer<uint32_t> corners{}; ///< of its triangles, if most of those in the file make none
+  };
+  /// The pieces of a mesh: those that are drawn are beside each other in drawn_.
+  struct Pieces {
+    size_t first{0}, count{0};
+    size_t left_out{0};
+    std::string_view name{}; ///< of the mesh
   };
 
   Result read(Bytes file) {
@@ -426,15 +442,18 @@ private:
                  : Result::Damaged;
     // A file has its numbers for something, so there is a limit to how often they are looked at.
     work_ = 1000000 + 64 * uint64_t(file.size());
-    for (size_t i = 0; i < data_->buffers_count; i++)
-      work_ += 64 * uint64_t(data_->buffers[i].size);
+    for (size_t i = 0; i < data_->buffers_count; i++) {
+      if (data_->buffers[i].data != nullptr) // (otherwise it may say any size)
+        work_ += 64 * uint64_t(data_->buffers[i].size);
+    }
+    beside_ = 4000000 + 4 * uint64_t(file.size());
     const uint64_t side = static_cast<uint64_t>(config_.largest_picture);
     pixels_ = 4 * side * side;
 
     // first look at it all, and count, so that everything is made only once
     if (!nodes_are_a_tree())
       return Result::Damaged;
-    if (!look_at_meshes() || !make_room())
+    if (!look_at_scene() || !look_at_meshes() || !make_room())
       return Result::NoMemory;
     if (model_.parts_.size() == 0)
       return Result::Empty;
@@ -444,21 +463,18 @@ private:
       const cgltf_node &node = data_->nodes[i];
       if (!is_to_draw(node))
         continue;
-      const auto placement = Placement::of(node, config_.scale);
+      const auto placement = place(node);
       if (!placement) // (there is no room for its name either: see make_room())
         continue;
-      const char *const of = name_of(node);
-      const size_t letters = std::strlen(of);
-      std::copy_n(of, letters, name);
-      const size_t first = first_of(*node.mesh);
-      for (size_t p = 0; p < node.mesh->primitives_count; p++) {
-        if (uses_[first + p] != Use::Draw)
-          continue;
-        model_.parts_[part].name = {name, letters};
-        if (!make(part++, node.mesh->primitives[p], *placement))
+      const std::string_view of = name_of(node);
+      std::copy(of.begin(), of.end(), name);
+      const Pieces &pieces = pieces_of(node);
+      for (size_t p = 0; p < pieces.count; p++) {
+        model_.parts_[part].name = {name, of.size()};
+        if (!make(part++, drawn_[pieces.first + p], *placement))
           return Result::NoMemory;
       }
-      name += letters;
+      name += of.size();
     }
     finish();
     return Result::Good;
@@ -520,46 +536,63 @@ private:
     }
     return true;
   }
+  /// Remember which nodes are in the scene, which a node does not know.
+  bool look_at_scene() {
+    const cgltf_scene *scene = data_->scene != nullptr   ? data_->scene
+                               : data_->scenes_count > 0 ? data_->scenes
+                                                         : nullptr;
+    if (!is_room(in_scene_.make(data_->nodes_count)))
+      return false;
+    if (scene == nullptr) {
+      std::fill(in_scene_.begin(), in_scene_.end(), true);
+      return true;
+    }
+    for (size_t i = 0; i < scene->nodes_count; i++)
+      in_scene_[static_cast<size_t>(scene->nodes[i] - data_->nodes)] = true;
+    return true;
+  }
   /// Whether something has to be drawn for a node: it is in the scene, and has a mesh.
   bool is_to_draw(const cgltf_node &node) const {
     if (node.mesh == nullptr)
       return false;
-    const cgltf_scene *scene = data_->scene != nullptr   ? data_->scene
-                               : data_->scenes_count > 0 ? data_->scenes
-                                                         : nullptr;
-    if (scene == nullptr)
-      return true;
     const cgltf_node *top = &node;
     while (top->parent != nullptr)
       top = top->parent;
-    // (a node knows only its parent, so look for it)
-    return std::find(scene->nodes, scene->nodes + scene->nodes_count, top) !=
-           scene->nodes + scene->nodes_count;
+    return in_scene_[static_cast<size_t>(top - data_->nodes)];
   }
-  static const char *name_of(const cgltf_node &node) {
-    return node.name != nullptr ? node.name : node.mesh->name != nullptr ? node.mesh->name : "";
+  std::string_view name_of(const cgltf_node &node) const {
+    return node.name != nullptr ? std::string_view(node.name) : pieces_of(node).name;
   }
-  /// Where the pieces of a mesh are in uses_.
-  size_t first_of(const cgltf_mesh &mesh) const {
-    return firsts_[static_cast<size_t>(&mesh - data_->meshes)];
+  const Pieces &pieces_of(const cgltf_node &node) const {
+    return pieces_[static_cast<size_t>(node.mesh - data_->meshes)];
   }
 
   /// See what there is to do with each piece of each mesh, which is the same wherever it is put.
   bool look_at_meshes() {
     size_t count = 0;
-    if (!is_room(firsts_.make(data_->meshes_count)))
-      return false;
-    for (size_t m = 0; m < data_->meshes_count; m++) {
-      firsts_[m] = count;
+    for (size_t m = 0; m < data_->meshes_count; m++)
       count += data_->meshes[m].primitives_count;
-    }
-    if (!is_room(uses_.make(count)))
+    if (!is_room(pieces_.make(data_->meshes_count)) || !is_room(drawn_.make(count)))
       return false;
+    size_t drawn = 0;
     for (size_t m = 0; m < data_->meshes_count; m++) {
-      for (size_t p = 0; p < data_->meshes[m].primitives_count; p++)
-        uses_[firsts_[m] + p] = look_at(data_->meshes[m].primitives[p]);
+      const cgltf_mesh &mesh = data_->meshes[m];
+      Pieces &pieces = pieces_[m];
+      pieces.first = drawn;
+      if (mesh.name != nullptr)
+        pieces.name = mesh.name;
+      for (size_t p = 0; p < mesh.primitives_count; p++) {
+        const Use use = look_at(mesh.primitives[p], drawn_[drawn]);
+        pieces.left_out += use == Use::LeaveOut ? 1 : 0;
+        drawn += use == Use::Draw ? 1 : 0;
+      }
+      pieces.count = drawn - pieces.first;
     }
     return true;
+  }
+  /// Where a node puts its pieces, or nothing if it has none, or if that makes no sense.
+  std::optional<Placement> place(const cgltf_node &node) const {
+    return pieces_of(node).count > 0 ? Placement::of(node, config_.scale) : std::nullopt;
   }
   /// Make room for all the parts, which are as many as pieces that are drawn at all the nodes.
   bool make_room() {
@@ -568,16 +601,14 @@ private:
       const cgltf_node &node = data_->nodes[i];
       if (!is_to_draw(node))
         continue;
-      const Use *const first = uses_.begin() + first_of(*node.mesh),
-                       *const end = first + node.mesh->primitives_count;
-      const auto drawn = static_cast<uint64_t>(std::count(first, end, Use::Draw));
-      left_out += static_cast<uint64_t>(std::count(first, end, Use::LeaveOut));
-      if (!Placement::of(node, config_.scale)) {
-        left_out += drawn;
+      const Pieces &pieces = pieces_of(node);
+      left_out += pieces.left_out;
+      if (!place(node)) {
+        left_out += pieces.count;
         continue;
       }
-      parts += drawn;
-      letters += std::strlen(name_of(node));
+      parts += pieces.count;
+      letters += name_of(node).size();
     }
     model_.counts_.left_out = static_cast<size_t>(left_out);
     if (!is_room(parts <= std::numeric_limits<uint32_t>::max() / sizeof(Part) &&
@@ -616,27 +647,32 @@ private:
     }
     return true;
   }
-  /// Its numbers, if they can be read: none of them may be there and not be good.
-  static std::optional<Piece> piece_of(const cgltf_primitive &from) {
-    Piece piece;
-    bool good = true;
-    const auto find = [&](cgltf_attribute_type type, int which, size_t size, size_t count) {
-      const cgltf_accessor *const numbers = cgltf_find_accessor(&from, type, which);
-      const auto found = Numbers::of(numbers, size);
-      good = good && (numbers == nullptr || (found && (count == 0 || found->count() == count)));
-      return found;
-    };
-    piece.positions = find(cgltf_attribute_type_position, 0, 3, 0);
-    if (!piece.positions || piece.positions->count() > render3d::kMostVertices)
-      return std::nullopt;
-    const size_t count = piece.positions->count();
-    piece.normals = find(cgltf_attribute_type_normal, 0, 3, count);
-    piece.colors = find(cgltf_attribute_type_color, 0, 3, count);
+  static Sources sources_of(const cgltf_primitive &from) {
     int which = 0;
     if (const cgltf_texture_view *view = view_of(from.material))
       which = view->has_transform && view->transform.has_texcoord ? view->transform.texcoord
                                                                   : view->texcoord;
-    piece.places = find(cgltf_attribute_type_texcoord, which, 2, count);
+    return {.positions = cgltf_find_accessor(&from, cgltf_attribute_type_position, 0),
+            .normals = cgltf_find_accessor(&from, cgltf_attribute_type_normal, 0),
+            .places = cgltf_find_accessor(&from, cgltf_attribute_type_texcoord, which),
+            .colors = cgltf_find_accessor(&from, cgltf_attribute_type_color, 0),
+            .indices = from.indices};
+  }
+  /// Its numbers, if they can be read: none of them may be there and not be good.
+  static std::optional<Piece> piece_of(const Sources &from) {
+    Piece piece;
+    piece.positions = Numbers::of(from.positions, 3);
+    if (!piece.positions || piece.positions->count() > render3d::kMostVertices)
+      return std::nullopt;
+    bool good = true;
+    const auto numbers_of = [&](const cgltf_accessor *numbers, size_t size) {
+      const auto found = Numbers::of(numbers, size);
+      good = good && (numbers == nullptr || (found && found->count() == piece.positions->count()));
+      return found;
+    };
+    piece.normals = numbers_of(from.normals, 3);
+    piece.colors = numbers_of(from.colors, 3);
+    piece.places = numbers_of(from.places, 2);
     if (from.indices != nullptr) {
       piece.indices = Numbers::of(from.indices, 1);
       good = good && piece.indices && from.indices->component_type != cgltf_component_type_r_32f;
@@ -660,8 +696,10 @@ private:
       look.least = material->alpha_cutoff;
     return look;
   }
-  Use look_at(const cgltf_primitive &from) {
-    auto piece = piece_of(from);
+  /// @param drawn What there is to know about it, when it is to be drawn.
+  Use look_at(const cgltf_primitive &from, Drawn &drawn) {
+    const Sources sources = sources_of(from);
+    const auto piece = piece_of(sources);
     if (!piece)
       return Use::LeaveOut;
     const size_t count = piece->positions->count();
@@ -681,12 +719,15 @@ private:
     const Shrinker::Look look = look_of(from.material);
     if (look.holes && view_of(from.material) == nullptr && look.factor[3] < look.least)
       return Use::Unseen;
+    drawn = {.from = &from, .sources = sources, .triangles = triangles};
     return Use::Draw;
   }
 
   /// Make a part. False only if there is no room.
-  bool make(size_t index, const cgltf_primitive &from, const Placement &placement) {
-    const auto piece = piece_of(from);
+  bool make(size_t index, Drawn &drawn, const Placement &placement) {
+    const cgltf_primitive &from = *drawn.from;
+    const size_t triangles = drawn.triangles;
+    const auto piece = piece_of(drawn.sources);
     if (!piece)
       return false; // (it was there before)
     Part &part = model_.parts_[index];
@@ -702,8 +743,6 @@ private:
     }
 
     const size_t count = piece->positions->count();
-    size_t triangles = 0;
-    for_each_triangle(from, piece->indices, count, [&](const auto &) { triangles++; });
     // Without normals each triangle is flat, so it has corners of its own. Where a microcontroller
     // cannot have as many it is round, on a computer too, so that it looks the same.
     constexpr size_t kMostWith16Bits = 65536;
@@ -736,8 +775,17 @@ private:
     };
     for (size_t i = 0; !flat && i < count; i++)
       put(i, i);
+    // Corners that make no triangle take only time, and again wherever the piece is. So if they are
+    // the most of them, it keeps the others.
+    Buffer<uint32_t> &corners = drawn.corners;
+    const bool kept = corners.size() > 0,
+               keep = !kept && piece->indices && piece->indices->count() / 2 > 3 * triangles;
+    if (keep && !is_room(corners.make(3 * triangles)))
+      return false;
     size_t at = 0;
-    for_each_triangle(from, piece->indices, count, [&](std::array<size_t, 3> of) {
+    const auto add = [&](std::array<size_t, 3> of) {
+      for (size_t c = 0; keep && c < 3; c++)
+        corners[at + c] = static_cast<uint32_t>(of[c]);
       if (placement.mirrors) // then it goes round the other way
         std::swap(of[1], of[2]);
       for (size_t c = 0; c < 3; c++) {
@@ -758,7 +806,13 @@ private:
           corner(c).normal = corner(c).normal + out;
       }
       at += 3;
-    });
+    };
+    if (kept) {
+      for (size_t i = 0; i < corners.size(); i += 3)
+        add({corners[i], corners[i + 1], corners[i + 2]});
+    } else {
+      for_each_triangle(from, piece->indices, count, add);
+    }
     for (size_t i = 0; no_normals && i < shape.vertices.size(); i++)
       shape.vertices[i].normal = shape.vertices[i].normal.normalized();
     return true;
@@ -782,12 +836,20 @@ private:
     if (image == nullptr)
       return true;
     if (made.image == nullptr) {
-      const auto same = std::find_if(textures_.begin(), textures_.end(), [&](const Made &other) {
-        return other.image == image && other.look.factor == look.factor &&
-               other.look.holes == look.holes && (!look.holes || other.look.least == look.least);
-      });
+      const Made *same = nullptr;
+      for (const Made &other : textures_) {
+        if (other.image != image)
+          continue;
+        if (other.look.factor == look.factor && other.look.holes == look.holes &&
+            (!look.holes || other.look.least == look.least)) {
+          same = &other;
+          break;
+        }
+        if (other.texture == nullptr) // it cannot be read, and so not with another look either
+          same = &other;
+      }
       const render3d::Texture *found = nullptr;
-      if (same != textures_.end()) {
+      if (same != nullptr) {
         found = same->texture;
       } else {
         found = decode(*image, look);
@@ -808,12 +870,25 @@ private:
                                            : texture.basisu_image;
   }
   const render3d::Texture *decode(const cgltf_image &image, const Shrinker::Look &look) {
-    if (const auto bytes = bytes_of(image.buffer_view))
-      return decode(*bytes, look);
-    Buffer<uint8_t> own;
-    if (image.uri == nullptr || !read_uri(image.uri, own))
+    if (beside_ == 0)
       return nullptr;
-    return decode(own, look);
+    const uint64_t pixels = pixels_;
+    const render3d::Texture *texture = nullptr;
+    uint64_t size = 0; // of what it is in the file
+    if (const auto bytes = bytes_of(image.buffer_view)) {
+      texture = decode(*bytes, look);
+      size = bytes->size();
+    } else if (image.uri != nullptr) {
+      Buffer<uint8_t> own;
+      if (read_uri(image.uri, own))
+        texture = decode(own, look);
+      size = is_data(image.uri) ? std::strlen(image.uri) : 0;
+    }
+    // There is a limit to its pixels, but it may have a lot beside them (none has more than 8
+    // bytes, which are 11 letters), and all of that is gone through again for each look.
+    const uint64_t of_use = 11 * (pixels - pixels_);
+    beside_ -= std::min(beside_, size > of_use ? size - of_use : 0);
+    return texture;
   }
   const render3d::Texture *decode(Bytes file, const Shrinker::Look &look) {
     if (file.empty())
@@ -852,10 +927,11 @@ private:
     return &picture.texture;
   }
 
+  static bool is_data(std::string_view uri) { return uri.starts_with("data:"); }
   /// What is at an address: in the address itself, or in a file beside this one.
   bool read_uri(const char *uri, Buffer<uint8_t> &bytes) {
     const std::string_view at(uri);
-    if (at.starts_with("data:")) {
+    if (is_data(at)) {
       const size_t comma = at.find(',');
       return comma != std::string_view::npos && at.substr(0, comma).ends_with(";base64") &&
              from_base64(at.substr(comma + 1), bytes);
@@ -961,12 +1037,14 @@ private:
   Config config_;
   std::string path_{};
   cgltf_data *data_{nullptr};
-  Buffer<size_t> firsts_{};
-  Buffer<Use> uses_{};
+  Buffer<bool> in_scene_{}; ///< of each node
+  Buffer<Pieces> pieces_{}; ///< of each mesh
+  Buffer<Drawn> drawn_{};
   Buffer<Made> textures_{}; ///< of each material
   size_t bytes_{0};         ///< how much the model takes until now
   uint64_t work_{0};        ///< how many numbers there still are to look at
   uint64_t pixels_{0};      ///< and pixels to decode
+  uint64_t beside_{0};      ///< and bytes of pictures that are no pixels
   bool no_memory_{false};
 };
 

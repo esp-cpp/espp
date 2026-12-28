@@ -131,7 +131,9 @@ public:
     /// computer 16 million), ones that are packed in a way it does not know, and ones whose numbers
     /// are not all there, or are none.
     size_t left_out{0};
-    size_t pictures_left_out{0}; ///< pictures that it could not read
+    /// Pictures that it could not read, or not in all of their colors: one with very much that is
+    /// no pixel is not read again and again for materials that differ in color.
+    size_t pictures_left_out{0};
   };
 
   Model() = default;
