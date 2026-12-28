@@ -20,6 +20,10 @@ constexpr float kSlowestBounce = 0.5f;  // m/s
 constexpr float kNoGravity = 0.5f;      // or less is none, m/s^2
 constexpr float kFloatingBounce = 0.9f; // where there is none everything bounces, however slow
 constexpr float kOtherGravity = 0.25f;  // is one that wakes things: 1.5 degrees, m/s^2
+constexpr float kPull = 12;             // the speed at which something is pulled, for each m, 1/s
+constexpr float kFastestPull = 6;       // and at the most, m/s
+constexpr float kPullGrip = 50;         // how soon it has that speed, 1/s
+constexpr float kHardestPull = 80;      // but no sooner than this, m/s^2
 
 /// What a turning impulse does to the spin.
 Vector turned_by(const Body &body, const Vector &impulse) {
@@ -92,10 +96,37 @@ Body &World::add(const Body &body) {
 }
 
 void World::step(float seconds) {
+  if (pull)
+    bodies_[pull->body].wake();
   wake_in_other_gravity();
   find_contacts();
   solve(seconds);
   fall_asleep(seconds);
+}
+
+std::optional<World::Met> World::first_met(const Vector &from, const Vector &way, float furthest,
+                                           float beside) const {
+  // whether the line gets that far without meeting it
+  const auto passes = [&](const Body &body, float ahead) {
+    const collision::Capsule3<float> line{.from = from, .to = from + way * ahead, .radius = beside};
+    return std::visit(
+        [&](const auto &shape) {
+          return collision::are_apart(line, Frame{}, shape, body.frame, 0.0f);
+        },
+        body.shape);
+  };
+  std::optional<Met> met;
+  for (size_t i = 0; i < bodies_.size(); i++) {
+    if (bodies_[i].inverse_mass == 0 || passes(bodies_[i], furthest))
+      continue;
+    float before = 0;
+    for (int halves = 0; halves < 20; halves++) {
+      const float middle = (before + furthest) / 2;
+      (passes(bodies_[i], middle) ? before : furthest) = middle;
+    }
+    met = Met{.body = i, .ahead = furthest}; // (the next one has to be nearer)
+  }
+  return met;
 }
 
 void World::wake_in_other_gravity() {
@@ -237,6 +268,8 @@ void World::solve(float seconds) {
       body.velocity = (body.velocity + gravity * h) * (1 / (1 + air * h));
       body.spin = body.spin * (1 / (1 + 3 * air * h));
     }
+    if (pull)
+      pull_along(h);
     for (auto &pair : pairs_) { // begin with what it took the last time
       Body &a = bodies_[pair.a], &b = bodies_[pair.b];
       for (size_t c = 0; c < pair.count; c++) {
@@ -251,6 +284,21 @@ void World::solve(float seconds) {
     solve_contacts(h, false); // without the speed that takes them out of each other
   }
   bounce_off();
+}
+
+void World::pull_along(float seconds) {
+  // (With a force, as gravity is one, and in each short step. To set its speed instead once in a
+  // step makes it tremble where it is held against something.)
+  Body &body = bodies_[pull->body];
+  const auto no_more_than = [](const Vector &v, float most) {
+    const float length = v.magnitude();
+    return length > most ? v * (most / length) : v;
+  };
+  const Vector speed = no_more_than((pull->to - body.position) * kPull, kFastestPull);
+  body.velocity =
+      body.velocity - gravity * seconds + // (its weight is carried)
+      no_more_than((speed - body.velocity) * (kPullGrip * seconds), kHardestPull * seconds);
+  body.spin = body.spin * (1 / (1 + 6 * seconds));
 }
 
 void World::solve_contacts(float seconds, bool soft) {

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -57,7 +58,21 @@ public:
     size_t awake{0}, pairs{0}, contacts{0};
   };
 
+  /// What a line of sight meets.
+  struct Met {
+    size_t body{0};
+    float ahead{0}; ///< how far along the line, as a multiple of its way
+  };
+
+  /// Something that is pulled to a place, as by a hand.
+  struct Pull {
+    size_t body{0};
+    Vector to{}; ///< where its middle is to be
+  };
+
   Vector gravity{0, -9.81f, 0}; ///< m/s^2
+  /// What is held while time goes on. It pushes away what is in its way, but only so hard.
+  std::optional<Pull> pull{};
 
   /// Make room for so many bodies, so that nothing is allocated later on.
   explicit World(size_t bodies);
@@ -67,6 +82,13 @@ public:
   const std::vector<Body> &bodies() const { return bodies_; }
   /// Let time go on.
   void step(float seconds);
+  /// What a line of sight meets first, of all that can be moved.
+  /// @param from Where it begins.
+  /// @param way Which way it goes.
+  /// @param furthest How far, as a multiple of `way`.
+  /// @param beside It also meets what it passes no further away than this.
+  std::optional<Met> first_met(const Vector &from, const Vector &way, float furthest,
+                               float beside = 0) const;
   const Counts &counts() const { return counts_; }
 
 private:
@@ -98,6 +120,7 @@ private:
   void look_at(Pair &pair);
   Pair *pair_of(size_t a, size_t b);
   void solve(float seconds);
+  void pull_along(float seconds);
   void solve_contacts(float seconds, bool soft);
   void bounce_off();
   void move(float seconds);

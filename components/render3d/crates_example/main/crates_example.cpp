@@ -79,14 +79,17 @@ extern "C" void app_main(void) {
   }
 
   static crates::Room room;
-  std::atomic<uint32_t> touched{0}; // x and y of a new touch, or 0
+  std::atomic<uint32_t> finger{0};  // x and y of where one is on the display, or 0
+  std::atomic<uint32_t> touched{0}; // and of where it came down, until that is seen to
   std::atomic<bool> pressed{false}; // the button below the display, or the boot button
   if (!box.initialize_touch([&](const auto &touch) {
         static bool was_down = false, was_pressed = false;
         const auto at = box.touchpad_convert(touch);
         const bool down = at.num_touch_points > 0;
+        const uint32_t place = down ? 0x80000000U | static_cast<uint32_t>(at.x) << 12 | at.y : 0;
+        finger = place;
         if (down && !was_down)
-          touched = 0x80000000U | static_cast<uint32_t>(at.x) << 12 | at.y;
+          touched = place;
         was_down = down;
         const bool press = at.btn_state != 0;
         if (press && !was_pressed)
@@ -177,15 +180,22 @@ extern "C" void app_main(void) {
       logger.info("Gravity is {}", has_gravity ? "on" : "off");
     }
     room.world().gravity = has_gravity ? gravity : espp::Vector3f();
-    if (const uint32_t at = touched.exchange(0); at != 0)
-      room.throw_ball(static_cast<float>((at >> 12) & 0xfff) / (kWidth / 2) - 1,
-                      static_cast<float>(at & 0xfff) / (kHeight / 2) - 1);
+    // A finger on something takes hold of it, and moves it. One beside them throws a ball
+    const uint32_t came_down = touched.exchange(0), at = came_down != 0 ? came_down : finger.load();
+    const float x = static_cast<float>((at >> 12) & 0xfff) / (kWidth / 2) - 1,
+                y = static_cast<float>(at & 0xfff) / (kHeight / 2) - 1;
+    if (at == 0)
+      room.release();
+    else if (came_down == 0)
+      room.drag(x, y);
+    else if (!room.grab(x, y))
+      room.throw_ball(x, y);
     // as long as the last picture took, in steps that are not too long
     const float seconds = std::min(static_cast<float>(start - last) / 1e6f, 0.05f);
     last = start;
     const int steps = seconds > 0.022f ? 2 : 1;
     for (int i = 0; i < steps; i++)
-      room.world().step(seconds / static_cast<float>(steps));
+      room.step(seconds / static_cast<float>(steps));
     const uint32_t simulated = now();
     make_strips(0);
     const uint32_t helped = now();

@@ -570,6 +570,7 @@ TEST_CASE("what is grabbed goes where it is dragged") {
     sl_step(1 / 60.0f);
   CHECK(things()[before].position[1] < 0.15);
   // to take out what is held lets it go
+  y -= 5; // (that was its lowest line, and it may lie a little further back now)
   REQUIRE(sl_grab(float(x), float(y)) == before);
   sl_drag(float(x), float(y), 0, 0);
   CHECK(sl_remove(before) == 1);
