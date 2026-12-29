@@ -288,7 +288,7 @@ void Table::draw(render2d::Renderer &renderer) const {
     const std::string what = is_over() ? "GAME OVER" : "TOUCH TO SHOOT";
     const int size = is_over() ? 3 : 1;
     const Vector room = render2d::kSmallFont.size_of(what, size);
-    renderer.draw_text(what, Vector(kMiddle - room.x() / 2, is_over() ? 160 : 196),
+    renderer.draw_text(what, Vector(kMiddle - room.x() / 2, is_over() ? 160.0f : 196.0f),
                        {.color = yellow}, size);
   }
 }
