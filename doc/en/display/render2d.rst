@@ -26,6 +26,7 @@ all of the picture at once.
 .. toctree::
 
    render2d_example
+   render2d_pinball_example
 
 .. ---------------------------- API Reference ----------------------------------
 

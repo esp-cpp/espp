@@ -203,3 +203,7 @@ with open("picture.ppm", "wb") as file:
 
 The [example](./example) draws the scene above, tells how long that takes, and prints the picture as text, so that
 it runs on any board.
+
+The [pinball example](./pinball_example) is a game on an ESP32-S3-BOX, at 250 pictures a second:
+
+![A game of pinball](./pinball_example/pinball.webp)

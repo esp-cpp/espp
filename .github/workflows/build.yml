@@ -323,6 +323,8 @@ jobs:
           target: esp32s3
         - path: 'components/render2d/example'
           target: esp32
+        - path: 'components/render2d/pinball_example'
+          target: esp32s3
         - path: 'components/render3d/crates_example'
           target: esp32s3
         - path: 'components/render3d/example'
