@@ -245,7 +245,8 @@ with open("picture.ppm", "wb") as file:
 ```
 
 A `Texture` takes pixels of four bytes, as `png.decode()` gives them, or with `palette=` the numbers of its colors,
-which have four bytes each. `with_palette()` is the same texture in other colors.
+which have four bytes each (there can be fewer than its bits can say). `with_palette()` is the same texture in
+other colors.
 
 `picture()` makes use of several threads by itself, and other threads of Python go on meanwhile. For a
 large scene give the renderer room: `render3d.Renderer(1920, 1080, max_vertices=2_000_000,

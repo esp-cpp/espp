@@ -1016,6 +1016,7 @@ TEST_CASE("each color of a palette can be more or less transparent") {
     // (few of them, as each takes a picture)
     std::generate(indexed.index_of.begin(), indexed.index_of.end(),
                   [&] { return static_cast<uint8_t>(random.up_to(15)); });
+    std::replace(indexed.colors.begin(), indexed.colors.end(), uint16_t{0xf81f}, uint16_t{0});
     const size_t opacities = static_cast<size_t>(random.up_to(16));
     for (size_t i = 0; i < opacities; i++)
       indexed.opacity.push_back(static_cast<uint8_t>(random.up_to(255)));
@@ -1042,15 +1043,11 @@ TEST_CASE("each color of a palette can be more or less transparent") {
     draw_any(with, image, run, static_cast<float>(of_all) / 32);
     CHECK(with.render(0, picture.pixels));
     for (size_t color = 0; color < 16; color++) {
-      constexpr uint16_t kOther = 0xf81f, kThis = 0x1234;
+      constexpr uint16_t kOther = 0xf81f; // (none of them is that: see above)
       std::vector<uint16_t> pixels(indexed.index_of.size());
-      std::transform(indexed.index_of.begin(), indexed.index_of.end(), pixels.begin(),
-                     [&](uint8_t index) { return index == color ? kThis : kOther; });
-      // (what it is in truth, if that is not the one of the others by chance)
-      const uint16_t real = indexed.colors[color] == kOther ? kThis : indexed.colors[color];
-      if (indexed.colors[color] == kOther)
-        continue;
-      std::replace(pixels.begin(), pixels.end(), kThis, real);
+      std::transform(
+          indexed.index_of.begin(), indexed.index_of.end(), pixels.begin(),
+          [&](uint8_t index) { return index == color ? indexed.colors[color] : kOther; });
       const double of_this =
           color < opacities ? std::round(indexed.opacity[color] * 32 / 255.0) : 32;
       const double part = std::floor(of_this * of_all / 32 + 0.5);
@@ -1137,12 +1134,12 @@ TEST_CASE("a palette with other colors counts as a change") {
   CHECK(draw_both(opacity));
   CHECK(draw_both({}));
   // more palettes than it remembers, of which one becomes another
-  std::vector<std::array<uint16_t, 16>> many(9);
+  std::vector<std::array<uint16_t, 16>> many(17);
   const auto draw_many = [&] {
     renderer.begin();
     for (size_t i = 0; i < 2 * many.size(); i++) {
       image.palette.colors = many[i % many.size()];
-      REQUIRE(renderer.draw(image, frame_at(static_cast<float>(2 * i), 20)));
+      REQUIRE(renderer.draw(image, frame_at(static_cast<float>(i), 20)));
     }
     const bool has = renderer.has_changed(0);
     CHECK(renderer.render(0, buffer));

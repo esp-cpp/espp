@@ -281,19 +281,21 @@ py::bytes picture_of(Renderer &r, const std::optional<py::buffer> &over) {
 void bind_what_is_drawn(py::module &m) {
   // (held by a shared_ptr, and taken as one: so what was made without its __init__ is refused)
   py::class_<Image, std::shared_ptr<Image>>(m, "Image", "A picture of any size.")
-      .def(py::init([](int width, int height, const py::buffer &pixels, bool holes,
-                       const std::optional<py::buffer> &palette, int bits) {
-             const Data data(pixels);
-             const auto colors = palette ? std::optional<Data>(*palette) : std::nullopt;
-             return make_image(width, height, data.view(), holes, colors, bits);
-           }),
-           py::arg("width"), py::arg("height"), py::arg("pixels"), py::kw_only(),
-           py::arg("holes") = false, py::arg("palette") = py::none(), py::arg("bits") = 8,
-           "pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() "
-           "gives them. holes: leave out those that are less than half opaque. palette: up to 256 "
-           "colors, four such bytes for each, which can be more or less transparent. Then pixels "
-           "are the numbers of them, a byte each, or with bits=4 and up to 16 colors two in a "
-           "byte, the left one in its upper half, and without a gap between the rows.")
+      .def(
+          py::init([](int width, int height, const py::buffer &pixels, bool holes,
+                      const std::optional<py::buffer> &palette, int bits) {
+            const Data data(pixels);
+            const auto colors = palette ? std::optional<Data>(*palette) : std::nullopt;
+            return make_image(width, height, data.view(), holes, colors, bits);
+          }),
+          py::arg("width"), py::arg("height"), py::arg("pixels"), py::kw_only(),
+          py::arg("holes") = false, py::arg("palette") = py::none(), py::arg("bits") = 8,
+          "pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() "
+          "gives them. holes: leave out those that are less than half opaque. palette: up to 256 "
+          "colors, four such bytes for each, which can be more or less transparent; those that "
+          "there are not are black. Then pixels are the numbers of them, a byte each, or with "
+          "bits=4 and up to 16 colors two in a byte, the left one in its upper half, and without a "
+          "gap between the rows.")
       .def("with_palette", &with_palette, py::arg("palette"),
            "The same image with other colors. It takes no pixels of its own.")
       .def("part", &part_of, py::arg("x"), py::arg("y"), py::arg("width"), py::arg("height"),

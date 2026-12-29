@@ -39,7 +39,8 @@ constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
 /// @brief The colors of an image whose pixels are only the numbers of them.
 ///
 /// It looks at them, so they can be in flash, and have to stay where they are. They may be others
-/// in the next picture, also in the same place: Renderer::has_changed() looks at them.
+/// in the next picture, also in the same place, as Renderer::has_changed() looks at them. But from
+/// draw() until the last strip of a picture is rendered they have to stay as they are.
 struct Palette {
   std::span<const uint16_t> colors{}; ///< RGB565: 256 of them, or 16 with Image::bits of 4
   /// How opaque the first of them are, from 0, not to be seen, to 255. The colors for which there

@@ -105,7 +105,10 @@ renderer.draw(bottle, frame_at(Vector(140, 100)), {.scale = 8});
 - **Each color can be more or less transparent,** for glass, smoke or a soft edge. `opacity` says it for the
   first of them, from 0 to 255, and those after them are opaque. An image takes less time without it.
 - **Other colors** need no other pixels. They can be in another palette, or be written into the same one:
-  `has_changed()` looks at them. So all that has one flashes, or it gets dark, or water flows.
+  `has_changed()` looks at them. So all that has one flashes, or it gets dark, or water flows. Write them
+  before `begin()`, and not between `draw()` and the last `render()` of a picture.
+- **Up to 8 palettes** in a picture take next to no time to look at. With more than that by turns it may look
+  at all of the colors for each image, which takes some 10 μs for 256 of them.
 
 ## Where it is
 
@@ -240,8 +243,8 @@ with open("picture.ppm", "wb") as file:
 ```
 
 - **`Image`** takes pixels of four bytes, as `png.decode()` gives them. With `holes=True` those that are less
-  than half opaque are left out. With `palette=` they are the numbers of its colors, which have four bytes each,
-  and `with_palette()` is the same image in other colors.
+  than half opaque are left out. With `palette=` they are the numbers of its colors, which have four bytes each
+  (there can be fewer than its bits can say), and `with_palette()` is the same image in other colors.
 - **`picture()`** gives all of it with a byte for each color, and `render()` one strip as a microcontroller has it.
 - **Over a 3D picture:** make the renderer with `background=None`, and give `picture()` or `render()` that of a
   `render3d.Renderer`.

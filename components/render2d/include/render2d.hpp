@@ -229,7 +229,7 @@ private:
     Palette palette{};
     uint64_t sum{0};
   };
-  std::array<Known, 4> known_{};
+  std::array<Known, 8> known_{};
   size_t next_known_{0};
   size_t things_used_{0}, corners_used_{0}, letters_used_{0};
   Counts counts_{};

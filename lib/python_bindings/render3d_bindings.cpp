@@ -317,9 +317,10 @@ void bind_render3d(py::module &m) {
            py::arg("holes") = false, py::arg("palette") = py::none(), py::arg("bits") = 8,
            "pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() "
            "gives them. holes: leave out those that are less than half opaque. palette: up to 256 "
-           "colors, four such bytes for each, of which those are always left out. Then pixels are "
-           "the numbers of them, a byte each, or with bits=4 and up to 16 colors two in a byte, "
-           "the left one in its upper half, and without a gap between the rows.")
+           "colors, four such bytes for each, of which those are always left out; those that there "
+           "are not are black. Then pixels are the numbers of them, a byte each, or with bits=4 "
+           "and up to 16 colors two in a byte, the left one in its upper half, and without a gap "
+           "between the rows.")
       .def("with_palette", &with_palette, py::arg("palette"),
            "The same texture with other colors. It takes no pixels of its own.")
       .def_property_readonly("width", [](const Texture &t) { return t.look.width(); })
