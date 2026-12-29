@@ -379,6 +379,11 @@ they use types it registers, such as `Logger.Verbosity`, `UdpSocket` and
   (`Box2d`, `Frame3d`, ...) and float (`Box2f`, `Frame3f`, ...), `distance()`,
   `signed_distance()`, `are_apart()` and `contacts()`. Points are `(x, y)` or
   `(x, y, z)` tuples.
+- [render2d_bindings.cpp](./python_bindings/render2d_bindings.cpp)
+  (`py_init_render2d`): the `render2d` component, in its own submodule
+  (`espp.render2d`). The C++ classes look at pixels, tiles and fonts that the caller
+  owns; here they are copied, and kept alive until the next picture begins. Frames and
+  shapes are those of `espp.collision` (`Frame2f`, `Box2f`, ...), and pictures are `bytes`.
 - [render3d_bindings.cpp](./python_bindings/render3d_bindings.cpp)
   (`py_init_render3d`): the `render3d`, `gltf` and `png` components, each in its own
   submodule (`espp.render3d`, `espp.gltf`, `espp.png`). The C++ classes look at

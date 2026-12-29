@@ -43,6 +43,7 @@ STUB_FILES = [
     "_espp/gltf.pyi",
     "_espp/linkage.pyi",
     "_espp/png.pyi",
+    "_espp/render2d.pyi",
     "_espp/render3d.pyi",
     "_espp/stream_frame.pyi",
     "_espp/wdi.pyi",

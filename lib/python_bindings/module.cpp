@@ -47,6 +47,10 @@ void py_init_workspace(py::module &m);
 // Hand-written bindings for the collision component: the espp.collision submodule (shapes, frames,
 // distance() and are_apart(), in 2D and 3D); templates again (see collision_bindings.cpp).
 void py_init_collision(py::module &m);
+// Hand-written bindings for the render2d component: the espp.render2d submodule (looks at what
+// python owns, which has to be kept alive; see render2d_bindings.cpp). Runs after
+// py_init_collision, whose frames and shapes it takes.
+void py_init_render2d(py::module &m);
 // Hand-written bindings for the components that draw in 3D: the espp.render3d, espp.gltf and
 // espp.png submodules (spans into what python owns, which has to be kept alive; see
 // render3d_bindings.cpp). Runs after py_init_collision, whose frames and shapes they take.
@@ -72,6 +76,7 @@ PYBIND11_MODULE(_espp, m) {
   py_init_linkage(m);
   py_init_workspace(m);
   py_init_collision(m);
+  py_init_render2d(m);
   py_init_render3d(m);
 
   // Stop the threads of every live Task / Timer / TrajectoryPlanner / ... before the interpreter

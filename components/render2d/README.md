@@ -21,6 +21,7 @@ which of them nothing has changed, so that those need neither be made nor sent.
   - [On two cores](#on-two-cores)
   - [What it costs](#what-it-costs)
   - [What it does not do](#what-it-does-not-do)
+  - [Python](#python)
   - [Example](#example)
 
 <!-- markdown-toc end -->
@@ -168,6 +169,35 @@ and 112 bytes for each thing there is room for (`Config::max_things`). `render()
   other colors for an image.
 - **It loads no files.** The [`png`](../png) component reads pictures.
 - **Only RGB565,** and what is half transparent has 32 steps.
+
+## Python
+
+The `espp` package has it in `espp.render2d`. It is the same code, so one can see what a display will show
+before there is one. (Only a pixel here and there may be another, as numbers are not rounded quite the same
+everywhere.)
+
+```python
+from espp import collision, png, render2d
+
+with open("rocket.png", "rb") as file:
+    rocket = render2d.Image(*png.decode(file.read()), holes=True)
+
+renderer = render2d.Renderer(320, 240)
+renderer.begin()
+renderer.draw(rocket, collision.Frame2f((200, 70), yaw=0.4), scale=2)
+renderer.draw(collision.Ball2f(radius=11), collision.Frame2f((90, 120)), color=render2d.rgb565(230, 80, 60))
+renderer.draw_text("SCORE 100", (8, 8), size=2)
+with open("picture.ppm", "wb") as file:
+    file.write(b"P6 320 240 255\n" + renderer.picture())
+```
+
+- **`Image`** takes pixels of four bytes, as `png.decode()` gives them. With `holes=True` those that are less
+  than half opaque are left out.
+- **`picture()`** gives all of it with a byte for each color, and `render()` one strip as a microcontroller has it.
+- **Over a 3D picture:** make the renderer with `background=None`, and give `picture()` or `render()` that of a
+  `render3d.Renderer`.
+- **`has_changed()`** works as above. Keep the images, maps and fonts that you draw again and do not make
+  them anew for each picture, or all strips count as changed.
 
 ## Example
 
