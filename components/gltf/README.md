@@ -79,10 +79,12 @@ model.load(file, {.largest_texture = 128, .texture_bits = 8});
 | 8, for up to 256 colors | 16.5 KB | the same, or next to it |
 | 4, for up to 16 colors | 8 KB | mostly good, but what goes evenly from one color to another gets steps, and a small spot may lose its color |
 
-A texture that has no more colors than that stays as it is, and one for which fewer bits do as well has fewer. It takes
-some 20 ms more to load one of 128 x 128, and meanwhile 12 KB and 4 bytes for each color that it has: for most that is no
-more than what it takes to decode the picture, but for one with very many colors it can be.
+A texture that has no more colors than that stays as it is, and one for which fewer bits do as well has fewer.
 [What that means for drawing](../render3d#what-it-costs) is little.
+
+It takes 10 to 20 ms more to load one of 128 x 128. To find its colors takes 12 KB and 4 bytes for each of them, and then
+the new pixels are beside the old ones for a moment. For most textures of 128 x 128 that is no more than what it takes to
+decode the picture. A larger one, or one with very many colors, can need more memory for that than with 16 bits.
 
 ## What it does not read
 
