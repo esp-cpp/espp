@@ -6,7 +6,7 @@
 //   espp.render3d: Renderer, Camera, Mesh, Texture, Counts, rgb565(), and make_box(), make_ball(),
 //                  make_capsule(), make_floor(), make_shape()
 //   espp.gltf:     Model, Part, Counts, load(), load_file()
-//   espp.png:      Info, info(), decode()
+//   espp.png:      Info, info(), decode(), decode_indices()
 //
 // Points are (x, y, z) tuples, and frames are espp.collision.Frame3f: what is drawn at one collides
 // there as well. Pictures are bytes. What cannot be read raises, as there is no Result to look at.
@@ -560,12 +560,16 @@ Picture picture_from(const Decoded &decoded) {
   }
 }
 
-gltf::Model::Config config_of(int largest_texture, float scale, bool to_middle,
+gltf::Model::Config config_of(int largest_texture, int texture_bits, float scale, bool to_middle,
                               std::optional<size_t> most_bytes, int largest_picture,
                               const DecodePicture &decode_picture) {
   if (!std::isfinite(scale) || scale == 0)
     throw std::invalid_argument("the scale has to be a number, and not 0");
+  if (texture_bits != 16 && texture_bits != 8 && texture_bits != 4)
+    throw std::invalid_argument(
+        fmt::format("a pixel of a texture has 16 bits, or 8 or 4, and not {}", texture_bits));
   gltf::Model::Config config{.largest_texture = largest_texture,
+                             .texture_bits = texture_bits,
                              .scale = scale,
                              .to_middle = to_middle,
                              .largest_picture = largest_picture};
@@ -691,7 +695,10 @@ void bind_gltf(py::module &m) {
 
   constexpr const char *kLoad =
       "largest_texture: how many pixels a texture has at the most each way: a power of two up to "
-      "256, or the next one below. scale: how much larger it is than in the file; below 0 mirrors "
+      "256, or the next one below. texture_bits: how many each of them may take: 16, or 8 or 4 "
+      "with "
+      "a palette for each texture, of the 256 or 16 colors that do best for it. scale: how much "
+      "larger it is than in the file; below 0 mirrors "
       "it. to_middle: whether to put its middle at its origin. "
       "most_bytes: how much memory it may take. largest_picture: how many pixels a picture in the "
       "file may have each way. decode_picture: for pictures that are not PNG: it is given the "
@@ -700,40 +707,81 @@ void bind_gltf(py::module &m) {
       "ValueError for what cannot be read, and MemoryError for what is too large.";
   m.def(
       "load",
-      [](const py::buffer &data, int largest_texture, float scale, bool to_middle,
+      [](const py::buffer &data, int largest_texture, int texture_bits, float scale, bool to_middle,
          std::optional<size_t> most_bytes, int largest_picture,
          const DecodePicture &decode_picture) {
         auto model = std::make_shared<Model>();
-        check(
-            model->load(Data(data).view(), config_of(largest_texture, scale, to_middle, most_bytes,
-                                                     largest_picture, decode_picture)),
-            "the data");
+        check(model->load(Data(data).view(),
+                          config_of(largest_texture, texture_bits, scale, to_middle, most_bytes,
+                                    largest_picture, decode_picture)),
+              "the data");
         return model;
       },
-      py::arg("data"), py::kw_only(), py::arg("largest_texture") = 128, py::arg("scale") = 1.0f,
-      py::arg("to_middle") = false, py::arg("most_bytes") = py::none(),
-      py::arg("largest_picture") = 4096, py::arg("decode_picture") = py::none(),
+      py::arg("data"), py::kw_only(), py::arg("largest_texture") = 128,
+      py::arg("texture_bits") = 16, py::arg("scale") = 1.0f, py::arg("to_middle") = false,
+      py::arg("most_bytes") = py::none(), py::arg("largest_picture") = 4096,
+      py::arg("decode_picture") = py::none(),
       (std::string("Read the bytes of a file, with all that it needs in it. ") + kLoad).c_str());
   m.def(
       "load_file",
-      [](const std::filesystem::path &path, int largest_texture, float scale, bool to_middle,
-         std::optional<size_t> most_bytes, int largest_picture,
+      [](const std::filesystem::path &path, int largest_texture, int texture_bits, float scale,
+         bool to_middle, std::optional<size_t> most_bytes, int largest_picture,
          const DecodePicture &decode_picture) {
         auto model = std::make_shared<Model>();
-        const auto result =
-            model->load_file(path.string(), config_of(largest_texture, scale, to_middle, most_bytes,
-                                                      largest_picture, decode_picture));
+        const auto result = model->load_file(
+            path.string(), config_of(largest_texture, texture_bits, scale, to_middle, most_bytes,
+                                     largest_picture, decode_picture));
         if (result == gltf::Result::NoFile)
           raise_no_file(path);
         check(result, py::str(py::repr(py::str(py::cast(path)))));
         return model;
       },
-      py::arg("path"), py::kw_only(), py::arg("largest_texture") = 128, py::arg("scale") = 1.0f,
-      py::arg("to_middle") = false, py::arg("most_bytes") = py::none(),
-      py::arg("largest_picture") = 4096, py::arg("decode_picture") = py::none(),
+      py::arg("path"), py::kw_only(), py::arg("largest_texture") = 128,
+      py::arg("texture_bits") = 16, py::arg("scale") = 1.0f, py::arg("to_middle") = false,
+      py::arg("most_bytes") = py::none(), py::arg("largest_picture") = 4096,
+      py::arg("decode_picture") = py::none(),
       (std::string("Read a .glb or .gltf file, and what it refers to beside it. ") + kLoad +
        " A file that cannot be read raises what open() does.")
           .c_str());
+}
+
+/// Raise what a picture that is not Result::Good is.
+void check(png::Result result) {
+  switch (result) {
+  case png::Result::Good:
+    return;
+  case png::Result::NotPng:
+    throw std::invalid_argument("this is no PNG");
+  case png::Result::Unsupported:
+    throw std::invalid_argument("it is interlaced, or larger than 32767 pixels");
+  case png::Result::NoMemory:
+    throw std::bad_alloc();
+  default:
+    throw std::invalid_argument("it is damaged");
+  }
+}
+/// A picture's width and height, the numbers of its colors, and those.
+std::optional<std::tuple<int, int, py::bytes, py::bytes>> decode_indices(const py::buffer &data) {
+  const Data file(data);
+  const auto info = png::info(file.view());
+  const auto palette = png::palette(file.view());
+  std::string indices;
+  const auto result = png::decode_indices(file.view(), [&](int, Bytes row) {
+    indices.append(reinterpret_cast<const char *>(row.data()), row.size());
+    return true;
+  });
+  if (!palette) { // (if that is all that it lacks)
+    check(png::decode(file.view(), [](int, Bytes) { return true; }));
+    return std::nullopt;
+  }
+  check(result);
+  std::vector<uint8_t> colors(4 * palette->count);
+  for (size_t i = 0; i < palette->count; i++) {
+    espp::py_detail::to_rgb(palette->colors[i], &colors[4 * i]);
+    colors[4 * i + 3] = palette->opacity[i];
+  }
+  return std::make_tuple(info->width, info->height, py::bytes(indices),
+                         py::bytes(reinterpret_cast<const char *>(colors.data()), colors.size()));
 }
 
 void bind_png(py::module &m) {
@@ -758,23 +806,18 @@ void bind_png(py::module &m) {
           pixels.append(reinterpret_cast<const char *>(row.data()), row.size());
           return true;
         });
-        switch (result) {
-        case png::Result::Good:
-          break;
-        case png::Result::NotPng:
-          throw std::invalid_argument("this is no PNG");
-        case png::Result::Unsupported:
-          throw std::invalid_argument("it is interlaced, or larger than 32767 pixels");
-        case png::Result::NoMemory:
-          throw std::bad_alloc();
-        default:
-          throw std::invalid_argument("it is damaged");
-        }
+        check(result);
         return std::make_tuple(info->width, info->height, py::bytes(pixels));
       },
       py::arg("data"),
       "Decode a picture: its width, its height, and red, green, blue and how opaque it is for each "
       "pixel, a byte each. Raises ValueError for what cannot be read.");
+  m.def(
+      "decode_indices", &decode_indices, py::arg("data"),
+      "Decode a picture that has a palette: its width, its height, the number of the color of each "
+      "pixel, a byte each, and the colors, red, green, blue and how opaque, a byte each, as a "
+      "display takes them. render2d.Image and render3d.Texture take the last two as pixels and "
+      "palette. None if it has no palette. Raises ValueError for what cannot be read.");
 }
 } // namespace
 

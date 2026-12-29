@@ -12,6 +12,7 @@ component draws.
   system, and `draw()` it. Its `Part` are the pieces that look the same all over.
 * Textures are made as small as you like, and to be of a power of two pixels each way. PNG
   pictures are read by the :doc:`png <png>` component, and others by a function of yours.
+  They can have a palette each, which takes a half or a quarter of the memory.
 * It keeps the places that the file gives things, so a model of many pieces comes out as one.
 
 From Python (the `espp` package) this is `espp.gltf`. `python/render_model.py` draws a model

@@ -13,6 +13,7 @@ where there is no room for all of it. It needs no other library.
 
 - [PNG Component](#png-component)
   - [A picture](#a-picture)
+  - [With its palette](#with-its-palette)
   - [What it reads](#what-it-reads)
   - [What it costs](#what-it-costs)
   - [Example](#example)
@@ -39,6 +40,39 @@ Whether a file is damaged may show only at its end, so what the rows were used f
 when the result is `Good`. What it is given can be anything: that does no harm, and nor does too
 little memory (`Result::NoMemory`). A small file can have a very large picture in it, so where that
 matters look at its `info()` first.
+
+## With its palette
+
+A picture with few colors is mostly saved with a palette, and its pixels are the numbers of those. `render2d::Image`
+and `render3d::Texture` can take it like that, which needs a half or a quarter of the memory:
+
+```cpp
+const auto info = espp::png::info(file);
+const auto palette = espp::png::palette(file); // nothing if it has none
+std::vector<uint8_t> indices;
+if (info && palette &&
+    espp::png::decode_indices(file, [&](int, std::span<const uint8_t> row) {
+      indices.insert(indices.end(), row.begin(), row.end());
+      return true;
+    }) == espp::png::Result::Good) {
+  // (it looks at the indices and the palette, which have to stay there)
+  const espp::render2d::Image image{
+      .width = info->width,
+      .height = info->height,
+      .indices = indices.data(),
+      .palette = {.colors = palette->colors,
+                  .opacity = std::span(palette->opacity).first(palette->opacities)}};
+  renderer.draw(image, frame);
+}
+```
+
+- **With no more than 16 colors** (`palette->count`) `decode_indices(file, row, 4)` puts two pixels into a byte. Each
+  row begins with a new one, so the image takes `.bits = 4` and `.stride = (info->width + 1) / 2 * 2`.
+- **`opacities`** is how many of the first colors it takes to have all that are not opaque. Most programs put those
+  first. An image without any is drawn faster.
+- **Gray pictures** of up to 8 bits have a palette too, of all their grays.
+- A picture without a palette is `Result::Unsupported`. Most programs that paint can save one with a palette, and choose
+  the colors for that. For the textures of a model [`gltf`](../gltf) does that by itself.
 
 ## What it reads
 
