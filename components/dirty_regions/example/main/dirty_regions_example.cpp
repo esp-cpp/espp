@@ -60,6 +60,8 @@ extern "C" void app_main(void) {
       const int64_t start = esp_timer_get_time();
       const auto regions = dirty.take(strip, pixels); // only what is not as in the last picture
       time += esp_timer_get_time() - start;
+      // (This is sent when the call returns. A display on SPI is still being sent to then: draw the
+      // next strip into a second buffer, and change to it only if there were regions)
       for (const auto &region : regions)
         send(region);
       regions_sent += regions.size();

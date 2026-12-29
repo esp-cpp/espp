@@ -55,7 +55,7 @@ constexpr auto kKeys = [] {
 }();
 
 /// The checksum of some lines of 16 pixels, `stride` of two pixels from one to the next. That of
-/// others is the same in 1 of 4 billion cases.
+/// others is the same in about 1 of 4 billion cases.
 ESPP_DIRTY_REGIONS_NOINLINE uint32_t sum_of(const TwoPixels *two, size_t stride, int lines) {
   static_assert(kWords == 8);
   uint64_t sum = 0;

@@ -113,7 +113,7 @@ background that scrolls, there is nothing to gain.
   `forget()` now and then.
 - **Pixels are RGB565**, 2 bytes each, and a picture has up to 2048 x 2048 of them.
 - **Regions begin and end at multiples of** 16 columns, and of 8 lines from the first one of their
-  strip, or at the edge of the picture. That suits displays that only take even places, if the lines of a
+  strip, or at the edge of the picture or of the strip. That suits displays that only take even places, if the lines of a
   strip are even too.
 - **Not in an interrupt:** on an ESP32-S3 it uses the vector registers. A task that does stays on the core that
   it is on from then, as it does with floating point numbers.

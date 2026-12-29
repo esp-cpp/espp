@@ -88,8 +88,10 @@ other. For a display on SPI they have to be in memory that DMA reaches:
 
 ```cpp
 uint16_t *pixels[2]; // each heap_caps_malloc(renderer.strip_pixels() * 2, MALLOC_CAP_DMA)
-for (size_t strip = 0; strip < renderer.strips(); strip++) {
-  uint16_t *to = pixels[strip % 2];
+size_t next = 0;     // goes on from one picture to the next
+// for each picture, after begin() and draw():
+for (size_t strip = 0; strip < renderer.strips(); strip++, next ^= 1) {
+  uint16_t *to = pixels[next];
   renderer.render(strip, {to, renderer.strip_pixels()}, depths);
   const int y = renderer.first_line(strip), lines = renderer.lines(strip);
   board.write_lcd_lines(0, y, 319, y + lines - 1, reinterpret_cast<uint8_t *>(to), 0);
