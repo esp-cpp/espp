@@ -213,6 +213,276 @@ TEST_CASE("shapes cover as much of each pixel as they should") {
   CHECK(seen > static_cast<size_t>(30 * kTimes));
 }
 
+namespace {
+/// How far a shape is from what it should be at most, of 32, and how many pixels are off by more
+/// than 2.
+struct Off {
+  int most{0}, count{0};
+};
+Off compare(Renderer &renderer, const std::vector<Vector> &points, float radius) {
+  const Picture picture = picture_of(renderer);
+  std::vector<Point> corners;
+  std::transform(points.begin(), points.end(), std::back_inserter(corners),
+                 [](const Vector &point) {
+                   return Point{point.x(), point.y()};
+                 });
+  Off off;
+  for (int y = 0; y < picture.height; y++)
+    for (int x = std::min(y & 7, kEach - 1); x < picture.width; x += kEach) {
+      const double away = distance_to_hull(corners, {x + 0.5, y + 0.5}) - double{radius};
+      const int expected = static_cast<int>(std::lround(std::clamp(0.5 - away, 0.0, 1.0) * 32));
+      const int by = std::abs(white(picture.at(x, y)) - expected);
+      off.most = std::max(off.most, by);
+      off.count += by > 2 ? 1 : 0;
+    }
+  return off;
+}
+} // namespace
+
+TEST_CASE("points on a line and on the sides of a polygon do no harm") {
+  Random random(8);
+  const render2d::Paint paint{.color = 0xffff};
+  Renderer renderer({.width = 64, .height = 64, .strip_height = 64});
+  std::vector<uint16_t> buffer(renderer.strip_pixels());
+  SUBCASE("all on a line") { // (these were too many for the room that there is)
+    std::vector<Vector> points;
+    for (int i = 0; i < 16; i++)
+      points.push_back(Vector(-16.3721657f, 29.1073456f) +
+                       (Vector(-7.72563934f, 66.6834488f) - Vector(-16.3721657f, 29.1073456f)) *
+                           (static_cast<float>(i) / 15));
+    renderer.begin();
+    renderer.draw(collision::Hull2<float>{.points = points, .radius = 2}, frame_at(40, 0), paint);
+    CHECK(renderer.render(0, buffer));
+    for (int run = 0; run < 3000 * kTimes; run++) {
+      const Vector from(random.from(0, 64), random.from(0, 64)),
+          to(random.from(0, 64), random.from(0, 64));
+      const int count = 9 + random.up_to(7);
+      points.clear();
+      for (int i = 0; i < count; i++)
+        points.push_back(from +
+                         (to - from) * (static_cast<float>(i) / static_cast<float>(count - 1)));
+      renderer.begin();
+      renderer.draw(collision::Hull2<float>{.points = points, .radius = 2}, {}, paint);
+      REQUIRE(renderer.render(0, buffer));
+      if (run % 100 != 0)
+        continue;
+      const Off off = compare(renderer, {from, to}, 2);
+      CHECK(off.most <= 2);
+    }
+  }
+  SUBCASE("nearly on a line, in any order") {
+    for (int run = 0; run < (kEach == 1 ? 400 : 8); run++) { // (what is right takes long to find)
+      const float angle = random.one_in(3) ? 1.5707963f : random.from(0, 6.3f),
+                  thick = std::pow(10.0f, random.from(-6, 0));
+      const Vector along(std::cos(angle), std::sin(angle));
+      std::vector<Vector> points;
+      const float size = random.one_in(4) ? 0.001f : 28;
+      for (int i = 3 + random.up_to(13); i > 0; i--)
+        points.push_back(Vector(32, 32) + along * random.from(-size, size) +
+                         along.perpendicular() * random.from(-thick, thick));
+      const float radius = random.one_in(2) ? random.from(0.5f, 6) : random.from(0, 0.5f);
+      renderer.begin();
+      renderer.draw(collision::Hull2<float>{.points = points, .radius = radius}, {}, paint);
+      const Off off = compare(renderer, points, radius);
+      CAPTURE(run);
+      CAPTURE(thick);
+      CAPTURE(radius);
+      CHECK(off.most <= 2);
+    }
+  }
+  SUBCASE("on the sides") {
+    for (int run = 0; run < 20 * kTimes; run++) {
+      // a triangle or a turned square, with some points on each side
+      const int corners = 3 + run % 3, between = 1 + random.up_to(corners == 5 ? 1 : 2);
+      const float turned = random.from(0, 6), radius = run % 2 == 0 ? 0 : random.from(0.5f, 8);
+      std::vector<Vector> real, all;
+      for (int i = 0; i < corners; i++) {
+        const float angle =
+            turned + 6.2831853f * static_cast<float>(i) / static_cast<float>(corners);
+        real.push_back(Vector(32 + 18 * std::cos(angle), 32 + 18 * std::sin(angle)));
+      }
+      for (size_t i = 0; i < real.size(); i++)
+        for (int k = 0; k <= between; k++)
+          all.push_back(real[i] + (real[(i + 1) % real.size()] - real[i]) *
+                                      (static_cast<float>(k) / static_cast<float>(between + 1)));
+      renderer.begin();
+      CHECK(renderer.draw(collision::Hull2<float>{.points = all, .radius = radius}, {}, paint));
+      const Off off = compare(renderer, real, radius);
+      CAPTURE(run);
+      CHECK(off.most <= 2);
+    }
+  }
+}
+
+TEST_CASE("small dots, and lines along the pixels, far from the corner of the picture") {
+  Random random(9);
+  Renderer renderer({.width = 2048, .height = 16, .strip_height = 16});
+  std::vector<uint16_t> buffer(renderer.strip_pixels());
+  const auto level = [&](int x, int y) {
+    return x < 0 || y < 0 || x > 2047 || y > 15 ? 0
+                                                : white(buffer[static_cast<size_t>(y * 2048 + x)]);
+  };
+  size_t wrong = 0;
+  for (int run = 0; run < 200 * kTimes; run++) {
+    const Vector at(random.from(300, 2000), random.from(4, 12));
+    const float radius = random.from(0.1f, 0.45f);
+    renderer.begin();
+    renderer.draw(collision::Ball2<float>{.radius = radius}, render2d::frame_at(at), {});
+    REQUIRE(renderer.render(0, buffer));
+    const int x = static_cast<int>(at.x()), y = static_cast<int>(at.y());
+    for (int dy = -1; dy <= 1; dy++)
+      for (int dx = -1; dx <= 1; dx++) {
+        const double away = std::hypot(x + dx + 0.5 - at.x(), y + dy + 0.5 - at.y()) - radius;
+        const double expected = std::clamp(0.5 - away, 0.0, 1.0) * 32;
+        wrong += std::abs(level(x + dx, y + dy) - expected) > 2 ? 1 : 0;
+      }
+  }
+  CHECK(wrong == 0);
+  for (int run = 0; run < 200 * kTimes; run++) {
+    const float from = random.from(300, 1000), to = random.from(1010, 2000);
+    renderer.begin();
+    renderer.draw_line(Vector(to, 8.5f), Vector(from, 8.5f), 2, {});
+    REQUIRE(renderer.render(0, buffer));
+    for (const auto &[end, way] : {std::pair(from, -1.0), std::pair(to, 1.0)}) {
+      const int x = static_cast<int>(end);
+      for (int dx = -3; dx <= 3; dx++) {
+        const double away = (x + dx + 0.5 - double{end}) * way - 1;
+        const double expected = std::clamp(0.5 - away, 0.0, 1.0) * 32;
+        wrong += std::abs(level(x + dx, 8) - expected) > 2 ? 1 : 0;
+      }
+    }
+  }
+  CHECK(wrong == 0);
+}
+
+TEST_CASE("images have all of their rows and columns, however they are turned") {
+  // Turned by quarters their rims are right on the middle of pixels
+  for (const int size : {15, 16}) {
+    const std::vector<uint16_t> pixels(static_cast<size_t>(size * size), 0x07e0);
+    const Image image{.pixels = pixels.data(), .width = size, .height = size};
+    const std::vector<uint8_t> tile{0};
+    for (const float scale : {1.0f, 2.0f, 3.0f, 1.5f}) {
+      for (int quarter = 0; quarter < 4; quarter++) {
+        for (int flips = 0; flips < 4; flips++) {
+          CAPTURE(size);
+          CAPTURE(scale);
+          CAPTURE(quarter);
+          CAPTURE(flips);
+          const float large = static_cast<float>(size) * scale;
+          if (large != std::floor(large))
+            continue;
+          // four side by side, and one tile map
+          Renderer renderer({.width = 220, .height = 70, .strip_height = 70});
+          for (const float half : {0.0f, 0.5f}) {
+            renderer.begin();
+            for (int i = 0; i < 4; i++)
+              renderer.draw(image,
+                            frame_at(30 + half + large * static_cast<float>(i), 32 + half,
+                                     1.5707963f * static_cast<float>(quarter)),
+                            {.scale = scale, .flip_x = flips % 2 == 1, .flip_y = flips / 2 == 1});
+            const Picture picture = picture_of(renderer);
+            const auto whole = static_cast<long>(large);
+            CHECK(std::count(picture.pixels.begin(), picture.pixels.end(), 0x07e0) ==
+                  4 * whole * whole);
+            const auto line = picture.pixels.begin() + 32 * 220;
+            const auto first = std::find(line, line + 220, 0x07e0);
+            // (it begins at the same one whichever way it is turned)
+            CHECK(first - line == std::lround(std::ceil(30 + half - large / 2 - 0.5f)));
+            CHECK(std::all_of(first, first + 4 * whole, [](uint16_t color) { return color != 0; }));
+          }
+          if (flips == 0) {
+            renderer.begin({.at = Vector(10, 10),
+                            .on = Vector(60, 35),
+                            .zoom = scale,
+                            .angle = 1.5707963f * static_cast<float>(quarter)});
+            renderer.draw(
+                {.tiles = tile,
+                 .columns = 1,
+                 .rows = 1,
+                 .sheet = image,
+                 .tile_width = size,
+                 .tile_height = size},
+                Vector(10 - static_cast<float>(size) / 2, 10 - static_cast<float>(size) / 2));
+            const Picture picture = picture_of(renderer);
+            const auto whole = static_cast<long>(large);
+            CHECK(std::count(picture.pixels.begin(), picture.pixels.end(), 0x07e0) ==
+                  whole * whole);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("a very large image does not drift") {
+  std::vector<uint16_t> pixels(64);
+  for (size_t i = 0; i < pixels.size(); i++)
+    pixels[i] = static_cast<uint16_t>(i + 1);
+  Renderer renderer({.width = 2048, .height = 1, .strip_height = 1});
+  for (const float scale : {31.7f, 32.0f, 30.1f}) {
+    renderer.begin();
+    CHECK(renderer.draw(Image{.pixels = pixels.data(), .width = 64, .height = 1},
+                        frame_at(32 * scale, 0), {.scale = scale}));
+    const Picture picture = picture_of(renderer);
+    int wrong = 0;
+    for (int x = 0; x < 2048; x++) {
+      const double u = (x + 0.5) / double{scale}, off = 0.6 / double{scale}; // of a pixel
+      const auto is = [&](double at) {
+        return picture.at(x, 0) == (at >= 0 && at < 64 ? static_cast<int>(at) + 1 : 0);
+      };
+      wrong += is(u) || is(u - off) || is(u + off) ? 0 : 1;
+    }
+    CHECK(wrong == 0);
+  }
+}
+
+TEST_CASE("a small tile map that repeats goes with the camera") {
+  // As it is with a slight zoom or turn, and far from where it begins
+  std::vector<uint16_t> pixels(16 * 16);
+  for (size_t i = 0; i < pixels.size(); i++)
+    pixels[i] = static_cast<uint16_t>(i + 1);
+  const std::vector<uint8_t> tiles{0};
+  const TileMap map{.tiles = tiles,
+                    .columns = 1,
+                    .rows = 1,
+                    .sheet = {.pixels = pixels.data(), .width = 16, .height = 16},
+                    .repeat = true};
+  Random random(10);
+  size_t wrong = 0, all = 0;
+  for (int run = 0; run < 20 * kTimes; run++) {
+    const Camera camera{.at = Vector(random.from(-3000, 3000), random.from(-3000, 3000)),
+                        .on = Vector(random.from(0, 200), random.from(0, 60)),
+                        .zoom = run % 3 == 0 ? 1 : 1 + random.from(-0.008f, 0.008f),
+                        .angle = run % 3 == 1 ? 0 : random.from(-0.008f, 0.008f)};
+    Renderer renderer({.width = 200, .height = 60, .strip_height = 60});
+    renderer.begin(camera);
+    REQUIRE(renderer.draw(map));
+    const Picture picture = picture_of(renderer);
+    for (int y = 0; y < picture.height; y++)
+      for (int x = std::min(y & 7, kEach - 1); x < picture.width; x += kEach) {
+        const Point world = to_world(camera, {x + 0.5, y + 0.5});
+        bool right = false;
+        for (const double du : {-0.6, -0.12, 0.0, 0.12, 0.6}) // (upright it goes to whole pixels)
+          for (const double dv : {-0.6, -0.12, 0.0, 0.12, 0.6}) {
+            const auto part = [](double v) {
+              return static_cast<int>(v - std::floor(v / 16) * 16) % 16;
+            };
+            right = right || picture.at(x, y) == 1 + part(world.y + dv) * 16 + part(world.x + du);
+          }
+        wrong += right ? 0 : 1;
+        all++;
+      }
+  }
+  CAPTURE(all);
+  CHECK(wrong == 0);
+  // and endlessly far
+  Renderer renderer({.width = 40, .height = 40, .strip_height = 40, .background = 0});
+  renderer.begin({.at = Vector(5e6f, -3e6f)});
+  CHECK(renderer.draw(map));
+  const Picture picture = picture_of(renderer);
+  CHECK(std::count(picture.pixels.begin(), picture.pixels.end(), 0) == 0);
+}
+
 TEST_CASE("images show the pixel that is there") {
   Random random(2);
   // each pixel of the image has another color, none of them 0, which is the background
@@ -379,7 +649,7 @@ TEST_CASE("a color that is left out, and what is half transparent") {
       else if (way == 1)
         CHECK(renderer.draw(image, middle, {.flip_x = true, .opacity = opacity}));
       else
-        CHECK(renderer.draw(map, {}, opacity));
+        CHECK(renderer.draw(map, {}, {.opacity = opacity}));
       const Picture picture = picture_of(renderer);
       int off = 0;
       for (int y = 0; y < 63; y++)
@@ -446,6 +716,24 @@ TEST_CASE("text") {
     CHECK(wrong == 0);
     CHECK(covered > 40 * size * size);
   }
+  // a font of its own: 3 pixels wide, from the last letter of ASCII to the first two beyond. What
+  // is right of those 3 pixels does not count
+  const std::vector<uint8_t> lines{0x00, 0x00, 0x40, 0x80, 0x5f, 0xff};
+  const render2d::Font font{.lines = lines, .width = 3, .height = 2, .first = '\x7f'};
+  renderer.begin();
+  CHECK(renderer.draw_text("\x81\x80", Vector(1, 1), {}, 1, font));
+  const Picture own = picture_of(renderer);
+  const std::array<std::string, 2> expected{".#..#..", "####..."};
+  for (int y = 0; y < 2; y++)
+    for (int x = 0; x < 7; x++)
+      CHECK((own.at(x + 1, y + 1) != 0) ==
+            (expected[static_cast<size_t>(y)][static_cast<size_t>(x)] == '#'));
+  // one that is longer than any picture
+  Renderer endless({.width = 40, .height = 10, .strip_height = 10, .max_letters = 3000});
+  endless.begin();
+  CHECK(endless.draw_text(std::string(2999, '#'), Vector(-15000, 0), {}));
+  const Picture ticker = picture_of(endless);
+  CHECK(std::count(ticker.pixels.begin(), ticker.pixels.end(), 0) < 400);
   renderer.begin();
   CHECK_FALSE(renderer.draw_text("", {}, {}));
   CHECK_FALSE(renderer.draw_text("a", {}, {}, 0));
@@ -495,7 +783,7 @@ struct Scene {
                        .sheet = image,
                        .empty = 1,
                        .repeat = repeat},
-                      frame.origin, paint.opacity);
+                      frame.origin, {.scale = size > 12 ? 1 : 1.3f, .opacity = paint.opacity});
       };
     case 2:
       return [=](Renderer &renderer) {
@@ -614,14 +902,17 @@ TEST_CASE("each thing that is changed counts") {
   const auto draw = [](auto what, const Frame &at, auto how) -> Draw {
     return [=](Renderer &renderer) { renderer.draw(what, at, how); };
   };
-  const auto tile = [](const TileMap &what, const Vector &at, float opacity) -> Draw {
-    return [=](Renderer &renderer) { renderer.draw(what, at, opacity); };
+  const auto tile = [](const TileMap &what, const Vector &at, float opacity,
+                       float scale = 1) -> Draw {
+    return
+        [=](Renderer &renderer) { renderer.draw(what, at, {.scale = scale, .opacity = opacity}); };
   };
   const auto text = [](const std::string &what, const Vector &at, const render2d::Paint &paint,
                        int size, const render2d::Font *font) -> Draw {
     return [=](Renderer &renderer) { renderer.draw_text(what, at, paint, size, *font); };
   };
-  static const render2d::Font same_font = render2d::kSmallFont;
+  render2d::Font other_font = render2d::kSmallFont;
+  other_font.first = '!';
   const render2d::Paint paint{.color = 0x1234, .opacity = 0.5f};
   const Box2<float> box{.half = Vector(5, 5), .radius = 2};
   const std::vector<std::vector<Draw>> alternatives{
@@ -639,7 +930,8 @@ TEST_CASE("each thing that is changed counts") {
        draw(with(image, [](auto &v) { v.transparent = 0; }), frame, render2d::Sprite{}),
        draw(with(image, [](auto &v) { v.transparent = 1; }), frame, render2d::Sprite{})},
       {tile(map, {}, 1), tile(map, Vector(1, 0), 1), tile(map, Vector(0, 1), 1),
-       tile(map, {}, 0.5f), tile(with(map, [&](auto &v) { v.tiles = others; }), {}, 1),
+       tile(map, {}, 0.5f), tile(map, {}, 1, 1.5f),
+       tile(with(map, [&](auto &v) { v.tiles = others; }), {}, 1),
        tile(with(map, [](auto &v) { v.columns = 2; }), {}, 1),
        tile(with(map, [](auto &v) { v.rows = 3; }), {}, 1),
        tile(with(map, [](auto &v) { v.tile_width = 8; }), {}, 1),
@@ -667,7 +959,7 @@ TEST_CASE("each thing that is changed counts") {
        text("ab", Vector(10, 10), {.color = 1, .opacity = 0.5f}, 1, &render2d::kSmallFont),
        text("ab", Vector(10, 10), {.color = 0x1234, .opacity = 0.7f}, 1, &render2d::kSmallFont),
        text("ab", Vector(10, 10), paint, 2, &render2d::kSmallFont),
-       text("ab", Vector(10, 10), paint, 1, &same_font)}};
+       text("ab", Vector(10, 10), paint, 1, &other_font)}};
   Renderer renderer({.width = 40, .height = 40, .strip_height = 40});
   std::vector<uint16_t> buffer(renderer.strip_pixels());
   for (size_t kind = 0; kind < alternatives.size(); kind++) {
@@ -746,6 +1038,43 @@ TEST_CASE("a picture without a background is drawn over what is there") {
   CHECK(picture.at(4, 10) == 0x1111);
   CHECK(picture.at(15, 10) == 0x1111);
   CHECK(picture.at(39, 19) == 0x1111);
+}
+
+TEST_CASE("from the world to the picture and back") {
+  Random random(7);
+  Renderer renderer({.width = 40, .height = 20, .strip_height = 20});
+  for (int run = 0; run < 100; run++) {
+    const Camera camera{.at = Vector(random.from(-50, 50), random.from(-50, 50)),
+                        .on = Vector(random.from(0, 40), random.from(0, 20)),
+                        .zoom = random.from(0.2f, 5),
+                        .angle = random.from(-4, 4)};
+    renderer.begin(camera);
+    const Vector place(random.from(-100, 100), random.from(-100, 100));
+    const Vector seen = renderer.to_picture(place);
+    const Point expected = to_picture(camera, {place.x(), place.y()});
+    CHECK(std::hypot(seen.x() - expected.x, seen.y() - expected.y) < 0.01);
+    CHECK((renderer.to_world(seen) - place).magnitude() < 0.01f);
+  }
+}
+
+TEST_CASE("a tile map that is scaled is as large as with a camera") {
+  std::vector<uint16_t> pixels(16 * 16);
+  for (size_t i = 0; i < pixels.size(); i++)
+    pixels[i] = static_cast<uint16_t>(i + 1);
+  const std::vector<uint8_t> tiles(4);
+  const TileMap map{.tiles = tiles,
+                    .columns = 2,
+                    .rows = 2,
+                    .sheet = {.pixels = pixels.data(), .width = 16, .height = 16}};
+  Renderer renderer({.width = 80, .height = 80, .strip_height = 80});
+  renderer.begin({.zoom = 2});
+  CHECK(renderer.draw(map, Vector(3, 2)));
+  const Picture zoomed = picture_of(renderer);
+  renderer.begin();
+  CHECK(renderer.draw(map, Vector(6, 4), {.scale = 2}));
+  CHECK(picture_of(renderer) == zoomed);
+  CHECK_FALSE(renderer.draw(map, {}, {.scale = 0}));
+  CHECK_FALSE(renderer.draw(map, {}, {.scale = NAN}));
 }
 
 TEST_CASE("another camera for a part of the picture") {
@@ -834,6 +1163,7 @@ TEST_CASE("sizes that make no sense") {
   CHECK_FALSE(image.part(5, 5, 15, 6).is_valid());
   CHECK_FALSE(image.part(-1, 0, 1, 1).is_valid());
   CHECK_FALSE(image.part(0, 0, 0, 1).is_valid());
+  CHECK_FALSE(Image{.width = 64, .height = 64}.part(16, 0, 16, 16).is_valid());
 }
 
 TEST_CASE("odd numbers do no harm") {

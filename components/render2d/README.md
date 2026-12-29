@@ -4,8 +4,8 @@
 
 The `render2d` component draws 2D scenes for games and moving pictures, on any display: images that turn
 and grow, tile maps, shapes with smooth edges, and text. It needs no frame buffer and no external memory. The
-picture is made in strips of a few lines that fit into a microcontroller's internal memory, and strips in
-which nothing has changed are not made at all.
+picture is made in strips of a few lines that fit into a microcontroller's internal memory, and it tells in
+which of them nothing has changed, so that those need neither be made nor sent.
 
 ![A windmill, a rocket and a ball on a meadow](./example/picture.png)
 
@@ -16,7 +16,7 @@ which nothing has changed are not made at all.
   - [A picture](#a-picture)
   - [What there is to draw](#what-there-is-to-draw)
   - [Where it is](#where-it-is)
-  - [Only what has changed](#only-what-has-changed)
+  - [On a display](#on-a-display)
   - [Over a 3D picture](#over-a-3d-picture)
   - [On two cores](#on-two-cores)
   - [What it costs](#what-it-costs)
@@ -39,7 +39,8 @@ renderer.draw(espp::collision::Ball2<float>{.radius = 11}, frame_at(ball), {.col
 renderer.draw_text("SCORE 100", Vector(8, 8), {.color = 0xffff}, 2);
 for (size_t strip = 0; strip < renderer.strips(); strip++) {
   renderer.render(strip, pixels);
-  // send `pixels` to the display: renderer.lines(strip) lines from renderer.first_line(strip) on
+  // send `pixels` to the display: renderer.lines(strip) lines from renderer.first_line(strip) on.
+  // (One that is still being sent to after that takes a second buffer: see "On a display")
 }
 ```
 
@@ -59,9 +60,10 @@ What does not fit is left out, and `counts()` tells.
   transparent.
 - **`TileMap`**: a large picture made of small ones, for the ground of a game. The map has one byte for
   each tile. It can go on for ever each way, and several of them can lie over each other.
-- **Shapes** of the [`collision`](../collision) component: `Ball2`, `Capsule2`, `Box2` and `Hull2`, a polygon,
-  each with a radius that makes its corners round. Their edges are smooth, also when they move by less than a
-  pixel. `draw_line()` draws a line of any width.
+- **Shapes** of the [`collision`](../collision) component: `Ball2`, `Capsule2`, `Box2` and `Hull2`, a polygon
+  without hollows, each with a radius that makes its corners round and is added to its size. Their edges are smooth, also when they move by less than a
+  pixel. `draw_line()` draws a line of any width. (Whole numbers are between two pixels: a line
+  that is 1 wide is sharp along y = 10.5, and half in each of two rows along y = 10.)
 - **Text** in a small font of 6 x 8 pixels with all of ASCII, 1, 2, 3 or more times as large. A `Font` of your
   own can be up to 8 pixels wide.
 
@@ -81,7 +83,10 @@ renderer.look({});
 renderer.draw_text("SCORE 100", Vector(8, 8), {.color = 0xffff}, 2);
 ```
 
-## Only what has changed
+`to_world()` tells which place in the world is at one in the picture, such as where it is touched, and
+`to_picture()` the other way round.
+
+## On a display
 
 The bus to a display often takes longer than all of the drawing: 31 ms for 320 x 240 pixels on SPI at
 40 MHz. But often only a few things move. `has_changed()` tells whether anything in a strip is not as it
@@ -90,7 +95,8 @@ of it has to be sent:
 
 ```cpp
 espp::DirtyRegions dirty({.width = 320, .height = 240, .strip_height = 24, .swap_bytes = true});
-uint16_t *buffers[2]; // each heap_caps_aligned_alloc(16, renderer.strip_pixels() * 2, MALLOC_CAP_DMA)
+uint16_t *buffers[2]; // each heap_caps_aligned_alloc(16, renderer.strip_pixels() * 2,
+                      //                              MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)
 size_t next = 0;      // these go on from one picture to the next
 
 // for each picture, after begin() and draw():
@@ -108,16 +114,21 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 }
 ```
 
-(Two buffers, as `write_lcd_lines()` returns while the last region is still being sent.)
+- **Two buffers**, as `write_lcd_lines()` returns while the last region is still being sent. With one, the next
+  strip would be drawn over it.
+- **In internal memory.** A `std::vector` of more than 16 KB may be in external memory, which is slower.
+- **`forget()`** when the pixels of an image have changed, or the numbers of a tile map: `has_changed()` compares
+  what `draw()` was told. When something else has drawn on the display, or it was off, call that of the
+  renderer **and** that of the `DirtyRegions`.
 
-It compares what `draw()` was told, and does not look at pixels. So call `forget()` when those of an image
-have changed, or the numbers of a tile map.
+(`dirty_regions` is a component of its own: add `espp/dirty_regions` to your project for it.)
 
 ## Over a 3D picture
 
 With `Config::background` set to `std::nullopt` a strip is drawn over what is in it: such as one that
 [`render3d`](../render3d) has made, for a score or buttons. Give both the same size and `strip_height`, render the
-strip with one and then with the other, and turn the bytes round only after that.
+strip with one and then with the other, and turn the bytes round only after that. Do that for every strip:
+`has_changed()` does not know whether the 3D picture has changed. `DirtyRegions` still finds what to send.
 
 ## On two cores
 
@@ -135,21 +146,25 @@ the next begins.
 | the same, turned or zoomed | 9.0 ms |
 | 100 images of 32 x 32 | 3.4 ms |
 | the same, turned | 11.2 ms |
-| 100 balls of 16 x 16 | 6.0 ms |
-| 100 boxes of 30 x 20, turned | 11.0 ms |
-| a text of 100 letters | 1.1 ms |
-| the picture above | 4.4 ms |
+| 100 balls of 16 x 16 | 5.9 ms |
+| 100 boxes of 30 x 20, turned | 12.8 ms |
+| a text of 100 letters | 0.9 ms |
+| the picture above | 4.5 ms |
 
-A tile map that covers everything needs no background: `std::nullopt` saves 0.3 ms.
+A tile map that covers everything needs no background: `std::nullopt` saves 0.3 ms. Images and tile maps that
+are upright take only whole numbers for each pixel. Turned ones and the edges of shapes take some floating
+point for each line, so they are slower on a chip without a unit for that, such as an ESP32-C3.
 
 **Memory:** the buffer of a strip, 15 KB with 24 lines, a second one to have one on its way to the display,
-and 112 bytes for each thing there is room for (`Config::max_things`). `render()` takes about 1.5 KB of stack. **Flash:** 16 KB, with the font.
+and 112 bytes for each thing there is room for (`Config::max_things`). `render()` takes less than 2 KB of stack. **Flash:** 16 KB, with the font.
 
 ## What it does not do
 
 - **Images are not smoothed.** Turned or scaled, each pixel shows the one that is there, and their rim has
   steps. Shapes have smooth edges.
 - **Text is always upright,** and in one size of the font or a multiple of it.
+- **No outlines** of balls and boxes: draw a smaller one on top. No clipping to a part of the picture, and no
+  other colors for an image.
 - **It loads no files.** The [`png`](../png) component reads pictures.
 - **Only RGB565,** and what is half transparent has 32 steps.
 

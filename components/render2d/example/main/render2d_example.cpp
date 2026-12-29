@@ -24,7 +24,8 @@ extern "C" void app_main(void) {
   std::vector<uint16_t> pixels(renderer.strip_pixels());
 
   // Make those strips in which anything is not as it was. `done` gets each of them, with the pixels
-  // to send to a display
+  // to send to a display. (One that is still being sent to when `done` returns takes a second
+  // buffer for the next strip: see the README of the component)
   const auto make_picture = [&](float seconds, const auto &done) {
     draw_scene(renderer, seconds); // begin(), and draw() for each thing: see scene.hpp
     for (size_t strip = 0; strip < renderer.strips(); strip++) {

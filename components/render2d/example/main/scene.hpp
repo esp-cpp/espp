@@ -23,9 +23,9 @@ inline void draw_scene(render2d::Renderer &renderer, float seconds) {
 
   // Things made of the shapes that would collide, with smooth edges: a mill and a ball
   const Vector mill(80, 60);
-  const collision::Hull2<float> tower{
-      .points = {Vector(-9, 0), Vector(9, 0), Vector(14, 60), Vector(-14, 60)}, .radius = 2};
-  renderer.draw(tower, frame_at(mill), {.color = rgb565(150, 100, 75)});
+  static constexpr std::array tower{Vector(-9, 0), Vector(9, 0), Vector(14, 60), Vector(-14, 60)};
+  renderer.draw(collision::HullView2<float>{.points = tower, .radius = 2}, frame_at(mill),
+                {.color = rgb565(150, 100, 75)});
   for (int i = 0; i < 4; i++)
     renderer.draw(
         collision::Box2<float>{.half = Vector(17, 4), .center = Vector(23, 3), .radius = 1},

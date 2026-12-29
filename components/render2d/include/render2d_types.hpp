@@ -59,8 +59,8 @@ struct Image {
   /// @param part_height How many lines.
   /// @return The part. One that is not in the image is not valid.
   constexpr Image part(int x, int y, int part_width, int part_height) const {
-    if (x < 0 || y < 0 || part_width < 1 || part_height < 1 || part_width > width - x ||
-        part_height > height - y)
+    if (!is_valid() || x < 0 || y < 0 || part_width < 1 || part_height < 1 ||
+        part_width > width - x || part_height > height - y)
       return {};
     return {.pixels = pixels + static_cast<ptrdiff_t>(y) * line() + x,
             .width = part_width,
@@ -75,6 +75,12 @@ struct Sprite {
   float scale{1};      ///< how large it is: 2 is twice as wide and high
   bool flip_x{false};  ///< left and right the other way round
   bool flip_y{false};  ///< top and bottom the other way round
+  float opacity{1.0f}; ///< from 0, not to be seen, to 1
+};
+
+/// @brief How a tile map is drawn.
+struct Layer {
+  float scale{1};      ///< how large it is: 2 is twice as wide and high
   float opacity{1.0f}; ///< from 0, not to be seen, to 1
 };
 
@@ -101,9 +107,8 @@ struct TileMap {
   constexpr int width() const { return columns * tile_width; }
   /// @brief How high it is, pixels.
   constexpr int height() const { return rows * tile_height; }
-  /// @brief Whether there are as many numbers as it says, and not too many. (A number for which
-  /// there
-  ///        is no tile on the sheet is as if it was empty.)
+  /// @brief Whether there are as many numbers as it says, and not too many. (Where a number has no
+  ///        tile on the sheet there is nothing.)
   constexpr bool is_valid() const {
     return sheet.is_valid() && columns > 0 && rows > 0 && tile_width > 0 && tile_height > 0 &&
            tile_width <= sheet.width && tile_height <= sheet.height && columns < 32768 &&
@@ -113,7 +118,8 @@ struct TileMap {
   }
 };
 
-/// @brief A font whose letters are all as wide, up to 8 pixels.
+/// @brief A font whose letters are all as wide, up to 8 pixels. Its lines stay where they are, such
+///        as in flash.
 struct Font {
   /// A byte for each line of a letter, with its leftmost pixel in the highest bit, and one letter
   /// after the other.

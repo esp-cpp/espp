@@ -59,6 +59,8 @@ ESPP_RENDER2D_INLINE int32_t to_fixed(float v) {
                                                          : (steps > 0 ? 2147483520 : -2147483520);
 }
 
+inline int32_t nearest_fixed(float v) { return to_fixed(v + (v < 0 ? -0.5f : 0.5f) / 65536.0f); }
+
 /// The colors of a pixel with room between them, so that all can be multiplied at once.
 constexpr uint32_t kSpread = 0x07e0f81f;
 inline uint32_t spread(uint16_t color) {
@@ -242,8 +244,8 @@ struct Renderer::Placed {
         , height(static_cast<float>(height_of))
         , limit_u(static_cast<uint32_t>(width_of) << 16)
         , limit_v(static_cast<uint32_t>(height_of) << 16)
-        , step_u(to_fixed(of.u_x))
-        , step_v(to_fixed(of.v_x))
+        , step_u(nearest_fixed(of.u_x))
+        , step_v(nearest_fixed(of.v_x))
         , moves_u(std::abs(of.u_x) > 1e-9f)
         , moves_v(std::abs(of.v_x) > 1e-9f)
         , across_u(moves_u ? 1 / of.u_x : 0)
@@ -300,30 +302,32 @@ struct Renderer::Around {
   float left{0}, top{0}, right{0}, bottom{0};
 };
 
-struct Renderer::Thing {
-  struct Picture {
-    Image image{};
-    Placed placed{};
-  };
-  struct Tiles {
-    TileMap map{};
-    Placed placed{};
-  };
-  struct Shape {
-    uint16_t color{0};
-    float radius{0};
-    size_t first{0}, count{0}; ///< its corners
-  };
-  struct Letters {
-    uint16_t color{0};
-    int x{0}, y{0}, size{1};
-    const Font *font{nullptr};
-    size_t first{0}, count{0};
-  };
+// What there is of each kind. (They are not in Thing, as a variant of what is in a class that is
+// not complete yet has no default constructor with GCC before 15)
+struct Renderer::Picture {
+  Image image{};
+  Placed placed{};
+};
+struct Renderer::Tiles {
+  TileMap map{};
+  Placed placed{};
+};
+struct Renderer::Outlined {
+  uint16_t color{0};
+  float radius{0};
+  size_t first{0}, count{0}; ///< its corners
+};
+struct Renderer::Letters {
+  uint16_t color{0};
+  int x{0}, y{0}, size{1};
+  Font font{};
+  size_t first{0}, count{0};
+};
 
+struct Renderer::Thing {
   int left{0}, top{0}, right{0}, bottom{0}; ///< where it is in the picture, and not beside it
   uint32_t weight{kFull};
-  std::variant<Picture, Tiles, Shape, Letters> what{};
+  std::variant<Picture, Tiles, Outlined, Letters> what{};
 
   Through through(const std::optional<uint16_t> &transparent) const {
     return {.weight = weight, .keyed = transparent.has_value(), .key = transparent.value_or(0)};
@@ -350,7 +354,7 @@ Renderer::Renderer(const Config &config)
   letters_ = std::make_unique<char[]>(config.max_letters);
   now_ = std::make_unique<uint64_t[]>(strips);
   shown_ = std::make_unique<uint64_t[]>(strips); // (0, which is never in now_)
-  valid_ = things_ && corners_ && letters_ && now_ && shown_;
+  valid_ = true;
   begin();
 }
 
@@ -374,6 +378,10 @@ void Renderer::forget() { std::fill_n(shown_.get(), strips(), 0); }
 
 Vector Renderer::to_picture(const Vector &place) const {
   return on_ + camera_.to_body(place) * zoom_;
+}
+
+Vector Renderer::to_world(const Vector &place) const {
+  return camera_.to_world((place - on_) * (1 / zoom_));
 }
 
 /// Room for a thing that is in the picture between these places, or none.
@@ -419,7 +427,7 @@ void Renderer::done(const Thing &thing, const Hash &hash) {
 /// @param middle Its middle, in the picture.
 /// @param along Its x axis there, a unit vector.
 bool Renderer::place(const Vector &middle, const Vector &along, float width, float height,
-                     float scale_x, float scale_y, Placed &placed, Around &around) {
+                     float scale_x, float scale_y, float reach, Placed &placed, Around &around) {
   const float half_x = 0.5f * width, half_y = 0.5f * height;
   const float reach_x =
                   std::abs(along.x() * scale_x) * half_x + std::abs(along.y() * scale_y) * half_y,
@@ -431,15 +439,19 @@ bool Renderer::place(const Vector &middle, const Vector &along, float width, flo
   around.right = middle.x() + reach_x;
   around.top = middle.y() - reach_y;
   around.bottom = middle.y() + reach_y;
-  // Turned by less than that no corner is a tenth of a pixel from where it would be
-  const float most = 0.1f / std::max(half_x, half_y);
+  // It is looked at a little to the right of the middle of each pixel, and a little below it. So a
+  // rim that is right on the middle of pixels has them on one side and not on the other, whichever
+  // way it is turned, and images side by side have no gap between them
+  constexpr float kBeside = 1.0f / 512;
+  // Turned or scaled by less than that nothing is a tenth of a pixel from where it would be
+  const float most = 0.1f / reach;
   if (std::abs(along.y()) < most && along.x() > 0 && std::abs(std::abs(scale_x) - 1) < most &&
       std::abs(std::abs(scale_y) - 1) < most) {
     if (std::abs(middle.x()) + half_x > kFarBeside || std::abs(middle.y()) + half_y > kFarBeside)
       return false;
     placed.upright = true;
-    placed.x = whole(middle.x() - half_x + 0.5f);
-    placed.y = whole(middle.y() - half_y + 0.5f);
+    placed.x = first_pixel(middle.x() - half_x - kBeside);
+    placed.y = first_pixel(middle.y() - half_y - kBeside);
     placed.flip_x = scale_x < 0;
     placed.flip_y = scale_y < 0;
     around.left = static_cast<float>(placed.x);
@@ -455,8 +467,9 @@ bool Renderer::place(const Vector &middle, const Vector &along, float width, flo
   placed.u_y = along.y() * across;
   placed.v_x = -along.y() * down;
   placed.v_y = along.x() * down;
-  placed.u0 = half_x - middle.x() * placed.u_x - middle.y() * placed.u_y;
-  placed.v0 = half_y - middle.x() * placed.v_x - middle.y() * placed.v_y;
+  const float x = middle.x() - kBeside, y = middle.y() - kBeside;
+  placed.u0 = half_x - x * placed.u_x - y * placed.u_y;
+  placed.v0 = half_y - x * placed.v_x - y * placed.v_y;
   return true;
 }
 
@@ -469,12 +482,13 @@ bool Renderer::draw(const Image &image, const Frame &frame, const Sprite &how) {
   Around around;
   if (!place(to_picture(frame.origin), camera_.turn_to_body(frame.along),
              static_cast<float>(image.width), static_cast<float>(image.height),
-             how.flip_x ? -scale : scale, how.flip_y ? -scale : scale, placed, around))
+             how.flip_x ? -scale : scale, how.flip_y ? -scale : scale,
+             0.5f * static_cast<float>(std::max(image.width, image.height)), placed, around))
     return false;
   Thing *const thing = put(around, how.opacity);
   if (thing == nullptr)
     return false;
-  thing->what = Thing::Picture{.image = image, .placed = placed};
+  thing->what = Picture{.image = image, .placed = placed};
   Hash hash;
   hash.add(0);
   hash.add(image.pixels);
@@ -488,25 +502,37 @@ bool Renderer::draw(const Image &image, const Frame &frame, const Sprite &how) {
   return true;
 }
 
-bool Renderer::draw(const TileMap &map, const Vector &at, float opacity) {
+bool Renderer::draw(const TileMap &map, const Vector &at, const Layer &how) {
   counts_.things++;
-  if (!seeing_ || !map.is_valid())
+  if (!seeing_ || !map.is_valid() || !(how.scale > 0))
     return false;
   const auto width = static_cast<float>(map.width()), height = static_cast<float>(map.height());
+  Vector middle = at + Vector(0.5f * width, 0.5f * height) * how.scale;
+  float reach = 0.5f * std::max(width, height);
+  if (map.repeat) {
+    // The one of all that there are that is in the middle of the picture, and it has to be right
+    // all over that
+    const Vector center = to_world(Vector(0.5f * static_cast<float>(config_.width),
+                                          0.5f * static_cast<float>(config_.height)));
+    const Vector size = Vector(width, height) * how.scale;
+    middle += Vector(std::round((center.x() - middle.x()) / size.x()) * size.x(),
+                     std::round((center.y() - middle.y()) / size.y()) * size.y());
+    reach += static_cast<float>(config_.width + config_.height);
+  }
   Placed placed;
   Around around;
-  if (!place(to_picture(at + Vector(0.5f * width, 0.5f * height)),
-             camera_.turn_to_body(Vector::unit_x()), width, height, zoom_, zoom_, placed, around))
+  if (!place(to_picture(middle), camera_.turn_to_body(Vector::unit_x()), width, height,
+             zoom_ * how.scale, zoom_ * how.scale, reach, placed, around))
     return false;
   if (map.repeat) {
     around.left = around.top = 0;
     around.right = static_cast<float>(config_.width);
     around.bottom = static_cast<float>(config_.height);
   }
-  Thing *const thing = put(around, opacity);
+  Thing *const thing = put(around, how.opacity);
   if (thing == nullptr)
     return false;
-  thing->what = Thing::Tiles{.map = map, .placed = placed};
+  thing->what = Tiles{.map = map, .placed = placed};
   Hash hash;
   hash.add(1);
   hash.add(map.tiles.data());
@@ -527,9 +553,7 @@ bool Renderer::draw(const TileMap &map, const Vector &at, float opacity) {
   return true;
 }
 
-/// @param corners In the body's frame, and in the order in which they follow round the shape: from
-/// x
-///        to y.
+/// @param corners In the body's frame, in the order in which they follow round it: from x to y.
 bool Renderer::draw_corners(std::span<const Vector> corners, float radius, const Frame &frame,
                             const Paint &paint) {
   counts_.things++;
@@ -560,7 +584,7 @@ bool Renderer::draw_corners(std::span<const Vector> corners, float radius, const
     counts_.left_out++;
     return false;
   }
-  thing->what = Thing::Shape{
+  thing->what = Outlined{
       .color = paint.color, .radius = round, .first = corners_used_, .count = corners.size()};
   std::copy_n(places.data(), corners.size(), corners_.get() + corners_used_);
   corners_used_ += corners.size();
@@ -601,28 +625,51 @@ bool Renderer::draw(const collision::HullView2<float> &shape, const Frame &frame
     counts_.left_out++;
     return false;
   }
-  // The points that are corners, one after another round it: first along one side from the left to
-  // the right, and then back along the other
+  // The points that are corners, one after another round it: first along one side from one end to
+  // the other, and then back along the other
   std::array<Vector, kMostCorners> points;
   std::array<Vector, 2 * kMostCorners> corners;
-  std::copy(shape.points.begin(), shape.points.end(), points.begin());
-  if (!std::all_of(shape.points.begin(), shape.points.end(), [](const Vector &point) {
-        return std::isfinite(point.x()) && std::isfinite(point.y());
-      })) {
+  constexpr float kMost = std::numeric_limits<float>::max();
+  Vector low(kMost, kMost), high(-kMost, -kMost);
+  bool known = true;
+  for (const Vector &point : shape.points) {
+    known = known && std::isfinite(point.x()) && std::isfinite(point.y());
+    low = Vector(std::min(low.x(), point.x()), std::min(low.y(), point.y()));
+    high = Vector(std::max(high.x(), point.x()), std::max(high.y(), point.y()));
+  }
+  if (!known) {
     counts_.things++;
     return false;
   }
-  const auto end = points.begin() + static_cast<ptrdiff_t>(shape.points.size());
-  std::sort(points.begin(), end, [](const Vector &a, const Vector &b) {
-    return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y());
-  });
+  // (Its ends are where it is the longest: across that rounding could put points that are nearly on
+  // a line in any order)
+  const bool tall = high.y() - low.y() > high.x() - low.x();
+  const auto is_before = [tall](const Vector &a, const Vector &b) {
+    return tall ? a.y() < b.y() || (a.y() == b.y() && a.x() > b.x())
+                : a.x() < b.x() || (a.x() == b.x() && a.y() < b.y());
+  };
+  auto end = points.begin();
+  for (const Vector &point : shape.points) { // (so few are sorted in no time like that)
+    auto to = end++;
+    for (; to != points.begin() && is_before(point, *(to - 1)); to--)
+      *to = *(to - 1);
+    *to = point;
+  }
   const auto count = static_cast<size_t>(std::unique(points.begin(), end) - points.begin());
   if (count < 3)
     return draw_corners({points.data(), count}, shape.radius, frame, paint);
   size_t used = 0;
   const auto add = [&](const Vector &point, size_t begin) {
-    while (used >= begin + 2 &&
-           !((corners[used - 1] - corners[used - 2]).cross(point - corners[used - 1]) > 0))
+    // One that lies on the line between its neighbors is no corner. (As far as that is known: else
+    // rounding could make it one both on the way there and on the way back)
+    const auto turns = [&] {
+      const Vector before = corners[used - 1] - corners[used - 2],
+                   after = point - corners[used - 1];
+      const float turn = before.cross(after);
+      return turn > 0 &&
+             turn * turn > 1e-8f * before.magnitude_squared() * after.magnitude_squared();
+    };
+    while (used >= begin + 2 && !turns())
       used--;
     corners[used++] = point;
   };
@@ -631,7 +678,7 @@ bool Renderer::draw(const collision::HullView2<float> &shape, const Frame &frame
   const size_t half = used - 1;
   for (size_t i = count - 1; i-- > 0;)
     add(points[i], half);
-  return draw_corners({corners.data(), used - 1}, shape.radius, frame, paint);
+  return draw_corners({corners.data(), std::min(used - 1, count)}, shape.radius, frame, paint);
 }
 
 bool Renderer::draw_line(const Vector &from, const Vector &to, float width, const Paint &paint) {
@@ -653,8 +700,8 @@ bool Renderer::draw_text(std::string_view text, const Vector &at, const Paint &p
   const auto left = static_cast<float>(x), top = static_cast<float>(y);
   Thing *const thing = put({.left = left,
                             .top = top,
-                            .right = left + std::min(room.x(), 4.0f * kMostPixels) - 0.5f,
-                            .bottom = top + std::min(room.y(), 4.0f * kMostPixels) - 0.5f},
+                            .right = std::min(left + room.x() - 0.5f, 1.0f * kMostPixels),
+                            .bottom = std::min(top + room.y() - 0.5f, 1.0f * kMostPixels)},
                            paint.opacity);
   if (thing == nullptr)
     return false;
@@ -662,13 +709,13 @@ bool Renderer::draw_text(std::string_view text, const Vector &at, const Paint &p
     counts_.left_out++;
     return false;
   }
-  thing->what = Thing::Letters{.color = paint.color,
-                               .x = x,
-                               .y = y,
-                               .size = size,
-                               .font = &font,
-                               .first = letters_used_,
-                               .count = text.size()};
+  thing->what = Letters{.color = paint.color,
+                        .x = x,
+                        .y = y,
+                        .size = size,
+                        .font = font,
+                        .first = letters_used_,
+                        .count = text.size()};
   std::copy(text.begin(), text.end(), letters_.get() + letters_used_);
   letters_used_ += text.size();
   Hash hash;
@@ -676,7 +723,11 @@ bool Renderer::draw_text(std::string_view text, const Vector &at, const Paint &p
   hash.add(int{paint.color});
   hash.add(thing->weight);
   hash.add(size);
-  hash.add(&font);
+  hash.add(font.lines.data());
+  hash.add(static_cast<uint32_t>(font.lines.size()));
+  hash.add(font.width);
+  hash.add(font.height);
+  hash.add(int{font.first});
   hash.add(static_cast<uint32_t>(text.size()));
   for (const char letter : text)
     hash.add(int{letter});
@@ -700,11 +751,11 @@ bool Renderer::render(size_t strip, std::span<uint16_t> pixels) {
        thing++) {
     if (thing->top >= into.end || thing->bottom <= into.first)
       continue;
-    if (const auto *const picture = std::get_if<Thing::Picture>(&thing->what); picture != nullptr)
+    if (const auto *const picture = std::get_if<Picture>(&thing->what); picture != nullptr)
       draw_image(*thing, picture->image, picture->placed, into);
-    else if (const auto *const tiles = std::get_if<Thing::Tiles>(&thing->what); tiles != nullptr)
+    else if (const auto *const tiles = std::get_if<Tiles>(&thing->what); tiles != nullptr)
       draw_tiles(*thing, tiles->map, tiles->placed, into);
-    else if (std::holds_alternative<Thing::Shape>(thing->what))
+    else if (std::holds_alternative<Outlined>(thing->what))
       draw_shape(*thing, into);
     else
       draw_letters(*thing, into);
@@ -844,10 +895,10 @@ namespace {
 /// them. It is made for a few lines, and then asked for each of them.
 class Outline {
 public:
-  /// An edge that is moved outward: it goes from line `low` to `high`, and at line 0 it would be at
-  /// x.
+  /// An edge that is moved outward: from line `low` to `high`, and at line `y` it is at `x`.
   struct Side {
-    float x, low, high;
+    float x, y, low, high;
+    ESPP_RENDER2D_INLINE float at(float line, float slope) const { return x + (line - y) * slope; }
   };
   struct Edge {
     float from_x, from_y, along_x, along_y, out_x, out_y, length;
@@ -866,10 +917,7 @@ public:
       , inner_(radius - 0.5f)
       , squared_(radius * radius)
       , half_part_(radius >= 4 ? 0.5f / radius : 0) {
-    float area = 0;
-    for (size_t i = 0; i < corners.size(); i++)
-      area += corners[i].cross(corners[i + 1 < corners.size() ? i + 1 : 0]);
-    has_inside_ = area > 1e-3f;
+    float area = 0, round = 0; // twice the area, and how long all edges are together
     for (size_t i = 0; i < corners.size() && corners.size() > 1; i++) {
       const Vector from = corners[i], way = corners[i + 1 < corners.size() ? i + 1 : 0] - from;
       const float squared = way.magnitude_squared();
@@ -884,6 +932,8 @@ public:
       edge.out_x = edge.along_y; // (the corners follow one another clockwise, as y is down)
       edge.out_y = -edge.along_x;
       edge.length = squared * inverse;
+      round += edge.length;
+      area += (from - corners[0]).cross(way);
       edge.place = edge.out_x * from.x() + edge.out_y * from.y();
       edge.level = std::abs(edge.along_y) < 1e-6f;
       if (edge.level) {
@@ -898,40 +948,30 @@ public:
       edge.outer = moved(edge, outer_);
       edge.inner = moved(edge, inner_);
     }
+    // (One or two corners have none. What is thinner than 1/500 of a pixel, or not much larger than
+    // an edge that is left out above, is as good without)
+    has_inside_ = corners.size() > 2 && round > 0.1f && area > 2e-3f * round;
   }
 
   /// How much of a pixel there is, from 0 to 1.
   ESPP_RENDER2D_INLINE float covered(float x, float y) const {
-    float most = 0;
-    const Edge *nearest = nullptr;
+    if (count_ == 0)
+      return part_of(squared_distance(x - corners_[0].x(), y - corners_[0].y()));
+    float most = -std::numeric_limits<float>::max();   // how far out of the edges
+    float nearest = std::numeric_limits<float>::max(); // squared, to those that it is out of
     for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
       const float beyond = edge->out_x * x + edge->out_y * y - edge->place;
-      if (nearest == nullptr || beyond > most) {
-        most = beyond;
-        nearest = edge;
-      }
+      most = std::max(most, beyond);
+      if (beyond <= 0 && has_inside_)
+        continue;
+      const float away_x = x - edge->from_x, away_y = y - edge->from_y;
+      const float along = edge->along_x * away_x + edge->along_y * away_y;
+      const float past = along < 0 ? along : std::max(along - edge->length, 0.0f);
+      nearest = std::min(nearest, squared_distance(beyond, past));
     }
-    float away_x, away_y;
-    if (nearest == nullptr) {
-      away_x = x - corners_[0].x();
-      away_y = y - corners_[0].y();
-    } else {
-      if (most <= 0 && has_inside_)
-        return 0.5f + radius_ - most;
-      away_x = x - nearest->from_x;
-      away_y = y - nearest->from_y;
-      const float along = nearest->along_x * away_x + nearest->along_y * away_y;
-      if (along >= 0 && along <= nearest->length)
-        return 0.5f + radius_ - most;
-      if (along > 0) {
-        away_x -= nearest->along_x * nearest->length;
-        away_y -= nearest->along_y * nearest->length;
-      }
-    }
-    const float squared = away_x * away_x + away_y * away_y;
-    if (half_part_ > 0)
-      return 0.5f + (squared_ - squared) * half_part_; // as good near the edge, without a root
-    return 0.5f + radius_ - root(squared);
+    if (most <= 0 && has_inside_)
+      return 0.5f + radius_ - most;
+    return part_of(nearest);
   }
 
   /// From where to where in a line there may be some of it. (Nothing, if `right` is before `left`.)
@@ -953,7 +993,7 @@ public:
     for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
       if (edge->level)
         continue;
-      const float x = edge->inner.x + edge->slope * y;
+      const float x = edge->inner.at(y, edge->slope);
       if (edge->out_x > 0)
         right = std::min(right, x);
       else
@@ -962,10 +1002,19 @@ public:
   }
 
 private:
+  static ESPP_RENDER2D_INLINE float squared_distance(float x, float y) { return x * x + y * y; }
+
+  /// How much of a pixel there is that is that far from the nearest corner or edge.
+  ESPP_RENDER2D_INLINE float part_of(float squared) const {
+    if (half_part_ > 0)
+      return 0.5f + (squared_ - squared) * half_part_; // as good near the edge, without a root
+    return 0.5f + radius_ - root(squared);
+  }
+
   static Side moved(const Edge &edge, float outward) {
     const float x = edge.from_x + edge.out_x * outward, y = edge.from_y + edge.out_y * outward,
                 end = y + edge.along_y * edge.length;
-    return {.x = x - y * edge.slope, .low = std::min(y, end), .high = std::max(y, end)};
+    return {.x = x, .y = y, .low = std::min(y, end), .high = std::max(y, end)};
   }
 
   template <Side Edge::*kSide>
@@ -983,7 +1032,7 @@ private:
       const Side &side = edge->*kSide;
       if (edge->level || y < side.low || y > side.high)
         continue;
-      const float x = side.x + edge->slope * y;
+      const float x = side.at(y, edge->slope);
       least = std::min(least, x);
       most = std::max(most, x);
     }
@@ -1002,7 +1051,7 @@ private:
 } // namespace
 
 void Renderer::draw_shape(const Thing &thing, const Strip &strip) const {
-  const auto &shape = *std::get_if<Thing::Shape>(&thing.what);
+  const auto &shape = *std::get_if<Outlined>(&thing.what);
   std::array<Outline::Edge, kMostCorners> room; // (not set to anything, as that takes time)
   const Outline outline({corners_.get() + shape.first, shape.count}, shape.radius, room.data());
   // (Where the edges are is too large for an ESP32 to reach what is beside it at once)
@@ -1031,7 +1080,7 @@ ESPP_RENDER2D_NOINLINE void Renderer::draw_outline(const Shape &outline, const T
     left = std::max(left, low);
     right = std::min(right, high);
     if (left < right) {
-      full = std::max(first_pixel(left), first);
+      full = std::clamp(first_pixel(left), first, end);
       full_end = std::clamp(first_pixel(right), full, end);
     }
     uint16_t *const line = strip.line(y);
@@ -1063,9 +1112,10 @@ ESPP_RENDER2D_NOINLINE void Renderer::draw_outline(const Shape &outline, const T
 }
 
 void Renderer::draw_letters(const Thing &thing, const Strip &strip) const {
-  const auto &text = *std::get_if<Thing::Letters>(&thing.what);
-  const Font &font = *text.font;
+  const auto &text = *std::get_if<Letters>(&thing.what);
+  const Font &font = text.font;
   const int size = text.size, letter_width = font.width * size, line_height = font.height * size;
+  const int columns = std::min(font.width, 8);
   const auto known = static_cast<int>(font.lines.size() / static_cast<size_t>(font.height));
   const int first = std::max(thing.top, strip.first), end = std::min(thing.bottom, strip.end);
   int x = text.x, y = text.y;
@@ -1077,14 +1127,14 @@ void Renderer::draw_letters(const Thing &thing, const Strip &strip) const {
       continue;
     }
     if (y + line_height > first && x < thing.right && x + letter_width > thing.left) {
-      const int number = *letter - font.first;
+      const int number = static_cast<uint8_t>(*letter) - static_cast<uint8_t>(font.first);
       const uint8_t *const lines =
           font.lines.data() + (number >= 0 && number < known ? number : 0) * font.height;
       for (int to = std::max(y, first); to < std::min(y + line_height, end); to++) {
         const uint32_t bits = lines[(to - y) / size];
-        for (int from = 0; from < 8;) {
+        for (int from = 0; from < columns;) {
           int count = 0;
-          while (from + count < 8 && (bits >> (7 - from - count) & 1) != 0)
+          while (from + count < columns && (bits >> (7 - from - count) & 1) != 0)
             count++;
           if (count > 0) {
             const int left = std::max(x + from * size, thing.left),
@@ -1095,6 +1145,7 @@ void Renderer::draw_letters(const Thing &thing, const Strip &strip) const {
         }
       }
     }
-    x += letter_width;
+    if (x < thing.right) // (there may be very many)
+      x += letter_width;
   }
 }
