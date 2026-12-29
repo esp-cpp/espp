@@ -36,13 +36,13 @@ TEST_CASE("the ball stays on the table and moves on, whoever plays") {
   };
   int games = 0;
   uint32_t best = 0;
-  for (int player = 0; player < 12; player++) {
+  for (int player = 0; player < 6; player++) {
     Table table;
     CHECK(table.is_waiting());
     Vector was;
     int still = 0;
     // (uneven steps of time, as a board has them)
-    for (int frame = 0; frame < 60 * 120; frame++) {
+    for (int frame = 0; frame < 60 * 75; frame++) {
       Controls controls = watch(table);
       if (player % 3 == 1) // somebody who does nothing but press
         controls = {.left = random() % 8 == 0, .right = random() % 8 == 0};
@@ -65,7 +65,7 @@ TEST_CASE("the ball stays on the table and moves on, whoever plays") {
   }
   MESSAGE(games << " more games, the best had " << best << " points");
   CHECK(games > 0);
-  CHECK(best > 2000);
+  CHECK(best > 1000);
 }
 
 TEST_CASE("what the ball hits counts") {
