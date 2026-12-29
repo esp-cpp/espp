@@ -23,6 +23,7 @@ It can also draw over a picture of :doc:`render3d <render3d>`, for a score or bu
 .. toctree::
 
    render2d_example
+   render2d_pinball_example
 
 .. ---------------------------- API Reference ----------------------------------
 
