@@ -31,8 +31,8 @@ namespace render2d {
  * Two tasks, one on each core, can each do some of the strips. Both have to be done before the next
  * begin(), look() or draw().
  *
- * What reaches a million pixels beyond the picture is not drawn, and the ends of a bar that is
- * longer than some thousand pixels may be a little off.
+ * What reaches a million pixels beyond the picture is not drawn, and what is round and larger than
+ * some ten thousand pixels may be a little off.
  *
  * It allocates only when it is made. What does not fit into the memory that Config says is left
  * out, and counted in Counts::left_out.

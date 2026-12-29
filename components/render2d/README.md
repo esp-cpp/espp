@@ -162,7 +162,7 @@ and 112 bytes for each thing there is room for (`Config::max_things`). `render()
 
 - **Images are not smoothed.** Turned or scaled, each pixel shows the one that is there, and their rim has
   steps. Shapes have smooth edges. For a ground take a tile map and not many images side by side: when they are
-  turned a pixel between two of them may be missing now and then.
+  turned or zoomed a pixel or a line of them may be missing between two now and then.
 - **Text is always upright,** and in one size of the font or a multiple of it.
 - **No outlines** of balls and boxes: draw a smaller one on top. No clipping to a part of the picture, and no
   other colors for an image.

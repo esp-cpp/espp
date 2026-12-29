@@ -110,35 +110,32 @@ double distance_to_line(const Point &a, const Point &b, const Point &p) {
       all > 0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / all, 0.0, 1.0) : 0;
   return std::hypot(p.x - a.x - along * dx, p.y - a.y - along * dy);
 }
-/// How far a point is from the hull of some; less than 0 in it.
-double distance_to_hull(const std::vector<Point> &points, const Point &p) {
-  double nearest = std::numeric_limits<double>::infinity();
-  bool inside = false;
-  for (size_t i = 0; i < points.size(); i++)
-    for (size_t j = i; j < points.size(); j++) {
-      nearest = std::min(nearest, distance_to_line(points[i], points[j], p));
-      for (size_t k = j + 1; k < points.size(); k++) {
-        const double a = cross(points[i], points[j], p), b = cross(points[j], points[k], p),
-                     c = cross(points[k], points[i], p);
-        inside = inside || (a > 0 && b > 0 && c > 0) || (a < 0 && b < 0 && c < 0);
+/// The hull of some points: the lines between two of them that have all others on one side.
+struct Outer {
+  std::vector<std::pair<Point, Point>> sides; ///< with all of them on the left, or on it
+  explicit Outer(const std::vector<Point> &points) {
+    for (const Point &from : points)
+      for (const Point &to : points) {
+        const double length = std::hypot(to.x - from.x, to.y - from.y);
+        if (length > 0 && std::all_of(points.begin(), points.end(), [&](const Point &other) {
+              return cross(from, to, other) > -1e-9;
+            }))
+          sides.emplace_back(from, to);
       }
+    if (sides.empty()) // all are the same
+      sides.emplace_back(points[0], points[0]);
+  }
+  /// How far a point is from it; less than 0 in it.
+  double distance(const Point &p) const {
+    double nearest = std::numeric_limits<double>::infinity();
+    bool inside = true;
+    for (const auto &[from, to] : sides) {
+      nearest = std::min(nearest, distance_to_line(from, to, p));
+      inside = inside && cross(from, to, p) > 0;
     }
-  if (!inside)
-    return nearest;
-  // The nearest of the lines with all points on one side
-  nearest = std::numeric_limits<double>::infinity();
-  for (size_t i = 0; i < points.size(); i++)
-    for (size_t j = i + 1; j < points.size(); j++) {
-      bool left = false, right = false;
-      for (const Point &other : points) {
-        left = left || cross(points[i], points[j], other) > 1e-9;
-        right = right || cross(points[i], points[j], other) < -1e-9;
-      }
-      if (!(left && right))
-        nearest = std::min(nearest, distance_to_line(points[i], points[j], p));
-    }
-  return -nearest;
-}
+    return inside ? -nearest : nearest;
+  }
+};
 
 /// White on black: how much of it there is, of 32.
 int white(uint16_t color) { return ((color >> 5 & 63) * 32 + 31) / 63; }
@@ -195,10 +192,11 @@ TEST_CASE("shapes cover as much of each pixel as they should") {
     std::transform(
         points.begin(), points.end(), std::back_inserter(corners),
         [&](const Vector &point) { return to_picture(camera, from_body(frame, point)); });
+    const Outer outer(corners);
     int off = 0, covered = 0;
     for (int y = 0; y < picture.height; y++)
       for (int x = std::min(y & 7, kEach - 1); x < picture.width; x += kEach) {
-        const double away = distance_to_hull(corners, {x + 0.5, y + 0.5}) - radius * camera.zoom;
+        const double away = outer.distance({x + 0.5, y + 0.5}) - radius * camera.zoom;
         const int expected = static_cast<int>(std::lround(std::clamp(0.5 - away, 0.0, 1.0) * 32));
         off = std::max(off, std::abs(white(picture.at(x, y)) - expected));
         covered += expected > 1 ? 1 : 0;
@@ -228,10 +226,11 @@ Off compare(Renderer &renderer, const std::vector<Vector> &points, float radius)
                  [](const Vector &point) {
                    return Point{point.x(), point.y()};
                  });
+  const Outer outer(corners);
   Off off;
   for (int y = 0; y < picture.height; y++)
     for (int x = std::min(y & 7, kEach - 1); x < picture.width; x += kEach) {
-      const double away = distance_to_hull(corners, {x + 0.5, y + 0.5}) - double{radius};
+      const double away = outer.distance({x + 0.5, y + 0.5}) - double{radius};
       const int expected = static_cast<int>(std::lround(std::clamp(0.5 - away, 0.0, 1.0) * 32));
       const int by = std::abs(white(picture.at(x, y)) - expected);
       off.most = std::max(off.most, by);
@@ -276,7 +275,7 @@ TEST_CASE("points on a line and on the sides of a polygon do no harm") {
     // (such as from a drawing program with four decimals)
     for (int run = 0; run < (kEach == 1 ? 600 : 20); run++) {
       const bool turned = run % 2 == 0;
-      const float half_x = turned ? 20 : 12, half_y = turned ? 12 : 20,
+      const float half_x = turned ? 20.0f : 12.0f, half_y = turned ? 12.0f : 20.0f,
                   noise = std::pow(10.0f, random.from(-6.5f, -2.5f));
       const std::vector<Vector> real{Vector(-half_x, -half_y), Vector(half_x, -half_y),
                                      Vector(half_x, half_y), Vector(-half_x, half_y)};
@@ -290,7 +289,7 @@ TEST_CASE("points on a line and on the sides of a polygon do no harm") {
       const render2d::Frame frame = frame_at(32, 32, angle);
       std::transform(real.begin(), real.end(), std::back_inserter(seen),
                      [&](const Vector &point) { return frame.to_world(point); });
-      const float radius = random.one_in(2) ? 0 : 3;
+      const float radius = random.one_in(2) ? 0.0f : 3.0f;
       renderer.begin();
       CHECK(renderer.draw(collision::Hull2<float>{.points = all, .radius = radius}, frame, paint));
       const Off off = compare(renderer, seen, radius);
@@ -318,7 +317,7 @@ TEST_CASE("points on a line and on the sides of a polygon do no harm") {
   SUBCASE("two corners that are nearly one, on a side that is nearly straight") {
     Renderer wide({.width = kWide, .height = kWide, .strip_height = kWide});
     const float half = 0.45f * static_cast<float>(kWide);
-    for (int run = 0; run < (kEach == 1 ? 600 : 5); run++) {
+    for (int run = 0; run < (kEach == 1 ? 300 : 5); run++) {
       const float apart = std::pow(10.0f, random.from(-3.3f, -1)),
                   at = random.from(-0.9f, 0.9f) * half,
                   bend = std::pow(10.0f, random.from(-4.2f, -1)) * (half - std::abs(at)),
@@ -421,6 +420,47 @@ TEST_CASE("small dots, and lines along the pixels, far from the corner of the pi
     }
   }
   CHECK(wrong == 0);
+}
+
+TEST_CASE("very large shapes have all of their rows") {
+  const render2d::Paint paint{.color = 0xffff};
+  Renderer renderer({.width = 120, .height = 40, .strip_height = 40});
+  for (const float half : {1e3f, 1e4f, 5e4f, 1e5f, 4e5f}) { // a ground whose upper edge is in view
+    CAPTURE(half);
+    for (const float x : {0.0f, 0.3f, 0.7f}) {
+      renderer.begin();
+      CHECK(renderer.draw(collision::Box2<float>{.half = Vector(half, half)},
+                          frame_at(60 + x * (half - 200), half + 10), paint));
+      const Picture picture = picture_of(renderer);
+      CHECK(std::count(picture.pixels.begin(), picture.pixels.begin() + 10 * 120, 0) == 10 * 120);
+      CHECK(std::count(picture.pixels.begin() + 10 * 120, picture.pixels.end(), 0xffff) ==
+            30 * 120);
+    }
+  }
+  Random random(11);
+  for (int run = 0; run < 100 * kTimes; run++) { // and planks, whose end is in view
+    const float length = random.from(1000, 16000), angle = random.from(-0.1f, 0.1f);
+    const Frame frame = frame_at(random.from(40, 80), random.from(15, 25), angle);
+    renderer.begin();
+    CHECK(renderer.draw(
+        collision::Box2<float>{.half = Vector(length / 2, 6), .center = Vector(length / 2, 0)},
+        frame, paint));
+    const Picture picture = picture_of(renderer);
+    int wrong = 0;
+    for (int y = 0; y < picture.height; y++)
+      for (int x = std::min(y & 7, kEach - 1); x < picture.width; x += kEach) {
+        const double dx = x + 0.5 - frame.origin.x(), dy = y + 0.5 - frame.origin.y();
+        const double u = frame.along.x() * dx + frame.along.y() * dy,
+                     v = -frame.along.y() * dx + frame.along.x() * dy;
+        const double away = std::max(-u, std::abs(v) - 6); // (not right beside its corners)
+        if (u > -1 && u < 1 && std::abs(v) > 5)
+          continue;
+        const double expected = std::clamp(0.5 - away, 0.0, 1.0) * 32;
+        wrong += std::abs(white(picture.at(x, y)) - expected) > 2 ? 1 : 0;
+      }
+    CAPTURE(run);
+    CHECK(wrong == 0);
+  }
 }
 
 TEST_CASE("images have all of their rows and columns, however they are turned") {

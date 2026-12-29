@@ -790,7 +790,7 @@ void Renderer::draw_tiles(const Thing &thing, const TileMap &map, const Placed &
             empty = map.empty ? int{*map.empty} : -1;
   const bool as_it_is = !through.keyed && through.weight == kFull;
   // (Numbers are less than 256, for which this is as good as a division, and takes less time)
-  const int part = 65536 / beside + 1;
+  const int inverse = 65536 / beside + 1;
   const uint8_t *const numbers = map.tiles.data();
   const uint16_t *const sheet = map.sheet.pixels;
   const int columns = map.columns, tile_width = map.tile_width,
@@ -799,7 +799,7 @@ void Renderer::draw_tiles(const Thing &thing, const TileMap &map, const Placed &
     const int tile = numbers[row * columns + column];
     if (tile >= tiles || tile == empty)
       return nullptr;
-    const int above = tile * part >> 16;
+    const int above = tile * inverse >> 16;
     return sheet + static_cast<ptrdiff_t>(above) * tile_lines +
            (tile - above * beside) * tile_width;
   };
@@ -924,7 +924,8 @@ public:
       , half_part_(radius >= 4 ? 0.5f / radius : 0) {
     float area = 0, round = 0; // twice the area, and how long all edges are together
     for (size_t i = 0; i < corners.size() && corners.size() > 1; i++) {
-      const Vector from = corners[i], way = corners[i + 1 < corners.size() ? i + 1 : 0] - from;
+      const Vector from = corners[i], to = corners[i + 1 < corners.size() ? i + 1 : 0],
+                   way = to - from;
       const float squared = way.magnitude_squared();
       if (squared < 1e-6f)
         continue;
@@ -950,8 +951,8 @@ public:
         continue;
       }
       edge.slope = edge.along_x / edge.along_y;
-      edge.outer = moved(edge, outer_);
-      edge.inner = moved(edge, inner_);
+      edge.outer = moved(edge, to.y(), outer_);
+      edge.inner = moved(edge, to.y(), inner_);
     }
     // (One or two corners have none, and what is thinner than 1/500 of a pixel is as good without)
     has_inside_ = corners.size() > 2 && area > 2e-3f * round;
@@ -1022,9 +1023,9 @@ private:
     return 0.5f + radius_ - root(squared);
   }
 
-  static Side moved(const Edge &edge, float outward) {
+  static Side moved(const Edge &edge, float to_y, float outward) {
     const float x = edge.from_x + edge.out_x * outward, y = edge.from_y + edge.out_y * outward,
-                end = y + edge.along_y * edge.length;
+                end = to_y + edge.out_y * outward;
     return {.x = x, .y = y, .low = std::min(y, end), .high = std::max(y, end)};
   }
 
