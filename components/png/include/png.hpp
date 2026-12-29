@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -20,7 +21,7 @@ struct Info {
 enum class Result {
   Good,        ///< there it is, all of it
   NotPng,      ///< the file is of another kind
-  Unsupported, ///< it is interlaced, or larger than 32767 pixels
+  Unsupported, ///< it is interlaced, or larger than 32767 pixels, or has no palette to give
   Damaged,     ///< it ends too early, or it is not what it was
   NoMemory,    ///< there is not enough for the decoder
   Stopped,     ///< the function that takes the rows said so, or there is none
@@ -28,8 +29,8 @@ enum class Result {
 
 /// @brief Takes a row of a picture.
 /// @param y Which one, from 0 at the top. They come one after another.
-/// @param pixels Four bytes for each of them: red, green, blue, and how opaque it is. They are only
-///        there during the call.
+/// @param pixels Four bytes for each of them: red, green, blue, and how opaque it is. (Or what
+///        decode_indices() says.) They are only there during the call.
 /// @return Whether to go on.
 using RowFunction = std::function<bool(int y, std::span<const uint8_t> pixels)>;
 
@@ -69,5 +70,36 @@ Result decode(std::span<const uint8_t> file, const RowFunction &row);
 constexpr uint16_t to_rgb565(const uint8_t *pixel) {
   return static_cast<uint16_t>((pixel[0] >> 3) << 11 | (pixel[1] >> 2) << 5 | pixel[2] >> 3);
 }
+
+/// @brief The colors of a picture that has a palette.
+struct Palette {
+  std::array<uint16_t, 256> colors{}; ///< RGB565, and black beyond the last one
+  std::array<uint8_t, 256> opacity{}; ///< from 0, not to be seen, to 255
+  size_t count{0};                    ///< how many colors there are, 1 to 256
+  /// How many of the first ones it takes to have all that are not opaque: 0 if all are.
+  size_t opacities{0};
+};
+
+/// @brief The palette of a picture. Gray ones of up to 8 bits have one too, of all grays.
+/// @param file The file's bytes.
+/// @return It, or nothing if the picture has none, or if it is one that cannot be read.
+std::optional<Palette> palette(std::span<const uint8_t> file);
+
+/**
+ * @brief Decode a picture that has a palette() into the numbers of its colors.
+ *
+ * As decode(), but a pixel is a byte, and not four. Or it is half of one, if there are no more than
+ * 16 colors: then the left one of two is the upper half, and each row begins with a new byte, so
+ * that from one to the next it is an even number of pixels.
+ *
+ * Those are what render2d::Image and render3d::Texture take as `indices`.
+ *
+ * @param file The file's bytes, which can be in flash.
+ * @param row What to do with each row.
+ * @param bits How many bits a number has in it: 8 or 4.
+ * @return How it went. Result::Unsupported also if it has no palette, or too many colors for 4
+ * bits.
+ */
+Result decode_indices(std::span<const uint8_t> file, const RowFunction &row, int bits = 8);
 } // namespace png
 } // namespace espp

@@ -110,6 +110,11 @@ public:
   struct Config {
     /// How many pixels a texture has at the most each way, up to 256. Larger ones are made smaller.
     int largest_texture{128};
+    /// How many bits each pixel of a texture may take: 16, or 8 or 4. With 8 or 4 each texture has
+    /// a palette of its own, of the 256 or 16 colors that do best for it. It takes a half or a
+    /// quarter of the memory then. (Where fewer do as well, or a palette would not make it smaller,
+    /// it has those.)
+    int texture_bits{16};
     float scale{1}; ///< how much larger it is than in the file; below 0 mirrors it, 0 is no size
     bool to_middle{false}; ///< whether to put its middle at its origin, wherever it is in the file
     /// How much memory the model may take, bytes. (While it is read it takes some more.)
@@ -190,7 +195,8 @@ private:
     detail::Buffer<uint16_t> colors{};
   };
   struct Picture {
-    detail::Buffer<uint16_t> texels{};
+    detail::Buffer<uint16_t> texels{}; ///< or the colors of a palette
+    detail::Buffer<uint8_t> indices{};
     render3d::Texture texture{};
   };
 

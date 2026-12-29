@@ -94,6 +94,28 @@ struct Header {
   size_t row_size() const {
     return (static_cast<size_t>(width) * static_cast<size_t>(channels() * bits) + 7) / 8;
   }
+  /// Whether each pixel is one number of up to 8 bits, and stands for a color.
+  bool has_palette() const { return (kind == Grey || kind == Palette) && bits <= 8; }
+  /// How many colors such a number can be of. (There may be fewer than its bits can say.)
+  size_t colors() const {
+    const size_t all = size_t(1) << bits;
+    return kind == Palette ? std::min(palette.size() / 3, all) : all;
+  }
+  /// The color of such a number, in four bytes. (One that there is not is black, as elsewhere.)
+  void color(size_t value, uint8_t *to) const {
+    if (kind == Palette) {
+      if (3 * value + 2 < palette.size())
+        std::copy_n(palette.data() + 3 * value, 3, to);
+      else
+        std::fill_n(to, 3, uint8_t(0));
+      to[3] = value < transparency.size() ? transparency[value] : uint8_t(255);
+    } else {
+      std::fill_n(to, 3, static_cast<uint8_t>(value * 255 / ((size_t(1) << bits) - 1)));
+      const bool is_clear = !transparency.empty() &&
+                            static_cast<size_t>(transparency[0] << 8 | transparency[1]) == value;
+      to[3] = is_clear ? 0 : 255;
+    }
+  }
   /// How far back the same byte of the pixel before is.
   size_t pixel_size() const { return static_cast<size_t>(std::max(channels() * bits / 8, 1)); }
 };
@@ -236,11 +258,14 @@ private:
 /// Unpacks what is in the pieces with the pixels, and makes rows of it.
 class Decoder {
 public:
-  Decoder(const Header &header, const Chunks &chunks, const RowFunction &row)
+  /// @param bits How many a pixel has in the rows that are given: 32, or 8 or 4 for its number.
+  Decoder(const Header &header, const Chunks &chunks, const RowFunction &row, int bits)
       : header_(header)
       , chunks_(chunks)
       , input_(chunks.data())
       , row_(row)
+      , bits_given_(bits)
+      , row_given_((static_cast<size_t>(header.width) * static_cast<size_t>(bits) + 7) / 8)
       , row_size_(header.row_size() + 1) {}
 
   Result run() {
@@ -254,7 +279,7 @@ public:
         std::bit_ceil(std::clamp<uint64_t>(all, 256, uint64_t(256) << (method >> 4))));
     window_ = allocate(window_size_);
     rows_ = allocate(2 * row_size_);
-    pixels_ = allocate(4 * static_cast<size_t>(header_.width));
+    pixels_ = allocate(row_given_);
     if (window_ == nullptr || rows_ == nullptr || pixels_ == nullptr || !make_table())
       return Result::NoMemory;
     now_ = rows_.get();
@@ -473,8 +498,11 @@ private:
     }
     if (!unfilter())
       return damaged();
-    to_pixels();
-    if (!row_(line_, {pixels_.get(), 4 * static_cast<size_t>(header_.width)}))
+    if (bits_given_ == 32)
+      to_pixels();
+    else if (!to_indices())
+      return damaged();
+    if (!row_(line_, {pixels_.get(), row_given_}))
       result_ = Result::Stopped;
     line_++;
     in_row_ = 0;
@@ -519,25 +547,45 @@ private:
   }
   /// What each value of a pixel stands for that is one number of up to 8 bits.
   bool make_table() {
-    if ((header_.kind != Header::Grey && header_.kind != Header::Palette) || header_.bits > 8)
+    if (!header_.has_palette() || bits_given_ != 32)
       return true;
     const size_t count = size_t(1) << header_.bits;
     table_ = allocate(4 * count);
     if (table_ == nullptr)
       return false;
-    const Bytes palette = header_.palette, clear = header_.transparency;
-    for (size_t value = 0; value < count; value++) {
-      uint8_t *to = table_.get() + 4 * value;
-      if (header_.kind == Header::Palette) { // (a color that there is not is black, as elsewhere)
-        if (3 * value < palette.size())
-          std::copy_n(palette.data() + 3 * value, 3, to);
-        to[3] = value < clear.size() ? clear[value] : uint8_t(255);
-      } else {
-        std::fill_n(to, 3, static_cast<uint8_t>(value * 255 / (count - 1)));
-        to[3] = !clear.empty() && static_cast<size_t>(clear[0] << 8 | clear[1]) == value ? 0 : 255;
-      }
-    }
+    for (size_t value = 0; value < count; value++)
+      header_.color(value, table_.get() + 4 * value);
     return true;
+  }
+  /// The numbers of the colors. False if one is of none that 4 bits can say.
+  bool to_indices() {
+    const uint8_t *from = now_ + 1;
+    uint8_t *to = pixels_.get();
+    const int bits = header_.bits;
+    if (bits == bits_given_) {
+      std::copy_n(from, row_given_, to);
+      if (bits == 4 && header_.width % 2 != 0) // (what is beside the last one can be anything)
+        to[row_given_ - 1] &= 0xf0;
+      return true;
+    }
+    const uint32_t most = (1U << bits) - 1;
+    uint32_t all = 0;
+    for (int x = 0, shift = 8 - bits; x < header_.width; x++) {
+      const uint32_t value = static_cast<uint32_t>(*from) >> shift & most;
+      shift -= bits;
+      if (shift < 0) {
+        shift = 8 - bits;
+        from++;
+      }
+      all |= value;
+      if (bits_given_ == 8)
+        *to++ = static_cast<uint8_t>(value);
+      else if (x % 2 == 0)
+        *to = static_cast<uint8_t>(value << 4);
+      else
+        *to++ |= static_cast<uint8_t>(value);
+    }
+    return all >> bits_given_ == 0;
   }
   void to_pixels() {
     const uint8_t *from = now_ + 1;
@@ -604,7 +652,9 @@ private:
   Chunks chunks_;
   Bytes input_;
   const RowFunction &row_;
-  const size_t row_size_; ///< with the byte that says how it is filtered
+  const int bits_given_;   ///< of each pixel
+  const size_t row_given_; ///< bytes
+  const size_t row_size_;  ///< with the byte that says how it is filtered
   Result result_{Result::Good};
 
   uint32_t bits_{0};
@@ -636,7 +686,29 @@ std::optional<Info> espp::png::info(std::span<const uint8_t> file) {
   return info;
 }
 
-Result espp::png::decode(std::span<const uint8_t> file, const RowFunction &row) {
+std::optional<Palette> espp::png::palette(std::span<const uint8_t> file) {
+  Header header;
+  Chunks chunks(file);
+  if (read_header(file, header, chunks) != Result::Good ||
+      read_colors(header, chunks) != Result::Good || !header.has_palette())
+    return std::nullopt;
+  Palette palette;
+  palette.count = header.colors();
+  palette.opacity.fill(255);
+  for (size_t value = 0; value < size_t(1) << header.bits; value++) {
+    std::array<uint8_t, 4> color;
+    header.color(value, color.data());
+    palette.colors[value] = to_rgb565(color.data());
+    palette.opacity[value] = color[3];
+    if (color[3] < 255)
+      palette.opacities = value + 1;
+  }
+  return palette;
+}
+
+namespace {
+/// @param bits What the rows are to be: 32 for four bytes for each pixel, or 8 or 4 for a number.
+Result decode_rows(Bytes file, const RowFunction &row, int bits) {
   Header header;
   Chunks chunks(file);
   Result result = read_header(file, header, chunks);
@@ -644,6 +716,8 @@ Result espp::png::decode(std::span<const uint8_t> file, const RowFunction &row) 
     result = read_colors(header, chunks);
   if (result != Result::Good)
     return result;
+  if (bits != 32 && (!header.has_palette() || header.colors() > size_t(1) << bits))
+    return Result::Unsupported;
   if (!row)
     return Result::Stopped;
   // (it is too large for the stack of a task)
@@ -655,6 +729,14 @@ Result espp::png::decode(std::span<const uint8_t> file, const RowFunction &row) 
     void operator()(Decoder *decoder) const { std::destroy_at(decoder); }
   };
   const std::unique_ptr<Decoder, Destroy> decoder(::new (memory.get())
-                                                      Decoder(header, chunks, row));
+                                                      Decoder(header, chunks, row, bits));
   return decoder->run();
+}
+} // namespace
+
+Result espp::png::decode(std::span<const uint8_t> file, const RowFunction &row) {
+  return decode_rows(file, row, 32);
+}
+Result espp::png::decode_indices(std::span<const uint8_t> file, const RowFunction &row, int bits) {
+  return bits == 8 || bits == 4 ? decode_rows(file, row, bits) : Result::Unsupported;
 }

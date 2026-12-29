@@ -10,6 +10,7 @@
 #include <new>
 #include <optional>
 
+#include "fewer_colors.hpp"
 #include "parser.hpp"
 #include "png.hpp"
 
@@ -919,12 +920,61 @@ private:
       return nullptr;
     Picture &picture = model_.pictures_[model_.counts_.textures++];
     picture.texels = shrinker->take();
-    bytes_ += picture.texels.size() * sizeof(uint16_t);
-    if (!is_room(bytes_ <= config_.most_bytes))
-      return nullptr;
     picture.texture = shrinker->texture();
     picture.texture.texels = picture.texels.begin();
+    shrinker.reset(); // (so that there is room for a palette)
+    if (config_.texture_bits < 16 && !is_room(find_palette(picture)))
+      return nullptr;
+    bytes_ += picture.texels.size() * sizeof(uint16_t) + picture.indices.size();
+    if (!is_room(bytes_ <= config_.most_bytes))
+      return nullptr;
     return &picture.texture;
+  }
+  /// Give a texture a palette, if it is smaller with one. False only if there is no room.
+  bool find_palette(Picture &picture) const {
+    render3d::Texture &texture = picture.texture;
+    const Buffer<uint16_t> &texels = picture.texels;
+    const auto hole = texture.transparent;
+    const size_t holes = hole ? 1 : 0; // (it is the first one)
+    Buffer<uint16_t> all;
+    if (!all.make(
+            texels.size() -
+            (hole ? static_cast<size_t>(std::count(texels.begin(), texels.end(), *hole)) : 0)))
+      return false;
+    std::copy_if(texels.begin(), texels.end(), all.begin(),
+                 [&](uint16_t color) { return color != hole; });
+    detail::FewerColors found;
+    if (!found.make(std::move(all), (config_.texture_bits >= 8 ? 256 : 16) - holes))
+      return false;
+    const int bits = found.size() + holes <= 16 ? 4 : 8;
+    const size_t colors = size_t{1} << bits,
+                 bytes = (texels.size() * static_cast<size_t>(bits) + 7) / 8;
+    if (bytes + colors * sizeof(uint16_t) >= texels.size() * sizeof(uint16_t))
+      return true;
+    Buffer<uint8_t> indices;
+    Buffer<uint16_t> palette;
+    if (!indices.make(bytes) || !palette.make(colors))
+      return false;
+    for (size_t i = 0; i < found.size(); i++)
+      palette[holes + i] = found[i];
+    for (size_t i = 0; i < texels.size(); i++) {
+      const size_t index = texels[i] == hole ? 0 : holes + found.find(texels[i]);
+      if (bits == 8)
+        indices[i] = static_cast<uint8_t>(index);
+      else // the left one of two is the upper half
+        indices[i / 2] = static_cast<uint8_t>(indices[i / 2] | index << (i % 2 == 0 ? 4 : 0));
+    }
+    picture.indices = std::move(indices);
+    picture.texels = std::move(palette);
+    static constexpr std::array<uint8_t, 1> kFirstIsHole{0};
+    texture.texels = nullptr;
+    texture.transparent.reset();
+    texture.indices = picture.indices.begin();
+    texture.bits = static_cast<uint8_t>(bits);
+    texture.palette = {.colors = picture.texels};
+    if (hole)
+      texture.palette.opacity = kFirstIsHole;
+    return true;
   }
 
   static bool is_data(std::string_view uri) { return uri.starts_with("data:"); }

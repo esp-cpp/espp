@@ -503,6 +503,173 @@ TEST_CASE("textures of a power of two stay as they are") {
   CHECK(holes("},\"alphaMode\":\"MASK\",\"alphaCutoff\":1.5") == 2);
 }
 
+namespace {
+/// The colors of a texture of any kind, and -1 for its holes.
+std::vector<int> seen_on(const render3d::Texture &texture) {
+  REQUIRE(texture.is_valid());
+  std::vector<int> all(static_cast<size_t>(texture.width() * texture.height()));
+  for (size_t i = 0; i < all.size(); i++) {
+    if (texture.texels != nullptr) {
+      const uint16_t color = texture.texels[i];
+      all[i] = color == texture.transparent ? -1 : color;
+      continue;
+    }
+    const auto &[colors, opacity] = texture.palette;
+    const size_t index = texture.bits == 8 ? texture.indices[i]
+                         : i % 2 == 0      ? texture.indices[i / 2] >> 4
+                                           : texture.indices[i / 2] & 15;
+    all[i] = index < opacity.size() && opacity[index] < 128 ? -1 : colors[index];
+  }
+  return all;
+}
+/// How far apart two colors are, as the eye sees it more or less.
+int apart(int a, int b) {
+  const auto squared = [](int v) { return v * v; };
+  return 8 * squared((a >> 11) - (b >> 11)) + 4 * squared((a >> 5 & 63) - (b >> 5 & 63)) +
+         12 * squared((a & 31) - (b & 31));
+}
+} // namespace
+
+TEST_CASE("textures with a palette") {
+  std::mt19937 random(3);
+  const auto below = [&](size_t count) { return static_cast<size_t>(random() % count); };
+  const auto byte = [&] { return static_cast<uint8_t>(random()); };
+  int with_palette = 0;
+  for (int run = 0; run < 300; run++) {
+    CAPTURE(run);
+    const int width = 1 << below(8), height = 1 << below(8);
+    // a few colors, or just as many as a palette has, or more
+    const size_t some =
+        std::array<size_t, 10>{1, 2, 15, 16, 17, 100, 255, 256, 257, 5000}[below(10)];
+    std::vector<Pixel> colors(some), pixels(static_cast<size_t>(width * height));
+    std::generate(colors.begin(), colors.end(), [&] {
+      return Pixel{byte(), byte(), byte(), uint8_t(255)};
+    });
+    std::generate(pixels.begin(), pixels.end(), [&] { return colors[below(some)]; });
+    const bool holes = below(2) == 0;
+    if (holes) {
+      for (auto &pixel : pixels)
+        pixel[3] = below(4) == 0 ? 0 : 255;
+    }
+    const Bytes file =
+        textured(png_of(width, height, pixels), holes ? "},\"alphaMode\":\"MASK\"" : "}");
+    Model plain;
+    REQUIRE(plain.load(file) == Result::Good);
+    const render3d::Texture &own = *plain.parts()[0].material.texture;
+    REQUIRE(own.texels != nullptr);
+    const auto expected = seen_on(own);
+    std::vector<int> different = expected;
+    std::sort(different.begin(), different.end());
+    different.erase(std::unique(different.begin(), different.end()), different.end());
+    const size_t count = different.size(); // (a hole is one of them)
+
+    for (const int bits : {8, 4}) {
+      CAPTURE(bits);
+      Model model;
+      REQUIRE(model.load(file, {.texture_bits = bits}) == Result::Good);
+      const render3d::Texture &texture = *model.parts()[0].material.texture;
+      CHECK(texture.width() == width);
+      CHECK(texture.height() == height);
+      const auto found = seen_on(texture);
+      const size_t before = 2 * pixels.size();
+      size_t after = before;
+      if (texture.texels == nullptr) {
+        with_palette++;
+        CHECK(texture.bits == (bits == 4 || count <= 16 ? 4 : 8));
+        after = (pixels.size() * texture.bits + 7) / 8 + (size_t{2} << texture.bits);
+        CHECK(after < before);
+        CHECK(texture.palette.opacity.empty() == !own.transparent.has_value());
+      } else { // it would be no smaller with one
+        CHECK(found == expected);
+        CHECK(before <= (pixels.size() * (count <= 16 ? 4 : size_t(bits)) + 7) / 8 +
+                            (size_t{2} << (count <= 16 ? 4 : bits)));
+      }
+      CHECK(plain.counts().bytes - model.counts().bytes == before - after);
+      if (count <= size_t{1} << bits) { // nothing is lost
+        CHECK(found == expected);
+        CHECK(picture_of([&](auto &renderer) { model.draw(renderer, {}); }) ==
+              picture_of([&](auto &renderer) { plain.draw(renderer, {}); }));
+        continue;
+      }
+      // else it does better than colors that are the same for every texture: 8 reds, 8 greens and 4
+      // blues, or 2, 4 and 2
+      double error = 0, of_fixed = 0;
+      size_t wrong_holes = 0;
+      for (size_t i = 0; i < found.size(); i++) {
+        wrong_holes += (found[i] < 0) != (expected[i] < 0) ? 1 : 0;
+        if (found[i] < 0 || expected[i] < 0)
+          continue;
+        error += apart(found[i], expected[i]);
+        const auto nearest = [](int value, int most, int steps) {
+          return ((value * steps + most / 2) / most * most + steps / 2) / steps;
+        };
+        const int color = expected[i], red = color >> 11, green = color >> 5 & 63,
+                  blue = color & 31;
+        of_fixed += apart(color, bits == 8 ? nearest(red, 31, 7) << 11 |
+                                                 nearest(green, 63, 7) << 5 | nearest(blue, 31, 3)
+                                           : nearest(red, 31, 1) << 11 |
+                                                 nearest(green, 63, 3) << 5 | nearest(blue, 31, 1));
+      }
+      CHECK(wrong_holes == 0);
+      CHECK(error < of_fixed);
+    }
+  }
+  CHECK(with_palette > 250);
+  // Two colors that are nearly the same become the one that is there more often
+  for (const uint16_t rare : {render3d::rgb565(88, 120, 88), render3d::rgb565(72, 120, 88),
+                              render3d::rgb565(80, 116, 88), render3d::rgb565(80, 124, 88)}) {
+    CAPTURE(rare);
+    const auto pixel = [](int color) {
+      return Pixel{static_cast<uint8_t>((color >> 11) * 255 / 31),
+                   static_cast<uint8_t>((color >> 5 & 63) * 255 / 63),
+                   static_cast<uint8_t>((color & 31) * 255 / 31), uint8_t(255)};
+    };
+    const uint16_t often = render3d::rgb565(80, 120, 88);
+    std::vector<Pixel> pixels(32 * 32, pixel(often));
+    for (int i = 0; i < 15; i++) // (15 others, far from that and from each other)
+      pixels[static_cast<size_t>(i)] = pixel(i % 2 * 31 << 11 | i / 2 % 4 * 21 << 5 | i / 8 * 31);
+    for (size_t i = 100; i < 200; i++)
+      pixels[i] = pixel(rare);
+    Model model;
+    REQUIRE(model.load(textured(png_of(32, 32, pixels), "}"), {.texture_bits = 4}) == Result::Good);
+    const auto found = seen_on(*model.parts()[0].material.texture);
+    CHECK(found[500] == color_of(pixel(often)));
+    CHECK(found[150] == color_of(pixel(often)));
+    for (size_t i = 0; i < 15; i++)
+      CHECK(found[i] == color_of(pixels[i]));
+  }
+  // The least difference that there can be is one, also at both ends
+  for (const auto &[a, b] : {std::pair{Pixel{255, 0, 0, 255}, Pixel{247, 0, 0, 255}},
+                             std::pair{Pixel{0, 255, 0, 255}, Pixel{0, 251, 0, 255}},
+                             std::pair{Pixel{0, 0, 255, 255}, Pixel{0, 0, 247, 255}},
+                             std::pair{Pixel{0, 0, 0, 255}, Pixel{8, 0, 0, 255}},
+                             std::pair{Pixel{0, 0, 0, 255}, Pixel{0, 4, 0, 255}},
+                             std::pair{Pixel{0, 0, 0, 255}, Pixel{0, 0, 8, 255}}}) {
+    std::vector<Pixel> pixels(32 * 32, a);
+    pixels[77] = b;
+    Model model;
+    REQUIRE(model.load(textured(png_of(32, 32, pixels), "}"), {.texture_bits = 4}) == Result::Good);
+    const auto found = seen_on(*model.parts()[0].material.texture);
+    CHECK(found[0] == color_of(a));
+    CHECK(found[77] == color_of(b));
+    CHECK(color_of(a) != color_of(b));
+  }
+  // it counts for how much memory it may take
+  const Bytes gray = textured(png_of(128, 128, std::vector<Pixel>(128 * 128)), "}");
+  Model model;
+  CHECK(model.load(gray, {.most_bytes = 10000}) == Result::NoMemory);
+  CHECK(model.load(gray, {.texture_bits = 4, .most_bytes = 10000}) == Result::Good);
+  // all of it holes
+  REQUIRE(
+      model.load(textured(png_of(64, 64, std::vector<Pixel>(64 * 64)), "},\"alphaMode\":\"MASK\""),
+                 {.texture_bits = 8}) == Result::Good);
+  const auto nothing = seen_on(*model.parts()[0].material.texture);
+  CHECK(std::all_of(nothing.begin(), nothing.end(), [](int color) { return color < 0; }));
+  // and any other number of bits is good for something
+  for (const int bits : {-1, 0, 1, 5, 9, 15, 17, 1000})
+    CHECK(model.load(gray, {.texture_bits = bits}) == Result::Good);
+}
+
 TEST_CASE("other textures are made to be of a power of two") {
   const auto size_of = [](int width, int height, int largest) {
     std::vector<Pixel> pixels(static_cast<size_t>(width * height), Pixel{200, 100, 50, 255});
@@ -1433,7 +1600,7 @@ TEST_CASE("damaged files do no harm") {
         }
       }
       Model model;
-      const auto result = model.load(damaged);
+      const auto result = model.load(damaged, {.texture_bits = n % 3 == 0 ? 16 : 4});
       (result == Result::Good ? good : bad)++;
       CHECK((result == Result::Good) != model.parts().empty());
       for (const auto &part : model.parts()) {

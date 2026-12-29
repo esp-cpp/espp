@@ -16,7 +16,10 @@
 #include "png.hpp"
 
 using espp::png::decode;
+using espp::png::decode_indices;
 using espp::png::info;
+using espp::png::Palette;
+using espp::png::palette;
 using espp::png::Result;
 
 namespace {
@@ -175,6 +178,189 @@ TEST_CASE("another color in the palette, or another size, does not go unnoticed"
 TEST_CASE("a color for a display") {
   constexpr std::array<uint8_t, 4> kPixel{0xff, 0x84, 0x0f, 0};
   static_assert(espp::png::to_rgb565(kPixel.data()) == (31 << 11 | 33 << 5 | 1));
+}
+
+namespace {
+/// A file with the numbers of colors in it, not packed at all.
+struct Small {
+  int width{1}, height{1}, bits{8}, kind{3};
+  std::vector<uint8_t> colors{};       ///< three bytes each
+  std::vector<uint8_t> transparency{}; ///< of the first ones
+  std::vector<uint8_t> numbers{};      ///< of each pixel
+
+  std::vector<uint8_t> file() const {
+    std::vector<uint8_t> all{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    const auto add = [&](const char *name, const std::vector<uint8_t> &data) {
+      const size_t at = all.size();
+      number(all, static_cast<uint32_t>(data.size()));
+      all.insert(all.end(), name, name + 4);
+      all.insert(all.end(), data.begin(), data.end());
+      number(all, 0);
+      seal(all, at);
+    };
+    std::vector<uint8_t> header;
+    number(header, static_cast<uint32_t>(width));
+    number(header, static_cast<uint32_t>(height));
+    header.insert(header.end(), {static_cast<uint8_t>(bits), static_cast<uint8_t>(kind), uint8_t(0),
+                                 uint8_t(0), uint8_t(0)});
+    add("IHDR", header);
+    if (!colors.empty())
+      add("PLTE", colors);
+    if (!transparency.empty())
+      add("tRNS", transparency);
+    std::vector<uint8_t> rows; // each with a byte for its filter, which is none
+    const size_t size = static_cast<size_t>((width * bits + 7) / 8);
+    for (int y = 0; y < height; y++) {
+      rows.push_back(0);
+      const size_t begin = rows.size();
+      rows.resize(begin + size, 0);
+      for (int x = 0; x < width; x++)
+        rows[begin + static_cast<size_t>(x * bits / 8)] |= static_cast<uint8_t>(
+            numbers[static_cast<size_t>(y * width + x)] << (8 - bits - x * bits % 8));
+      if (width * bits % 8 != 0) // what is beside the picture can be anything
+        rows.back() |= static_cast<uint8_t>((1 << (8 - width * bits % 8)) - 1);
+    }
+    std::vector<uint8_t> packed{0x78, 0x01, 1};
+    REQUIRE(rows.size() < 65536);
+    for (const uint32_t v :
+         {static_cast<uint32_t>(rows.size()), ~static_cast<uint32_t>(rows.size())})
+      packed.insert(packed.end(), {static_cast<uint8_t>(v), static_cast<uint8_t>(v >> 8)});
+    packed.insert(packed.end(), rows.begin(), rows.end());
+    uint32_t a = 1, b = 0;
+    for (const uint8_t byte : rows) {
+      a = (a + byte) % 65521;
+      b = (b + a) % 65521;
+    }
+    number(packed, b << 16 | a);
+    add("IDAT", packed);
+    add("IEND", {});
+    return all;
+  }
+
+private:
+  static void number(std::vector<uint8_t> &to, uint32_t v) {
+    for (const int shift : {24, 16, 8, 0})
+      to.push_back(static_cast<uint8_t>(v >> shift));
+  }
+};
+/// The numbers of all pixels, a byte each.
+std::vector<uint8_t> numbers_of(const std::vector<uint8_t> &file, int width, int bits) {
+  std::vector<uint8_t> all;
+  int rows = 0;
+  const auto result = decode_indices(
+      file,
+      [&](int y, std::span<const uint8_t> row) {
+        CHECK(y == rows++);
+        REQUIRE(row.size() == static_cast<size_t>(bits == 8 ? width : (width + 1) / 2));
+        for (int x = 0; x < width; x++) {
+          const uint8_t byte = row[static_cast<size_t>(bits == 8 ? x : x / 2)];
+          all.push_back(bits == 8 ? byte
+                                  : static_cast<uint8_t>(x % 2 == 0 ? byte >> 4 : byte & 15));
+        }
+        if (bits == 4 && width % 2 != 0)
+          CHECK((row.back() & 15) == 0);
+        return true;
+      },
+      bits);
+  CHECK(result == Result::Good);
+  return all;
+}
+} // namespace
+
+TEST_CASE("the numbers of the colors, and the palette") {
+  std::mt19937 random(5);
+  const auto up_to = [&](int most) {
+    return static_cast<int>(random() % (static_cast<uint32_t>(most) + 1));
+  };
+  const auto byte = [&] { return static_cast<uint8_t>(random()); };
+  for (int run = 0; run < 3000; run++) {
+    CAPTURE(run);
+    const int bits = 1 << up_to(3), most = 1 << bits;
+    Small small{.width = 1 + up_to(40),
+                .height = 1 + up_to(9),
+                .bits = bits,
+                .kind = up_to(3) == 0 ? 0 : 3};
+    // (8 bits are often used for a few colors too)
+    const int count =
+        small.kind == 0 ? most : 1 + up_to((up_to(1) == 0 ? most : std::min(most, 16)) - 1);
+    if (small.kind == 3) {
+      small.colors.resize(static_cast<size_t>(3 * count));
+      std::generate(small.colors.begin(), small.colors.end(), byte);
+      small.transparency.resize(static_cast<size_t>(up_to(1) == 0 ? 0 : up_to(count)));
+      std::generate(small.transparency.begin(), small.transparency.end(), byte);
+    } else if (up_to(1) == 0) {
+      small.transparency = {0, static_cast<uint8_t>(up_to(most - 1))}; // one gray
+    }
+    small.numbers.resize(static_cast<size_t>(small.width * small.height));
+    std::generate(small.numbers.begin(), small.numbers.end(),
+                  [&] { return static_cast<uint8_t>(up_to(count - 1)); });
+    const auto file = small.file();
+    CHECK(numbers_of(file, small.width, 8) == small.numbers);
+    if (count <= 16)
+      CHECK(numbers_of(file, small.width, 4) == small.numbers);
+    else
+      CHECK(decode_indices(
+                file, [](int, std::span<const uint8_t>) { return true; }, 4) ==
+            Result::Unsupported);
+    // and they stand for the colors that decode() gives
+    const auto colors = palette(file);
+    REQUIRE(colors.has_value());
+    CHECK(colors->count == static_cast<size_t>(count));
+    size_t at = 0, wrong = 0;
+    CHECK(decode(file, [&](int, std::span<const uint8_t> pixels) {
+            for (size_t i = 0; i < pixels.size(); i += 4) {
+              const uint8_t number = small.numbers[at++];
+              wrong += colors->colors[number] != espp::png::to_rgb565(&pixels[i]) ||
+                       colors->opacity[number] != pixels[i + 3];
+            }
+            return true;
+          }) == Result::Good);
+    CHECK(wrong == 0);
+    size_t opacities = 0;
+    for (size_t i = 0; i < 256; i++) {
+      if (colors->opacity[i] < 255)
+        opacities = i + 1;
+      if (i >= static_cast<size_t>(count) && colors->colors[i] != 0)
+        wrong++;
+    }
+    CHECK(wrong == 0);
+    CHECK(colors->opacities == opacities);
+  }
+}
+
+TEST_CASE("pictures whose pixels are no numbers of colors") {
+  const auto any = [](int, std::span<const uint8_t>) { return true; };
+  for (const char *name : {"0_16", "2_8", "2_16", "4_8", "4_16", "6_8", "6_16"}) {
+    CAPTURE(name);
+    CHECK(!palette(read(name)).has_value());
+    CHECK(decode_indices(read(name), any) == Result::Unsupported);
+  }
+  for (const char *name : {"0_1", "0_2", "0_4", "0_8", "3_1", "3_2", "3_4", "3_8"}) {
+    CAPTURE(name);
+    CHECK(palette(read(name)).has_value());
+    CHECK(decode_indices(read(name), any) == Result::Good);
+    for (const int bits : {0, 1, 2, 3, 5, 7, 16, 32, -4})
+      CHECK(decode_indices(read(name), any, bits) == Result::Unsupported);
+    CHECK(decode_indices(read(name), nullptr) == Result::Stopped);
+  }
+  // one of a color that there is not is black, and where 4 bits cannot say it the file is damaged
+  Small small{.width = 2, .colors = {9, 99, 199}, .numbers = {0, 15}};
+  CHECK(numbers_of(small.file(), 2, 4) == small.numbers);
+  CHECK(palette(small.file())->colors[15] == 0);
+  small.numbers[1] = 16;
+  CHECK(numbers_of(small.file(), 2, 8) == small.numbers);
+  CHECK(decode_indices(small.file(), any, 4) == Result::Damaged);
+  // of more colors than its bits can say the rest is of no use
+  Small many{.width = 3, .bits = 4, .numbers = {0, 7, 15}};
+  for (int i = 0; i < 3 * 20; i++)
+    many.colors.push_back(static_cast<uint8_t>(4 * i));
+  CHECK(palette(many.file())->count == 16);
+  CHECK(palette(many.file())->colors[16] == 0);
+  CHECK(numbers_of(many.file(), 3, 4) == many.numbers);
+  CHECK(!palette({}).has_value());
+  auto file = small.file();
+  file.resize(33); // only its header
+  CHECK(!palette(file).has_value());
 }
 
 TEST_CASE("what is no picture, or not one that it reads") {
@@ -383,6 +569,11 @@ TEST_CASE("damaged files do no harm") {
       const auto result = only(damaged);
       (result == Result::Good ? good : bad)++;
       info(damaged);
+      palette(damaged);
+      const int bits = n % 2 == 0 ? 8 : 4;
+      const auto indices = decode_indices(
+          damaged, [](int, std::span<const uint8_t>) { return true; }, bits);
+      CHECK((indices == result || indices == Result::Unsupported || indices == Result::Damaged));
     }
     // any end is one too early, but for that of the last piece, which holds nothing, and the
     // checksum before it, which is not looked at
