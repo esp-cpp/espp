@@ -20,6 +20,21 @@ struct Controls {
   Vector tilt{};                  ///< how far the table is tilted from how it stands: -1 to 1
 };
 
+/// Tells from a motion sensor how far the table is tilted from how it was held until now.
+class Level {
+public:
+  /// @param felt What the sensor feels, g: what holds the table up, so y is -1 if it stands
+  /// upright.
+  ///        As in the picture x is to the right and y down.
+  /// @param seconds How long it is since the last time.
+  /// @return For Controls::tilt: down the table if that is steeper than before.
+  Vector tilt(const Vector &felt, float seconds);
+
+private:
+  Vector level_{}; ///< which way was down, and it goes slowly after which way is
+  bool known_{false};
+};
+
 /**
  * A small pinball table of 320 x 240: what is on it, how the ball moves, and what it looks like.
  *
@@ -34,7 +49,7 @@ public:
 
   Table();
 
-  /// Let some time go by.
+  /// Let some time go by, up to a tenth of a second at once.
   void advance(float seconds, const Controls &controls);
   /// Put all of it into a picture.
   void draw(espp::render2d::Renderer &renderer) const;
@@ -100,7 +115,9 @@ private:
   int balls_{3};
   uint32_t score_{0}, best_{0}, asked_{0};
   float rest_{0};  ///< time that did not make a step yet
-  float still_{0}; ///< how long the ball has hardly moved
+  Vector near_{};  ///< where the ball was when it last got somewhere else
+  float still_{0}; ///< and how long ago that was, s
+  float over_{0};  ///< how long the game has been over, s
   float flash_{0}; ///< for a bonus
   uint32_t random_{12345};
 };

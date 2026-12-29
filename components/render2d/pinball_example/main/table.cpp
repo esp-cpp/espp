@@ -26,6 +26,14 @@ const collision::Box2<float> kTarget{.half = Vector(2.5f, 7), .radius = 1};
 Vector mirrored(const Vector &v) { return Vector(2 * kMiddle - v.x(), v.y()); }
 } // namespace
 
+Vector Level::tilt(const Vector &felt, float seconds) {
+  const Vector down(-felt.x(), -felt.y());
+  level_ = known_ ? level_ + (down - level_) * std::min(1.25f * seconds, 1.0f) : down;
+  known_ = true;
+  const auto limited = [](float v) { return std::clamp(v * 1.5f, -1.0f, 1.0f); };
+  return Vector(limited(down.x() - level_.x()), limited(down.y() - level_.y()));
+}
+
 Table::Table() {
   const auto wall = [&](const Vector &from, const Vector &to, float radius = 3) {
     walls_.push_back({.from = from, .to = to, .radius = radius});
@@ -135,6 +143,8 @@ void Table::step(const Controls &controls) {
     flipper.angle = next;
   }
   mill_ += kMillSpeed * kStep;
+  if (mill_ > 3.14159265f) // (it looks the same after half a turn)
+    mill_ -= 3.14159265f;
   if (waiting_ || is_over())
     return;
 
@@ -176,9 +186,16 @@ void Table::step(const Controls &controls) {
     hit(Bar{.from = Vector(), .to = Vector(kFlipper, 0), .radius = kFlipperRadius}, flipper.frame(),
         0.3f, 0, flipper.pivot, flipper.turning);
 
-  // One that lies somewhere is nudged
-  still_ = speed_.magnitude_squared() < 100 ? still_ + kStep : 0;
-  if (still_ > 2 && !flippers_[0].held && !flippers_[1].held) {
+  // One that gets nowhere is nudged: it lies there, or goes up and down on the same place. But the
+  // time does not count in which the player keeps it on a flipper that is up
+  const bool kept = ball_.y() > 170 && (flippers_[0].held || flippers_[1].held);
+  if ((ball_ - near_).magnitude_squared() > 12 * 12) {
+    near_ = ball_;
+    still_ = 0;
+  } else if (!kept) {
+    still_ += kStep;
+  }
+  if (still_ > 3) {
     speed_ += Vector(random() * 160 - 80, -120);
     still_ = 0;
   }
@@ -192,7 +209,9 @@ void Table::step(const Controls &controls) {
 void Table::advance(float seconds, const Controls &controls) {
   for (size_t i = 0; i < 2; i++)
     flippers_[i].held = !is_over() && (i == 0 ? controls.left : controls.right);
-  if (controls.start) {
+  // (who has just lost the last ball is still pressing, and wants to see the points)
+  over_ = is_over() ? over_ + seconds : 0;
+  if (controls.start && (!is_over() || over_ > 1)) {
     if (is_over()) {
       balls_ = 3;
       score_ = 0;
@@ -211,7 +230,7 @@ void Table::advance(float seconds, const Controls &controls) {
   for (Sling &sling : slings_)
     fade(sling.glow);
   fade(flash_);
-  for (rest_ += seconds; rest_ >= kStep; rest_ -= kStep)
+  for (rest_ += std::min(seconds, 0.1f); rest_ >= kStep; rest_ -= kStep)
     step(controls);
 }
 

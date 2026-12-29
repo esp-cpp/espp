@@ -70,27 +70,6 @@ extern "C" void app_main(void) {
     return;
   }
 
-  // The left half of the display is the left flipper and the right half the right one, and two
-  // fingers are both. Where one comes down it also shoots the ball in, as the button does
-  std::atomic<bool> left{false}, right{false}, start{false};
-  if (!box.initialize_touch([&](const auto &touch) {
-        static bool was_down = false, was_pressed = false;
-        const auto at = box.touchpad_convert(touch);
-        const bool down = at.num_touch_points > 0, two = at.num_touch_points > 1,
-                   on_left = at.x < Table::kWidth / 2, pressed = at.btn_state != 0;
-        left = down && (two || on_left);
-        right = down && (two || !on_left);
-        if ((down && !was_down) || (pressed && !was_pressed))
-          start = true;
-        was_down = down;
-        was_pressed = pressed;
-      }))
-    logger.warn("No touchscreen");
-  box.initialize_boot_button([&](const auto &event) {
-    if (event.active)
-      start = true;
-  });
-
   // Each core makes strips and sends them, whichever is next, until there are none left. Those in
   // which nothing has changed are on the display already
   Times times;
@@ -134,13 +113,36 @@ extern "C" void app_main(void) {
              return false;
            },
        .task_config = {.name = "strips", .stack_size_bytes = 4096, .priority = 5, .core_id = 1}});
-  other_core.start();
+  if (begin == nullptr || done == nullptr || !other_core.start()) {
+    logger.error("Could not start the task on the other core");
+    return;
+  }
+
+  // The left half of the display is the left flipper and the right half the right one, and two
+  // fingers are both. Where one comes down it also shoots the ball in, as the button does
+  std::atomic<bool> left{false}, right{false}, start{false};
+  if (!box.initialize_touch([&](const auto &touch) {
+        static bool was_down = false, was_pressed = false;
+        const auto at = box.touchpad_convert(touch);
+        const bool down = at.num_touch_points > 0, two = at.num_touch_points > 1,
+                   on_left = at.x < Table::kWidth / 2, pressed = at.btn_state != 0;
+        left = down && (two || on_left);
+        right = down && (two || !on_left);
+        if ((down && !was_down) || (pressed && !was_pressed))
+          start = true;
+        was_down = down;
+        was_pressed = pressed;
+      }))
+    logger.warn("No touchscreen");
+  box.initialize_boot_button([&](const auto &event) {
+    if (event.active)
+      start = true;
+  });
 
   static Table table;
   pinball::Controls controls;
-  render2d::Vector level; // how it is held, which goes slowly after how it is
-  bool has_level = false;
-  uint32_t last = now(), since = last;
+  pinball::Level level;
+  uint32_t last = now(), since = last, started = last;
   int pictures = 0;
   while (true) {
     // The picture is placed, and the other core begins to make it. Meanwhile this one lets time go
@@ -151,25 +153,23 @@ extern "C" void app_main(void) {
     next_strip = 0;
     xSemaphoreGive(begin);
 
+    const float seconds = static_cast<float>(begun - last) / 1e6f; // since the last picture
+    last = begun;
     controls.left = left;
     controls.right = right;
-    controls.start = start.exchange(false);
+    // (a button may bounce, so what comes right after a press is a part of it)
+    controls.start = start.exchange(false) && begun - started > 200000;
+    if (controls.start)
+      started = begun;
+    controls.tilt = {};
     if (has_imu) {
       std::error_code ec;
       // in g and against gravity, x to the right and y down
       const auto felt = box.imu()->read_accelerometer(ec);
-      if (!ec) {
-        const render2d::Vector down(-felt.x, felt.y);
-        level = has_level ? level + (down - level) * 0.005f : down;
-        has_level = true;
-        const auto limited = [](float v) { return std::clamp(v * 1.5f, -1.0f, 1.0f); };
-        controls.tilt =
-            render2d::Vector(limited(down.x() - level.x()), limited(down.y() - level.y()));
-      }
+      if (!ec)
+        controls.tilt = level.tilt(render2d::Vector(felt.x, felt.y), seconds);
     }
-    // as long as the last picture took
-    table.advance(std::min(static_cast<float>(begun - last) / 1e6f, 0.05f), controls);
-    last = begun;
+    table.advance(seconds, controls);
     const uint32_t played = now();
     make_strips(0);
     const uint32_t helped = now();

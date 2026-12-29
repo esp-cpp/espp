@@ -6,8 +6,8 @@ A small pinball table on an ESP32-S3-BOX or an ESP32-S3-BOX-3.
 
 - **Touch the left or the right half** of the display for that flipper, and with two fingers for both.
   Hold it, and the flipper stays up.
-- **Tilt the box** to nudge the ball. What counts is how it is held a little differently from before, so hold
-  it as you like.
+- **Tilt the box** to nudge the ball: to the left or the right, or steeper to make it fall faster and flatter to
+  hold it back. What counts is how it is held a little differently from before, so hold it as you like.
 - **Touch anywhere, or press the button** below the display or the boot button, to shoot the ball in, and for a
   new game when all three are lost.
 - **Bumpers** are 100 points and throw the ball back. **All three lanes** at the top are 500, and **all
@@ -23,7 +23,7 @@ What makes it:
 - [dirty_regions](../../dirty_regions/README.md) finds the parts of a strip that have changed, and only those are
   sent: 2 to 3 % of the picture.
 - `table.hpp` is the game: what is on the table, how the ball moves and what it looks like. It has nothing
-  to do with the board, so it runs on a computer as well, where the host tests play it for hours.
+  to do with the board, so it runs on a computer as well, where the host tests play it.
 - `pinball_example.cpp` is the board: the display, both cores, the touchscreen, the buttons and the
   [ESP-BOX](../../esp-box/README.md)'s motion sensor.
 
@@ -31,7 +31,7 @@ What makes it:
 
 ### Hardware Required
 
-An ESP32-S3-BOX, or an ESP32-S3-BOX-3.
+An ESP32-S3-BOX, or an ESP32-S3-BOX-3. (It is the same program for both. It was tried on an ESP32-S3-BOX.)
 
 ### Build and Flash
 
@@ -58,10 +58,13 @@ On an ESP32-S3-BOX, while the ball is on the table:
 [Pinball/I][10.592]: 255 pictures a second, 3.93 ms each: place 0.40, play 1.25, wait 0.24; make 1.60 + 2.34, send 0.42 + 0.54; 3.1 of 10 strips, 2.8 % sent, 89 times asked for a distance, 320 points
 ```
 
+The times are for one picture: to put all things into it (`place`), to read the motion sensor and move the ball
+(`play`), and to wait for the other core. `make` and `send` are what each of the two cores does with the strips.
+
 ## Where the time goes
 
 A picture takes about 4 ms, so there are about 250 a second. The display shows no more than 60 or so of
-them, but each touch gets to the flippers at once. If all of the picture was sent each time it would be 30 a
+them, but what is touched counts for the next picture. If all of the picture was sent each time it would be 30 a
 second, as that alone takes 31 ms.
 
 The ball moves in 600 steps a second, no more than 1.5 pixels each, so that it can not get through

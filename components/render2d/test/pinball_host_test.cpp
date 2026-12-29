@@ -11,6 +11,7 @@
 
 using espp::render2d::Vector;
 using pinball::Controls;
+using pinball::Level;
 using pinball::Table;
 
 namespace {
@@ -63,9 +64,84 @@ TEST_CASE("the ball stays on the table and moves on, whoever plays") {
       best = std::max(best, table.score());
     }
   }
+  // (how many games there are depends on how the compiler rounds)
   MESSAGE(games << " more games, the best had " << best << " points");
-  CHECK(games > 0);
   CHECK(best > 1000);
+}
+
+TEST_CASE("a ball that goes up and down on the same place gets on") {
+  Table table;
+  // on the topmost target, which throws it up a little each time, right beside the wall
+  table.place(Vector(14.2f, 62), Vector(0, 50));
+  float seconds = 0;
+  for (; seconds < 60 && table.ball().y() < 90 && !table.is_waiting(); seconds += 1 / 60.0f)
+    table.advance(1 / 60.0f, {});
+  CHECK(seconds > 1);
+  CHECK(seconds < 30);
+}
+
+TEST_CASE("so does one that lies beside a flipper, also when somebody taps all the time") {
+  const Vector dip(95.2f, 200.1f);
+  for (const bool tapping : {false, true}) {
+    Table table;
+    table.place(dip, Vector());
+    int frame = 0;
+    for (; frame < 60 * 60 && (table.ball() - dip).magnitude() < 15; frame++)
+      table.advance(1 / 60.0f, {.right = tapping && frame % 8 < 4});
+    CHECK(frame > 60);
+    CHECK(frame < 60 * 15);
+  }
+}
+
+TEST_CASE("tilting") {
+  // What a motion sensor feels in a box that leans back and has one side lower: what holds it up,
+  // along the axes of its display, x to the right and y down. Upright that is (0, -1)
+  const auto felt = [](float lean, float right_lower) {
+    return Vector(-std::sin(right_lower), -std::cos(right_lower)) * std::cos(lean);
+  };
+  constexpr float kTime = 1 / 250.0f;
+  Level level;
+  const Vector at_first = level.tilt(felt(0.8f, 0), kTime);
+  CHECK(at_first.magnitude() == 0);
+  Vector tilt;
+  SUBCASE("raised: steeper") {
+    tilt = level.tilt(felt(0.3f, 0), kTime);
+    CHECK(tilt.y() > 0.2f);
+    CHECK(std::abs(tilt.x()) < 0.01f);
+  }
+  SUBCASE("laid flatter") {
+    tilt = level.tilt(felt(1.3f, 0), kTime);
+    CHECK(tilt.y() < -0.2f);
+    CHECK(std::abs(tilt.x()) < 0.01f);
+  }
+  SUBCASE("the right side lower") {
+    tilt = level.tilt(felt(0.8f, 0.4f), kTime);
+    CHECK(tilt.x() > 0.2f);
+  }
+  SUBCASE("the left side lower") {
+    tilt = level.tilt(felt(0.8f, -0.4f), kTime);
+    CHECK(tilt.x() < -0.2f);
+  }
+  // and the ball goes where that is
+  const auto speed_after = [](const Vector &tilted) {
+    Table table;
+    table.place(Vector(236, 60), Vector());
+    play(table, 0.1f, {.tilt = tilted});
+    return table.speed();
+  };
+  const Vector change = speed_after(tilt) - speed_after(Vector());
+  CHECK(change.dot(tilt) > 0.9f * change.magnitude() * tilt.magnitude());
+  CHECK(change.magnitude() > 2);
+}
+
+TEST_CASE("how it is held becomes what it is compared with") {
+  Level level;
+  level.tilt(Vector(0, -0.5f), 0.004f);
+  CHECK(level.tilt(Vector(0.4f, -0.5f), 0.004f).x() < -0.5f);
+  Vector tilt;
+  for (int i = 0; i < 250 * 5; i++)
+    tilt = level.tilt(Vector(0.4f, -0.5f), 0.004f);
+  CHECK(tilt.magnitude() < 0.01f);
 }
 
 TEST_CASE("what the ball hits counts") {
@@ -111,6 +187,12 @@ TEST_CASE("the flippers") {
     play(table, 1.5f, {.left = true, .right = true});
     CHECK(table.balls_left() == 3);
     CHECK(table.ball().y() < 215);
+    // for as long as somebody likes: it is not nudged, and not when it is let go either
+    play(table, 10, {.left = true, .right = true});
+    CHECK(table.balls_left() == 3);
+    CHECK(table.speed().magnitude() < 10);
+    play(table, 0.05f);
+    CHECK(table.speed().y() > 0);
   }
   SUBCASE("and between them it is lost") {
     table.place(Vector(150, 200), Vector(0, 100));
@@ -135,7 +217,11 @@ TEST_CASE("a game") {
   }
   CHECK(table.is_over());
   const uint32_t points = table.score();
-  play(table, 1, {.left = true});
+  // who is still pressing sees what there was to win before there is a new game
+  table.place(Vector(150, 160), Vector(0, -200));
+  table.advance(0.001f, {.start = true});
+  CHECK(table.is_over());
+  play(table, 1.1f, {.left = true});
   CHECK(table.is_over());
   CHECK(table.score() == points);
   CHECK(table.best() == points);
@@ -143,6 +229,24 @@ TEST_CASE("a game") {
   CHECK_FALSE(table.is_over());
   CHECK(table.balls_left() == 3);
   CHECK(table.score() == 0);
+}
+
+TEST_CASE("it goes on for ten hours") {
+  Table table;
+  // (a tenth of a second at the most, however long it says)
+  for (int i = 0; i < 10 * 60 * 60 * 10; i++)
+    table.advance(1e9f, {});
+  CHECK(table.is_waiting());
+  espp::render2d::Renderer renderer({.max_things = 160, .max_corners = 400});
+  std::vector<uint16_t> pixels(renderer.strip_pixels());
+  table.draw(renderer);
+  for (size_t strip = 0; strip < renderer.strips(); strip++)
+    CHECK(renderer.render(strip, pixels));
+  // the bar that turns still does
+  table.advance(1 / 60.0f, {});
+  table.draw(renderer);
+  CHECK(renderer.has_changed(112 / 40));
+  CHECK_FALSE(renderer.has_changed(0));
 }
 
 TEST_CASE("all of it is drawn, and only what moves again") {
