@@ -87,6 +87,7 @@ extern "C" {
 #include "rtsp_server.hpp"
 #include "serialization.hpp"
 #include "simple_lowpass_filter.hpp"
+#include "swap_bytes.hpp"
 #include "tabulate.hpp"
 #include "task.hpp"
 #include "tcp_socket.hpp"
