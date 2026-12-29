@@ -80,6 +80,11 @@ This section gives a brief overview of what the scripts in this folder do.
   worked out by hand in the plane and in space, every pair of shapes both ways
   round, frames, hints, limits, the places where two shapes touch, float against
   double, and what is not a shape. Part of the wheel test command.
+- `render2d_test.py`: Self-checking test of the bindings that draw in 2D
+  (`espp.render2d`): images and their parts, tile maps, the shapes of
+  `espp.collision`, lines and texts, the camera, strips against the whole picture,
+  what has changed since the last one, drawing over a picture of `espp.render3d`,
+  and what cannot be made. Part of the wheel test command.
 - `render3d_test.py`: Self-checking test of the bindings that draw in 3D
   (`espp.render3d`, `espp.gltf`, `espp.png`): what is to be seen of simple things,
   strips against the whole picture, several threads, more vertices than a

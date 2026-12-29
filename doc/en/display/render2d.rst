@@ -20,6 +20,9 @@ fit into a microcontroller's internal memory.
 
 It can also draw over a picture of :doc:`render3d <render3d>`, for a score or buttons.
 
+From Python (the `espp` package) all of this is in `espp.render2d`, and `picture()` gives
+all of the picture at once.
+
 .. toctree::
 
    render2d_example

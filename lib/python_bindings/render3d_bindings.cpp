@@ -46,6 +46,8 @@
 #include "render3d.hpp"
 #include "render3d_shapes.hpp"
 
+#include "pixel_data.h"
+
 namespace py = pybind11;
 namespace collision = espp::collision;
 namespace gltf = espp::gltf;
@@ -90,6 +92,10 @@ struct Renderer {
 } // namespace espp::python
 
 namespace {
+using espp::py_detail::Bytes;
+using espp::py_detail::Data;
+using espp::py_detail::empty_bytes;
+using espp::py_detail::writable;
 using espp::python::Mesh;
 using espp::python::Renderer;
 using espp::python::Texture;
@@ -97,29 +103,9 @@ using Vector = render3d::Vector;
 using Frame = render3d::Frame;
 using Point = std::tuple<float, float, float>;
 using Place = std::pair<float, float>;
-using Bytes = std::span<const uint8_t>;
 
 Vector from(const Point &p) { return Vector(std::get<0>(p), std::get<1>(p), std::get<2>(p)); }
 Point to(const Vector &v) { return {v.x(), v.y(), v.z()}; }
-
-/// Bytes that stay as they are: python's own, or a copy of what is not of that kind.
-class Data {
-public:
-  explicit Data(const py::buffer &data)
-      : bytes_(PyBytes_Check(data.ptr())
-                   ? py::reinterpret_borrow<py::bytes>(data)
-                   : py::reinterpret_steal<py::bytes>(PyBytes_FromObject(data.ptr()))) {
-    if (!bytes_)
-      throw py::error_already_set();
-  }
-  Bytes view() const {
-    const std::string_view view(bytes_);
-    return Bytes(reinterpret_cast<const uint8_t *>(view.data()), view.size());
-  }
-
-private:
-  py::bytes bytes_;
-};
 
 std::shared_ptr<Texture> make_texture(int width, int height, Bytes pixels, bool holes) {
   const auto log2_of = [](int size) {
@@ -139,21 +125,9 @@ std::shared_ptr<Texture> make_texture(int width, int height, Bytes pixels, bool 
     throw std::invalid_argument(
         fmt::format("{} x {} pixels are {} bytes, four for each, and not {}", width, height,
                     4 * count, pixels.size()));
-  constexpr uint16_t kHole = 0xf81f;
-  texture->texels.resize(count);
-  for (size_t i = 0; i < count; i++) {
-    const uint8_t *pixel = &pixels[4 * i];
-    uint16_t &texel = texture->texels[i];
-    texel = render3d::rgb565(pixel[0], pixel[1], pixel[2]);
-    if (!holes)
-      continue;
-    if (pixel[3] < 128) {
-      texel = kHole;
-      texture->look.transparent = kHole;
-    } else if (texel == kHole) {
-      texel--; // (one that is there must not look like one that is not)
-    }
-  }
+  auto made = espp::py_detail::from_rgba(pixels, holes);
+  texture->texels = std::move(made.colors);
+  texture->look.transparent = made.transparent;
   texture->look.texels = texture->texels.data();
   return texture;
 }
@@ -219,12 +193,6 @@ std::unique_lock<std::shared_mutex> to_change(Renderer &r) {
   return lock;
 }
 
-/// Bytes that are still to be written, which only who has just made them may do.
-py::bytes empty_bytes(size_t size) { return py::bytes(static_cast<const char *>(nullptr), size); }
-uint8_t *writable(const py::bytes &bytes) {
-  return reinterpret_cast<uint8_t *>(PyBytes_AS_STRING(bytes.ptr()));
-}
-
 /// A strip as a microcontroller has it in its memory: the low byte first.
 py::bytes render(Renderer &r, size_t strip) {
   const render3d::Renderer &renderer = r.renderer;
@@ -285,11 +253,9 @@ py::bytes picture_of(Renderer &r, int wanted_threads) {
         const size_t count = static_cast<size_t>(renderer.lines(strip)) * width;
         uint8_t *at = to + 3 * static_cast<size_t>(renderer.first_line(strip)) * width;
         for (size_t i = 0; i < count; i++, at += 3) {
-          const auto pixel = static_cast<uint32_t>(
+          const auto pixel = static_cast<uint16_t>(
               config.swap_bytes ? (pixels[i] << 8 | pixels[i] >> 8) & 0xffff : pixels[i]);
-          at[0] = static_cast<uint8_t>((pixel >> 11) * 255 / 31);
-          at[1] = static_cast<uint8_t>((pixel >> 5 & 63) * 255 / 63);
-          at[2] = static_cast<uint8_t>((pixel & 31) * 255 / 31);
+          espp::py_detail::to_rgb(pixel, at);
         }
       }
     };
