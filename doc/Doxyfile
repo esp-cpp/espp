@@ -331,6 +331,7 @@ INPUT = \
   $(PROJECT_PATH)/components/desktop/include/desktop.hpp \
   $(PROJECT_PATH)/components/desktop/include/desktop_service.hpp \
   $(PROJECT_PATH)/components/dirty_regions/include/dirty_regions.hpp \
+  $(PROJECT_PATH)/components/dirty_regions/include/swap_bytes.hpp \
   $(PROJECT_PATH)/components/dispatcher/include/dispatcher.hpp \
   $(PROJECT_PATH)/components/dispatcher/include/dispatcher_worker.hpp \
   $(PROJECT_PATH)/components/display/include/display.hpp \

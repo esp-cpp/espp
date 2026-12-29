@@ -33,10 +33,9 @@ void draw(std::span<uint16_t> pixels, int first_line, int picture) {
 extern "C" void app_main(void) {
   espp::Logger logger({.tag = "Dirty Regions Example", .level = espp::Logger::Verbosity::INFO});
 
-  // This stands for a display, so that the example runs on any board. One on SPI is given its
-  // regions with something like
-  //   board.write_lcd_lines(region.x, region.y, region.x + region.width - 1,
-  //                         region.y + region.height - 1, region.bytes(), 0);
+  // This stands for a display, so that the example runs on any board. It has what it is sent at
+  // once. To one on SPI the pixels are still on their way after that, and it takes a second buffer
+  // to draw the next strip into: see the README of the component.
   std::vector<uint16_t> display(kWidth * kHeight);
   std::string sent(40 * 10, '.'); // where something was sent, for each 4 x 8 pixels
   const auto send = [&](const espp::DirtyRegions::Region &region) {

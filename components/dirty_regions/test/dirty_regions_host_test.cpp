@@ -1,6 +1,6 @@
-// Tests of dirty_regions: what it says to send is enough for a display to show each picture. They
-// run on a computer, and as target_test on a board, which may work out the checksums in another
-// way.
+// Tests of dirty_regions: what it says to send is enough for a display to show
+// each picture. They run on a computer, and as target_test on a board, which
+// may work out the checksums in another way.
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "dirty_regions.hpp"
+#include "swap_bytes.hpp"
 
 using espp::DirtyRegions;
 using Region = DirtyRegions::Region;
@@ -61,7 +62,8 @@ std::vector<Region> places_of(const DirtyRegions::Regions &regions) {
   return places;
 }
 
-/// Sends what has changed to a display, as a program does, and looks at how that is told.
+/// Sends what has changed to a display, as a program does, and looks at how
+/// that is told.
 struct Sender {
   DirtyRegions dirty;
   Picture display;
@@ -185,7 +187,8 @@ TEST_CASE("no more is sent than has to be") {
   }
   SUBCASE("two near each other are one") {
     picture.fill(16, 8, 16, 16, 1);
-    picture.fill(64, 8, 16, 16, 2); // 32 x 16 between them, less than 600
+    picture.fill(64, 8, 16, 16,
+                 2); // 32 x 16 between them, less than region_cost
     CHECK(places_of(sender.dirty.find(0, picture.strip(0, 40))) ==
           std::vector<Region>{{.x = 16, .y = 8, .width = 64, .height = 16}});
   }
@@ -224,7 +227,8 @@ TEST_CASE("what a region costs decides how many there are") {
 }
 
 TEST_CASE("more places than there can be regions") {
-  // Each other tile of a wide picture, near each other on the left and far apart in the end
+  // Each other tile of a wide picture, near each other on the left and far
+  // apart in the end
   Sender sender({.width = 2048, .height = 16, .strip_height = 16, .region_cost = 0});
   Picture picture(2048, 16);
   sender.send(picture);
@@ -241,7 +245,8 @@ TEST_CASE("a large region and a small one far away stay two") {
   sender.send(picture);
   picture.fill(0, 0, 160, 40, 1);
   picture.fill(272, 0, 48, 40, 2);
-  sender.send(picture); // (with the small one in its place there is no room for the large one)
+  sender.send(picture); // (with the small one in its place there is no room for
+                        // the large one)
   CHECK(sender.display == picture);
   CHECK(sender.regions == 2);
   // but there is not always room to have them apart
@@ -254,8 +259,8 @@ TEST_CASE("a large region and a small one far away stay two") {
 
 TEST_CASE("changes do not make up for each other") {
   std::mt19937 random(1);
-  // Pairs of single bits of two pixels: a sum that is worked out step by step misses some of them
-  // on every picture
+  // Pairs of single bits of two pixels: a sum that is worked out step by step
+  // misses some of them on every picture
   size_t missed = 0;
   const DirtyRegions::Config config{.width = 16, .height = 8, .strip_height = 8};
   DirtyRegions dirty(config);
@@ -310,7 +315,8 @@ TEST_CASE("changes do not make up for each other") {
 
 TEST_CASE("it does not matter where the pixels are") {
   std::mt19937 random(7);
-  // (with whole tiles alone, one that is cut off at the right, and lines of an odd length)
+  // (with whole tiles alone, one that is cut off at the right, and lines of an
+  // odd length)
   for (const int width : {96, 100, 101}) {
     CAPTURE(width);
     const auto stride = static_cast<size_t>(width), count = stride * 30;
@@ -340,6 +346,35 @@ TEST_CASE("it does not matter where the pixels are") {
       CHECK(wrong == 0);
     }
   }
+}
+
+TEST_CASE("what is behind the strip stays as it is") {
+  // All of a picture is given for its first strip, in which there is no room to
+  // have two regions apart
+  DirtyRegions dirty({.width = 320, .height = 80, .strip_height = 40, .region_cost = 0});
+  Picture picture(320, 80, 0x1111);
+  dirty.find(0, picture.pixels);
+  dirty.find(1, picture.strip(1, 40));
+  picture.fill(0, 0, 128, 40, 0x2222);
+  picture.fill(160, 0, 160, 40, 0x3333);
+  CHECK(dirty.take(0, picture.pixels).size() == 1);
+  CHECK(dirty.take(1, picture.strip(1, 40)).empty());
+}
+
+TEST_CASE("swap_bytes") {
+  std::vector<uint16_t> pixels(64);
+  size_t wrong = 0;
+  for (size_t first = 0; first < 16; first++) {
+    for (size_t count = 0; count <= 40; count++) {
+      for (size_t i = 0; i < pixels.size(); i++)
+        pixels[i] = static_cast<uint16_t>(0x1234 + i * 0x0207);
+      const std::vector<uint16_t> before = pixels;
+      espp::swap_bytes(std::span(pixels).subspan(first, count));
+      for (size_t i = 0; i < pixels.size(); i++)
+        wrong += pixels[i] != (i >= first && i < first + count ? swapped(before[i]) : before[i]);
+    }
+  }
+  CHECK(wrong == 0);
 }
 
 TEST_CASE("forget") {

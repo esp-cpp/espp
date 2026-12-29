@@ -1,10 +1,6 @@
 // The loops over the pixels are written in assembly for an ESP32 and an ESP32-S3, and in C++ for
 // everything else, which is what the host tests see. Both have to make the same pictures.
-//
-// An ESP32-S3 also turns the bytes of the pixels round with its vector instructions, which an ESP32
-// in QEMU does not have. So run this on a board with one after a change there:
-//   idf.py -C test/target -B <build> -DSDKCONFIG=<build>/sdkconfig -DIDF_TARGET=esp32s3
-//     -DESPP_TARGET_TESTS=render3d flash monitor
+// (How the bytes of the pixels are turned round is a part of dirty_regions, and tested there.)
 #include <doctest/doctest.h>
 
 #include "freertos/FreeRTOS.h"

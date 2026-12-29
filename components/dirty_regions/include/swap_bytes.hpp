@@ -2,16 +2,20 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 #if defined(ESP_PLATFORM)
 #include <sdkconfig.h>
 #endif
 
 namespace espp {
-namespace detail {
-/// Turns the two bytes of each pixel round, as most displays on SPI want them: for what draws a
-/// picture in strips, and for DirtyRegions.
-inline void swap_pixels(uint16_t *pixels, size_t count) {
+/// @brief Turn the two bytes of each pixel round, as most displays on SPI want
+/// them. An ESP32-S3 does
+///        that with its vector instructions, 16 pixels at a time.
+/// @param all The pixels, RGB565.
+inline void swap_bytes(std::span<uint16_t> all) {
+  uint16_t *pixels = all.data();
+  size_t count = all.size();
 #if defined(__GNUC__)
   using TwoPixels = uint32_t __attribute__((may_alias));
 #else
@@ -24,7 +28,8 @@ inline void swap_pixels(uint16_t *pixels, size_t count) {
     count--;
   }
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3
-  // 16 at a time: apart into the upper and the lower bytes, and together the other way round
+  // 16 at a time: apart into the upper and the lower bytes, and together the
+  // other way round
   while (count > 0 && reinterpret_cast<uintptr_t>(pixels) % 16 != 0) {
     *pixels = swap(*pixels);
     pixels++;
@@ -53,5 +58,4 @@ inline void swap_pixels(uint16_t *pixels, size_t count) {
   if (count % 2 != 0)
     pixels[count - 1] = swap(pixels[count - 1]);
 }
-} // namespace detail
 } // namespace espp

@@ -4,15 +4,16 @@
 #include <cstring>
 #include <limits>
 
-#include "detail/swap_pixels.hpp"
+#include "swap_bytes.hpp"
 
 #if defined(ESP_PLATFORM)
 #include <sdkconfig.h>
 #endif
-// The ESP32 and ESP32-S3 have loops that take no time by themselves, but GCC does not make one of a
-// loop with a float whose bits are needed. So what most pixels go through is written out for them.
-// (Not for an ESP32 before revision 3 with external memory: each store has to be followed by
-// something there, or it may be lost, and GCC does not add that to what is written out.)
+// The ESP32 and ESP32-S3 have loops that take no time by themselves, but GCC
+// does not make one of a loop with a float whose bits are needed. So what most
+// pixels go through is written out for them. (Not for an ESP32 before revision
+// 3 with external memory: each store has to be followed by something there, or
+// it may be lost, and GCC does not add that to what is written out.)
 #if defined(ESPP_RENDER3D_XTENSA)
 // a test has chosen: see target_test
 #elif defined(__XTENSA__) && !defined(__XTENSA_SOFT_FLOAT__) &&                                    \
@@ -34,17 +35,20 @@ using espp::render3d::detail::Number;
 namespace {
 /// How many bits of a texture's coordinates are below its pixels.
 constexpr int kFraction = 10;
-/// The most of a texture that a triangle can have on it, in either direction, as whole number of
-/// those: more would not fit into 31 bits.
+/// The most of a texture that a triangle can have on it, in either direction,
+/// as whole number of those: more would not fit into 31 bits.
 constexpr float kMostFixed = 1073741824.0f; // 2^30
-/// The most pixels from one that is worked out exactly on a texture to the next, 2 to this power.
+/// The most pixels from one that is worked out exactly on a texture to the
+/// next, 2 to this power.
 constexpr int kLongRun = 6;
-/// Where a corner is further from the middle than this, its triangles are cut: pixels.
+/// Where a corner is further from the middle than this, its triangles are cut:
+/// pixels.
 constexpr float kFarBeside = 4096;
-/// A depth is 1 / how far ahead something is, in units of the nearest that is drawn: so it is from
-/// 1/16384 to 1, and to 2 by what rounding there is. Of its bits as a float 16 are kept: the last 4
-/// of the power of two, which are 0 below 2^-14 and 15 from 1 on, and 12 below that. So it is known
-/// to 1/4096 of itself however far away it is, and a larger one has larger bits.
+/// A depth is 1 / how far ahead something is, in units of the nearest that is
+/// drawn: so it is from 1/16384 to 1, and to 2 by what rounding there is. Of
+/// its bits as a float 16 are kept: the last 4 of the power of two, which are 0
+/// below 2^-14 and 15 from 1 on, and 12 below that. So it is known to 1/4096 of
+/// itself however far away it is, and a larger one has larger bits.
 constexpr int kDepthShift = 11;
 static_assert((std::bit_cast<uint32_t>(1.0f) >> kDepthShift & 0xffff) == 0xf000);
 static_assert((std::bit_cast<uint32_t>(1.0f / 16384) >> kDepthShift & 0xffff) == 0x1000);
@@ -60,8 +64,9 @@ inline int32_t bits(float v) {
 #endif
 }
 
-/// 1 / v, to the last bit or two. On an ESP32 a division takes several times as long. (It has an
-/// instruction to begin this with, recip0.s, but the emulator does not know it.)
+/// 1 / v, to the last bit or two. On an ESP32 a division takes several times as
+/// long. (It has an instruction to begin this with, recip0.s, but the emulator
+/// does not know it.)
 inline float reciprocal(float v) {
 #if defined(__XTENSA__) && !defined(__XTENSA_SOFT_FLOAT__)
   float result; // to 1/8 of itself, and each step squares what it is off by
@@ -74,7 +79,8 @@ inline float reciprocal(float v) {
 #endif
 }
 
-/// Without what is behind the point; one that does not fit is as large as can be.
+/// Without what is behind the point; one that does not fit is as large as can
+/// be.
 inline int32_t to_fixed(float v) {
 #if defined(__XTENSA__) && !defined(__XTENSA_SOFT_FLOAT__)
   int32_t result; // (it stops at the largest by itself)
@@ -93,7 +99,8 @@ inline int first_pixel(float place) {
   return whole + (from > static_cast<float>(whole) ? 1 : 0);
 }
 
-/// Keep the compiler from working out what follows before it is known to be needed.
+/// Keep the compiler from working out what follows before it is known to be
+/// needed.
 inline void only_now([[maybe_unused]] uint32_t &v) {
 #if defined(__GNUC__)
   asm("" : "+r"(v));
@@ -111,8 +118,9 @@ void fill_pixels(uint16_t *pixels, size_t count, uint16_t value) {
     std::memcpy(pixels + done, pixels, std::min(done, count - done) * sizeof(uint16_t));
 }
 
-/// A color channel, 0 to 255, or how bright, as what draw_run() counts in: 0 to `most` with 16 bits
-/// below. A little off either end, for what the steps along a line round by.
+/// A color channel, 0 to 255, or how bright, as what draw_run() counts in: 0 to
+/// `most` with 16 bits below. A little off either end, for what the steps along
+/// a line round by.
 inline float to_steps(float shade, float most) {
   return (0.02f + shade * ((most + 0.96f) / 255.0f)) * 65536.0f;
 }
@@ -137,7 +145,8 @@ struct Renderer::Strip {
   uint16_t *pixels{nullptr}, *depths{nullptr};
 };
 
-/// What is the same all over a triangle: what changes from each pixel to the next, and its texture.
+/// What is the same all over a triangle: what changes from each pixel to the
+/// next, and its texture.
 struct Renderer::Surface {
   float inverse_step{0};
   std::array<uint32_t, 3> shade_step{};
@@ -147,8 +156,8 @@ struct Renderer::Surface {
   int log2_width{0};
   float u_step{0}, v_step{0};    ///< (where on the texture, times the inverse)
   float furthest{0}, nearest{0}; ///< the inverse at its corners
-  /// How large the inverse has to be for runs of 1, 2, 4... pixels, and how long they can always
-  /// be.
+  /// How large the inverse has to be for runs of 1, 2, 4... pixels, and how
+  /// long they can always be.
   std::array<float, kLongRun + 1> enough{};
   int always{0};
 };
@@ -340,16 +349,18 @@ Renderer::Point Renderer::project(const Corner &from, float most_beside) const {
 }
 
 void Renderer::cut(const Drawing &drawing, const std::array<Number, 3> &triangle) {
-  // Each side of the view takes a piece off, and leaves at most one corner more than there was. A
-  // triangle that lies along where two of them meet may get more by rounding: what does not fit is
-  // nothing to be seen. (Each step below puts in up to two.)
+  // Each side of the view takes a piece off, and leaves at most one corner more
+  // than there was. A triangle that lies along where two of them meet may get
+  // more by rounding: what does not fit is nothing to be seen. (Each step below
+  // puts in up to two.)
   constexpr size_t kSides = 6, kMost = 3 + kSides + 1;
   std::array<Corner, kMost> corners, left;
   size_t count = 3;
   for (size_t i = 0; i < count; i++)
     corners[i] = corner(drawing, triangle[i]);
-  // Only where a corner has no place on the screen, and not at the sides of the picture already:
-  // the triangle beyond an edge may not have to be cut, and the edge has to be the same one in both
+  // Only where a corner has no place on the screen, and not at the sides of the
+  // picture already: the triangle beyond an edge may not have to be cut, and
+  // the edge has to be the same one in both
   const float beside = kFarBeside / scale_;
   const auto inside = [&](const Vector &at, size_t side) {
     switch (side) {
@@ -376,7 +387,8 @@ void Renderer::cut(const Drawing &drawing, const std::array<Number, 3> &triangle
         left[kept++] = from;
       if ((a >= 0) == (b >= 0))
         continue;
-      // from the one that is inside, so that it is the same point in the triangle beyond this edge
+      // from the one that is inside, so that it is the same point in the
+      // triangle beyond this edge
       const Corner &in = a >= 0 ? from : to, &out = a >= 0 ? to : from;
       const float share = (a >= 0 ? a : b) / std::abs(a - b);
       Corner &between = left[kept++];
@@ -457,7 +469,7 @@ bool Renderer::render(size_t strip, std::span<uint16_t> pixels, std::span<uint16
     }
   }
   if (config_.swap_bytes)
-    espp::detail::swap_pixels(pixels.data(), count);
+    espp::swap_bytes(pixels.first(count));
   return true;
 }
 
@@ -493,7 +505,8 @@ void Renderer::draw_colored(const Surface &surface, const Start &start, int coun
 }
 
 namespace {
-/// Pixels along a line, with a place on the texture that goes on by as much from each to the next.
+/// Pixels along a line, with a place on the texture that goes on by as much
+/// from each to the next.
 struct TexturedRun {
   uint16_t *pixel{nullptr}, *depth{nullptr};
   float inverse{0};
@@ -501,18 +514,21 @@ struct TexturedRun {
   uint32_t u{0}, v{0}, u_step{0}, v_step{0};
 };
 
-/// Draw one, and go on to the pixel after it. (It is inlined, because at a call all the floats that
-/// are in registers go to memory and back, which takes longer than a short run does.)
+/// Draw one, and go on to the pixel after it. (It is inlined, because at a call
+/// all the floats that are in registers go to memory and back, which takes
+/// longer than a short run does.)
 template <bool kShaded, bool kTransparent, typename Surface>
 ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int count) {
 #if ESPP_RENDER3D_XTENSA
   if constexpr (!kTransparent) {
     static_assert(kDepthShift == 11 && kFraction == 10);
-    // (without what is left of it above the texture's width, so that there is nothing to mask)
+    // (without what is left of it above the texture's width, so that there is
+    // nothing to mask)
     const int up = 32 - kFraction - surface.log2_width;
     uint32_t u = run.u << up;
     uint32_t a = static_cast<uint32_t>(count), b = static_cast<uint32_t>(surface.log2_width), c;
-    // (GCC counts on nothing in the shift amount register, and has no such loop round this one)
+    // (GCC counts on nothing in the shift amount register, and has no such loop
+    // round this one)
     // clang-format off
 #define ESPP_RENDER3D_TEXEL                                                                        \
     "ssl    %[b]\n"                                                                                \
@@ -668,11 +684,12 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   if (line >= end)
     return;
 
-  // What a value is over the triangle: at a, and how it changes to the right and down
+  // What a value is over the triangle: at a, and how it changes to the right
+  // and down
   const float abx = b->x - a->x, aby = b->y - a->y, acx = c->x - a->x, acy = c->y - a->y;
   const float area = abx * acy - acx * aby;
-  // how much of what it is more at b than at a, and at c, there is to each pixel to the right
-  // and down
+  // how much of what it is more at b than at a, and at c, there is to each
+  // pixel to the right and down
   float b_right = 0, b_down = 0, c_right, c_down;
   if (std::abs(area) > 1e-4f * (std::abs(abx * acy) + std::abs(acx * aby))) {
     const float per_area = reciprocal(area);
@@ -680,7 +697,8 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     b_down = -acx * per_area;
     c_right = -aby * per_area;
     c_down = abx * per_area;
-  } else { // so thin that this is only rounding: it changes along the longest side
+  } else { // so thin that this is only rounding: it changes along the longest
+           // side
     const float per_length = 1 / (acx * acx + acy * acy);
     c_right = acx * per_length;
     c_down = acy * per_length;
@@ -759,8 +777,8 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
                                         : &Renderer::draw_textured<false, false>))
                : (shaded ? &Renderer::draw_colored<true> : &Renderer::draw_colored<false>);
 
-  // The edges: where each is on a line comes from its upper end alone, so two triangles that
-  // share one leave no gap and do not overlap.
+  // The edges: where each is on a line comes from its upper end alone, so two
+  // triangles that share one leave no gap and do not overlap.
   const auto edge = [](const Point &from, const Point &to) {
     const float down = to.y - from.y;
     return down > 0 ? (to.x - from.x) * reciprocal(down) : 0;
@@ -772,10 +790,11 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   const bool b_is_right = area > 0;
   const int width = config_.width;
 
-  // On a texture that recedes only some pixels are worked out, and those between are on a straight
-  // line from one to the next. Over n of them that is off by n * n * step / (4 * inverse) pixels at
-  // the most, with the inverse where it is the least. So this is how much it has to be at the first
-  // of 1, 2, 4... pixels to keep that to 1/8 of one.
+  // On a texture that recedes only some pixels are worked out, and those
+  // between are on a straight line from one to the next. Over n of them that is
+  // off by n * n * step / (4 * inverse) pixels at the most, with the inverse
+  // where it is the least. So this is how much it has to be at the first of 1,
+  // 2, 4... pixels to keep that to 1/8 of one.
   if (textured) {
     surface.u_step = u.right;
     surface.v_step = v.right;

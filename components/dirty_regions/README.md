@@ -32,26 +32,47 @@ Make the picture in strips of a few lines, as [`render3d`](../render3d) does, an
 
 ```cpp
 espp::DirtyRegions dirty({.width = 320, .height = 240, .strip_height = 40, .swap_bytes = true});
+uint16_t *buffers[2]; // each heap_caps_aligned_alloc(16, 320 * 40 * 2, MALLOC_CAP_DMA)
 
-for (size_t strip = 0; strip < dirty.strips(); strip++) {
-  draw(strip, pixels); // 320 x 40 of them, RGB565
-  for (const auto &region : dirty.take(strip, pixels))
-    board.write_lcd_lines(region.x, region.y, region.x + region.width - 1,
-                          region.y + region.height - 1, region.bytes(), 0);
+size_t next = 0; // goes on from one picture to the next
+while (true) {
+  for (size_t strip = 0; strip < dirty.strips(); strip++) {
+    const std::span<uint16_t> pixels(buffers[next], 320 * 40);
+    draw(strip, pixels); // RGB565
+    const auto regions = dirty.take(strip, pixels);
+    for (const auto &region : regions)
+      board.write_lcd_lines(region.x, region.y, region.x + region.width - 1,
+                            region.y + region.height - 1, region.bytes(), 0);
+    if (!regions.empty())
+      next ^= 1; // this buffer is on its way to the display now
+  }
 }
 ```
 
+**Two buffers are needed** where sending goes on after the call, as it does on the boards of espp with a
+display on SPI: `write_lcd_lines()` waits until what was sent before is on the display, and returns while
+this is still on its way. So change to the other buffer after something was sent, **and only then**. With a
+change after each strip, or with the same buffer first in each picture, a strip would be drawn over pixels
+that are not sent yet. What goes wrong there stays on the display, as it counts as sent.
+
 - **`take()`** moves the pixels of each region together, so that they can be sent as they are, and
-  turns their bytes round for a display that wants the high one first (`Config::swap_bytes`). It does
-  that in the strip itself, which is not a picture any more afterwards.
+  turns their bytes round for a display that wants the high one first (`Config::swap_bytes`; what draws the
+  picture must not do that as well then). It does that in the strip itself, which is not a picture any more
+  afterwards.
 - **`find()`** only tells what has changed and leaves the pixels alone. That is for a picture in a
-  frame buffer: give it the lines of one strip after another.
+  frame buffer: give it the lines of one strip after another. The lines of a region are not next to each
+  other there, so copy them together or send them one by one.
 - **`forget()`** takes the next picture as all new, or a part of it: when something else has drawn on
   the display, or it was off.
 
-With two buffers for the strips one can be on its way to the display while the next strip is drawn into
-the other. Two tasks, one on each core, can use the same `DirtyRegions` at once for strips that are not
-the same.
+There is one `DirtyRegions` for each place that is given the changes: one for a display, but two where two frame
+buffers take turns to be shown, as each of them has only every other picture.
+
+Two tasks, one on each core, can use the same `DirtyRegions` at once for strips that are not the same, each
+with two buffers of its own. The [crates example](../render3d/crates_example) does that.
+
+If nothing is ever sent, see whether `is_valid()` is true, and whether each strip has as many pixels as
+`Config` says: with too few of them nothing is found.
 
 ## How it works
 
@@ -68,7 +89,8 @@ SPI at 40 MHz. With a faster bus or a larger picture another one may be better.
 - **Time**, on an ESP32-S3 at 240 MHz: 0.45 ms to look at 320 x 240 pixels, with its vector
   instructions. The same without them takes 1.4 ms. Moving pixels together takes about 0.1 ms for 5000
   of them.
-- **Memory:** 4 bytes for each tile, 2.4 KB for 320 x 240, taken when it is made. `take()` needs about 1 KB of
+- **Memory:** 4 bytes for each tile, taken when it is made: 2.4 KB for 320 x 240, if the lines of a strip are
+  a multiple of 8. (Each strip has tiles of its own, so with 10 lines it is 3.8 KB.) `take()` needs about 1 KB of
   stack.
 - **Flash:** 5 KB.
 
@@ -86,17 +108,18 @@ background that scrolls, there is nothing to gain.
 
 ## Good to know
 
-- **A change can be missed**, but only by chance: 1 in 4 billion tiles that change has the checksum
+- **A change can be missed**, but only by chance: about 1 in a billion tiles that change has the checksum
   that it had before. It stays as it was on the display until it changes again. Where that matters call
   `forget()` now and then.
 - **Pixels are RGB565**, 2 bytes each, and a picture has up to 2048 x 2048 of them.
 - **Regions begin and end at multiples of** 16 columns, and of 8 lines from the first one of their
   strip, or at the edge of the picture. That suits displays that only take even places, if the lines of a
   strip are even too.
-- **Not in an interrupt:** on an ESP32-S3 it uses the vector registers.
+- **Not in an interrupt:** on an ESP32-S3 it uses the vector registers. A task that does stays on the core that
+  it is on from then, as it does with floating point numbers.
 
 ## Example
 
 The [example](./example) finds what changes while a ball goes to and fro. It plays the display itself, so
 it runs on any board. The [crates example](../render3d/crates_example) of `render3d` sends the regions to
-the display of an ESP32-S3-BOX-3, from both cores.
+the display of an ESP32-S3-BOX or BOX-3, from both cores.

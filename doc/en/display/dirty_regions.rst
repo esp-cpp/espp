@@ -13,6 +13,8 @@ draws them, and needs no copy of the one before.
 * `DirtyRegions::find()` does the same and leaves the pixels alone, for a picture in a
   frame buffer.
 * `DirtyRegions::forget()` takes the next picture as new, or a part of it.
+* `swap_bytes()` turns the two bytes of pixels round, for a display that wants the high one
+  first. (`take()` can do that as well.)
 
 :doc:`render3d <render3d>` makes pictures in such strips, and its crates example sends
 them this way.
@@ -27,3 +29,4 @@ API Reference
 -------------
 
 .. include-build-file:: inc/dirty_regions.inc
+.. include-build-file:: inc/swap_bytes.inc

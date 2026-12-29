@@ -100,15 +100,26 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 its way.)
 
 Where only a part of the picture changes, the [`dirty_regions`](../dirty_regions) component finds it, and no
-more than that has to be sent:
+more than that has to be sent. The buffers take turns then only when something was sent:
 
 ```cpp
 espp::DirtyRegions dirty({.width = 320, .height = 240, .strip_height = 40});
-// ... and instead of sending the whole strip
-for (const auto &region : dirty.take(strip, {to, renderer.strip_pixels()}))
-  board.write_lcd_lines(region.x, region.y, region.x + region.width - 1,
-                        region.y + region.height - 1, region.bytes(), 0);
+size_t next = 0; // these two go on from one picture to the next
+// for each picture, after begin() and draw():
+for (size_t strip = 0; strip < renderer.strips(); strip++) {
+  const std::span<uint16_t> to(pixels[next], renderer.strip_pixels());
+  renderer.render(strip, to, depths);
+  const auto regions = dirty.take(strip, to);
+  for (const auto &region : regions)
+    board.write_lcd_lines(region.x, region.y, region.x + region.width - 1,
+                          region.y + region.height - 1, region.bytes(), 0);
+  if (!regions.empty())
+    next ^= 1; // this one is on its way to the display now
+}
 ```
+
+Both have a `Config::swap_bytes`: set only one of them. That of `DirtyRegions` turns no more pixels round than
+are sent.
 
 ## On two cores
 

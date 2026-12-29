@@ -4,7 +4,7 @@
 #include <cstring>
 #include <utility>
 
-#include "detail/swap_pixels.hpp"
+#include "swap_bytes.hpp"
 
 #if defined(ESP_PLATFORM)
 #include <sdkconfig.h>
@@ -44,8 +44,8 @@ using TwoPixels = uint32_t;
 #define ESPP_DIRTY_REGIONS_NOINLINE
 #endif
 
-/// A factor for each two pixels of a tile, so that no two changes of any kind make up for each
-/// other more often than by chance.
+/// A factor for each two pixels of a tile, so that no two changes of any kind
+/// make up for each other more often than by chance.
 constexpr auto kKeys = [] {
   std::array<uint32_t, kWords * DirtyRegions::kTileHeight> keys{};
   uint64_t state = 0x6573707020647274;
@@ -54,8 +54,8 @@ constexpr auto kKeys = [] {
   return keys;
 }();
 
-/// The checksum of some lines of 16 pixels, `stride` of two pixels from one to the next. That of
-/// others is the same in 1 of 4 billion cases.
+/// The checksum of some lines of 16 pixels, `stride` of two pixels from one to
+/// the next. That of others is the same in 1 of 4 billion cases.
 ESPP_DIRTY_REGIONS_NOINLINE uint32_t sum_of(const TwoPixels *two, size_t stride, int lines) {
   static_assert(kWords == 8);
   uint64_t sum = 0;
@@ -71,19 +71,22 @@ ESPP_DIRTY_REGIONS_NOINLINE uint32_t sum_of(const TwoPixels *two, size_t stride,
 }
 
 #if ESPP_DIRTY_REGIONS_VECTORS
-/// Two factors for each pixel, as the vector instructions only add up products of 16 bits. (There
-/// are 8 more, which are read but not used.)
+/// Two factors for each pixel, as the vector instructions only add up products
+/// of 16 bits. (There are 8 more, which are read but not used.)
 constexpr size_t kVectorKeys = 16 * DirtyRegions::kTileHeight + 8;
 alignas(16) constexpr auto kKeysOf16Bits = [] {
   std::array<int16_t, 2 * kVectorKeys> keys{};
   uint64_t state = 0x6573707020647274;
-  for (auto &key : keys)
-    key = static_cast<int16_t>(random_after(state) | 1); // (not 0)
+  for (auto &key : keys) {
+    while (key == 0) // (with that the pixel would not count)
+      key = static_cast<int16_t>(random_after(state));
+  }
   return keys;
 }();
 
-/// The pixels of a tile, each times a factor of its own. Two pixels can be anywhere, as they are
-/// read 16 bytes at a time from multiples of that, and put together.
+/// The pixels of a tile, each times a factor of its own. Two pixels can be
+/// anywhere, as they are read 16 bytes at a time from multiples of that, and
+/// put together.
 inline uint64_t vector_sum_of(const uint16_t *pixels, size_t stride, int lines,
                               const int16_t *keys) {
   uint32_t low, high;
@@ -143,8 +146,8 @@ uint32_t sum_of_tile(const uint16_t *pixels, size_t stride, int width, int lines
   return sum_of(copy.data(), kWords, lines);
 }
 
-/// Like memmove(), for what goes toward the front or to where nothing is of it. (That of ESP-IDF
-/// goes byte by byte, which takes ten times as long.)
+/// Like memmove(), for what goes toward the front or to where nothing is of it.
+/// (That of ESP-IDF goes byte by byte, which takes ten times as long.)
 inline void move(uint16_t *to, const uint16_t *from, size_t count) {
   if (to == from)
     return;
@@ -168,7 +171,8 @@ constexpr size_t round_up(size_t pixels) {
 }
 } // namespace
 
-/// What has changed in a strip, from the left to the right: columns of tiles that belong together.
+/// What has changed in a strip, from the left to the right: columns of tiles
+/// that belong together.
 struct DirtyRegions::Found {
   /// Pixels in the strip, from the first up to the one before the last.
   struct Part {
@@ -318,6 +322,8 @@ DirtyRegions::Regions DirtyRegions::find(size_t strip, std::span<const uint16_t>
 DirtyRegions::Regions DirtyRegions::take(size_t strip, std::span<uint16_t> pixels) {
   if (!has(strip, pixels.size()))
     return {};
+  // (what is behind the strip is not its own)
+  pixels = pixels.first(static_cast<size_t>(config_.width) * static_cast<size_t>(lines(strip)));
   Found found = compare(strip, pixels.data());
   while (!found.fits(pixels.size()))
     found.merge(found.cheapest());
@@ -328,7 +334,8 @@ DirtyRegions::Regions DirtyRegions::take(size_t strip, std::span<uint16_t> pixel
   const auto stride = static_cast<size_t>(config_.width);
   const size_t stays = found.staying();
   std::array<uint16_t *, kMostRegions> to{};
-  // Goes over the pieces that the lines of the strip have of the regions, one behind the other
+  // Goes over the pieces that the lines of the strip have of the regions, one
+  // behind the other
   const auto for_each_piece = [&](const auto &with) {
     size_t before = 0;
     for (int line = 0; line < lines(strip); line++) {
@@ -346,15 +353,10 @@ DirtyRegions::Regions DirtyRegions::take(size_t strip, std::span<uint16_t> pixel
   const size_t first = static_cast<size_t>(found.parts[0].top) * stride;
   if (found.count == 1 && regions[0].width == config_.width && first % kTileWidth == 0) {
     to[0] = pixels.data() + first; // whole lines are together as they are
-  } else if (found.count == 1) {
-    to[0] = pixels.data();
-    for_each_piece([&](size_t, int line, size_t before, size_t width) {
-      move(to[0] + before, pixels.data() + static_cast<size_t>(line) * stride + regions[0].x,
-           width);
-    });
   } else {
-    // What is to be sent goes to the front, line by line. Behind that there is room now for all of
-    // the regions but the largest, and once they are there it can move together
+    // What is to be sent goes to the front, line by line. Behind that there is
+    // room now for all of the regions but the largest, and once they are there
+    // it can move together
     const size_t all = for_each_piece([&](size_t i, int line, size_t before, size_t width) {
       move(pixels.data() + before,
            pixels.data() + static_cast<size_t>(line) * stride + regions[i].x, width);
@@ -380,7 +382,7 @@ DirtyRegions::Regions DirtyRegions::take(size_t strip, std::span<uint16_t> pixel
   for (size_t i = 0; i < found.count; i++) {
     regions.regions_[i].pixels = to[i];
     if (config_.swap_bytes)
-      detail::swap_pixels(to[i], regions[i].count());
+      espp::swap_bytes({to[i], regions[i].count()});
   }
   return regions;
 }
