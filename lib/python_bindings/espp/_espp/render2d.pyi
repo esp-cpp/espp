@@ -63,7 +63,7 @@ class Font:
     """
     def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, lines: typing_extensions.Buffer, *, first: str = ' ') -> None:
         """
-        width: from one letter to the next. height: from one line of text to the next. lines: a byte for each line of a letter, with its leftmost pixel in the highest bit, and one letter after the other. first: the first letter that it has. For one that it has not it takes this one.
+        width: from one letter to the next. height: from one line of text to the next. lines: a byte for each line of a letter, with its leftmost pixel in the highest bit, and one letter after the other. first: the first letter that it has, one of ASCII. For one that it has not it takes this one.
         """
     def __repr__(self) -> str:
         ...
@@ -151,7 +151,7 @@ class Renderer:
         """
     def draw_text(self, text: str, at: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, color: typing.SupportsInt | typing.SupportsIndex = 65535, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0, size: typing.SupportsInt | typing.SupportsIndex = 1, font: Font | None = None) -> bool:
         """
-        Write a text, which can have several lines. It is always upright, and as large as size says, whatever the camera. at: where its top left corner is. font: small_font if it is None, which has the letters of ASCII.
+        Write a text, which can have several lines. It is always upright, and as large as size says, whatever the camera. at: where its top left corner is. font: small_font if it is None, which has the letters of ASCII. Any other counts as two letters or more, as it has that many bytes.
         """
     def first_line(self, strip: typing.SupportsInt | typing.SupportsIndex) -> int:
         """
@@ -163,7 +163,7 @@ class Renderer:
         """
     def has_changed(self, strip: typing.SupportsInt | typing.SupportsIndex) -> bool:
         """
-        Whether anything in a strip is not as it was when that was rendered the last time, by render() or by picture(). Keep the images that you draw again: once one that was drawn is gone, all strips count as changed when the next new one is drawn.
+        Whether anything in a strip is not as it was when that was rendered the last time, by render() or by picture(). Keep the images that you draw again: once one that was drawn is gone, all strips count as changed when the next new one is drawn. It says nothing of what the picture is drawn over.
         """
     def lines(self, strip: typing.SupportsInt | typing.SupportsIndex) -> int:
         """

@@ -15,7 +15,7 @@
 #include <set>
 #include <span>
 #include <stdexcept>
-#include <string_view>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -118,20 +118,20 @@ Image make_image(int width, int height, Bytes pixels, bool holes) {
   return image;
 }
 
-Image part_of(const Image &image, int x, int y, int width, int height) {
-  const Image part{.pixels = image.pixels, .look = image.look.part(x, y, width, height)};
+Image part_of(const std::shared_ptr<Image> &image, int x, int y, int width, int height) {
+  const Image part{.pixels = image->pixels, .look = image->look.part(x, y, width, height)};
   if (!part.look.is_valid())
     throw std::invalid_argument(
         fmt::format("{} x {} pixels at ({}, {}) are not in an image of {} x {}", width, height, x,
-                    y, image.look.width, image.look.height));
+                    y, image->look.width, image->look.height));
   return part;
 }
 
 TileMap make_map(int columns, int rows, Bytes tiles, const Image &sheet, int tile_width,
                  int tile_height, std::optional<uint8_t> empty, bool repeat) {
   if (columns < 1 || rows < 1 || columns > kMostPixels || rows > kMostPixels)
-    throw std::invalid_argument(
-        fmt::format("a map has at least one tile each way, and not {} x {}", columns, rows));
+    throw std::invalid_argument(fmt::format("a map has 1 to {} tiles each way, and not {} x {}",
+                                            kMostPixels, columns, rows));
   const size_t count = static_cast<size_t>(columns) * static_cast<size_t>(rows);
   if (tiles.size() != count)
     throw std::invalid_argument(fmt::format("{} x {} tiles are {} bytes, one for each, and not {}",
@@ -162,9 +162,18 @@ Font make_font(int width, int height, Bytes lines, char first) {
     throw std::invalid_argument(
         fmt::format("each letter has {} bytes, one for each line, so there cannot be {}", height,
                     lines.size()));
+  if (static_cast<unsigned char>(first) > 0x7f)
+    throw std::invalid_argument("the first letter is one of ASCII");
   Font font{.lines = std::make_shared<const std::vector<uint8_t>>(lines.begin(), lines.end())};
   font.look = {.lines = *font.lines, .width = width, .height = height, .first = first};
   return font;
+}
+
+/// How large a text is written. (It is taken as a std::string, which is a copy: to make numbers of
+/// what comes after it can run python, and that could change a text that is a bytearray.)
+void check_size(int size) {
+  if (size < 1 || size > 2048)
+    throw std::invalid_argument("a text is written 1 to 2048 times as large");
 }
 
 size_t pixels_in(const render2d::Renderer &renderer, size_t strip) {
@@ -232,7 +241,8 @@ py::bytes picture_of(Renderer &r, const std::optional<py::buffer> &over) {
 }
 
 void bind_what_is_drawn(py::module &m) {
-  py::class_<Image>(m, "Image", "A picture of any size.")
+  // (held by a shared_ptr, and taken as one: so what was made without its __init__ is refused)
+  py::class_<Image, std::shared_ptr<Image>>(m, "Image", "A picture of any size.")
       .def(py::init([](int width, int height, const py::buffer &pixels, bool holes) {
              return make_image(width, height, Data(pixels).view(), holes);
            }),
@@ -248,12 +258,14 @@ void bind_what_is_drawn(py::module &m) {
         return fmt::format("<render2d.Image: {} x {}>", i.look.width, i.look.height);
       });
 
-  py::class_<TileMap>(m, "TileMap",
-                      "A large picture that is made of small ones: each number in the map is one "
-                      "of the tiles on a sheet.")
-      .def(py::init([](int columns, int rows, const py::buffer &tiles, const Image &sheet,
-                       int tile_width, int tile_height, std::optional<uint8_t> empty, bool repeat) {
-             return make_map(columns, rows, Data(tiles).view(), sheet, tile_width, tile_height,
+  py::class_<TileMap, std::shared_ptr<TileMap>>(
+      m, "TileMap",
+      "A large picture that is made of small ones: each number in the map is one of the tiles on "
+      "a sheet.")
+      .def(py::init([](int columns, int rows, const py::buffer &tiles,
+                       const std::shared_ptr<Image> &sheet, int tile_width, int tile_height,
+                       std::optional<uint8_t> empty, bool repeat) {
+             return make_map(columns, rows, Data(tiles).view(), *sheet, tile_width, tile_height,
                              empty, repeat);
            }),
            py::arg("columns"), py::arg("rows"), py::arg("tiles"), py::arg("sheet").none(false),
@@ -276,7 +288,8 @@ void bind_what_is_drawn(py::module &m) {
                            map.look.rows, map.look.tile_width, map.look.tile_height);
       });
 
-  py::class_<Font>(m, "Font", "A font whose letters are all as wide, up to 8 pixels.")
+  py::class_<Font, std::shared_ptr<Font>>(m, "Font",
+                                          "A font whose letters are all as wide, up to 8 pixels.")
       .def(
           py::init([](int width, int height, const py::buffer &lines, char first) {
             return make_font(width, height, Data(lines).view(), first);
@@ -285,14 +298,13 @@ void bind_what_is_drawn(py::module &m) {
           py::arg("first") = ' ',
           "width: from one letter to the next. height: from one line of text to the next. lines: a "
           "byte for each line of a letter, with its leftmost pixel in the highest bit, and one "
-          "letter after the other. first: the first letter that it has. For one that it has not it "
-          "takes this one.")
+          "letter after the other. first: the first letter that it has, one of ASCII. For one that "
+          "it has not it takes this one.")
       .def(
           "size_of",
-          [](const Font &font, std::string_view text, int size) {
-            if (size < 1 || size > 2048)
-              throw std::invalid_argument("a text is written 1 to 2048 times as large");
-            return to(font.look.size_of(text, size));
+          [](const std::shared_ptr<Font> &font, const std::string &text, int size) {
+            check_size(size);
+            return to(font->look.size_of(text, size));
           },
           py::arg("text"), py::arg("size") = 1,
           "The width of the longest line of a text and the height of all, pixels. size: how large "
@@ -302,7 +314,7 @@ void bind_what_is_drawn(py::module &m) {
       .def("__repr__", [](const Font &font) {
         return fmt::format("<render2d.Font: {} x {}>", font.look.width, font.look.height);
       });
-  m.attr("small_font") = Font{.look = render2d::kSmallFont};
+  m.attr("small_font") = std::make_shared<Font>(Font{.look = render2d::kSmallFont});
 }
 
 void bind_camera(py::module &m) {
@@ -352,6 +364,10 @@ void bind_renderer(py::module &m) {
       "before. What there is no room for is left out: see counts.")
       .def(py::init([](int width, int height, int strip_height, size_t max_things,
                        size_t max_corners, size_t max_letters, std::optional<uint16_t> background) {
+             constexpr size_t kMost = size_t{1} << 24;
+             if (max_things > kMost || max_corners > kMost || max_letters > kMost)
+               throw std::invalid_argument(
+                   fmt::format("there is room for up to {} things, corners and letters", kMost));
              auto made =
                  std::make_unique<Renderer>(render2d::Renderer::Config{.width = width,
                                                                        .height = height,
@@ -402,11 +418,11 @@ void bind_renderer(py::module &m) {
           "Which place in the world is seen at one in the picture, such as where it is touched.")
       .def(
           "draw",
-          [](Renderer &r, const Image &image, const std::optional<Frame> &frame, float scale,
-             bool flip_x, bool flip_y, float opacity) {
-            r.keep(image.pixels);
+          [](Renderer &r, const std::shared_ptr<Image> &image, const std::optional<Frame> &frame,
+             float scale, bool flip_x, bool flip_y, float opacity) {
+            r.keep(image->pixels);
             return r.renderer.draw(
-                image.look, frame.value_or(Frame{}),
+                image->look, frame.value_or(Frame{}),
                 {.scale = scale, .flip_x = flip_x, .flip_y = flip_y, .opacity = opacity});
           },
           py::arg("image").none(false), py::arg("frame") = py::none(), py::kw_only(),
@@ -416,10 +432,11 @@ void bind_renderer(py::module &m) {
           "the other way round. Returns whether any of it is to be seen.")
       .def(
           "draw",
-          [](Renderer &r, const TileMap &map, const Point &at, float scale, float opacity) {
-            r.keep(map.tiles);
-            r.keep(map.sheet.pixels);
-            return r.renderer.draw(map.look, from(at), {.scale = scale, .opacity = opacity});
+          [](Renderer &r, const std::shared_ptr<TileMap> &map, const Point &at, float scale,
+             float opacity) {
+            r.keep(map->tiles);
+            r.keep(map->sheet.pixels);
+            return r.renderer.draw(map->look, from(at), {.scale = scale, .opacity = opacity});
           },
           py::arg("map").none(false), py::arg("at") = Point{}, py::kw_only(),
           py::arg("scale") = 1.0f, py::arg("opacity") = 1.0f,
@@ -438,8 +455,7 @@ void bind_renderer(py::module &m) {
           py::arg("shape").none(false), py::arg("frame") = py::none(), py::kw_only(),
           py::arg("color") = 0xffff, py::arg("opacity") = 1.0f,
           "Draw a shape of espp.collision, with smooth edges: a ball, a capsule, a box, or a hull "
-          "of "
-          "up to 16 points. frame: where the body is that has it.")
+          "of up to 16 points. frame: where the body is that has it.")
       .def(
           "draw_line",
           [](Renderer &r, const Point &start, const Point &end, float width, uint16_t color,
@@ -453,8 +469,9 @@ void bind_renderer(py::module &m) {
           "that is 1 wide is one row.")
       .def(
           "draw_text",
-          [](Renderer &r, std::string_view text, const Point &at, uint16_t color, float opacity,
-             int size, const Font *font) {
+          [](Renderer &r, const std::string &text, const Point &at, uint16_t color, float opacity,
+             int size, const std::shared_ptr<Font> &font) {
+            check_size(size);
             if (font != nullptr)
               r.keep(font->lines);
             return r.renderer.draw_text(text, from(at), {.color = color, .opacity = opacity}, size,
@@ -464,14 +481,16 @@ void bind_renderer(py::module &m) {
           py::arg("opacity") = 1.0f, py::arg("size") = 1, py::arg("font") = py::none(),
           "Write a text, which can have several lines. It is always upright, and as large as size "
           "says, whatever the camera. at: where its top left corner is. font: small_font if it is "
-          "None, which has the letters of ASCII.")
+          "None, which has the letters of ASCII. Any other counts as two letters or more, as it "
+          "has that many bytes.")
       .def(
           "has_changed",
           [](const Renderer &r, size_t strip) { return r.renderer.has_changed(strip); },
           py::arg("strip"),
           "Whether anything in a strip is not as it was when that was rendered the last time, by "
           "render() or by picture(). Keep the images that you draw again: once one that was drawn "
-          "is gone, all strips count as changed when the next new one is drawn.")
+          "is gone, all strips count as changed when the next new one is drawn. It says nothing of "
+          "what the picture is drawn over.")
       .def(
           "forget", [](Renderer &r) { r.renderer.forget(); },
           "Take all strips as changed until they are rendered again.")

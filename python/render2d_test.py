@@ -200,6 +200,8 @@ for wrong in ((3, 2, bytes(5)), (3, 2, bytes(7)), (0, 2, b""), (-1, -1, b"1"), (
     check(raises(ValueError, lambda: render2d.TileMap(*wrong, tiles, **two)), f"no map: {wrong[:2]}")
 check(raises(ValueError, lambda: render2d.TileMap(1, 1, b"\0", tiles)), "a tile that is larger than the sheet")
 check(raises(TypeError, lambda: render2d.TileMap(1, 1, b"\0", None)), "a map without a sheet")
+for kind in (render2d.Image, render2d.TileMap):
+    check(raises((RuntimeError, TypeError), lambda: new().draw(kind.__new__(kind))), f"{kind.__name__} without __init__")
 
 # --- shapes and lines --------------------------------------------------------------------
 
@@ -283,6 +285,33 @@ check(s.rows(4, 3, 12, 3)[1] == [R, B, R, B, B, B, B, B, R, B, R, B], "a font of
 for wrong in ((0, 3, bytes(3)), (4, 0, bytes(3)), (4, 3, bytes(4)), (4, 3, b""), (65, 3, bytes(3))):
     check(raises(ValueError, lambda: render2d.Font(*wrong)), f"no font: {wrong}")
 check(raises((TypeError, ValueError), lambda: render2d.Font(4, 3, bytes(3), first="ab")), "two first letters")
+check(raises(ValueError, lambda: render2d.Font(4, 3, bytes(3), first="\u00e9")), "a first letter that is not ASCII")
+check(raises((RuntimeError, TypeError), lambda: r.draw_text("a", (0, 0), font=render2d.Font.__new__(render2d.Font))),
+      "a font without __init__")
+for size in (0, -1, 2049):
+    check(raises(ValueError, lambda: r.draw_text("a", (0, 0), size=size)), f"a text of size {size}")
+
+
+class Clears:
+    """A number that changes a text while it is read."""
+
+    def __init__(self, text):
+        self.text = text
+
+    def __float__(self):
+        self.text.clear()
+        self.text.extend(b"x")
+        return 4.0
+
+    def __index__(self):
+        return int(float(self))
+
+
+changing = bytearray(b"I" * 100000)
+check(font.size_of(changing, Clears(changing)) == (4 * 600000, 32), "a text that changes while its size is asked for")
+changing = bytearray(b"I" + b" " * 100000)
+r = new(max_letters=200000)
+check(r.draw_text(changing, (Clears(changing), 3), color=RED) and text_as(I, r), "or while it is written")
 check(r.draw_text("", (4, 3)) is False, "an empty text")
 
 # what is half transparent, for all that there is to draw (images and shapes are above)
@@ -467,6 +496,8 @@ check(c.things == 4 and r.counts.things == 2, "counts are of when they were aske
 for wrong in ((0, 10), (10, 0), (2049, 10), (10, 2049), (-1, 10)):
     check(raises(ValueError, lambda: render2d.Renderer(*wrong)), f"no renderer: {wrong}")
 check(raises(ValueError, lambda: render2d.Renderer(10, 10, strip_height=0)), "strips without a line")
+for much in ("max_things", "max_corners", "max_letters"):
+    check(raises(ValueError, lambda: render2d.Renderer(10, 10, **{much: 2**24 + 1})), f"too much of {much}")
 
 # --- texts about them --------------------------------------------------------------------
 
