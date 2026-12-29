@@ -5,12 +5,16 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
 #include <pybind11/pybind11.h>
+
+#include "format.hpp"
 
 #include "render2d_types.hpp"
 
@@ -51,6 +55,11 @@ struct Pixels {
   std::vector<uint16_t> colors{};
   std::optional<uint16_t> transparent{};
 };
+/// Without a palette there are no indices that could have fewer than 8 bits.
+inline void check_no_indices(int bits) {
+  if (bits != 8)
+    throw std::invalid_argument("without a palette each pixel has four bytes, and no other bits");
+}
 /// From red, green, blue and how opaque, a byte each.
 /// @param rgba Four bytes for each pixel.
 /// @param holes Whether to leave out those that are less than half opaque.
@@ -71,6 +80,49 @@ inline Pixels from_rgba(Bytes rgba, bool holes) {
     }
   }
   return pixels;
+}
+
+/// Pixels that are the numbers of colors in a palette, and the palette.
+struct Indexed {
+  struct Colors {
+    std::vector<uint16_t> colors{};
+    std::vector<uint8_t> opacity{};
+  };
+  std::shared_ptr<const std::vector<uint8_t>> indices{};
+  std::shared_ptr<const Colors> palette{};
+};
+/// @param rgba Four bytes for each color: red, green, blue and how opaque.
+/// @param bits How many an index has.
+inline std::shared_ptr<const Indexed::Colors> palette_from(Bytes rgba, int bits) {
+  const size_t most = size_t{1} << bits, count = rgba.size() / 4;
+  if (count == 0 || count > most || rgba.size() % 4 != 0)
+    throw std::invalid_argument(fmt::format(
+        "a palette has 1 to {} colors, four bytes for each, and not {} bytes", most, rgba.size()));
+  auto palette = std::make_shared<Indexed::Colors>();
+  palette->colors.resize(most); // (what an index may say has to be there)
+  for (size_t i = 0; i < count; i++) {
+    const uint8_t *const from = &rgba[4 * i];
+    palette->colors[i] = render2d::rgb565(from[0], from[1], from[2]);
+    if (from[3] < 255) {
+      palette->opacity.resize(i + 1, 255);
+      palette->opacity[i] = from[3];
+    }
+  }
+  return palette;
+}
+inline Indexed indexed_from(int width, int height, Bytes indices, Bytes palette, int bits,
+                            bool holes) {
+  if (bits != 4 && bits != 8)
+    throw std::invalid_argument(fmt::format("an index has 8 bits or 4, and not {}", bits));
+  if (holes)
+    throw std::invalid_argument("with a palette it is its colors that say what is left out");
+  const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height),
+               size = bits == 8 ? count : (count + 1) / 2;
+  if (indices.size() != size)
+    throw std::invalid_argument(fmt::format("{} x {} indices of {} bits are {} bytes, and not {}",
+                                            width, height, bits, size, indices.size()));
+  return {.indices = std::make_shared<const std::vector<uint8_t>>(indices.begin(), indices.end()),
+          .palette = palette_from(palette, bits)};
 }
 
 /// Red, green and blue of a pixel, a byte each.

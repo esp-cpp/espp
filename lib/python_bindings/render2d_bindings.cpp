@@ -36,9 +36,11 @@ namespace render2d = espp::render2d;
 // Not in an anonymous namespace: to pybind11 those of all modules are the same one, so another
 // module with an Image of its own could not be imported along with this.
 namespace espp::python_2d {
-/// An image, and the pixels it looks at. Its parts have the same ones.
+/// An image, and the pixels it looks at, or the indices and the palette. Its parts have the same
+/// ones.
 struct Image {
   std::shared_ptr<const std::vector<uint16_t>> pixels{};
+  py_detail::Indexed indexed{};
   render2d::Image look{};
 };
 /// A tile map, and what it looks at.
@@ -63,6 +65,12 @@ public:
   void begin(const render2d::Camera &camera) {
     renderer.begin(camera);
     kept_.clear();
+  }
+  /// Keep an image until the next picture begins.
+  void keep(const Image &image) {
+    keep(image.pixels);
+    keep(image.indexed.indices);
+    kept_.push_back(image.indexed.palette); // (has_changed() looks at what is in it)
   }
   /// Keep what is drawn until the next picture begins.
   void keep(const std::shared_ptr<const void> &owner) {
@@ -100,10 +108,25 @@ Point to(const Vector &v) { return {v.x(), v.y()}; }
 
 constexpr int kMostPixels = 32767; ///< of an image, each way
 
-Image make_image(int width, int height, Bytes pixels, bool holes) {
+render2d::Palette look_of(const espp::py_detail::Indexed::Colors &palette) {
+  return {.colors = palette.colors, .opacity = palette.opacity};
+}
+Image make_image(int width, int height, Bytes pixels, bool holes,
+                 const std::optional<Data> &palette, int bits) {
   if (width < 1 || height < 1 || width > kMostPixels || height > kMostPixels)
     throw std::invalid_argument(fmt::format("an image has 1 to {} pixels each way, and not {} x {}",
                                             kMostPixels, width, height));
+  if (palette) {
+    Image image{.indexed = espp::py_detail::indexed_from(width, height, pixels, palette->view(),
+                                                         bits, holes)};
+    image.look = {.width = width,
+                  .height = height,
+                  .indices = image.indexed.indices->data(),
+                  .bits = bits,
+                  .palette = look_of(*image.indexed.palette)};
+    return image;
+  }
+  espp::py_detail::check_no_indices(bits);
   const size_t size = 4 * static_cast<size_t>(width) * static_cast<size_t>(height);
   if (pixels.size() != size)
     throw std::invalid_argument(
@@ -118,8 +141,21 @@ Image make_image(int width, int height, Bytes pixels, bool holes) {
   return image;
 }
 
+/// The same with other colors.
+Image with_palette(const std::shared_ptr<Image> &image, const py::buffer &palette) {
+  if (image->indexed.palette == nullptr)
+    throw std::invalid_argument("it is an image without a palette");
+  const Data data(palette);
+  Image other = *image;
+  other.indexed.palette = espp::py_detail::palette_from(data.view(), other.look.bits);
+  other.look.palette = look_of(*other.indexed.palette);
+  return other;
+}
+
 Image part_of(const std::shared_ptr<Image> &image, int x, int y, int width, int height) {
-  const Image part{.pixels = image->pixels, .look = image->look.part(x, y, width, height)};
+  const Image part{.pixels = image->pixels,
+                   .indexed = image->indexed,
+                   .look = image->look.part(x, y, width, height)};
   if (!part.look.is_valid())
     throw std::invalid_argument(
         fmt::format("{} x {} pixels at ({}, {}) are not in an image of {} x {}", width, height, x,
@@ -245,13 +281,21 @@ py::bytes picture_of(Renderer &r, const std::optional<py::buffer> &over) {
 void bind_what_is_drawn(py::module &m) {
   // (held by a shared_ptr, and taken as one: so what was made without its __init__ is refused)
   py::class_<Image, std::shared_ptr<Image>>(m, "Image", "A picture of any size.")
-      .def(py::init([](int width, int height, const py::buffer &pixels, bool holes) {
-             return make_image(width, height, Data(pixels).view(), holes);
+      .def(py::init([](int width, int height, const py::buffer &pixels, bool holes,
+                       const std::optional<py::buffer> &palette, int bits) {
+             const Data data(pixels);
+             const auto colors = palette ? std::optional<Data>(*palette) : std::nullopt;
+             return make_image(width, height, data.view(), holes, colors, bits);
            }),
            py::arg("width"), py::arg("height"), py::arg("pixels"), py::kw_only(),
-           py::arg("holes") = false,
+           py::arg("holes") = false, py::arg("palette") = py::none(), py::arg("bits") = 8,
            "pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() "
-           "gives them. holes: leave out those that are less than half opaque.")
+           "gives them. holes: leave out those that are less than half opaque. palette: up to 256 "
+           "colors, four such bytes for each, which can be more or less transparent. Then pixels "
+           "are the numbers of them, a byte each, or with bits=4 and up to 16 colors two in a "
+           "byte, the left one in its upper half, and without a gap between the rows.")
+      .def("with_palette", &with_palette, py::arg("palette"),
+           "The same image with other colors. It takes no pixels of its own.")
       .def("part", &part_of, py::arg("x"), py::arg("y"), py::arg("width"), py::arg("height"),
            "A part of it, such as one of the many pictures on a sheet. x, y: its top left pixel.")
       .def_property_readonly("width", [](const Image &i) { return i.look.width; })
@@ -422,7 +466,7 @@ void bind_renderer(py::module &m) {
           "draw",
           [](Renderer &r, const std::shared_ptr<Image> &image, const std::optional<Frame> &frame,
              float scale, bool flip_x, bool flip_y, float opacity) {
-            r.keep(image->pixels);
+            r.keep(*image);
             return r.renderer.draw(
                 image->look, frame.value_or(Frame{}),
                 {.scale = scale, .flip_x = flip_x, .flip_y = flip_y, .opacity = opacity});
@@ -437,7 +481,7 @@ void bind_renderer(py::module &m) {
           [](Renderer &r, const std::shared_ptr<TileMap> &map, const Point &at, float scale,
              float opacity) {
             r.keep(map->tiles);
-            r.keep(map->sheet.pixels);
+            r.keep(map->sheet);
             return r.renderer.draw(map->look, from(at), {.scale = scale, .opacity = opacity});
           },
           py::arg("map").none(false), py::arg("at") = Point{}, py::kw_only(),

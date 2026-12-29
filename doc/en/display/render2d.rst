@@ -14,7 +14,9 @@ fit into a microcontroller's internal memory.
 * `Renderer::has_changed()` tells whether anything in a strip is not as it was, so that
   it needs neither be drawn nor sent. In a strip that has changed
   :doc:`dirty_regions <dirty_regions>` finds the part to send.
-* `Image`, `TileMap` and `Font` are what is drawn. They can stay in flash.
+* `Image`, `TileMap` and `Font` are what is drawn. They can stay in flash. An `Image` with a
+  `Palette` takes a half or a quarter of the memory, and each of its colors can be more or
+  less transparent.
 * `Frame` is where a thing is. It is the one that :doc:`collision <../math/collision>`
   uses, and its shapes are drawn as they are, so what is seen is what collides.
 

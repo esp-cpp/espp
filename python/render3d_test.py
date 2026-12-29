@@ -164,6 +164,42 @@ check(found[2][0] == 255 and found[2][1] == 0 and found[2][2] >= 240, f"magenta 
 check(texture_seen(render3d.Texture(2, 2, bytearray(four)), (-0.5, 0.5))[0] == (255, 0, 0), "from a bytearray")
 check(texture_seen(render3d.Texture(2, 2, memoryview(four)), (-0.5, 0.5))[0] == (255, 0, 0), "from a memoryview")
 
+# with a palette: the same eight colors, by their numbers of 8 bits or of 4
+numbers, halves = bytes(range(8)), bytes((0x01, 0x23, 0x45, 0x67))
+for indexed in (render3d.Texture(4, 2, numbers, palette=eight), render3d.Texture(4, 2, halves, palette=eight, bits=4)):
+    check((indexed.width, indexed.height) == (4, 2), "the size of a texture with a palette")
+    check(texture_seen(indexed) == wide, "a texture with a palette")
+    # (the background is blue)
+    clear = b"".join(bytes(c) + bytes((127 if i in (1, 6) else 128,)) for i, c in enumerate(wide))
+    found = texture_seen(indexed.with_palette(clear))
+    check(found == [(0, 0, 255) if i in (1, 6) else c for i, c in enumerate(wide)], f"colors that are left out: {found}")
+    check(texture_seen(indexed.with_palette(bytes((8, 8, 8, 255)) + eight[4:])) == [(8, 8, 8)] + wide[1:], "another first color")
+    check(texture_seen(indexed) == wide, "and it is still as it was")
+    check(texture_seen(indexed.with_palette(eight[:8])) == wide[:2] + [(0, 0, 0)] * 6, "colors that there are not are black")
+changing, palette = bytearray(numbers), bytearray(eight)
+indexed = render3d.Texture(4, 2, changing, palette=memoryview(palette))
+changing[0], palette[4] = 5, 9
+check(texture_seen(indexed) == wide, "its indices and colors are its own")
+dot = render3d.Texture(1, 1, b"\x1f", palette=eight, bits=4)
+check(texture_seen(dot) == [wide[1]] * 8, "a single pixel of 4 bits")
+r = view.begin()
+r.draw(square, texture=render3d.Texture(16, 16, bytes(256), palette=bytes((255, 0, 0, 255))), lit=False)
+others = [render3d.Texture(16, 16, bytes(256), palette=bytes((0, 255, 0, 255))) for _ in range(200)]
+gc.collect()
+check(view.at(32, 24) == (255, 0, 0), "a texture with a palette is kept until the picture is made")
+for what, wrong in {
+    "too few indices": lambda: render3d.Texture(4, 2, numbers[1:], palette=eight),
+    "too many": lambda: render3d.Texture(4, 2, numbers, palette=eight, bits=4),
+    "no colors": lambda: render3d.Texture(4, 2, numbers, palette=b""),
+    "17 colors for 4 bits": lambda: render3d.Texture(4, 2, halves, palette=bytes(68), bits=4),
+    "5 bits": lambda: render3d.Texture(4, 2, numbers, palette=eight, bits=5),
+    "4 bits without a palette": lambda: render3d.Texture(4, 2, eight, bits=4),
+    "holes": lambda: render3d.Texture(4, 2, numbers, palette=eight, holes=True),
+    "three pixels": lambda: render3d.Texture(3, 1, bytes(3), palette=eight),
+    "other colors without a palette": lambda: tall.with_palette(eight),
+}.items():
+    check(raises(ValueError, wrong), f"no texture: {what}")
+
 # many textures that nothing keeps but the picture: none may be where another one was
 r = view.begin()
 for i in range(40):

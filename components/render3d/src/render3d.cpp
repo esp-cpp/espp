@@ -577,9 +577,10 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
     "and    %[c], %[c], %[a]\n"                                                                    \
     "extui  %[a], %[c], 16, 16\n"                                                                  \
     "add    %[c], %[c], %[a]\n"
-#define ESPP_RENDER3D_NEXT                                                                         \
+#define ESPP_RENDER3D_STORE                                                                        \
     "s16i   %[c], %[pixel], 0\n"                                                                   \
-    "1:\n"                                                                                         \
+    "1:\n"
+#define ESPP_RENDER3D_NEXT                                                                         \
     "add.s  %[inverse], %[inverse], %[inverse_step]\n"                                             \
     "add    %[u], %[u], %[u_step]\n"                                                               \
     "add    %[v], %[v], %[v_step]\n"                                                               \
@@ -591,37 +592,56 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
 #define ESPP_RENDER3D_IN                                                                           \
     [inverse_step] "f"(surface.inverse_step), [u_step] "r"(run.u_step << up),                      \
     [v_step] "r"(run.v_step), [v_mask] "r"(surface.v_mask), [colors] "r"(surface.colors)
-#define ESPP_RENDER3D_RUN(COLOR, ...)                                                              \
+#define ESPP_RENDER3D_INDEXED(COLOR)                                                               \
     if constexpr (kShaded)                                                                         \
-      asm volatile(ESPP_RENDER3D_PLACE COLOR ESPP_RENDER3D_LIGHT ESPP_RENDER3D_NEXT                \
-                   "add    %[shade], %[shade], %[shade_step]\n"                                    \
+      asm volatile(ESPP_RENDER3D_PLACE COLOR ESPP_RENDER3D_LIGHT ESPP_RENDER3D_STORE               \
+                   "rfr    %[a], %[shade_step]\n"                                                  \
+                   ESPP_RENDER3D_NEXT                                                              \
+                   "add    %[shade], %[shade], %[a]\n"                                             \
                    "2:\n"                                                                          \
                    : ESPP_RENDER3D_OUT, [shade] "+&r"(run.shade)                                   \
-                   : ESPP_RENDER3D_IN, [shade_step] "r"(surface.shade_step[0])                     \
-                     __VA_OPT__(,) __VA_ARGS__                                                     \
+                   : ESPP_RENDER3D_IN, [indices] "r"(surface.indices), [shade_step] "f"(shade_step)\
                    : "memory");                                                                    \
     else                                                                                           \
-      asm volatile(ESPP_RENDER3D_PLACE COLOR ESPP_RENDER3D_NEXT                                    \
+      asm volatile(ESPP_RENDER3D_PLACE COLOR ESPP_RENDER3D_STORE ESPP_RENDER3D_NEXT                \
                    "2:\n"                                                                          \
                    : ESPP_RENDER3D_OUT                                                             \
-                   : ESPP_RENDER3D_IN __VA_OPT__(,) __VA_ARGS__                                    \
+                   : ESPP_RENDER3D_IN, [indices] "r"(surface.indices)                              \
                    : "memory")
-    if constexpr (kBits == 16) {
-      ESPP_RENDER3D_RUN(ESPP_RENDER3D_COLOR_16);
-    } else if constexpr (kBits == 8) {
-      ESPP_RENDER3D_RUN(ESPP_RENDER3D_COLOR_8, [indices] "r"(surface.indices));
+    if constexpr (kBits == 16 && kShaded) {
+      asm volatile(ESPP_RENDER3D_PLACE ESPP_RENDER3D_COLOR_16 ESPP_RENDER3D_LIGHT
+                   ESPP_RENDER3D_STORE ESPP_RENDER3D_NEXT
+                   "add    %[shade], %[shade], %[shade_step]\n"
+                   "2:\n"
+                   : ESPP_RENDER3D_OUT, [shade] "+&r"(run.shade)
+                   : ESPP_RENDER3D_IN, [shade_step] "r"(surface.shade_step[0])
+                   : "memory");
+    } else if constexpr (kBits == 16) {
+      asm volatile(ESPP_RENDER3D_PLACE ESPP_RENDER3D_COLOR_16 ESPP_RENDER3D_STORE ESPP_RENDER3D_NEXT
+                   "2:\n"
+                   : ESPP_RENDER3D_OUT
+                   : ESPP_RENDER3D_IN
+                   : "memory");
     } else {
-      ESPP_RENDER3D_RUN(ESPP_RENDER3D_COLOR_4, [indices] "r"(surface.indices));
+      // (The step of the light waits in a register for floats: there are 14 others, of which these
+      // loops would need all, and with a frame pointer there are only 13.)
+      const float shade_step = std::bit_cast<float>(surface.shade_step[0]);
+      if constexpr (kBits == 8) {
+        ESPP_RENDER3D_INDEXED(ESPP_RENDER3D_COLOR_8);
+      } else {
+        ESPP_RENDER3D_INDEXED(ESPP_RENDER3D_COLOR_4);
+      }
     }
 #undef ESPP_RENDER3D_PLACE
 #undef ESPP_RENDER3D_COLOR_16
 #undef ESPP_RENDER3D_COLOR_8
 #undef ESPP_RENDER3D_COLOR_4
 #undef ESPP_RENDER3D_LIGHT
+#undef ESPP_RENDER3D_STORE
 #undef ESPP_RENDER3D_NEXT
 #undef ESPP_RENDER3D_OUT
 #undef ESPP_RENDER3D_IN
-#undef ESPP_RENDER3D_RUN
+#undef ESPP_RENDER3D_INDEXED
     // clang-format on
     return;
   }

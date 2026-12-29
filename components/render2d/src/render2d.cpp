@@ -198,7 +198,7 @@ ESPP_RENDER2D_NOINLINE void copy_through(uint16_t *to, const uint16_t *from, int
 /// How colors of a palette are drawn: as they are, or some of them more or less transparent, or
 /// all of them.
 enum class Cover { Full, Some, None };
-/// The colors that indices stand for.
+/// The colors that indices stand for. (Each loop makes its own, which GCC keeps in registers.)
 struct Colors {
   const uint16_t *colors;
   const uint8_t *opacity;
@@ -210,9 +210,6 @@ struct Colors {
       , opacity(source.opacity)
       , opacities(source.opacities)
       , weight(weight_of_all) {}
-  Cover cover() const {
-    return weight < kFull ? Cover::None : opacities > 0 ? Cover::Some : Cover::Full;
-  }
   template <Cover kCover> ESPP_RENDER2D_INLINE void put(uint16_t &to, uint32_t index) const {
     if constexpr (kCover == Cover::None) {
       const uint32_t part =
@@ -240,20 +237,21 @@ private:
   }
 };
 /// Calls one of three.
-template <typename Loop> inline void with(Cover cover, const Loop &loop) {
-  if (cover == Cover::Full)
-    loop(std::integral_constant<Cover, Cover::Full>{});
-  else if (cover == Cover::Some)
+template <typename Loop> inline void with(const Source &source, uint32_t weight, const Loop &loop) {
+  if (weight < kFull)
+    loop(std::integral_constant<Cover, Cover::None>{});
+  else if (source.opacities > 0)
     loop(std::integral_constant<Cover, Cover::Some>{});
   else
-    loop(std::integral_constant<Cover, Cover::None>{});
+    loop(std::integral_constant<Cover, Cover::Full>{});
 }
 
 /// Pixels of an image with a palette next to each other, or the last one first.
 template <int kBits, Cover kCover>
-ESPP_RENDER2D_NOINLINE void copy_indexed(uint16_t *to, int count, const uint8_t *indices,
-                                         size_t place, int step, const Colors &palette) {
-  const Colors colors = palette; // (here nothing that is written can be it)
+ESPP_RENDER2D_NOINLINE void copy_indexed(uint16_t *to, int count, const Source &source,
+                                         size_t place, int step, uint32_t weight) {
+  const Colors colors(source, weight);
+  const uint8_t *const indices = source.indices;
   if constexpr (kBits == 8) {
     const uint8_t *index = indices + place;
     for (int left = count; left > 0; left--, index += step)
@@ -279,14 +277,12 @@ ESPP_RENDER2D_NOINLINE void copy_indexed(uint16_t *to, int count, const uint8_t 
 /// (It is not inlined, so that an image without a palette takes no longer.)
 ESPP_RENDER2D_NOINLINE void copy_palette(uint16_t *to, int count, const Source &source,
                                          size_t place, int step, uint32_t weight) {
-  const Colors colors(source, weight);
-  const auto go = [&]<Cover kCover>(std::integral_constant<Cover, kCover>) {
+  with(source, weight, [&]<Cover kCover>(std::integral_constant<Cover, kCover>) {
     if (source.bits == 8)
-      copy_indexed<8, kCover>(to, count, source.indices, place, step, colors);
+      copy_indexed<8, kCover>(to, count, source, place, step, weight);
     else
-      copy_indexed<4, kCover>(to, count, source.indices, place, step, colors);
-  };
-  with(colors.cover(), go);
+      copy_indexed<4, kCover>(to, count, source, place, step, weight);
+  });
 }
 
 /// A place in an image, pixels with 16 bits below, and how far it is to that of the next pixel in
@@ -316,8 +312,8 @@ ESPP_RENDER2D_NOINLINE void walk_through(uint16_t *to, int count, const uint16_t
 /// And those of one with a palette.
 template <int kBits, Cover kCover>
 ESPP_RENDER2D_NOINLINE void walk_indexed(uint16_t *to, int count, const Source &source,
-                                         size_t place, const Walk &walk, const Colors &palette) {
-  const Colors colors = palette;
+                                         size_t place, const Walk &walk, uint32_t weight) {
+  const Colors colors(source, weight);
   const uint8_t *const indices = source.indices;
   const uint32_t step_u = walk.step_u, step_v = walk.step_v;
   const int stride = source.stride;
@@ -335,14 +331,12 @@ ESPP_RENDER2D_NOINLINE void walk_indexed(uint16_t *to, int count, const Source &
 }
 ESPP_RENDER2D_NOINLINE void walk_palette(uint16_t *to, int count, const Source &source,
                                          size_t place, const Walk &walk, uint32_t weight) {
-  const Colors colors(source, weight);
-  const auto go = [&]<Cover kCover>(std::integral_constant<Cover, kCover>) {
+  with(source, weight, [&]<Cover kCover>(std::integral_constant<Cover, kCover>) {
     if (source.bits == 8)
-      walk_indexed<8, kCover>(to, count, source, place, walk, colors);
+      walk_indexed<8, kCover>(to, count, source, place, walk, weight);
     else
-      walk_indexed<4, kCover>(to, count, source, place, walk, colors);
-  };
-  with(colors.cover(), go);
+      walk_indexed<4, kCover>(to, count, source, place, walk, weight);
+  });
 }
 } // namespace
 

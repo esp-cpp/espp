@@ -162,6 +162,95 @@ for wrong in ((0, 1, b""), (2, 2, data[:-1]), (2, 2, data + b"1"), (-1, -1, rgba
     check(raises(ValueError, lambda: render2d.Image(*wrong)), f"no image: {wrong[:2]}")
 check(raises(TypeError, lambda: render2d.Image(1, 1, [255, 0, 0, 255])), "pixels that are no bytes")
 
+# --- images with a palette ---------------------------------------------------------------
+
+colors = rgba(R, G, W, K)
+numbers = bytes((0, 1, 2, 3, 1, 0))  # 3 wide and 2 high
+halves = bytes((0x01, 0x23, 0x10))
+rows = [[R, G, W], [K, G, R]]
+
+
+def seen_rows(image, width=3, height=2):
+    renderer = new()
+    renderer.draw(image, Frame((4 + width / 2, 4 + height / 2)))
+    return Seen(renderer.picture()).rows(4, 4, width, height)
+
+
+eight, four = render2d.Image(3, 2, numbers, palette=colors), render2d.Image(3, 2, halves, palette=colors, bits=4)
+check(seen_rows(eight) == rows, f"indices of 8 bits: {seen_rows(eight)}")
+check(seen_rows(four) == rows, f"indices of 4 bits: {seen_rows(four)}")
+check((four.width, four.height) == (3, 2), "the size of an image with a palette")
+check(seen_rows(render2d.Image(3, 1, b"\x01\x2f", palette=colors, bits=4), 3, 1) == [[R, G, W]], "an odd number of them")
+for image in (eight, four):
+    check(seen_rows(image.part(1, 0, 2, 2), 2) == [[G, W], [G, R]], "a part of one")
+    check(seen_rows(image.part(1, 1, 2, 1).part(1, 0, 1, 1), 1, 1) == [[R]], "a part of a part")
+    other = image.with_palette(rgba(W, K, G, R))
+    check(seen_rows(other) == [[W, K, G], [R, K, W]], "the same with other colors")
+    check(seen_rows(image) == rows, "and it is still as it was")
+    check(seen_rows(image.part(1, 0, 2, 1).with_palette(rgba(W, K, G)), 2, 1) == [[K, G]], "a part with other colors")
+    check(seen_rows(image.with_palette(rgba(W))) == [[W, K, K], [K, K, W]], "colors that there are not are black")
+    clear = image.with_palette(bytes((255, 0, 0, 0, 0, 255, 0, 255, 255, 255, 255, 128, 0, 0, 0, 255)))
+    first, second = seen_rows(clear)
+    check(first[:2] == [B, G] and second == [K, G, B], f"a color that is left out: {first}, {second}")
+    check(first[2][2] == 255 and all(110 < v < 145 for v in first[2][:2]), f"one that is half transparent: {first[2]}")
+check(seen_rows(render2d.Image(2, 1, b"\xff\x00", palette=rgba(*[(i, 0, 0) for i in range(248)], *[W] * 8)), 2, 1)
+      == [[W, (0, 0, 0)]], "the last of 256 colors")
+for kind in (bytearray, memoryview):
+    check(seen_rows(render2d.Image(3, 2, kind(numbers), palette=kind(colors))) == rows, f"from a {kind.__name__}")
+changing, palette = bytearray(numbers), bytearray(colors)
+image = render2d.Image(3, 2, changing, palette=palette)
+changing[0] = 3
+palette[:4] = bytes(4)
+check(seen_rows(image) == rows, "its indices and colors are its own")
+sheet = render2d.Image(4, 2, bytes((0, 0, 1, 1, 0, 0, 1, 1)), palette=colors)
+r = new()
+r.draw(render2d.TileMap(2, 1, bytes((1, 0)), sheet, tile_width=2, tile_height=2))
+check(Seen(r.picture()).rows(0, 0, 4, 1) == [[G, G, R, R]], "tiles with a palette")
+for what, wrong in {
+    "too few indices": lambda: render2d.Image(3, 2, numbers[1:], palette=colors),
+    "too many": lambda: render2d.Image(3, 2, numbers, palette=colors, bits=4),
+    "no colors": lambda: render2d.Image(3, 2, numbers, palette=b""),
+    "half a color": lambda: render2d.Image(3, 2, numbers, palette=colors + b"12"),
+    "257 colors": lambda: render2d.Image(3, 2, numbers, palette=rgba(R) * 257),
+    "17 for 4 bits": lambda: render2d.Image(3, 2, halves, palette=rgba(R) * 17, bits=4),
+    "2 bits": lambda: render2d.Image(3, 2, numbers, palette=colors, bits=2),
+    "0 bits": lambda: render2d.Image(3, 2, numbers, palette=colors, bits=0),
+    "4 bits without a palette": lambda: render2d.Image(3, 2, rgba(R) * 6, bits=4),
+    "holes": lambda: render2d.Image(3, 2, numbers, palette=colors, holes=True),
+    "other colors without a palette": lambda: small.with_palette(colors),
+    "17 other colors": lambda: four.with_palette(rgba(R) * 17),
+}.items():
+    check(raises(ValueError, wrong), f"no image: {what}")
+check(raises(TypeError, lambda: eight.with_palette(None)), "no other colors at all")
+
+# what has changed: also colors, and not when there are others that are the same
+r = new()
+
+
+def changed(image):
+    r.begin(render2d.Camera())
+    r.draw(image, Frame((6, 6)))
+    now = [r.has_changed(i) for i in range(r.strips)]
+    r.picture()
+    return now
+
+
+check(all(changed(eight)), "at first all is new")
+for i in range(50):
+    # (each of these is gone before the next one is made, and so may be where that one was)
+    check(changed(eight.with_palette(rgba((i, 0, 0), G, W, K))) == [i % 8 == 0, False, False, False], f"color {i}")
+check(changed(eight) == [True, False, False, False], "the first colors")
+check(not any(changed(render2d.Image.with_palette(eight, colors))), "the same colors in another palette")
+
+# what is drawn is kept
+r = new()
+for i in range(20):
+    r.draw(render2d.Image(16, 1, bytes(range(16)), palette=rgba(*[(i, 255, 8 * k) for k in range(16)])), Frame((20, i + 0.5)))
+trash = [render2d.Image(16, 1, bytes(16), palette=rgba(*[(i, 0, 0)] * 16)) for i in range(200)]
+gc.collect()
+s = Seen(r.picture())
+check(all(s[x, y][1] == 255 for x in range(12, 28) for y in range(20)), "images that are gone already")
+
 # --- tile maps ---------------------------------------------------------------------------
 
 tiles = render2d.Image(4, 4, rgba(R, R, G, G, R, R, G, G, W, W, K, K, W, W, K, K))  # 4 tiles of 2 x 2

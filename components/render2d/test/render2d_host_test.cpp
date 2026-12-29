@@ -972,8 +972,10 @@ TEST_CASE("an image with a palette is the same as one with those colors") {
       indexed.opacity.resize(
           static_cast<size_t>(random.one_in(3) ? most : 1 + random.up_to(most - 1)));
       // (3 of 255 are too few to be seen, and 252 are as good as all)
-      for (uint8_t &part : indexed.opacity)
-        part = static_cast<uint8_t>(random.one_in(2) ? random.up_to(3) : 255 - random.up_to(3));
+      std::generate(indexed.opacity.begin(), indexed.opacity.end(), [&] {
+        const int little = random.up_to(3);
+        return static_cast<uint8_t>(random.one_in(2) ? little : 255 - little);
+      });
       indexed.image.palette.opacity = indexed.opacity;
       for (size_t i = 0; i < pixels.size(); i++) {
         const uint8_t index = indexed.index_of[i];
@@ -1011,8 +1013,9 @@ TEST_CASE("each color of a palette can be more or less transparent") {
     CAPTURE(run);
     const int width = 1 + random.up_to(20), height = 1 + random.up_to(20), bits = run % 2 ? 4 : 8;
     Indexed indexed(random, width, height, bits);
-    for (uint8_t &index : indexed.index_of) // (few of them, as each takes a picture)
-      index %= 16;
+    // (few of them, as each takes a picture)
+    std::generate(indexed.index_of.begin(), indexed.index_of.end(),
+                  [&] { return static_cast<uint8_t>(random.up_to(15)); });
     const size_t opacities = static_cast<size_t>(random.up_to(16));
     for (size_t i = 0; i < opacities; i++)
       indexed.opacity.push_back(static_cast<uint8_t>(random.up_to(255)));

@@ -65,6 +65,9 @@ it looks like is its `Material`: a `Texture`, one color, or a color for each ver
 - **Textures** are RGB565 and up to 256 x 256 pixels, a power of two each way. They repeat
   beyond their edges: one of 256 x 256 up to 15 times in one triangle, a smaller one more often.
   `Texture::transparent` is a color that is left out, for a leaf or a fence.
+- **With a palette** a texture takes a half or a quarter of that memory: `Texture::indices` are the numbers of
+  colors in `Texture::palette`, 8 bits each for 256 colors, or 4 for 16. Colors that are less than half opaque
+  are left out. The same pixels can be used with other colors.
 - **Only the front** of a triangle is drawn. For a sheet that is seen from both sides
   set `Material::two_sided`.
 
@@ -143,6 +146,17 @@ external memory, until its last strip is made:
 | a figure | 352 | 9 ms | 6 ms | 7 ms |
 | a more detailed one | 628 | 12 ms | 8 ms | 9 ms |
 
+**With a palette,** on one core, for a wall with a texture all over the picture, in external memory:
+
+| texture | RGB565 | 8 bits | 4 bits |
+|---|---|---|---|
+| 64 x 64 | 8.9 ms | 9.6 ms | 11.2 ms |
+| the same, lit | 13.0 ms | 14.3 ms | 16.3 ms |
+| 256 x 256, which repeats and recedes, lit | 20.3 ms | 18.8 ms | 20.5 ms |
+
+A large one is faster with it, as more of it is in the cache. If some colors are left out that takes 3 to 7 ms
+more, with a palette or without.
+
 Giving the pixels to the display the other way round (`Config::swap_bytes`) takes 0.1 ms with
 the vector instructions of an ESP32-S3, and 2 ms on one core without them.
 
@@ -152,8 +166,8 @@ part of the picture changes it helps a lot to send [no more than that](#on-a-dis
 
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
-for each triangle and 30 for each thing in view. `render()` takes about 1 KB of stack.
-**Flash:** 9 KB on an ESP32 or ESP32-S3.
+for each triangle and 38 for each thing in view. `render()` takes about 1 KB of stack.
+**Flash:** 13 KB on an ESP32 or ESP32-S3.
 
 What makes a difference:
 
@@ -229,6 +243,9 @@ renderer.draw(render3d.make_shape(crate), collision.Frame3f((1, 0, 0)), color=re
 with open("picture.ppm", "wb") as file:
     file.write(b"P6 320 240 255\n" + renderer.picture())
 ```
+
+A `Texture` takes pixels of four bytes, as `png.decode()` gives them, or with `palette=` the numbers of its colors,
+which have four bytes each. `with_palette()` is the same texture in other colors.
 
 `picture()` makes use of several threads by itself, and other threads of Python go on meanwhile. For a
 large scene give the renderer room: `render3d.Renderer(1920, 1080, max_vertices=2_000_000,
