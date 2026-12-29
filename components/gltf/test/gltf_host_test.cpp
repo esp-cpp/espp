@@ -673,9 +673,9 @@ TEST_CASE("textures with a palette") {
   // and a small difference that is there often more than a larger one that is there once
   const std::array<uint16_t, 4> often_and_rare{0x7a0f, 0x7a10, 0x4d4a, 0x4e4a};
   CHECK(apart_after(often_and_rare, {400, 400, 1, 1}) == std::pair(true, false));
-  // which is counted exactly: one step of blue three times is a little more than two of red once
-  const std::array<uint16_t, 4> blues_and_reds{0x7a0f, 0x7a10, 0x4d4a, 0x5d4a};
-  CHECK(apart_after(blues_and_reds, {3, 3, 1, 1}) == std::pair(true, false));
+  // which is counted exactly: a step of green four times is a little more than one of blue once
+  const std::array<uint16_t, 4> greens_and_blues{0x7a0f, 0x7a2f, 0x4d4a, 0x4d4b};
+  CHECK(apart_after(greens_and_blues, {4, 4, 1, 1}) == std::pair(true, false));
   // The least difference that there can be is one, also at both ends
   for (const auto &[a, b] : {std::pair{Pixel{255, 0, 0, 255}, Pixel{247, 0, 0, 255}},
                              std::pair{Pixel{0, 255, 0, 255}, Pixel{0, 251, 0, 255}},
