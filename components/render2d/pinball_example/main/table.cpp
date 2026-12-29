@@ -60,7 +60,8 @@ Table::Table() {
                 {.pivot = mirrored(Vector(97, 209)), .side = -1, .angle = kDown}}};
   for (const bool right : {false, true}) {
     const auto side = [&](const Vector &v) { return right ? mirrored(v) : v; };
-    wall(side(Vector(6, 170)), side(Vector(91, 207)));
+    // (its end is so high that there is no dip before the flipper in which a ball could lie)
+    wall(side(Vector(6, 170)), side(Vector(92, 206)));
     wall(side(Vector(97, 219)), side(Vector(121, 244)), 2); // so that one that is lost falls down
     slings_[right ? 1 : 0].corners = {side(Vector(38, 126)), side(Vector(38, 156)),
                                       side(Vector(68, 174))};
@@ -188,7 +189,7 @@ void Table::step(const Controls &controls) {
 
   // One that gets nowhere is nudged: it lies there, or goes up and down on the same place. But the
   // time does not count in which the player keeps it on a flipper that is up
-  const bool kept = ball_.y() > 170 && (flippers_[0].held || flippers_[1].held);
+  const bool kept = ball_.y() > 170 && flippers_[ball_.x() < kMiddle ? 0 : 1].held;
   if ((ball_ - near_).magnitude_squared() > 12 * 12) {
     near_ = ball_;
     still_ = 0;

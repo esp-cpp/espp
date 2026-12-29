@@ -70,27 +70,34 @@ TEST_CASE("the ball stays on the table and moves on, whoever plays") {
 }
 
 TEST_CASE("a ball that goes up and down on the same place gets on") {
-  Table table;
-  // on the topmost target, which throws it up a little each time, right beside the wall
-  table.place(Vector(14.2f, 62), Vector(0, 50));
-  float seconds = 0;
-  for (; seconds < 60 && table.ball().y() < 90 && !table.is_waiting(); seconds += 1 / 60.0f)
-    table.advance(1 / 60.0f, {});
-  CHECK(seconds > 1);
-  CHECK(seconds < 30);
+  for (const bool holds : {false, true}) { // (a flipper has nothing to do with it)
+    Table table;
+    // on the topmost target, which throws it up a little each time, right beside the wall
+    table.place(Vector(14.2f, 62), Vector(0, 50));
+    float seconds = 0;
+    for (; seconds < 60 && table.ball().y() < 90 && !table.is_waiting(); seconds += 1 / 60.0f)
+      table.advance(1 / 60.0f, {.left = holds});
+    CHECK(seconds > 1);
+    CHECK(seconds < 30);
+  }
 }
 
-TEST_CASE("so does one that lies beside a flipper, also when somebody taps all the time") {
-  const Vector dip(95.2f, 200.1f);
-  for (const bool tapping : {false, true}) {
-    Table table;
-    table.place(dip, Vector());
-    int frame = 0;
-    for (; frame < 60 * 60 && (table.ball() - dip).magnitude() < 15; frame++)
-      table.advance(1 / 60.0f, {.right = tapping && frame % 8 < 4});
-    CHECK(frame > 60);
-    CHECK(frame < 60 * 15);
-  }
+TEST_CASE("a ball that is caught rolls on when it is let go") {
+  for (const bool right : {false, true})
+    for (const float seconds : {2.0f, 5.0f})
+      for (int i = 0; i < 6; i++) {
+        Table table;
+        const float x = 100.0f + 3 * static_cast<float>(i);
+        table.place(Vector(right ? 300 - x : x, 170), Vector(0, 50));
+        play(table, seconds, {.left = !right, .right = right});
+        if (table.ball().y() < 170 || table.is_waiting())
+          continue; // it was not caught
+        const Vector caught = table.ball();
+        float time = 0;
+        for (; time < 10 && (table.ball() - caught).magnitude() < 12; time += 1 / 60.0f)
+          table.advance(1 / 60.0f, {});
+        CHECK(time < 2);
+      }
 }
 
 TEST_CASE("tilting") {
@@ -163,6 +170,34 @@ TEST_CASE("what the ball hits counts") {
     play(table, 0.3f);
     CHECK(table.score() >= 50);
   }
+  SUBCASE("all lanes are a bonus") {
+    for (const float x : {124.0f, 150.0f, 176.0f}) {
+      table.place(Vector(x, 40), Vector());
+      table.advance(Table::kStep, {}); // (one step, or it goes on again after the bonus)
+    }
+    CHECK(table.score() == 3 * 50 + 500);
+  }
+  SUBCASE("a sling throws it back") {
+    table.place(Vector(75, 150), Vector(-300, 0));
+    play(table, 0.1f);
+    CHECK(table.score() == 10);
+    CHECK(table.speed().x() > 0);
+  }
+  SUBCASE("the bar that turns takes it along") {
+    table.place(Vector(224, 103), Vector()); // on its left half, which goes up
+    float highest = 0;
+    for (int i = 0; i < 30; i++) {
+      table.advance(1 / 60.0f, {});
+      highest = std::min(highest, table.speed().y());
+    }
+    CHECK(highest < -5);
+  }
+  SUBCASE("the lane is closed behind it") {
+    table.place(Vector(304, 50), Vector(0, 100));
+    play(table, 1);
+    CHECK(table.ball().x() < 290);
+    CHECK_FALSE(table.is_waiting());
+  }
   SUBCASE("all targets are a bonus") {
     for (const float y : {82.0f, 101.0f, 120.0f}) {
       table.place(Vector(24, y), Vector(-300, 0));
@@ -187,8 +222,8 @@ TEST_CASE("the flippers") {
     play(table, 1.5f, {.left = true, .right = true});
     CHECK(table.balls_left() == 3);
     CHECK(table.ball().y() < 215);
-    // for as long as somebody likes: it is not nudged, and not when it is let go either
-    play(table, 10, {.left = true, .right = true});
+    // for as long as somebody likes: it is not nudged, and the other flipper does not matter
+    play(table, 10, {.left = true});
     CHECK(table.balls_left() == 3);
     CHECK(table.speed().magnitude() < 10);
     play(table, 0.05f);
@@ -210,6 +245,8 @@ TEST_CASE("a game") {
   CHECK_FALSE(table.is_waiting());
   play(table, 0.8f); // out of the lane, over the top of the table
   CHECK(table.ball().x() < 290);
+  table.place(Vector(150, 40), Vector()); // one of the lanes is on
+  play(table, 0.01f);
   for (int ball = 0; ball < 3; ball++) {
     CHECK_FALSE(table.is_over());
     table.place(Vector(150, 230), Vector(0, 100));
@@ -229,6 +266,9 @@ TEST_CASE("a game") {
   CHECK_FALSE(table.is_over());
   CHECK(table.balls_left() == 3);
   CHECK(table.score() == 0);
+  table.place(Vector(150, 40), Vector());
+  play(table, 0.01f);
+  CHECK(table.score() == 50); // so it was off again
 }
 
 TEST_CASE("it goes on for ten hours") {
@@ -237,6 +277,10 @@ TEST_CASE("it goes on for ten hours") {
   for (int i = 0; i < 10 * 60 * 60 * 10; i++)
     table.advance(1e9f, {});
   CHECK(table.is_waiting());
+  Table other;
+  other.place(Vector(236, 60), Vector());
+  other.advance(10, {});
+  CHECK(other.ball().y() < 63); // where it is after a tenth of a second
   espp::render2d::Renderer renderer({.max_things = 160, .max_corners = 400});
   std::vector<uint16_t> pixels(renderer.strip_pixels());
   table.draw(renderer);
