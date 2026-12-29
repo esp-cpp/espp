@@ -80,8 +80,9 @@ model.load(file, {.largest_texture = 128, .texture_bits = 8});
 | 4, for up to 16 colors | 8 KB | mostly good, but what goes evenly from one color to another gets steps, and a small spot may lose its color |
 
 A texture that has no more colors than that stays as it is, and one for which fewer bits do as well has fewer. It takes
-some 20 ms more to load one of 128 x 128. [What that means for drawing](../render3d#what-it-costs) is little, and large
-textures are even faster.
+some 20 ms more to load one of 128 x 128, and meanwhile 12 KB and 4 bytes for each color that it has: for most that is no
+more than what it takes to decode the picture, but for one with very many colors it can be.
+[What that means for drawing](../render3d#what-it-costs) is little.
 
 ## What it does not read
 
@@ -108,7 +109,7 @@ Measured on an ESP32-S3-BOX-3 at 240 MHz, built with `-O2`:
 | a figure | 35 KB | 352 | 3, made to be 64 x 64 | 44 ms | 52 KB | 80 KB |
 | a more detailed one | 174 KB | 628 | 10, made to be 64 x 64 | 0.4 s | 130 KB | 204 KB |
 | the same | 174 KB | 628 | 10 of 256 x 256 | 0.3 s | 1327 KB | 1394 KB |
-| the same, with palettes of 256 colors | 174 KB | 628 | 10 of 256 x 256 | 1.1 s | 367 KB | 629 KB |
+| the same, with palettes of 256 colors | 174 KB | 628 | 10 of 256 x 256 | 0.8 s | 367 KB | 537 KB |
 
 `load_file()` needs as much more as the file has while it reads it. Reading takes 2 to 3 KB of stack.
 **Flash:** 61 KB with `png`.

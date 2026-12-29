@@ -356,6 +356,8 @@ view_2d = render2d.Renderer(4, 2, background=None)
 view_2d.begin()
 view_2d.draw(render2d.Image(*found[:3], palette=eight), collision.Frame2f((2, 1)))
 check(view_2d.picture() == b"".join(bytes(c) for c in wide), "as an image, with colors that are all opaque")
+odd = png_of(3, 1, bytes((0, 1, 2)), 3, bytes((255, 0, 0, 0, 255, 0)), bytes((255, 128, 0, 7)))  # (two colors, and how opaque four are)
+check(png.decode(odd)[2] == png.decode_indices(odd)[3][:12], "how opaque a color is that there is not")
 check(png.decode_indices(data) is None, "a picture without a palette")
 for wrong in (b"something else", data[:-20], indexed_png[:-20]):
     check(raises(ValueError, lambda: png.decode_indices(wrong)), "no picture to decode")

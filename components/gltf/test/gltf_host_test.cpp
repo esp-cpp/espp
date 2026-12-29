@@ -579,7 +579,8 @@ TEST_CASE("textures with a palette") {
         after = (pixels.size() * texture.bits + 7) / 8 + (size_t{2} << texture.bits);
         CHECK(after < before);
         CHECK(texture.palette.opacity.empty() == !own.transparent.has_value());
-      } else { // it would be no smaller with one
+        CHECK(!texture.transparent.has_value()); // (that is for its own pixels)
+      } else {                                   // it would be no smaller with one
         CHECK(found == expected);
         CHECK(before <= (pixels.size() * (count <= 16 ? 4 : size_t(bits)) + 7) / 8 +
                             (size_t{2} << (count <= 16 ? 4 : bits)));
@@ -638,6 +639,40 @@ TEST_CASE("textures with a palette") {
     for (size_t i = 0; i < 15; i++)
       CHECK(found[i] == color_of(pixels[i]));
   }
+  // 17 colors, of which two have to become one: those for which it matters the least
+  const auto apart_after = [&](const std::array<uint16_t, 4> &pairs,
+                               const std::array<int, 4> &times) {
+    std::vector<Pixel> pixels;
+    const auto add = [&](int color, int count) {
+      pixels.insert(pixels.end(), static_cast<size_t>(count),
+                    Pixel{static_cast<uint8_t>((color >> 11) * 255 / 31),
+                          static_cast<uint8_t>((color >> 5 & 63) * 255 / 63),
+                          static_cast<uint8_t>((color & 31) * 255 / 31), uint8_t(255)});
+    };
+    for (size_t i = 0; i < 4; i++)
+      add(pairs[i], times[i]);
+    for (int i = 0; i < 13; i++) // (far from all others)
+      add((i % 2 * 31) << 11 | (i / 2 % 4 * 21) << 5 | i / 8 * 31, 100);
+    const size_t used = pixels.size();
+    pixels.resize(64 * 64, pixels.back());
+    REQUIRE(used < pixels.size());
+    Model model;
+    REQUIRE(model.load(textured(png_of(64, 64, pixels), "}"), {.texture_bits = 4}) == Result::Good);
+    const auto found = seen_on(*model.parts()[0].material.texture);
+    const auto at = [&](int which) {
+      size_t place = 0;
+      for (int i = 0; i < which; i++)
+        place += static_cast<size_t>(times[static_cast<size_t>(i)]);
+      return found[place];
+    };
+    return std::pair(at(0) != at(1), at(2) != at(3));
+  };
+  // two steps of blue are seen more than three of green, of which there are twice as many
+  const std::array<uint16_t, 4> blues_and_greens{0x7a0f, 0x7a11, 0x4d4a, 0x4daa};
+  CHECK(apart_after(blues_and_greens, {50, 50, 50, 50}) == std::pair(true, false));
+  // and a small difference that is there often more than a larger one that is there once
+  const std::array<uint16_t, 4> often_and_rare{0x7a0f, 0x7a10, 0x4d4a, 0x4e4a};
+  CHECK(apart_after(often_and_rare, {400, 400, 1, 1}) == std::pair(true, false));
   // The least difference that there can be is one, also at both ends
   for (const auto &[a, b] : {std::pair{Pixel{255, 0, 0, 255}, Pixel{247, 0, 0, 255}},
                              std::pair{Pixel{0, 255, 0, 255}, Pixel{0, 251, 0, 255}},

@@ -775,8 +775,10 @@ std::optional<std::tuple<int, int, py::bytes, py::bytes>> decode_indices(const p
     return std::nullopt;
   }
   check(result);
-  std::vector<uint8_t> colors(4 * palette->count);
-  for (size_t i = 0; i < palette->count; i++) {
+  // (a file may say how opaque colors are that there are not, which are black)
+  const size_t count = std::max(palette->count, palette->opacities);
+  std::vector<uint8_t> colors(4 * count);
+  for (size_t i = 0; i < count; i++) {
     espp::py_detail::to_rgb(palette->colors[i], &colors[4 * i]);
     colors[4 * i + 3] = palette->opacity[i];
   }

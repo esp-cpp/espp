@@ -113,7 +113,8 @@ public:
     /// How many bits each pixel of a texture may take: 16, or 8 or 4. With 8 or 4 each texture has
     /// a palette of its own, of the 256 or 16 colors that do best for it. It takes a half or a
     /// quarter of the memory then. (Where fewer do as well, or a palette would not make it smaller,
-    /// it has those.)
+    /// it has those.) To find the colors takes some time, and for a moment 12 KB and 4 bytes for
+    /// each color that the texture has.
     int texture_bits{16};
     float scale{1}; ///< how much larger it is than in the file; below 0 mirrors it, 0 is no size
     bool to_middle{false}; ///< whether to put its middle at its origin, wherever it is in the file

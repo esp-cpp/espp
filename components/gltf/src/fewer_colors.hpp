@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 #include "gltf.hpp"
@@ -19,32 +21,18 @@ namespace detail {
 /// nothing is lost.
 class FewerColors {
 public:
-  /// @param colors Those of all pixels, RGB565, each as often as it is there: up to 65536 of them.
-  ///        What is in there is lost.
+  /// @param texels The colors of all pixels, RGB565: up to 65536 of them.
+  /// @param hole One that does not count, if there is any.
   /// @param most How many there may be, 1 to 256.
   /// @return Whether there was room.
-  bool make(Buffer<uint16_t> colors, size_t most) {
+  bool make(std::span<const uint16_t> texels, std::optional<uint16_t> hole, size_t most) {
     count_ = 0;
-    if (!boxes_.make(most) || !nodes_.make(2 * most) || !times_.make(kValues))
-      return false;
-    if (colors.size() == 0)
-      return true;
-    // Most are there many times, so each is looked at only once
-    std::sort(colors.begin(), colors.end());
-    size_t different = 1;
-    for (size_t i = 1; i < colors.size(); i++)
-      different += colors[i] != colors[i - 1] ? 1 : 0;
     Buffer<Some> all;
-    if (!all.make(different))
+    if (!gather(texels, hole, all) || !boxes_.make(most) || !nodes_.make(2 * most) ||
+        !times_.make(kValues))
       return false;
-    Some *to = all.begin();
-    *to = {colors[0], 0};
-    for (const uint16_t color : colors) {
-      if (color != to->color)
-        *++to = {color, 0};
-      to->times++;
-    }
-    colors.make(0);
+    if (all.size() == 0)
+      return true;
     boxes_[count_++] = box_round({all.begin(), all.size()}, 0);
     size_t nodes = 1;
     while (count_ < most) {
@@ -52,7 +40,7 @@ public:
                                    [](const Box &a, const Box &b) { return a.gain < b.gain; });
       if (!(box.gain > 0)) // all of them have only one color
         break;
-      const auto [channel, limit] = std::pair(box.channel, box.limit);
+      const uint8_t channel = box.channel, limit = box.limit;
       const auto middle =
           std::partition(box.colors.begin(), box.colors.end(), [&](const Some &some) {
             return channel_of(some.color, channel) <= limit;
@@ -81,9 +69,12 @@ public:
 
 private:
   static constexpr uint8_t kNone = 3;
+  /// A color, and how many more than one pixel have it. (There can be as many of these as there are
+  /// pixels, so they have to be small.)
   struct Some {
     uint16_t color{0};
-    uint32_t times{0};
+    uint16_t more{0xffff}; ///< (0 with the first one)
+    uint32_t times() const { return more + 1U; }
   };
   struct Box {
     std::span<Some> colors{};
@@ -99,6 +90,37 @@ private:
     uint16_t next{0}; ///< the lower one of two, with the upper one after it, or the color
   };
 
+  /// Which colors there are, and how often. Most are there many times, so each is looked at only
+  /// once after that.
+  static bool gather(std::span<const uint16_t> texels, std::optional<uint16_t> hole,
+                     Buffer<Some> &all) {
+    // a bit for each color that there can be, and for each 32 of them how many there are before
+    constexpr size_t kWords = 65536 / 32;
+    Buffer<uint32_t> there;
+    Buffer<uint16_t> before;
+    if (!there.make(kWords) || !before.make(kWords))
+      return false;
+    for (const uint16_t color : texels) {
+      if (color != hole)
+        there[color / 32] |= 1U << color % 32;
+    }
+    size_t different = 0;
+    for (size_t i = 0; i < kWords; i++) {
+      before[i] = static_cast<uint16_t>(different);
+      different += static_cast<size_t>(std::popcount(there[i]));
+    }
+    if (!all.make(different))
+      return false;
+    for (const uint16_t color : texels) {
+      if (color == hole)
+        continue;
+      const uint32_t lower = there[color / 32] & ((1U << color % 32) - 1);
+      Some &some = all[before[color / 32] + static_cast<size_t>(std::popcount(lower))];
+      some.color = color;
+      some.more++;
+    }
+    return true;
+  }
   static constexpr uint8_t channel_of(uint16_t color, uint8_t channel) {
     return static_cast<uint8_t>(channel == 0   ? color >> 11
                                 : channel == 1 ? color >> 5 & 63
@@ -108,10 +130,11 @@ private:
     // how often each value is there in each channel
     std::fill(times_.begin(), times_.end(), 0U);
     uint32_t count = 0;
-    for (const auto &[color, times] : colors) {
+    for (const Some &some : colors) {
+      const uint32_t times = some.times();
       count += times;
       for (uint8_t c = 0; c < 3; c++)
-        times_[kFirst[c] + channel_of(color, c)] += times;
+        times_[kFirst[c] + channel_of(some.color, c)] += times;
     }
     Box box{.colors = colors, .node = static_cast<uint16_t>(node)};
     std::array<uint32_t, 3> mean{};

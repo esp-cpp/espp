@@ -936,15 +936,8 @@ private:
     const Buffer<uint16_t> &texels = picture.texels;
     const auto hole = texture.transparent;
     const size_t holes = hole ? 1 : 0; // (it is the first one)
-    Buffer<uint16_t> all;
-    if (!all.make(
-            texels.size() -
-            (hole ? static_cast<size_t>(std::count(texels.begin(), texels.end(), *hole)) : 0)))
-      return false;
-    std::copy_if(texels.begin(), texels.end(), all.begin(),
-                 [&](uint16_t color) { return color != hole; });
     detail::FewerColors found;
-    if (!found.make(std::move(all), (config_.texture_bits >= 8 ? 256 : 16) - holes))
+    if (!found.make(texels, hole, (config_.texture_bits >= 8 ? 256 : 16) - holes))
       return false;
     const int bits = found.size() + holes <= 16 ? 4 : 8;
     const size_t colors = size_t{1} << bits,

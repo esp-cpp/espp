@@ -98,7 +98,8 @@ std::optional<Palette> palette(std::span<const uint8_t> file);
  * @param row What to do with each row.
  * @param bits How many bits a number has in it: 8 or 4.
  * @return How it went. Result::Unsupported also if it has no palette, or too many colors for 4
- * bits.
+ *         bits. With 4 bits Result::Damaged also if a pixel has a number that they cannot say,
+ *         though there is no such color.
  */
 Result decode_indices(std::span<const uint8_t> file, const RowFunction &row, int bits = 8);
 } // namespace png

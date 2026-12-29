@@ -357,6 +357,11 @@ TEST_CASE("pictures whose pixels are no numbers of colors") {
   CHECK(palette(many.file())->count == 16);
   CHECK(palette(many.file())->colors[16] == 0);
   CHECK(numbers_of(many.file(), 3, 4) == many.numbers);
+  // and it may say how opaque colors are that there are not
+  Small odd{.width = 1, .colors = {1, 2, 3}, .transparency = {255, 128, 0, 7}, .numbers = {0}};
+  CHECK(palette(odd.file())->count == 1);
+  CHECK(palette(odd.file())->opacities == 4);
+  CHECK(palette(odd.file())->opacity[2] == 0);
   CHECK(!palette({}).has_value());
   auto file = small.file();
   file.resize(33); // only its header

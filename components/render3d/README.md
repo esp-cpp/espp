@@ -154,7 +154,7 @@ external memory, until its last strip is made:
 | the same, lit | 13.0 ms | 14.3 ms | 16.3 ms |
 | 256 x 256, which repeats and recedes, lit | 20.3 ms | 18.8 ms | 20.5 ms |
 
-A large one is faster with it, as more of it is in the cache. If some colors are left out that takes 3 to 7 ms
+A large one can be faster with it, as more of it is in the cache. If some colors are left out that takes 3 to 7 ms
 more, with a palette or without.
 
 Giving the pixels to the display the other way round (`Config::swap_bytes`) takes 0.1 ms with
