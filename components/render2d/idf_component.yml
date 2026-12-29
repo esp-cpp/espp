@@ -1,0 +1,24 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "A small, fast 2D renderer without a frame buffer: images, tile maps, shapes with smooth edges and text, drawn in strips that fit into internal RAM, for ESP-IDF"
+url: "https://github.com/esp-cpp/espp/tree/main/components/render2d"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/display/render2d.html"
+examples:
+  - path: example
+tags:
+  - cpp
+  - Component
+  - 2D-Graphics
+  - Renderer
+  - Sprites
+  - Tile-Map
+  - Display
+  - Game
+dependencies:
+  idf:
+    version: '>=5.0'
+  espp/collision: '>=1.0'
+  espp/math: '>=1.0'

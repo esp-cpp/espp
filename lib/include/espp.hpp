@@ -76,6 +76,7 @@ extern "C" {
 #include "png.hpp"
 #include "quaternion.hpp"
 #include "range_mapper.hpp"
+#include "render2d.hpp"
 #include "render3d.hpp"
 #include "render3d_shapes.hpp"
 #include "rtp_depacketizer.hpp"

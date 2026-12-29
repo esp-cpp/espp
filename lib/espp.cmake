@@ -319,6 +319,7 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/pid/include
   ${ESPP_COMPONENTS}/plant/include
   ${ESPP_COMPONENTS}/png/include
+  ${ESPP_COMPONENTS}/render2d/include
   ${ESPP_COMPONENTS}/render3d/include
   ${ESPP_COMPONENTS}/rtps/include
   ${ESPP_COMPONENTS}/rtsp/include
@@ -352,6 +353,7 @@ set(ESPP_SOURCES
   ${ESPP_COMPONENTS}/gltf/src/gltf.cpp
   ${ESPP_COMPONENTS}/joystick/src/joystick.cpp
   ${ESPP_COMPONENTS}/png/src/png.cpp
+  ${ESPP_COMPONENTS}/render2d/src/render2d.cpp
   ${ESPP_COMPONENTS}/render3d/src/render3d.cpp
   ${ESPP_COMPONENTS}/rtps/src/rtps_participant.cpp
   ${ESPP_COMPONENTS}/rtps/src/communication/EsppTransport.cpp
