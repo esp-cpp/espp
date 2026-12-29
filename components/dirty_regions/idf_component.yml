@@ -1,0 +1,21 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "Send only what has changed to a display: finds the dirty rectangles of a picture that is made in strips, without a copy of the last one, for ESP-IDF"
+url: "https://github.com/esp-cpp/espp/tree/main/components/dirty_regions"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/display/dirty_regions.html"
+examples:
+  - path: example
+tags:
+  - cpp
+  - Component
+  - Display
+  - Dirty-Rectangles
+  - Partial-Update
+  - LCD
+  - Graphics
+dependencies:
+  idf:
+    version: '>=5.0'

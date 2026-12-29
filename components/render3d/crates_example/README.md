@@ -23,7 +23,8 @@ What makes it:
   as well.
 - `room.hpp` is what there is in the room, what it looks like, and what a finger does. What you hold
   stays as far away as it was, or comes nearer where it would be in the floor or in a wall.
-- `changes.hpp` finds out which part of a strip is not as it was, and only that is sent.
+- [dirty_regions](../../dirty_regions/README.md) finds out which parts of a strip are not as they were, and
+  only those are sent.
 - The [ESP-BOX](../../esp-box/README.md)'s motion sensor says where down is.
 
 ## How to use example
@@ -48,22 +49,22 @@ See the Getting Started Guide for full steps to configure and use ESP-IDF to bui
 
 ## Example Output
 
-On an ESP32-S3-BOX-3 that lies on a table, from when everything falls in until it lies still:
+On an ESP32-S3-BOX that lies on a table, from when everything falls in until it lies still:
 
 ```
-[Crates/I][2.455]: 57.8 pictures a second, 17.3 ms each: place 2.1, simulate 4.6, wait 0.5; make 6.3 + 9.9, compare 1.6 + 2.5, send 2.2 + 2.4; 25 % sent, 485 triangles, 5 awake, 9 contacts
-[Crates/I][3.827]: 73.2 pictures a second, 13.7 ms each: place 2.1, simulate 2.4, wait 0.7; make 6.9 + 9.0, compare 1.2 + 1.7, send 0.4 + 0.7; 9 % sent, 483 triangles, 5 awake, 13 contacts
-[Crates/I][5.213]: 72.5 pictures a second, 13.8 ms each: place 2.1, simulate 3.0, wait 0.5; make 6.8 + 9.1, compare 1.0 + 1.7, send 0.3 + 0.5; 7 % sent, 484 triangles, 5 awake, 14 contacts
-[Crates/I][12.688]: 84.6 pictures a second, 11.8 ms each: place 2.0, simulate 0.9, wait 0.0; make 7.9 + 7.8, compare 1.0 + 1.0, send 0.0 + 0.0; 0 % sent, 487 triangles, 0 awake, 0 contacts
+[Crates/I][2.454]: 59.6 pictures a second, 16.8 ms each: place 2.1, simulate 3.8, wait 0.5; make 7.7 + 10.2, compare 0.4 + 0.6, send 2.4 + 2.2; 20 % sent, 408 triangles, 6 awake, 15 contacts
+[Crates/I][3.852]: 71.9 pictures a second, 13.9 ms each: place 2.1, simulate 2.6, wait 0.4; make 8.0 + 10.1, compare 0.3 + 0.5, send 0.5 + 0.3; 8 % sent, 426 triangles, 4 awake, 7 contacts
+[Crates/I][6.697]: 70.9 pictures a second, 14.1 ms each: place 2.1, simulate 3.2, wait 0.1; make 7.6 + 10.5, compare 0.3 + 0.5, send 0.8 + 0.3; 2 % sent, 429 triangles, 5 awake, 14 contacts
+[Crates/I][10.655]: 85.2 pictures a second, 11.7 ms each: place 2.0, simulate 0.8, wait 0.0; make 8.6 + 9.2, compare 0.3 + 0.3, send 0.0 + 0.0; 0 % sent, 435 triangles, 0 awake, 0 contacts
 ```
 
 ## Where the time goes
 
 The display is on SPI at 40 MHz, so a whole picture of 320 x 240 takes 33 ms to send, and
 there would be no more than 30 a second. From one picture to the next only a part of it
-changes though: 25 % while everything tumbles, and nothing once it lies still. So each
-strip is compared with checksums of what was there before, and only the columns from the
-first to the last that changed are sent. Then it is 58 to 85 pictures a second.
+changes though: 20 % while everything tumbles, and nothing once it lies still. So
+[dirty_regions](../../dirty_regions/README.md) compares each strip with checksums of what was
+there before, and only the parts that changed are sent. Then it is 60 to 85 pictures a second.
 
 While one picture is made the simulation already works on the next one. It takes about 5 ms
 when nothing lies still, with 14 things and 70 contacts. To find out what a finger points at takes

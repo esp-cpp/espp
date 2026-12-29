@@ -153,6 +153,8 @@ jobs:
         - path: 'components/desktop/example'
           target: esp32s3
           command: 'IDF_COMPONENT_MANAGER=0 idf.py build'
+        - path: 'components/dirty_regions/example'
+          target: esp32
         - path: 'components/dispatcher/example'
           target: esp32
         - path: 'components/display_drivers/example'

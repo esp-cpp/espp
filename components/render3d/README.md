@@ -99,6 +99,17 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 (`write_lcd_lines()` waits until the strip before is sent, and returns while this one is on
 its way.)
 
+Where only a part of the picture changes, the [`dirty_regions`](../dirty_regions) component finds it, and no
+more than that has to be sent:
+
+```cpp
+espp::DirtyRegions dirty({.width = 320, .height = 240, .strip_height = 40});
+// ... and instead of sending the whole strip
+for (const auto &region : dirty.take(strip, {to, renderer.strip_pixels()}))
+  board.write_lcd_lines(region.x, region.y, region.x + region.width - 1,
+                        region.y + region.height - 1, region.bytes(), 0);
+```
+
 ## On two cores
 
 `render()` changes nothing of the renderer. So two tasks, one on each core, can take one
@@ -124,7 +135,7 @@ the vector instructions of an ESP32-S3, and 2 ms on one core without them.
 
 **The display** may take longer than all of that. One on SPI at 40 MHz takes 31 ms for as many
 pixels, so there are about 30 pictures a second at the most however fast they are made. Where only a
-part of the picture changes it helps a lot to send no more than that.
+part of the picture changes it helps a lot to send [no more than that](#on-a-display).
 
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8

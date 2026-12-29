@@ -34,6 +34,7 @@ extern "C" {
 #include "control_loop_service.hpp"
 #include "csv.hpp"
 #include "diff_drive_kinematics.hpp"
+#include "dirty_regions.hpp"
 #include "drive_service.hpp"
 #include "ds402.hpp"
 #include "event_manager.hpp"

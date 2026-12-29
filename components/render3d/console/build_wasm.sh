@@ -29,7 +29,8 @@ example="$components/render3d/crates_example/main"
 functions=$(sed -nE 's/^[a-z].*[ *](sl_[a-z_]+)\(.*\{.*/_\1/p' "$here/scene_lab_wasm.cpp" | sort -u | paste -sd, -)
 em++ -std=c++23 -Os -flto -fno-exceptions -fno-rtti -Wno-c23-extensions \
   -I"$here" -I"$example" -I"$components/gltf/include" -isystem "$cgltf" -I"$components/png/include" \
-  -I"$components/render3d/include" -I"$components/collision/include" -I"$components/math/include" \
+  -I"$components/render3d/include" -I"$components/dirty_regions/include" \
+  -I"$components/collision/include" -I"$components/math/include" \
   -I"$components/format/include" -isystem "$fmt" --embed-dir="$components/gltf/example/main" \
   "$here/scene_lab_wasm.cpp" "$here/scene_lab.cpp" "$example/world.cpp" "$example/room.cpp" \
   "$components/gltf/src/gltf.cpp" "$components/gltf/src/cgltf.cpp" "$components/png/src/png.cpp" \

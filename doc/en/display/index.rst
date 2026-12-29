@@ -4,6 +4,7 @@ Display APIs
 .. toctree::
     :maxdepth: 1
 
+    dirty_regions
     display
     display_drivers
     expressive_eyes
