@@ -9,9 +9,8 @@
 #endif
 
 namespace espp {
-/// @brief Turn the two bytes of each pixel round, as most displays on SPI want
-/// them. An ESP32-S3 does
-///        that with its vector instructions, 16 pixels at a time.
+/// @brief Turn the two bytes of each pixel round, as most displays on SPI want them. An ESP32-S3
+///        does that with its vector instructions, 16 pixels at a time.
 /// @param all The pixels, RGB565.
 inline void swap_bytes(std::span<uint16_t> all) {
   uint16_t *pixels = all.data();
@@ -28,8 +27,7 @@ inline void swap_bytes(std::span<uint16_t> all) {
     count--;
   }
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_IDF_TARGET_ESP32S3
-  // 16 at a time: apart into the upper and the lower bytes, and together the
-  // other way round
+  // 16 at a time: apart into the upper and the lower bytes, and together the other way round
   while (count > 0 && reinterpret_cast<uintptr_t>(pixels) % 16 != 0) {
     *pixels = swap(*pixels);
     pixels++;
