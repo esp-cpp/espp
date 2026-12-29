@@ -1,0 +1,1100 @@
+#include "render2d.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <limits>
+#include <type_traits>
+#include <variant>
+
+using namespace espp::render2d;
+
+namespace {
+constexpr int kMostPixels = 2048;   // each way
+constexpr size_t kMostCorners = 16; // (each takes 64 bytes of stack in render())
+/// How many steps there are from nothing to a color that covers what is behind it.
+constexpr uint32_t kFull = 32;
+/// Where something is further from the picture than this it is not drawn: its edges would not be
+/// known well enough.
+constexpr float kFarBeside = 1e6f;
+
+#if defined(__GNUC__)
+using TwoPixels = uint32_t __attribute__((may_alias));
+#define ESPP_RENDER2D_NOINLINE __attribute__((noinline)) // a loop needs the registers for itself
+// (A call stores all floats that are still needed, on an ESP32)
+#define ESPP_RENDER2D_INLINE __attribute__((always_inline)) inline
+#else
+using TwoPixels = uint32_t;
+#define ESPP_RENDER2D_NOINLINE
+#define ESPP_RENDER2D_INLINE inline
+#endif
+
+/// The next whole number that is not above it. (std::floor() is a call on some microcontrollers.)
+ESPP_RENDER2D_INLINE int whole(float v) {
+  const int cut = static_cast<int>(v);
+  return cut - (v < static_cast<float>(cut) ? 1 : 0);
+}
+/// The first pixel whose middle is not before a place.
+ESPP_RENDER2D_INLINE int first_pixel(float place) { return -whole(0.5f - place); }
+
+/// 1 / the square root of what is more than 0, to 1/100000 of itself: a call takes several times as
+/// long on an ESP32.
+ESPP_RENDER2D_INLINE float one_over_root(float v) {
+  float inverse = std::bit_cast<float>(0x5f3759df - (std::bit_cast<uint32_t>(v) >> 1));
+  for (int step = 0; step < 2; step++)
+    inverse *= 1.5f - 0.5f * v * inverse * inverse;
+  return inverse;
+}
+ESPP_RENDER2D_INLINE float root(float v) { return v > 1e-12f ? v * one_over_root(v) : 0; }
+
+inline uint32_t to_weight(float part) {
+  return part > 0 ? static_cast<uint32_t>(std::min(part, 1.0f) * static_cast<float>(kFull) + 0.5f)
+                  : 0;
+}
+
+/// With 16 bits below the whole number. One that does not fit is as large as can be.
+ESPP_RENDER2D_INLINE int32_t to_fixed(float v) {
+  const float steps = v * 65536.0f;
+  return steps > -2147483520.0f && steps < 2147483520.0f ? static_cast<int32_t>(steps)
+                                                         : (steps > 0 ? 2147483520 : -2147483520);
+}
+
+/// The colors of a pixel with room between them, so that all can be multiplied at once.
+constexpr uint32_t kSpread = 0x07e0f81f;
+inline uint32_t spread(uint16_t color) {
+  return (color | static_cast<uint32_t>(color) << 16) & kSpread;
+}
+inline uint16_t together(uint32_t colors) { return static_cast<uint16_t>(colors | colors >> 16); }
+/// A color over another one, `weight` of kFull.
+inline uint16_t blend(uint32_t over, uint16_t under, uint32_t weight) {
+  const uint32_t below = spread(under);
+  return together((below + ((over - below) * weight >> 5)) & kSpread);
+}
+
+/// Pixels next to each other, all of one color.
+ESPP_RENDER2D_NOINLINE void fill(uint16_t *to, int count, uint16_t color, uint32_t weight) {
+  if (count <= 0)
+    return;
+  if (weight < kFull) {
+    const uint32_t over = spread(color) * weight, rest = kFull - weight;
+    for (const uint16_t *const end = to + count; to != end; to++)
+      *to = together(((spread(*to) * rest + over) >> 5) & kSpread);
+    return;
+  }
+  if (reinterpret_cast<uintptr_t>(to) % sizeof(TwoPixels) != 0) {
+    *to++ = color;
+    count--;
+  }
+  auto *two = reinterpret_cast<TwoPixels *>(to);
+  const uint32_t both = color | static_cast<uint32_t>(color) << 16;
+  for (int left = count / 2; left > 0; left--)
+    *two++ = both;
+  if (count % 2 != 0)
+    to[count - 1] = color;
+}
+
+/// Pixels next to each other, as they are.
+ESPP_RENDER2D_NOINLINE void copy(uint16_t *to, const uint16_t *from, int count) {
+  if (count <= 0)
+    return;
+  if (reinterpret_cast<uintptr_t>(to) % sizeof(TwoPixels) != 0) {
+    *to++ = *from++;
+    count--;
+  }
+  auto *two = reinterpret_cast<TwoPixels *>(to);
+  const int twos = count / 2;
+  if (reinterpret_cast<uintptr_t>(from) % sizeof(TwoPixels) == 0) {
+    const auto *next = reinterpret_cast<const TwoPixels *>(from);
+    for (int left = twos; left > 0; left--)
+      *two++ = *next++;
+  } else if (twos > 0) {
+    // The second one of two and the first one of the next two. (Two pixels are never read as one
+    // from an address that is not a multiple of 4)
+    const auto *next = reinterpret_cast<const TwoPixels *>(from + 1);
+    uint32_t before = *from;
+    for (int left = twos - 1; left > 0; left--) {
+      const uint32_t now = *next++;
+      *two++ = before | now << 16;
+      before = now >> 16;
+    }
+    *two = before | static_cast<uint32_t>(from[twos * 2 - 1]) << 16;
+  }
+  if (count % 2 != 0)
+    to[count - 1] = from[count - 1];
+}
+
+/// What pixels of an image go through on their way.
+struct Through {
+  uint32_t weight{kFull};
+  bool keyed{false}; ///< whether one color is left out
+  uint16_t key{0};
+};
+template <bool kKeyed, bool kBlended>
+inline void put_pixel(uint16_t &to, uint16_t color, uint16_t key, uint32_t weight) {
+  if (kKeyed && color == key)
+    return;
+  to = kBlended ? blend(spread(color), to, weight) : color;
+}
+/// Calls one of four, so that a loop does not have to ask for each pixel.
+template <typename Loop> inline void with(const Through &through, const Loop &loop) {
+  using Yes = std::true_type;
+  using No = std::false_type;
+  if (through.keyed)
+    through.weight < kFull ? loop(Yes{}, Yes{}) : loop(Yes{}, No{});
+  else
+    through.weight < kFull ? loop(No{}, Yes{}) : loop(No{}, No{});
+}
+
+/// Pixels of an image next to each other, or the last one first.
+ESPP_RENDER2D_NOINLINE void copy_through(uint16_t *to, const uint16_t *from, int step, int count,
+                                         const Through &through) {
+  if (step == 1 && !through.keyed && through.weight == kFull) {
+    copy(to, from, count);
+    return;
+  }
+  with(through, [&](auto keyed, auto blended) {
+    const uint16_t key = through.key;
+    const uint32_t weight = through.weight;
+    const uint16_t *pixel = from;
+    uint16_t *into = to;
+    for (int left = count; left > 0; left--) {
+      put_pixel<decltype(keyed)::value, decltype(blended)::value>(*into++, *pixel, key, weight);
+      pixel += step;
+    }
+  });
+}
+
+/// A place in an image, pixels with 16 bits below, and how far it is to that of the next pixel in
+/// the picture. (Without a sign, as what is one step beyond may be too large for one.)
+struct Walk {
+  uint32_t u{0}, v{0}, step_u{0}, step_v{0};
+};
+
+/// Pixels of an image that is turned, or larger or smaller than it is.
+ESPP_RENDER2D_NOINLINE void walk_through(uint16_t *to, int count, const uint16_t *pixels,
+                                         int stride, const Walk &walk, const Through &through) {
+  if (count <= 0)
+    return;
+  with(through, [&](auto keyed, auto blended) {
+    const uint16_t key = through.key;
+    const uint32_t weight = through.weight, step_u = walk.step_u, step_v = walk.step_v;
+    uint32_t u = walk.u, v = walk.v;
+    uint16_t *into = to;
+    for (int left = count; left > 0; left--) {
+      const uint16_t color = pixels[static_cast<int>(v >> 16) * stride + static_cast<int>(u >> 16)];
+      u += step_u;
+      v += step_v;
+      put_pixel<decltype(keyed)::value, decltype(blended)::value>(*into++, color, key, weight);
+    }
+  });
+}
+} // namespace
+
+/// Numbers one after another, as one. What is not the same makes another one, but for 1 of 4
+/// billion times.
+struct Renderer::Hash {
+  uint64_t sum{0x6573707020647274};
+  void add(uint32_t v) {
+    sum = (sum ^ v) * 0xd6e8feb86659fd93;
+    sum ^= sum >> 32;
+  }
+  void add(int v) { add(static_cast<uint32_t>(v)); }
+  void add(float v) { add(std::bit_cast<uint32_t>(v)); }
+  void add(const void *v) {
+    const auto place = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(v));
+    add(static_cast<uint32_t>(place));
+    add(static_cast<uint32_t>(place >> 32));
+  }
+};
+
+/// From the picture back to an image or a tile map.
+struct Renderer::Placed {
+  bool upright{false}; ///< as large as it is, and not turned
+  int x{0}, y{0};      ///< upright: its top left corner in the picture
+  bool flip_x{false}, flip_y{false};
+  /// Else its pixels: u = u0 + x * u_x + y * u_y, and v
+  float u0{0}, u_x{0}, u_y{0}, v0{0}, v_x{0}, v_y{0};
+
+  void add_to(Hash &hash) const {
+    hash.add(upright ? 1 : 0);
+    if (upright) {
+      hash.add(x);
+      hash.add(y);
+      hash.add((flip_x ? 1 : 0) + (flip_y ? 2 : 0));
+      return;
+    }
+    for (const float v : {u0, u_x, u_y, v0, v_x, v_y})
+      hash.add(v);
+  }
+
+  /// What it takes to go over the lines of an image, or of a tile map, of some size.
+  struct Lines {
+    const Placed &placed;
+    float width, height;
+    uint32_t limit_u, limit_v; ///< the first place beyond
+    int32_t step_u, step_v;
+    bool moves_u, moves_v;    ///< whether it is another one from pixel to pixel
+    float across_u, across_v; ///< how many pixels one of its own has
+
+    Lines(const Placed &of, int width_of, int height_of)
+        : placed(of)
+        , width(static_cast<float>(width_of))
+        , height(static_cast<float>(height_of))
+        , limit_u(static_cast<uint32_t>(width_of) << 16)
+        , limit_v(static_cast<uint32_t>(height_of) << 16)
+        , step_u(to_fixed(of.u_x))
+        , step_v(to_fixed(of.v_x))
+        , moves_u(std::abs(of.u_x) > 1e-9f)
+        , moves_v(std::abs(of.v_x) > 1e-9f)
+        , across_u(moves_u ? 1 / of.u_x : 0)
+        , across_v(moves_v ? 1 / of.v_x : 0) {}
+
+    /// The part of a line of the picture that is in it, and where in it that is.
+    /// @param line Which one.
+    /// @param first The first pixel that counts, and then the first one that is in it.
+    /// @param end The one after the last, both ways.
+    /// @return How to go over it from the first one on.
+    ESPP_RENDER2D_INLINE Walk along(int line, int &first, int &end) const {
+      const float middle = static_cast<float>(line) + 0.5f;
+      const float u = placed.u0 + middle * placed.u_y, v = placed.v0 + middle * placed.v_y;
+      float low = static_cast<float>(first), high = static_cast<float>(end);
+      const auto keep = [&](float start, float across, float size) {
+        const float a = -start * across, b = (size - start) * across;
+        low = std::max(low, std::min(a, b));
+        high = std::min(high, std::max(a, b));
+      };
+      if (moves_u)
+        keep(u, across_u, width);
+      if (moves_v)
+        keep(v, across_v, height);
+      if (!(low < high)) {
+        end = first;
+        return {};
+      }
+      first = first_pixel(low);
+      end = first_pixel(high);
+      const float before = static_cast<float>(first) + 0.5f;
+      uint32_t from_u = static_cast<uint32_t>(to_fixed(u + before * placed.u_x)),
+               from_v = static_cast<uint32_t>(to_fixed(v + before * placed.v_x));
+      const auto steps_u = static_cast<uint32_t>(step_u), steps_v = static_cast<uint32_t>(step_v);
+      // What was rounded may be a pixel off, and that would be beside the image. (What is less than
+      // 0 is a very large number here)
+      while (first < end && (from_u >= limit_u || from_v >= limit_v)) {
+        first++;
+        from_u += steps_u;
+        from_v += steps_v;
+      }
+      while (first < end) {
+        const auto steps = static_cast<uint32_t>(end - 1 - first);
+        if (from_u + steps * steps_u < limit_u && from_v + steps * steps_v < limit_v)
+          break;
+        end--;
+      }
+      return {.u = from_u, .v = from_v, .step_u = steps_u, .step_v = steps_v};
+    }
+  };
+};
+
+/// A rectangle in the picture.
+struct Renderer::Around {
+  float left{0}, top{0}, right{0}, bottom{0};
+};
+
+struct Renderer::Thing {
+  struct Picture {
+    Image image{};
+    Placed placed{};
+  };
+  struct Tiles {
+    TileMap map{};
+    Placed placed{};
+  };
+  struct Shape {
+    uint16_t color{0};
+    float radius{0};
+    size_t first{0}, count{0}; ///< its corners
+  };
+  struct Letters {
+    uint16_t color{0};
+    int x{0}, y{0}, size{1};
+    const Font *font{nullptr};
+    size_t first{0}, count{0};
+  };
+
+  int left{0}, top{0}, right{0}, bottom{0}; ///< where it is in the picture, and not beside it
+  uint32_t weight{kFull};
+  std::variant<Picture, Tiles, Shape, Letters> what{};
+
+  Through through(const std::optional<uint16_t> &transparent) const {
+    return {.weight = weight, .keyed = transparent.has_value(), .key = transparent.value_or(0)};
+  }
+};
+
+/// The part of the picture that is made.
+struct Renderer::Strip {
+  uint16_t *pixels{nullptr};
+  int width{0}, first{0}, end{0};
+  uint16_t *line(int y) const { return pixels + static_cast<ptrdiff_t>(y - first) * width; }
+};
+
+Renderer::Renderer(const Config &config)
+    : config_(config) {
+  if (config.width < 1 || config.width > kMostPixels || config.height < 1 ||
+      config.height > kMostPixels || config.strip_height < 1)
+    return;
+  config_.strip_height = std::min(config.strip_height, config.height);
+  const auto strips =
+      static_cast<size_t>((config_.height + config_.strip_height - 1) / config_.strip_height);
+  things_ = std::make_unique<Thing[]>(config.max_things);
+  corners_ = std::make_unique<Vector[]>(config.max_corners);
+  letters_ = std::make_unique<char[]>(config.max_letters);
+  now_ = std::make_unique<uint64_t[]>(strips);
+  shown_ = std::make_unique<uint64_t[]>(strips); // (0, which is never in now_)
+  valid_ = things_ && corners_ && letters_ && now_ && shown_;
+  begin();
+}
+
+Renderer::~Renderer() = default;
+
+void Renderer::begin(const Camera &camera) {
+  things_used_ = corners_used_ = letters_used_ = 0;
+  counts_ = {};
+  std::fill_n(now_.get(), strips(), Hash{}.sum);
+  look(camera);
+}
+
+void Renderer::look(const Camera &camera) {
+  seeing_ = valid_ && camera.is_valid();
+  camera_ = {.origin = camera.at, .along = Vector(std::cos(camera.angle), std::sin(camera.angle))};
+  on_ = camera.on;
+  zoom_ = camera.zoom;
+}
+
+void Renderer::forget() { std::fill_n(shown_.get(), strips(), 0); }
+
+Vector Renderer::to_picture(const Vector &place) const {
+  return on_ + camera_.to_body(place) * zoom_;
+}
+
+/// Room for a thing that is in the picture between these places, or none.
+Renderer::Thing *Renderer::put(const Around &around, float opacity) {
+  const uint32_t weight = to_weight(opacity);
+  if (!(around.left > -kFarBeside && around.top > -kFarBeside && around.right < kFarBeside &&
+        around.bottom < kFarBeside) ||
+      weight == 0)
+    return nullptr;
+  const int first_x = std::max(whole(around.left), 0),
+            end_x = std::min(whole(around.right) + 1, config_.width),
+            first_y = std::max(whole(around.top), 0),
+            end_y = std::min(whole(around.bottom) + 1, config_.height);
+  if (first_x >= end_x || first_y >= end_y)
+    return nullptr;
+  if (things_used_ == config_.max_things) {
+    counts_.left_out++;
+    return nullptr;
+  }
+  Thing &thing = things_[things_used_];
+  thing.weight = weight;
+  thing.left = first_x;
+  thing.right = end_x;
+  thing.top = first_y;
+  thing.bottom = end_y;
+  return &thing;
+}
+
+/// It is in the picture now, and the strips that it is in are not what they were.
+void Renderer::done(const Thing &thing, const Hash &hash) {
+  things_used_++;
+  counts_.drawn++;
+  const auto last = static_cast<size_t>((thing.bottom - 1) / config_.strip_height);
+  for (auto strip = static_cast<size_t>(thing.top / config_.strip_height); strip <= last; strip++) {
+    Hash all{now_[strip]};
+    all.add(static_cast<uint32_t>(hash.sum));
+    all.add(static_cast<uint32_t>(hash.sum >> 32));
+    now_[strip] = std::max<uint64_t>(all.sum, 1);
+  }
+}
+
+/// Where an image is in the picture.
+/// @param middle Its middle, in the picture.
+/// @param along Its x axis there, a unit vector.
+bool Renderer::place(const Vector &middle, const Vector &along, float width, float height,
+                     float scale_x, float scale_y, Placed &placed, Around &around) {
+  const float half_x = 0.5f * width, half_y = 0.5f * height;
+  const float reach_x =
+                  std::abs(along.x() * scale_x) * half_x + std::abs(along.y() * scale_y) * half_y,
+              reach_y =
+                  std::abs(along.y() * scale_x) * half_x + std::abs(along.x() * scale_y) * half_y;
+  if (!std::isfinite(reach_x + reach_y + middle.x() + middle.y()))
+    return false;
+  around.left = middle.x() - reach_x;
+  around.right = middle.x() + reach_x;
+  around.top = middle.y() - reach_y;
+  around.bottom = middle.y() + reach_y;
+  // Turned by less than that no corner is a tenth of a pixel from where it would be
+  const float most = 0.1f / std::max(half_x, half_y);
+  if (std::abs(along.y()) < most && along.x() > 0 && std::abs(std::abs(scale_x) - 1) < most &&
+      std::abs(std::abs(scale_y) - 1) < most) {
+    if (std::abs(middle.x()) + half_x > kFarBeside || std::abs(middle.y()) + half_y > kFarBeside)
+      return false;
+    placed.upright = true;
+    placed.x = whole(middle.x() - half_x + 0.5f);
+    placed.y = whole(middle.y() - half_y + 0.5f);
+    placed.flip_x = scale_x < 0;
+    placed.flip_y = scale_y < 0;
+    around.left = static_cast<float>(placed.x);
+    around.top = static_cast<float>(placed.y);
+    around.right = around.left + width - 0.5f;
+    around.bottom = around.top + height - 0.5f;
+    return true;
+  }
+  const float across = 1 / scale_x, down = 1 / scale_y;
+  if (!(std::abs(across) < 16384) || !(std::abs(down) < 16384))
+    return false; // smaller than a pixel
+  placed.u_x = along.x() * across;
+  placed.u_y = along.y() * across;
+  placed.v_x = -along.y() * down;
+  placed.v_y = along.x() * down;
+  placed.u0 = half_x - middle.x() * placed.u_x - middle.y() * placed.u_y;
+  placed.v0 = half_y - middle.x() * placed.v_x - middle.y() * placed.v_y;
+  return true;
+}
+
+bool Renderer::draw(const Image &image, const Frame &frame, const Sprite &how) {
+  counts_.things++;
+  if (!seeing_ || !image.is_valid() || !(how.scale > 0))
+    return false;
+  const float scale = zoom_ * how.scale;
+  Placed placed;
+  Around around;
+  if (!place(to_picture(frame.origin), camera_.turn_to_body(frame.along),
+             static_cast<float>(image.width), static_cast<float>(image.height),
+             how.flip_x ? -scale : scale, how.flip_y ? -scale : scale, placed, around))
+    return false;
+  Thing *const thing = put(around, how.opacity);
+  if (thing == nullptr)
+    return false;
+  thing->what = Thing::Picture{.image = image, .placed = placed};
+  Hash hash;
+  hash.add(0);
+  hash.add(image.pixels);
+  hash.add(image.width);
+  hash.add(image.height);
+  hash.add(image.line());
+  hash.add(image.transparent ? int{*image.transparent} : -1);
+  hash.add(thing->weight);
+  placed.add_to(hash);
+  done(*thing, hash);
+  return true;
+}
+
+bool Renderer::draw(const TileMap &map, const Vector &at, float opacity) {
+  counts_.things++;
+  if (!seeing_ || !map.is_valid())
+    return false;
+  const auto width = static_cast<float>(map.width()), height = static_cast<float>(map.height());
+  Placed placed;
+  Around around;
+  if (!place(to_picture(at + Vector(0.5f * width, 0.5f * height)),
+             camera_.turn_to_body(Vector::unit_x()), width, height, zoom_, zoom_, placed, around))
+    return false;
+  if (map.repeat) {
+    around.left = around.top = 0;
+    around.right = static_cast<float>(config_.width);
+    around.bottom = static_cast<float>(config_.height);
+  }
+  Thing *const thing = put(around, opacity);
+  if (thing == nullptr)
+    return false;
+  thing->what = Thing::Tiles{.map = map, .placed = placed};
+  Hash hash;
+  hash.add(1);
+  hash.add(map.tiles.data());
+  hash.add(map.columns);
+  hash.add(map.rows);
+  hash.add(map.sheet.pixels);
+  hash.add(map.sheet.width);
+  hash.add(map.sheet.height);
+  hash.add(map.sheet.line());
+  hash.add(map.sheet.transparent ? int{*map.sheet.transparent} : -1);
+  hash.add(map.tile_width);
+  hash.add(map.tile_height);
+  hash.add(map.empty ? int{*map.empty} : -1);
+  hash.add(map.repeat ? 1 : 0);
+  hash.add(thing->weight);
+  placed.add_to(hash);
+  done(*thing, hash);
+  return true;
+}
+
+/// @param corners In the body's frame, and in the order in which they follow round the shape: from
+/// x
+///        to y.
+bool Renderer::draw_corners(std::span<const Vector> corners, float radius, const Frame &frame,
+                            const Paint &paint) {
+  counts_.things++;
+  if (!seeing_ || corners.empty() || !(radius >= 0))
+    return false;
+  std::array<Vector, kMostCorners> places;
+  constexpr float kMost = std::numeric_limits<float>::max();
+  Vector low(kMost, kMost), high(-kMost, -kMost);
+  float sum = radius;
+  for (size_t i = 0; i < corners.size(); i++) {
+    const Vector place = to_picture(frame.to_world(corners[i]));
+    places[i] = place;
+    sum += place.x() + place.y();
+    low = Vector(std::min(low.x(), place.x()), std::min(low.y(), place.y()));
+    high = Vector(std::max(high.x(), place.x()), std::max(high.y(), place.y()));
+  }
+  if (!std::isfinite(sum))
+    return false;
+  const float round = radius * zoom_, reach = round + 0.5f;
+  Thing *const thing = put({.left = low.x() - reach,
+                            .top = low.y() - reach,
+                            .right = high.x() + reach,
+                            .bottom = high.y() + reach},
+                           paint.opacity);
+  if (thing == nullptr)
+    return false;
+  if (corners.size() > config_.max_corners - corners_used_) {
+    counts_.left_out++;
+    return false;
+  }
+  thing->what = Thing::Shape{
+      .color = paint.color, .radius = round, .first = corners_used_, .count = corners.size()};
+  std::copy_n(places.data(), corners.size(), corners_.get() + corners_used_);
+  corners_used_ += corners.size();
+  Hash hash;
+  hash.add(2);
+  hash.add(int{paint.color});
+  hash.add(thing->weight);
+  hash.add(round);
+  for (size_t i = 0; i < corners.size(); i++) {
+    hash.add(places[i].x());
+    hash.add(places[i].y());
+  }
+  done(*thing, hash);
+  return true;
+}
+
+bool Renderer::draw(const collision::Ball2<float> &shape, const Frame &frame, const Paint &paint) {
+  return draw_corners({&shape.center, 1}, shape.radius, frame, paint);
+}
+
+bool Renderer::draw(const collision::Capsule2<float> &shape, const Frame &frame,
+                    const Paint &paint) {
+  const std::array<Vector, 2> ends{shape.from, shape.to};
+  return draw_corners(ends, shape.radius, frame, paint);
+}
+
+bool Renderer::draw(const collision::Box2<float> &shape, const Frame &frame, const Paint &paint) {
+  const Vector x(shape.half.x(), 0), y(0, shape.half.y());
+  const std::array<Vector, 4> corners{shape.center - x - y, shape.center + x - y,
+                                      shape.center + x + y, shape.center - x + y};
+  return draw_corners(corners, shape.radius, frame, paint);
+}
+
+bool Renderer::draw(const collision::HullView2<float> &shape, const Frame &frame,
+                    const Paint &paint) {
+  if (shape.points.size() > kMostCorners) {
+    counts_.things++;
+    counts_.left_out++;
+    return false;
+  }
+  // The points that are corners, one after another round it: first along one side from the left to
+  // the right, and then back along the other
+  std::array<Vector, kMostCorners> points;
+  std::array<Vector, 2 * kMostCorners> corners;
+  std::copy(shape.points.begin(), shape.points.end(), points.begin());
+  if (!std::all_of(shape.points.begin(), shape.points.end(), [](const Vector &point) {
+        return std::isfinite(point.x()) && std::isfinite(point.y());
+      })) {
+    counts_.things++;
+    return false;
+  }
+  const auto end = points.begin() + static_cast<ptrdiff_t>(shape.points.size());
+  std::sort(points.begin(), end, [](const Vector &a, const Vector &b) {
+    return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y());
+  });
+  const auto count = static_cast<size_t>(std::unique(points.begin(), end) - points.begin());
+  if (count < 3)
+    return draw_corners({points.data(), count}, shape.radius, frame, paint);
+  size_t used = 0;
+  const auto add = [&](const Vector &point, size_t begin) {
+    while (used >= begin + 2 &&
+           !((corners[used - 1] - corners[used - 2]).cross(point - corners[used - 1]) > 0))
+      used--;
+    corners[used++] = point;
+  };
+  for (size_t i = 0; i < count; i++)
+    add(points[i], 0);
+  const size_t half = used - 1;
+  for (size_t i = count - 1; i-- > 0;)
+    add(points[i], half);
+  return draw_corners({corners.data(), used - 1}, shape.radius, frame, paint);
+}
+
+bool Renderer::draw_line(const Vector &from, const Vector &to, float width, const Paint &paint) {
+  return draw(collision::Capsule2<float>{.from = from, .to = to, .radius = 0.5f * width}, Frame{},
+              paint);
+}
+
+bool Renderer::draw_text(std::string_view text, const Vector &at, const Paint &paint, int size,
+                         const Font &font) {
+  counts_.things++;
+  if (!seeing_ || text.empty() || size < 1 || size > kMostPixels || font.width < 1 ||
+      font.width > 64 || font.height < 1 || font.height > 64 ||
+      font.lines.size() < static_cast<size_t>(font.height))
+    return false;
+  const Vector place = to_picture(at), room = font.size_of(text, size);
+  if (!(std::abs(place.x()) < kFarBeside && std::abs(place.y()) < kFarBeside))
+    return false;
+  const int x = whole(place.x() + 0.5f), y = whole(place.y() + 0.5f);
+  const auto left = static_cast<float>(x), top = static_cast<float>(y);
+  Thing *const thing = put({.left = left,
+                            .top = top,
+                            .right = left + std::min(room.x(), 4.0f * kMostPixels) - 0.5f,
+                            .bottom = top + std::min(room.y(), 4.0f * kMostPixels) - 0.5f},
+                           paint.opacity);
+  if (thing == nullptr)
+    return false;
+  if (text.size() > config_.max_letters - letters_used_) {
+    counts_.left_out++;
+    return false;
+  }
+  thing->what = Thing::Letters{.color = paint.color,
+                               .x = x,
+                               .y = y,
+                               .size = size,
+                               .font = &font,
+                               .first = letters_used_,
+                               .count = text.size()};
+  std::copy(text.begin(), text.end(), letters_.get() + letters_used_);
+  letters_used_ += text.size();
+  Hash hash;
+  hash.add(3);
+  hash.add(int{paint.color});
+  hash.add(thing->weight);
+  hash.add(size);
+  hash.add(&font);
+  hash.add(static_cast<uint32_t>(text.size()));
+  for (const char letter : text)
+    hash.add(int{letter});
+  hash.add(x);
+  hash.add(y);
+  done(*thing, hash);
+  return true;
+}
+
+bool Renderer::render(size_t strip, std::span<uint16_t> pixels) {
+  const size_t count = static_cast<size_t>(config_.width) * static_cast<size_t>(lines(strip));
+  if (count == 0 || pixels.size() < count)
+    return false;
+  const Strip into{.pixels = pixels.data(),
+                   .width = config_.width,
+                   .first = first_line(strip),
+                   .end = first_line(strip) + lines(strip)};
+  if (config_.background)
+    fill(into.pixels, static_cast<int>(count), *config_.background, kFull);
+  for (const Thing *thing = things_.get(), *const end = thing + things_used_; thing != end;
+       thing++) {
+    if (thing->top >= into.end || thing->bottom <= into.first)
+      continue;
+    if (const auto *const picture = std::get_if<Thing::Picture>(&thing->what); picture != nullptr)
+      draw_image(*thing, picture->image, picture->placed, into);
+    else if (const auto *const tiles = std::get_if<Thing::Tiles>(&thing->what); tiles != nullptr)
+      draw_tiles(*thing, tiles->map, tiles->placed, into);
+    else if (std::holds_alternative<Thing::Shape>(thing->what))
+      draw_shape(*thing, into);
+    else
+      draw_letters(*thing, into);
+  }
+  shown_[strip] = now_[strip];
+  return true;
+}
+
+void Renderer::draw_image(const Thing &thing, const Image &image, const Placed &placed,
+                          const Strip &strip) {
+  const Through through = thing.through(image.transparent);
+  const int stride = image.line();
+  const int first = std::max(thing.top, strip.first), end = std::min(thing.bottom, strip.end);
+  if (placed.upright) {
+    const int column =
+        placed.flip_x ? image.width - 1 - (thing.left - placed.x) : thing.left - placed.x;
+    for (int y = first; y < end; y++) {
+      const int line = placed.flip_y ? image.height - 1 - (y - placed.y) : y - placed.y;
+      copy_through(strip.line(y) + thing.left,
+                   image.pixels + static_cast<ptrdiff_t>(line) * stride + column,
+                   placed.flip_x ? -1 : 1, thing.right - thing.left, through);
+    }
+    return;
+  }
+  const Placed::Lines lines(placed, image.width, image.height);
+  for (int y = first; y < end; y++) {
+    int left = thing.left, right = thing.right;
+    const Walk walk = lines.along(y, left, right);
+    walk_through(strip.line(y) + left, right - left, image.pixels, stride, walk, through);
+  }
+}
+
+void Renderer::draw_tiles(const Thing &thing, const TileMap &map, const Placed &placed,
+                          const Strip &strip) {
+  const Through through = thing.through(map.sheet.transparent);
+  const int width = map.width(), height = map.height(), stride = map.sheet.line();
+  const int beside = map.sheet.width / map.tile_width,
+            tiles = beside * (map.sheet.height / map.tile_height),
+            empty = map.empty ? int{*map.empty} : -1;
+  const bool as_it_is = !through.keyed && through.weight == kFull;
+  // (Numbers are less than 256, for which this is as good as a division, and takes less time)
+  const int part = 65536 / beside + 1;
+  const uint8_t *const numbers = map.tiles.data();
+  const uint16_t *const sheet = map.sheet.pixels;
+  const int columns = map.columns, tile_width = map.tile_width,
+            tile_lines = map.tile_height * stride;
+  const auto pixels_of = [=](int column, int row) -> const uint16_t * {
+    const int tile = numbers[row * columns + column];
+    if (tile >= tiles || tile == empty)
+      return nullptr;
+    const int above = tile * part >> 16;
+    return sheet + static_cast<ptrdiff_t>(above) * tile_lines +
+           (tile - above * beside) * tile_width;
+  };
+  const auto around = [](int v, int size) { return v % size + (v % size < 0 ? size : 0); };
+  const int first = std::max(thing.top, strip.first), end = std::min(thing.bottom, strip.end);
+  if (placed.upright) {
+    for (int y = first; y < end; y++) {
+      const int line = map.repeat ? around(y - placed.y, height) : y - placed.y;
+      const int row = line / map.tile_height, down = line % map.tile_height;
+      const int from = map.repeat ? around(thing.left - placed.x, width) : thing.left - placed.x;
+      int column = from / map.tile_width, across = from % map.tile_width;
+      uint16_t *to = strip.line(y) + thing.left;
+      for (int left = thing.right - thing.left; left > 0;) {
+        const int count = std::min(tile_width - across, left);
+        if (const uint16_t *const tile = pixels_of(column, row); tile != nullptr) {
+          const uint16_t *const pixels = tile + static_cast<ptrdiff_t>(down) * stride + across;
+          if (as_it_is)
+            copy(to, pixels, count);
+          else
+            copy_through(to, pixels, 1, count, through);
+        }
+        to += count;
+        left -= count;
+        across = 0;
+        if (++column == columns)
+          column = 0;
+      }
+    }
+    return;
+  }
+  const Placed::Lines lines(placed, width, height);
+  // How many steps it is to the end of a tile, from a place in it
+  const auto steps_to = [](uint32_t place, uint32_t step, uint32_t size) {
+    const auto way = static_cast<int32_t>(step);
+    if (way == 0)
+      return std::numeric_limits<uint32_t>::max();
+    return way > 0 ? (size - 1 - place) / step + 1 : place / (0U - step) + 1;
+  };
+  for (int y = first; y < end; y++) {
+    int left = thing.left, right = thing.right;
+    Walk walk;
+    if (map.repeat) {
+      // From where it is in the map, and steps that are less than all of it
+      const auto within = [](float v, int size) {
+        const float turn = v / static_cast<float>(size);
+        const float part = (turn - std::floor(turn)) * static_cast<float>(size);
+        return static_cast<uint32_t>(
+            std::clamp(to_fixed(part), int32_t{0}, static_cast<int32_t>((size << 16) - 1)));
+      };
+      const float across = static_cast<float>(left) + 0.5f, down = static_cast<float>(y) + 0.5f;
+      walk = {.u = within(placed.u0 + across * placed.u_x + down * placed.u_y, width),
+              .v = within(placed.v0 + across * placed.v_x + down * placed.v_y, height),
+              .step_u = within(placed.u_x, width),
+              .step_v = within(placed.v_x, height)};
+    } else {
+      walk = lines.along(y, left, right);
+    }
+    uint16_t *to = strip.line(y) + left;
+    while (left < right) {
+      const int column = static_cast<int>(walk.u >> 16) / map.tile_width,
+                row = static_cast<int>(walk.v >> 16) / map.tile_height;
+      // Go on in this tile as long as it is the same one
+      Walk in_tile = walk;
+      in_tile.u -= static_cast<uint32_t>(column * map.tile_width) << 16;
+      in_tile.v -= static_cast<uint32_t>(row * map.tile_height) << 16;
+      const uint32_t steps =
+          std::min({steps_to(in_tile.u, walk.step_u, static_cast<uint32_t>(map.tile_width) << 16),
+                    steps_to(in_tile.v, walk.step_v, static_cast<uint32_t>(map.tile_height) << 16),
+                    static_cast<uint32_t>(right - left)});
+      if (const uint16_t *const tile = pixels_of(column, row); tile != nullptr)
+        walk_through(to, static_cast<int>(steps), tile, stride, in_tile, through);
+      to += steps;
+      left += static_cast<int>(steps);
+      walk.u += steps * walk.step_u;
+      walk.v += steps * walk.step_v;
+      if (map.repeat) {
+        walk.u -= walk.u >= lines.limit_u ? lines.limit_u : 0;
+        walk.v -= walk.v >= lines.limit_v ? lines.limit_v : 0;
+      }
+    }
+  }
+}
+
+namespace {
+/// A shape as it is in the picture: its corners, and all that is within a radius of what is between
+/// them. It is made for a few lines, and then asked for each of them.
+class Outline {
+public:
+  /// An edge that is moved outward: it goes from line `low` to `high`, and at line 0 it would be at
+  /// x.
+  struct Side {
+    float x, low, high;
+  };
+  struct Edge {
+    float from_x, from_y, along_x, along_y, out_x, out_y, length;
+    float place; ///< how far out it is from (0, 0)
+    float slope; ///< to the right from one line to the next
+    bool level;  ///< there are no sides then
+    Side outer, inner;
+  };
+
+  /// @param room For as many edges as there are corners.
+  Outline(std::span<const Vector> corners, float radius, Edge *room)
+      : corners_(corners)
+      , edges_(room)
+      , radius_(radius)
+      , outer_(radius + 0.5f - 0.5f / static_cast<float>(kFull)) // (with less it is not seen)
+      , inner_(radius - 0.5f)
+      , squared_(radius * radius)
+      , half_part_(radius >= 4 ? 0.5f / radius : 0) {
+    float area = 0;
+    for (size_t i = 0; i < corners.size(); i++)
+      area += corners[i].cross(corners[i + 1 < corners.size() ? i + 1 : 0]);
+    has_inside_ = area > 1e-3f;
+    for (size_t i = 0; i < corners.size() && corners.size() > 1; i++) {
+      const Vector from = corners[i], way = corners[i + 1 < corners.size() ? i + 1 : 0] - from;
+      const float squared = way.magnitude_squared();
+      if (squared < 1e-6f)
+        continue;
+      const float inverse = one_over_root(squared);
+      Edge &edge = edges_[count_++];
+      edge.from_x = from.x();
+      edge.from_y = from.y();
+      edge.along_x = way.x() * inverse;
+      edge.along_y = way.y() * inverse;
+      edge.out_x = edge.along_y; // (the corners follow one another clockwise, as y is down)
+      edge.out_y = -edge.along_x;
+      edge.length = squared * inverse;
+      edge.place = edge.out_x * from.x() + edge.out_y * from.y();
+      edge.level = std::abs(edge.along_y) < 1e-6f;
+      if (edge.level) {
+        // (as wide as it is at its line, which tells when a line is beyond the shape)
+        if (edge.out_y < 0)
+          top_ = std::max(top_, edge.from_y - inner_);
+        else
+          bottom_ = std::min(bottom_, edge.from_y + inner_);
+        continue;
+      }
+      edge.slope = edge.along_x / edge.along_y;
+      edge.outer = moved(edge, outer_);
+      edge.inner = moved(edge, inner_);
+    }
+  }
+
+  /// How much of a pixel there is, from 0 to 1.
+  ESPP_RENDER2D_INLINE float covered(float x, float y) const {
+    float most = 0;
+    const Edge *nearest = nullptr;
+    for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
+      const float beyond = edge->out_x * x + edge->out_y * y - edge->place;
+      if (nearest == nullptr || beyond > most) {
+        most = beyond;
+        nearest = edge;
+      }
+    }
+    float away_x, away_y;
+    if (nearest == nullptr) {
+      away_x = x - corners_[0].x();
+      away_y = y - corners_[0].y();
+    } else {
+      if (most <= 0 && has_inside_)
+        return 0.5f + radius_ - most;
+      away_x = x - nearest->from_x;
+      away_y = y - nearest->from_y;
+      const float along = nearest->along_x * away_x + nearest->along_y * away_y;
+      if (along >= 0 && along <= nearest->length)
+        return 0.5f + radius_ - most;
+      if (along > 0) {
+        away_x -= nearest->along_x * nearest->length;
+        away_y -= nearest->along_y * nearest->length;
+      }
+    }
+    const float squared = away_x * away_x + away_y * away_y;
+    if (half_part_ > 0)
+      return 0.5f + (squared_ - squared) * half_part_; // as good near the edge, without a root
+    return 0.5f + radius_ - root(squared);
+  }
+
+  /// From where to where in a line there may be some of it. (Nothing, if `right` is before `left`.)
+  ESPP_RENDER2D_INLINE void some(float y, float &left, float &right) const {
+    within<&Edge::outer>(y, outer_, left, right);
+  }
+
+  /// And from where to where there is all of each pixel.
+  ESPP_RENDER2D_INLINE void all(float y, float &left, float &right) const {
+    if (inner_ >= 0) {
+      within<&Edge::inner>(y, inner_, left, right);
+      return;
+    }
+    left = std::numeric_limits<float>::max();
+    right = -left;
+    if (!has_inside_ || y < top_ || y > bottom_)
+      return;
+    std::swap(left, right); // what is on the inner side of all edges
+    for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
+      if (edge->level)
+        continue;
+      const float x = edge->inner.x + edge->slope * y;
+      if (edge->out_x > 0)
+        right = std::min(right, x);
+      else
+        left = std::max(left, x);
+    }
+  }
+
+private:
+  static Side moved(const Edge &edge, float outward) {
+    const float x = edge.from_x + edge.out_x * outward, y = edge.from_y + edge.out_y * outward,
+                end = y + edge.along_y * edge.length;
+    return {.x = x - y * edge.slope, .low = std::min(y, end), .high = std::max(y, end)};
+  }
+
+  template <Side Edge::*kSide>
+  ESPP_RENDER2D_INLINE void within(float y, float reach, float &left, float &right) const {
+    float least = std::numeric_limits<float>::max(), most = -least;
+    for (const Vector &corner : corners_) {
+      const float down = y - corner.y(), rest = reach * reach - down * down;
+      if (rest < 0)
+        continue;
+      const float half = root(rest);
+      least = std::min(least, corner.x() - half);
+      most = std::max(most, corner.x() + half);
+    }
+    for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
+      const Side &side = edge->*kSide;
+      if (edge->level || y < side.low || y > side.high)
+        continue;
+      const float x = side.x + edge->slope * y;
+      least = std::min(least, x);
+      most = std::max(most, x);
+    }
+    left = least;
+    right = most;
+  }
+
+  std::span<const Vector> corners_;
+  Edge *edges_;
+  float radius_, outer_, inner_;
+  float squared_, half_part_; ///< of the radius, and 0.5 / it if that is not small
+  size_t count_{0};
+  bool has_inside_{false};
+  float top_{-std::numeric_limits<float>::max()}, bottom_{std::numeric_limits<float>::max()};
+};
+} // namespace
+
+void Renderer::draw_shape(const Thing &thing, const Strip &strip) const {
+  const auto &shape = *std::get_if<Thing::Shape>(&thing.what);
+  std::array<Outline::Edge, kMostCorners> room; // (not set to anything, as that takes time)
+  const Outline outline({corners_.get() + shape.first, shape.count}, shape.radius, room.data());
+  // (Where the edges are is too large for an ESP32 to reach what is beside it at once)
+  draw_outline(outline, thing, shape.color, strip);
+}
+
+template <typename Shape>
+ESPP_RENDER2D_NOINLINE void Renderer::draw_outline(const Shape &outline, const Thing &thing,
+                                                   uint16_t color, const Strip &strip) {
+  const uint32_t over = spread(color);
+  const float part = static_cast<float>(thing.weight), low = static_cast<float>(thing.left),
+              high = static_cast<float>(thing.right);
+  const int last = std::min(thing.bottom, strip.end);
+  for (int y = std::max(thing.top, strip.first); y < last; y++) {
+    const float middle = static_cast<float>(y) + 0.5f;
+    float left, right;
+    outline.some(middle, left, right);
+    left = std::max(left, low);
+    right = std::min(right, high);
+    if (!(left < right))
+      continue;
+    // Where there is some of it, and where all of a pixel is
+    const int first = first_pixel(left), end = first_pixel(right);
+    int full = end, full_end = end;
+    outline.all(middle, left, right);
+    left = std::max(left, low);
+    right = std::min(right, high);
+    if (left < right) {
+      full = std::max(first_pixel(left), first);
+      full_end = std::clamp(first_pixel(right), full, end);
+    }
+    uint16_t *const line = strip.line(y);
+    const auto weight_at = [&](int x) {
+      const float covered = outline.covered(static_cast<float>(x) + 0.5f, middle);
+      return covered > 0 ? static_cast<uint32_t>(std::min(covered, 1.0f) * part + 0.5f) : 0;
+    };
+    for (int x = first; x < end;) {
+      if (x == full && full < full_end) {
+        x = full_end;
+        continue;
+      }
+      const uint32_t weight = weight_at(x);
+      // Along the upper or lower edge of a box it is the same for many. It is so between two pixels
+      // if it is the same in the middle, as the shape has no hollows
+      const int all = std::min(x < full ? full - x : end - x, 256);
+      if (all >= 16 && weight_at(x + all - 1) == weight && weight_at(x + all / 2) == weight) {
+        if (weight > 0)
+          fill(line + x, all, color, weight);
+        x += all;
+        continue;
+      }
+      if (weight > 0)
+        line[x] = blend(over, line[x], weight);
+      x++;
+    }
+    fill(line + full, full_end - full, color, thing.weight);
+  }
+}
+
+void Renderer::draw_letters(const Thing &thing, const Strip &strip) const {
+  const auto &text = *std::get_if<Thing::Letters>(&thing.what);
+  const Font &font = *text.font;
+  const int size = text.size, letter_width = font.width * size, line_height = font.height * size;
+  const auto known = static_cast<int>(font.lines.size() / static_cast<size_t>(font.height));
+  const int first = std::max(thing.top, strip.first), end = std::min(thing.bottom, strip.end);
+  int x = text.x, y = text.y;
+  for (const char *letter = letters_.get() + text.first, *const last = letter + text.count;
+       letter != last && y < end; letter++) {
+    if (*letter == '\n') {
+      x = text.x;
+      y += line_height;
+      continue;
+    }
+    if (y + line_height > first && x < thing.right && x + letter_width > thing.left) {
+      const int number = *letter - font.first;
+      const uint8_t *const lines =
+          font.lines.data() + (number >= 0 && number < known ? number : 0) * font.height;
+      for (int to = std::max(y, first); to < std::min(y + line_height, end); to++) {
+        const uint32_t bits = lines[(to - y) / size];
+        for (int from = 0; from < 8;) {
+          int count = 0;
+          while (from + count < 8 && (bits >> (7 - from - count) & 1) != 0)
+            count++;
+          if (count > 0) {
+            const int left = std::max(x + from * size, thing.left),
+                      right = std::min(x + (from + count) * size, thing.right);
+            fill(strip.line(to) + left, right - left, text.color, thing.weight);
+          }
+          from += count + 1;
+        }
+      }
+    }
+    x += letter_width;
+  }
+}
