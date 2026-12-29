@@ -300,7 +300,8 @@ class Clears:
 
     def __float__(self):
         self.text.clear()
-        self.text.extend(b"x")
+        # (something else gets the memory where it was)
+        self.others = [b"\n" * 100001 for _ in range(200)]
         return 4.0
 
     def __index__(self):

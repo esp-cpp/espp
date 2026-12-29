@@ -124,7 +124,7 @@ class Renderer:
     """
     def __init__(self, width: typing.SupportsInt | typing.SupportsIndex = 320, height: typing.SupportsInt | typing.SupportsIndex = 240, *, strip_height: typing.SupportsInt | typing.SupportsIndex = 40, max_things: typing.SupportsInt | typing.SupportsIndex = 128, max_corners: typing.SupportsInt | typing.SupportsIndex = 256, max_letters: typing.SupportsInt | typing.SupportsIndex = 256, background: typing.SupportsInt | typing.SupportsIndex | None = 0) -> None:
         """
-        max_things, max_corners, max_letters: how much there is room for in a picture. A box has 4 corners, and a line 2. background: the color where there is nothing, or None to draw over something else.
+        max_things, max_corners, max_letters: how much there is room for in a picture, up to 16777216 of each. A box has 4 corners, and a line 2. background: the color where there is nothing, or None to draw over something else.
         """
     def begin(self, camera: Camera | None = None) -> None:
         """

@@ -169,8 +169,7 @@ Font make_font(int width, int height, Bytes lines, char first) {
   return font;
 }
 
-/// How large a text is written. (It is taken as a std::string, which is a copy: to make numbers of
-/// what comes after it can run python, and that could change a text that is a bytearray.)
+/// How large a text is written.
 void check_size(int size) {
   if (size < 1 || size > 2048)
     throw std::invalid_argument("a text is written 1 to 2048 times as large");
@@ -239,6 +238,9 @@ py::bytes picture_of(Renderer &r, const std::optional<py::buffer> &over) {
   }
   return made;
 }
+
+// Texts are taken as a std::string, which is a copy, and not as a std::string_view: to make numbers
+// of the arguments after it can run python, and that could change a text that is a bytearray.
 
 void bind_what_is_drawn(py::module &m) {
   // (held by a shared_ptr, and taken as one: so what was made without its __init__ is refused)
@@ -385,9 +387,9 @@ void bind_renderer(py::module &m) {
            py::arg("strip_height") = 40, py::arg("max_things") = 128, py::arg("max_corners") = 256,
            py::arg("max_letters") = 256,
            py::arg("background") = std::optional<uint16_t>(uint16_t(0)),
-           "max_things, max_corners, max_letters: how much there is room for in a picture. A box "
-           "has 4 corners, and a line 2. background: the color where there is nothing, or None to "
-           "draw over something else.")
+           "max_things, max_corners, max_letters: how much there is room for in a picture, up to "
+           "16777216 of each. A box has 4 corners, and a line 2. background: the color where there "
+           "is nothing, or None to draw over something else.")
       .def(
           "begin",
           [](Renderer &r, const std::optional<Camera> &camera) {
