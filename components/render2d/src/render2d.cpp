@@ -11,7 +11,7 @@ using namespace espp::render2d;
 
 namespace {
 constexpr int kMostPixels = 2048;   // each way
-constexpr size_t kMostCorners = 16; // (each takes 64 bytes of stack in render())
+constexpr size_t kMostCorners = 16; // (each takes 72 bytes of stack in render())
 /// How many steps there are from nothing to a color that covers what is behind it.
 constexpr uint32_t kFull = 32;
 /// Where something is further from the picture than this it is not drawn: its edges would not be
@@ -439,10 +439,10 @@ bool Renderer::place(const Vector &middle, const Vector &along, float width, flo
   around.right = middle.x() + reach_x;
   around.top = middle.y() - reach_y;
   around.bottom = middle.y() + reach_y;
-  // It is looked at a little to the right of the middle of each pixel, and a little below it. So a
-  // rim that is right on the middle of pixels has them on one side and not on the other, whichever
-  // way it is turned, and images side by side have no gap between them
-  constexpr float kBeside = 1.0f / 512;
+  // It is looked at a little to the right of the middle of each pixel, and a little less below it.
+  // So a rim that is right on the middle of pixels has them on one side and not on the other, also
+  // when it is turned by a quarter or an eighth, and images side by side have no gap between them
+  constexpr float kRight = 1.0f / 512, kBelow = 0.6f / 512;
   // Turned or scaled by less than that nothing is a tenth of a pixel from where it would be
   const float most = 0.1f / reach;
   if (std::abs(along.y()) < most && along.x() > 0 && std::abs(std::abs(scale_x) - 1) < most &&
@@ -450,8 +450,8 @@ bool Renderer::place(const Vector &middle, const Vector &along, float width, flo
     if (std::abs(middle.x()) + half_x > kFarBeside || std::abs(middle.y()) + half_y > kFarBeside)
       return false;
     placed.upright = true;
-    placed.x = first_pixel(middle.x() - half_x - kBeside);
-    placed.y = first_pixel(middle.y() - half_y - kBeside);
+    placed.x = first_pixel(middle.x() - half_x - kRight);
+    placed.y = first_pixel(middle.y() - half_y - kBelow);
     placed.flip_x = scale_x < 0;
     placed.flip_y = scale_y < 0;
     around.left = static_cast<float>(placed.x);
@@ -467,7 +467,7 @@ bool Renderer::place(const Vector &middle, const Vector &along, float width, flo
   placed.u_y = along.y() * across;
   placed.v_x = -along.y() * down;
   placed.v_y = along.x() * down;
-  const float x = middle.x() - kBeside, y = middle.y() - kBeside;
+  const float x = middle.x() - kRight, y = middle.y() - kBelow;
   placed.u0 = half_x - x * placed.u_x - y * placed.u_y;
   placed.v0 = half_y - x * placed.v_x - y * placed.v_y;
   return true;
@@ -563,10 +563,11 @@ bool Renderer::draw_corners(std::span<const Vector> corners, float radius, const
   constexpr float kMost = std::numeric_limits<float>::max();
   Vector low(kMost, kMost), high(-kMost, -kMost);
   float sum = radius;
-  for (size_t i = 0; i < corners.size(); i++) {
+  const size_t count = corners.size();
+  for (size_t i = 0; i < count; i++) {
     const Vector place = to_picture(frame.to_world(corners[i]));
-    places[i] = place;
     sum += place.x() + place.y();
+    places[i] = place;
     low = Vector(std::min(low.x(), place.x()), std::min(low.y(), place.y()));
     high = Vector(std::max(high.x(), place.x()), std::max(high.y(), place.y()));
   }
@@ -580,20 +581,20 @@ bool Renderer::draw_corners(std::span<const Vector> corners, float radius, const
                            paint.opacity);
   if (thing == nullptr)
     return false;
-  if (corners.size() > config_.max_corners - corners_used_) {
+  if (count > config_.max_corners - corners_used_) {
     counts_.left_out++;
     return false;
   }
-  thing->what = Outlined{
-      .color = paint.color, .radius = round, .first = corners_used_, .count = corners.size()};
-  std::copy_n(places.data(), corners.size(), corners_.get() + corners_used_);
-  corners_used_ += corners.size();
+  thing->what =
+      Outlined{.color = paint.color, .radius = round, .first = corners_used_, .count = count};
+  std::copy_n(places.data(), count, corners_.get() + corners_used_);
+  corners_used_ += count;
   Hash hash;
   hash.add(2);
   hash.add(int{paint.color});
   hash.add(thing->weight);
   hash.add(round);
-  for (size_t i = 0; i < corners.size(); i++) {
+  for (size_t i = 0; i < count; i++) {
     hash.add(places[i].x());
     hash.add(places[i].y());
   }
@@ -629,24 +630,14 @@ bool Renderer::draw(const collision::HullView2<float> &shape, const Frame &frame
   // the other, and then back along the other
   std::array<Vector, kMostCorners> points;
   std::array<Vector, 2 * kMostCorners> corners;
-  constexpr float kMost = std::numeric_limits<float>::max();
-  Vector low(kMost, kMost), high(-kMost, -kMost);
-  bool known = true;
-  for (const Vector &point : shape.points) {
-    known = known && std::isfinite(point.x()) && std::isfinite(point.y());
-    low = Vector(std::min(low.x(), point.x()), std::min(low.y(), point.y()));
-    high = Vector(std::max(high.x(), point.x()), std::max(high.y(), point.y()));
-  }
-  if (!known) {
+  if (!std::all_of(shape.points.begin(), shape.points.end(), [](const Vector &point) {
+        return std::isfinite(point.x()) && std::isfinite(point.y());
+      })) {
     counts_.things++;
     return false;
   }
-  // (Its ends are where it is the longest: across that rounding could put points that are nearly on
-  // a line in any order)
-  const bool tall = high.y() - low.y() > high.x() - low.x();
-  const auto is_before = [tall](const Vector &a, const Vector &b) {
-    return tall ? a.y() < b.y() || (a.y() == b.y() && a.x() > b.x())
-                : a.x() < b.x() || (a.x() == b.x() && a.y() < b.y());
+  const auto is_before = [](const Vector &a, const Vector &b) {
+    return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y());
   };
   auto end = points.begin();
   for (const Vector &point : shape.points) { // (so few are sorted in no time like that)
@@ -661,13 +652,15 @@ bool Renderer::draw(const collision::HullView2<float> &shape, const Frame &frame
   size_t used = 0;
   const auto add = [&](const Vector &point, size_t begin) {
     // One that lies on the line between its neighbors is no corner. (As far as that is known: else
-    // rounding could make it one both on the way there and on the way back)
+    // rounding could make it one both on the way there and on the way back.) Where it goes back the
+    // way that it came it is one: the end of a side that goes straight up or down
     const auto turns = [&] {
       const Vector before = corners[used - 1] - corners[used - 2],
                    after = point - corners[used - 1];
       const float turn = before.cross(after);
       return turn > 0 &&
-             turn * turn > 1e-8f * before.magnitude_squared() * after.magnitude_squared();
+             (before.dot(after) < 0 ||
+              turn * turn > 1e-8f * before.magnitude_squared() * after.magnitude_squared());
     };
     while (used >= begin + 2 && !turns())
       used--;
@@ -838,6 +831,18 @@ void Renderer::draw_tiles(const Thing &thing, const TileMap &map, const Placed &
     return;
   }
   const Placed::Lines lines(placed, width, height);
+  // Steps in a map that repeats, the shortest way
+  const auto shortest = [](float v, int size) {
+    const float all = static_cast<float>(size);
+    return static_cast<uint32_t>(nearest_fixed(v - std::round(v / all) * all));
+  };
+  const uint32_t step_u = shortest(placed.u_x, width), step_v = shortest(placed.v_x, height);
+  // Back into the map from less than its size beyond it (what is less than 0 is a very large
+  // number)
+  const auto wrap = [](uint32_t &place, uint32_t step, uint32_t limit) {
+    if (place >= limit)
+      place += static_cast<int32_t>(step) < 0 ? limit : 0U - limit;
+  };
   // How many steps it is to the end of a tile, from a place in it
   const auto steps_to = [](uint32_t place, uint32_t step, uint32_t size) {
     const auto way = static_cast<int32_t>(step);
@@ -849,7 +854,7 @@ void Renderer::draw_tiles(const Thing &thing, const TileMap &map, const Placed &
     int left = thing.left, right = thing.right;
     Walk walk;
     if (map.repeat) {
-      // From where it is in the map, and steps that are less than all of it
+      // From where it is in the map
       const auto within = [](float v, int size) {
         const float turn = v / static_cast<float>(size);
         const float part = (turn - std::floor(turn)) * static_cast<float>(size);
@@ -859,8 +864,8 @@ void Renderer::draw_tiles(const Thing &thing, const TileMap &map, const Placed &
       const float across = static_cast<float>(left) + 0.5f, down = static_cast<float>(y) + 0.5f;
       walk = {.u = within(placed.u0 + across * placed.u_x + down * placed.u_y, width),
               .v = within(placed.v0 + across * placed.v_x + down * placed.v_y, height),
-              .step_u = within(placed.u_x, width),
-              .step_v = within(placed.v_x, height)};
+              .step_u = step_u,
+              .step_v = step_v};
     } else {
       walk = lines.along(y, left, right);
     }
@@ -883,8 +888,8 @@ void Renderer::draw_tiles(const Thing &thing, const TileMap &map, const Placed &
       walk.u += steps * walk.step_u;
       walk.v += steps * walk.step_v;
       if (map.repeat) {
-        walk.u -= walk.u >= lines.limit_u ? lines.limit_u : 0;
-        walk.v -= walk.v >= lines.limit_v ? lines.limit_v : 0;
+        wrap(walk.u, step_u, lines.limit_u);
+        wrap(walk.v, step_v, lines.limit_v);
       }
     }
   }
@@ -948,29 +953,35 @@ public:
       edge.outer = moved(edge, outer_);
       edge.inner = moved(edge, inner_);
     }
-    // (One or two corners have none. What is thinner than 1/500 of a pixel, or not much larger than
-    // an edge that is left out above, is as good without)
-    has_inside_ = corners.size() > 2 && round > 0.1f && area > 2e-3f * round;
+    // (One or two corners have none, and what is thinner than 1/500 of a pixel is as good without)
+    has_inside_ = corners.size() > 2 && area > 2e-3f * round;
   }
 
   /// How much of a pixel there is, from 0 to 1.
   ESPP_RENDER2D_INLINE float covered(float x, float y) const {
     if (count_ == 0)
       return part_of(squared_distance(x - corners_[0].x(), y - corners_[0].y()));
-    float most = -std::numeric_limits<float>::max();   // how far out of the edges
-    float nearest = std::numeric_limits<float>::max(); // squared, to those that it is out of
+    // The nearest edge tells, and also whether that is in or out: others may be so short that their
+    // direction is not known well, which is a lot further along. At a corner there are two of them,
+    // and it is in if it is so for both
+    constexpr float kBeside = 1.0f / 64;
+    float nearest = std::numeric_limits<float>::max(); // squared
+    float out = 0, past = 0; // how far out of it, and how far beyond its ends
     for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
       const float beyond = edge->out_x * x + edge->out_y * y - edge->place;
-      most = std::max(most, beyond);
-      if (beyond <= 0 && has_inside_)
+      const float along = edge->along_x * (x - edge->from_x) + edge->along_y * (y - edge->from_y);
+      const float beside = std::max({-along, along - edge->length, 0.0f});
+      const float squared = squared_distance(beyond, beside);
+      const float same = 3e-4f + 5e-5f * squared; // as well as that is known
+      if (squared >= nearest + same)
         continue;
-      const float away_x = x - edge->from_x, away_y = y - edge->from_y;
-      const float along = edge->along_x * away_x + edge->along_y * away_y;
-      const float past = along < 0 ? along : std::max(along - edge->length, 0.0f);
-      nearest = std::min(nearest, squared_distance(beyond, past));
+      const bool nearer = squared < nearest - same;
+      out = nearer ? beyond : std::max(out, beyond);
+      past = nearer ? beside : std::min(past, beside);
+      nearest = std::min(nearest, squared);
     }
-    if (most <= 0 && has_inside_)
-      return 0.5f + radius_ - most;
+    if (has_inside_ && out <= 0 && past < kBeside)
+      return 0.5f + radius_ - out;
     return part_of(nearest);
   }
 

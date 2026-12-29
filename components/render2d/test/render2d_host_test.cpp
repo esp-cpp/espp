@@ -33,9 +33,11 @@ namespace {
 #if defined(ESP_PLATFORM)
 constexpr int kTimes = 1; // how much of everything
 constexpr int kEach = 7;  // of how many pixels one is compared, as double is slow there
+constexpr int kWide = 90;
 #else
 constexpr int kTimes = 10;
 constexpr int kEach = 1;
+constexpr int kWide = 300;
 #endif
 
 struct Random {
@@ -270,6 +272,72 @@ TEST_CASE("points on a line and on the sides of a polygon do no harm") {
       CHECK(off.most <= 2);
     }
   }
+  SUBCASE("a hair beside a side") {
+    // (such as from a drawing program with four decimals)
+    for (int run = 0; run < (kEach == 1 ? 600 : 20); run++) {
+      const bool turned = run % 2 == 0;
+      const float half_x = turned ? 20 : 12, half_y = turned ? 12 : 20,
+                  noise = std::pow(10.0f, random.from(-6.5f, -2.5f));
+      const std::vector<Vector> real{Vector(-half_x, -half_y), Vector(half_x, -half_y),
+                                     Vector(half_x, half_y), Vector(-half_x, half_y)};
+      std::vector<Vector> all, seen;
+      for (size_t i = 0; i < real.size(); i++) {
+        const Vector middle = (real[i] + real[(i + 1) % 4]) * 0.5f;
+        all.push_back(real[i]);
+        all.push_back(middle + Vector(random.from(-noise, noise), random.from(-noise, noise)));
+      }
+      const float angle = random.one_in(2) ? 0 : 1.5707963f * static_cast<float>(random.up_to(3));
+      const render2d::Frame frame = frame_at(32, 32, angle);
+      std::transform(real.begin(), real.end(), std::back_inserter(seen),
+                     [&](const Vector &point) { return frame.to_world(point); });
+      const float radius = random.one_in(2) ? 0 : 3;
+      renderer.begin();
+      CHECK(renderer.draw(collision::Hull2<float>{.points = all, .radius = radius}, frame, paint));
+      const Off off = compare(renderer, seen, radius);
+      CAPTURE(run);
+      CAPTURE(noise);
+      CHECK(off.most <= 2);
+    }
+  }
+  SUBCASE("pixels that are right on a side of two parts") {
+    const std::vector<Vector> real{Vector(-8, -16), Vector(0, -16), Vector(8, 0), Vector(-8, 0)},
+        all{Vector(-8, -16),       Vector(0, -16),    Vector(-8.000001f, -8.000001f),
+            Vector(-8.000001f, 0), Vector(0, 1e-06f), Vector(7.999999f, 0)};
+    for (int turn = 0; turn < 16; turn++) {
+      const render2d::Frame frame = frame_at(24, 24, 0.39269908f * static_cast<float>(turn));
+      std::vector<Vector> seen;
+      std::transform(real.begin(), real.end(), std::back_inserter(seen),
+                     [&](const Vector &point) { return frame.to_world(point); });
+      renderer.begin();
+      CHECK(renderer.draw(collision::Hull2<float>{.points = all}, frame, paint));
+      const Off off = compare(renderer, seen, 0);
+      CAPTURE(turn);
+      CHECK(off.most <= 2);
+    }
+  }
+  SUBCASE("two corners that are nearly one, on a side that is nearly straight") {
+    Renderer wide({.width = kWide, .height = kWide, .strip_height = kWide});
+    const float half = 0.45f * static_cast<float>(kWide);
+    for (int run = 0; run < (kEach == 1 ? 600 : 5); run++) {
+      const float apart = std::pow(10.0f, random.from(-3.3f, -1)),
+                  at = random.from(-0.9f, 0.9f) * half,
+                  bend = std::pow(10.0f, random.from(-4.2f, -1)) * (half - std::abs(at)),
+                  other = std::pow(10.0f, random.from(-4.2f, -1)) * random.from(-1, 1) * apart;
+      const std::vector<Vector> points{
+          Vector(-half, -10), Vector(at, -10 - bend), Vector(at + apart, -10 - bend + other),
+          Vector(half, -10),  Vector(half, 10),       Vector(-half, 10)};
+      const render2d::Frame frame =
+          frame_at(kWide / 2 + random.from(0, 1), kWide / 2, random.from(0, 6.3f));
+      std::vector<Vector> seen;
+      std::transform(points.begin(), points.end(), std::back_inserter(seen),
+                     [&](const Vector &point) { return frame.to_world(point); });
+      wide.begin();
+      CHECK(wide.draw(collision::Hull2<float>{.points = points}, frame, paint));
+      const Off off = compare(wide, seen, 0);
+      CAPTURE(run);
+      CHECK(off.most <= 2);
+    }
+  }
   SUBCASE("nearly on a line, in any order") {
     for (int run = 0; run < (kEach == 1 ? 400 : 8); run++) { // (what is right takes long to find)
       const float angle = random.one_in(3) ? 1.5707963f : random.from(0, 6.3f),
@@ -434,6 +502,66 @@ TEST_CASE("a very large image does not drift") {
     }
     CHECK(wrong == 0);
   }
+}
+
+TEST_CASE("images side by side have no gaps, and lines of tiles no steps") {
+  // where the camera is turned by an eighth or a quarter, and the seams are right on the middle of
+  // pixels
+  const std::vector<uint16_t> pixels(16 * 16, 0x07e0);
+  const Image image{.pixels = pixels.data(), .width = 16, .height = 16};
+  Renderer renderer({.width = 160, .height = 60, .strip_height = 60});
+  for (int eighth = 0; eighth < 8; eighth++)
+    for (const float zoom : {1.0f, 1.4142135f, 2.0f})
+      for (const float half : {0.0f, 0.5f}) {
+        CAPTURE(eighth);
+        CAPTURE(zoom);
+        CAPTURE(half);
+        renderer.begin({.at = Vector(8, 8),
+                        .on = Vector(80 + half, 30 + half),
+                        .zoom = zoom,
+                        .angle = 0.78539816f * static_cast<float>(eighth)});
+        size_t count = 0;
+        for (int y = -7; y <= 7; y++)
+          for (int x = -7; x <= 7; x++)
+            count += renderer.draw(image,
+                                   frame_at(static_cast<float>(16 * x), static_cast<float>(16 * y)))
+                         ? 1
+                         : 0;
+        CHECK(count > 10);
+        CHECK(renderer.counts().left_out == 0);
+        const Picture picture = picture_of(renderer);
+        CHECK(std::count(picture.pixels.begin(), picture.pixels.end(), 0) == 0);
+      }
+  // stripes, one pixel wide: from one to the next it is always the same way, and never two of one
+  // color or one that is left out
+  std::vector<uint16_t> stripes(16 * 16);
+  for (size_t i = 0; i < stripes.size(); i++)
+    stripes[i] = static_cast<uint16_t>(16 + i / 16);
+  const std::vector<uint8_t> tiles{0};
+  Renderer wide({.width = 1000, .height = 20, .strip_height = 20});
+  for (int quarter = 0; quarter < 4; quarter++)
+    for (const float half : {0.0f, 0.5f}) {
+      CAPTURE(quarter);
+      CAPTURE(half);
+      wide.begin({.at = Vector(3, 5),
+                  .on = Vector(200 + half, 10 + half),
+                  .angle = 1.5707963f * static_cast<float>(quarter)});
+      CHECK(wide.draw({.tiles = tiles,
+                       .columns = 1,
+                       .rows = 1,
+                       .sheet = {.pixels = stripes.data(), .width = 16, .height = 16},
+                       .repeat = true}));
+      const Picture picture = picture_of(wide);
+      const std::array<int, 4> across{0, 1, 0, 15}, down{1, 0, 15, 0};
+      int wrong = 0;
+      for (int y = 1; y < 20; y++)
+        for (int x = 1; x < 1000; x++) {
+          const int is = picture.at(x, y);
+          wrong += (is - picture.at(x - 1, y) + 16) % 16 != across[static_cast<size_t>(quarter)];
+          wrong += (is - picture.at(x, y - 1) + 16) % 16 != down[static_cast<size_t>(quarter)];
+        }
+      CHECK(wrong == 0);
+    }
 }
 
 TEST_CASE("a small tile map that repeats goes with the camera") {

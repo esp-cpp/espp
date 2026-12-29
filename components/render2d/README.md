@@ -61,7 +61,7 @@ What does not fit is left out, and `counts()` tells.
 - **`TileMap`**: a large picture made of small ones, for the ground of a game. The map has one byte for
   each tile. It can go on for ever each way, and several of them can lie over each other.
 - **Shapes** of the [`collision`](../collision) component: `Ball2`, `Capsule2`, `Box2` and `Hull2`, a polygon
-  without hollows, each with a radius that makes its corners round and is added to its size. Their edges are smooth, also when they move by less than a
+  of up to 16 points without hollows, each with a radius that makes its corners round and is added to its size. Their edges are smooth, also when they move by less than a
   pixel. `draw_line()` draws a line of any width. (Whole numbers are between two pixels: a line
   that is 1 wide is sharp along y = 10.5, and half in each of two rows along y = 10.)
 - **Text** in a small font of 6 x 8 pixels with all of ASCII, 1, 2, 3 or more times as large. A `Font` of your
@@ -147,9 +147,9 @@ the next begins.
 | 100 images of 32 x 32 | 3.4 ms |
 | the same, turned | 11.2 ms |
 | 100 balls of 16 x 16 | 5.9 ms |
-| 100 boxes of 30 x 20, turned | 12.8 ms |
+| 100 boxes of 30 x 20, turned | 16.4 ms |
 | a text of 100 letters | 0.9 ms |
-| the picture above | 4.5 ms |
+| the picture above | 4.8 ms |
 
 A tile map that covers everything needs no background: `std::nullopt` saves 0.3 ms. Images and tile maps that
 are upright take only whole numbers for each pixel. Turned ones and the edges of shapes take some floating
@@ -161,7 +161,8 @@ and 112 bytes for each thing there is room for (`Config::max_things`). `render()
 ## What it does not do
 
 - **Images are not smoothed.** Turned or scaled, each pixel shows the one that is there, and their rim has
-  steps. Shapes have smooth edges.
+  steps. Shapes have smooth edges. For a ground take a tile map and not many images side by side: when they are
+  turned a pixel between two of them may be missing now and then.
 - **Text is always upright,** and in one size of the font or a multiple of it.
 - **No outlines** of balls and boxes: draw a smaller one on top. No clipping to a part of the picture, and no
   other colors for an image.
