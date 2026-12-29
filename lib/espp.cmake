@@ -297,6 +297,7 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/color/include
   ${ESPP_COMPONENTS}/control_loop/include
   ${ESPP_COMPONENTS}/csv/include
+  ${ESPP_COMPONENTS}/dirty_regions/include
   ${ESPP_COMPONENTS}/dispatcher/include
   ${ESPP_COMPONENTS}/drive_kinematics/include
   ${ESPP_COMPONENTS}/event_manager/include
@@ -340,6 +341,7 @@ set(ESPP_SOURCES
   ${ESPP_COMPONENTS}/cobs/src/cobs.cpp
   ${ESPP_COMPONENTS}/cobs/src/cobs_stream.cpp
   ${ESPP_COMPONENTS}/color/src/color.cpp
+  ${ESPP_COMPONENTS}/dirty_regions/src/dirty_regions.cpp
   ${ESPP_COMPONENTS}/event_manager/src/event_manager.cpp
   ${ESPP_COMPONENTS}/logger/src/logger.cpp
   ${ESPP_COMPONENTS}/plant/src/plant.cpp

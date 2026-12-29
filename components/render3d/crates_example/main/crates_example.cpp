@@ -13,7 +13,7 @@
 #include "logger.hpp"
 #include "task.hpp"
 
-#include "changes.hpp"
+#include "dirty_regions.hpp"
 #include "render3d.hpp"
 #include "room.hpp"
 
@@ -58,8 +58,7 @@ extern "C" void app_main(void) {
                                           .max_vertices = 1200,
                                           .max_triangles = 1000,
                                           .max_meshes = 24,
-                                          .background = std::nullopt, // there is a wall everywhere
-                                          .swap_bytes = true};
+                                          .background = std::nullopt}; // there is a wall everywhere
   const size_t needed = render3d::Renderer::memory_needed(config);
   render3d::Renderer renderer(config, {internal<std::byte>(needed), needed});
   std::array<std::array<uint16_t *, 2>, 2> pixels{};
@@ -107,7 +106,8 @@ extern "C" void app_main(void) {
   // Where nothing moves the display already has what it needs, and the bus is slower than the
   // cores.
   Times times;
-  crates::Changes changes(kWidth, renderer.strips());
+  espp::DirtyRegions dirty(
+      {.width = kWidth, .height = kHeight, .strip_height = kStripHeight, .swap_bytes = true});
   std::atomic<size_t> next_strip{0};
   std::mutex display;
   std::array<size_t, 2> free_buffer{}; // it goes on to the next picture, as what is on its way does
@@ -118,24 +118,22 @@ extern "C" void app_main(void) {
       const uint32_t start = now();
       renderer.render(strip, {to, kStripPixels}, {depths[core], kStripPixels});
       const uint32_t made = now();
-      const int first = renderer.first_line(strip), lines = renderer.lines(strip);
-      const auto changed = changes.find(strip, to, lines);
-      if (changed.count() > 0)
-        changes.gather(to, lines, changed);
+      const auto changed = dirty.take(strip, {to, kStripPixels});
       const uint32_t compared = now();
       times.making[core] += made - start;
       times.comparing[core] += compared - made;
-      if (changed.count() == 0)
+      if (changed.empty())
         continue;
       {
         std::scoped_lock lock(display);
         // (this waits until what was sent before is on the display, and not for this one)
-        box.write_lcd_lines(changed.first, first, changed.end - 1, first + lines - 1,
-                            reinterpret_cast<const uint8_t *>(to), 0);
+        for (const auto &region : changed)
+          box.write_lcd_lines(region.x, region.y, region.x + region.width - 1,
+                              region.y + region.height - 1, region.bytes(), 0);
       }
       buffer ^= 1;
       times.sending[core] += now() - compared;
-      times.pixels += static_cast<uint32_t>(changed.count() * lines);
+      times.pixels += static_cast<uint32_t>(changed.count());
     }
   };
   SemaphoreHandle_t begin = xSemaphoreCreateBinary(), done = xSemaphoreCreateBinary();

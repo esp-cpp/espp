@@ -88,8 +88,10 @@ other. For a display on SPI they have to be in memory that DMA reaches:
 
 ```cpp
 uint16_t *pixels[2]; // each heap_caps_malloc(renderer.strip_pixels() * 2, MALLOC_CAP_DMA)
-for (size_t strip = 0; strip < renderer.strips(); strip++) {
-  uint16_t *to = pixels[strip % 2];
+size_t next = 0;     // goes on from one picture to the next
+// for each picture, after begin() and draw():
+for (size_t strip = 0; strip < renderer.strips(); strip++, next ^= 1) {
+  uint16_t *to = pixels[next];
   renderer.render(strip, {to, renderer.strip_pixels()}, depths);
   const int y = renderer.first_line(strip), lines = renderer.lines(strip);
   board.write_lcd_lines(0, y, 319, y + lines - 1, reinterpret_cast<uint8_t *>(to), 0);
@@ -98,6 +100,28 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 
 (`write_lcd_lines()` waits until the strip before is sent, and returns while this one is on
 its way.)
+
+Where only a part of the picture changes, the [`dirty_regions`](../dirty_regions) component finds it, and no
+more than that has to be sent. The buffers take turns then only when something was sent:
+
+```cpp
+espp::DirtyRegions dirty({.width = 320, .height = 240, .strip_height = 40});
+size_t next = 0; // these two go on from one picture to the next
+// for each picture, after begin() and draw():
+for (size_t strip = 0; strip < renderer.strips(); strip++) {
+  const std::span<uint16_t> to(pixels[next], renderer.strip_pixels());
+  renderer.render(strip, to, depths);
+  const auto regions = dirty.take(strip, to);
+  for (const auto &region : regions)
+    board.write_lcd_lines(region.x, region.y, region.x + region.width - 1,
+                          region.y + region.height - 1, region.bytes(), 0);
+  if (!regions.empty())
+    next ^= 1; // this one is on its way to the display now
+}
+```
+
+Both have a `Config::swap_bytes`: set only one of them. That of `DirtyRegions` turns no more pixels round than
+are sent.
 
 ## On two cores
 
@@ -124,7 +148,7 @@ the vector instructions of an ESP32-S3, and 2 ms on one core without them.
 
 **The display** may take longer than all of that. One on SPI at 40 MHz takes 31 ms for as many
 pixels, so there are about 30 pictures a second at the most however fast they are made. Where only a
-part of the picture changes it helps a lot to send no more than that.
+part of the picture changes it helps a lot to send [no more than that](#on-a-display).
 
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8

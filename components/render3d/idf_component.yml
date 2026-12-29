@@ -20,4 +20,5 @@ dependencies:
   idf:
     version: '>=5.0'
   espp/collision: '>=1.0'
+  espp/dirty_regions: '>=1.0'
   espp/math: '>=1.0'
