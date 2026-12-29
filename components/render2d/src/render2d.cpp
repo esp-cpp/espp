@@ -131,6 +131,35 @@ struct Through {
   bool keyed{false}; ///< whether one color is left out
   uint16_t key{0};
 };
+
+/// Where the pixels of an image come from. A place in it is how many there are before.
+struct Source {
+  const uint16_t *colors{nullptr}; ///< its pixels, or the colors of its palette
+  const uint8_t *indices{nullptr}; ///< which of those each pixel has, or none
+  const uint8_t *opacity{nullptr}; ///< of the first colors
+  int stride{0};                   ///< from one line to the next
+  size_t first{0};                 ///< the first place
+  uint16_t opacities{0}, key{0};
+  uint8_t bits{16};
+  bool keyed{false};
+
+  explicit Source(const Image &image)
+      : stride(image.line()) {
+    if (image.pixels != nullptr) {
+      colors = image.pixels;
+      keyed = image.transparent.has_value();
+      key = image.transparent.value_or(0);
+      return;
+    }
+    colors = image.palette.colors.data();
+    indices = image.indices;
+    first = image.first;
+    opacity = image.palette.opacity.data();
+    opacities = static_cast<uint16_t>(std::min<size_t>(image.palette.opacity.size(), 256));
+    bits = static_cast<uint8_t>(image.bits);
+  }
+  Source() = default;
+};
 template <bool kKeyed, bool kBlended>
 inline void put_pixel(uint16_t &to, uint16_t color, uint16_t key, uint32_t weight) {
   if (kKeyed && color == key)
@@ -166,6 +195,100 @@ ESPP_RENDER2D_NOINLINE void copy_through(uint16_t *to, const uint16_t *from, int
   });
 }
 
+/// How colors of a palette are drawn: as they are, or some of them more or less transparent, or
+/// all of them.
+enum class Cover { Full, Some, None };
+/// The colors that indices stand for.
+struct Colors {
+  const uint16_t *colors;
+  const uint8_t *opacity;
+  uint32_t opacities;
+  uint32_t weight; ///< of all of them, of kFull
+
+  Colors(const Source &source, uint32_t weight_of_all)
+      : colors(source.colors)
+      , opacity(source.opacity)
+      , opacities(source.opacities)
+      , weight(weight_of_all) {}
+  Cover cover() const {
+    return weight < kFull ? Cover::None : opacities > 0 ? Cover::Some : Cover::Full;
+  }
+  template <Cover kCover> ESPP_RENDER2D_INLINE void put(uint16_t &to, uint32_t index) const {
+    if constexpr (kCover == Cover::None) {
+      const uint32_t part =
+          index < opacities ? (part_of(index) * weight + kFull / 2) / kFull : weight;
+      if (part > 0)
+        to = blend(spread(colors[index]), to, part);
+    } else {
+      if (kCover == Cover::Some && index < opacities) {
+        const uint32_t part = part_of(index);
+        if (part < kFull) {
+          if (part > 0)
+            to = blend(spread(colors[index]), to, part);
+          return;
+        }
+      }
+      to = colors[index];
+    }
+  }
+
+private:
+  /// How opaque a color is, of kFull.
+  ESPP_RENDER2D_INLINE uint32_t part_of(uint32_t index) const {
+    static_assert(kFull == 32);
+    return (opacity[index] + 4U) >> 3;
+  }
+};
+/// Calls one of three.
+template <typename Loop> inline void with(Cover cover, const Loop &loop) {
+  if (cover == Cover::Full)
+    loop(std::integral_constant<Cover, Cover::Full>{});
+  else if (cover == Cover::Some)
+    loop(std::integral_constant<Cover, Cover::Some>{});
+  else
+    loop(std::integral_constant<Cover, Cover::None>{});
+}
+
+/// Pixels of an image with a palette next to each other, or the last one first.
+template <int kBits, Cover kCover>
+ESPP_RENDER2D_NOINLINE void copy_indexed(uint16_t *to, int count, const uint8_t *indices,
+                                         size_t place, int step, const Colors &palette) {
+  const Colors colors = palette; // (here nothing that is written can be it)
+  if constexpr (kBits == 8) {
+    const uint8_t *index = indices + place;
+    for (int left = count; left > 0; left--, index += step)
+      colors.put<kCover>(*to++, *index);
+  } else { // two at a time: the left one is the upper half
+    const uint8_t *two = indices + place / 2;
+    if (count > 0 && (place % 2 != 0) == (step > 0)) {
+      colors.put<kCover>(*to++, step > 0 ? *two & 15 : *two >> 4);
+      two += step;
+      count--;
+    }
+    for (int left = count / 2; left > 0; left--, two += step, to += 2) {
+      uint32_t both = *two;
+      if (step < 0)
+        both = both >> 4 | (both & 15) << 4;
+      colors.put<kCover>(to[0], both >> 4);
+      colors.put<kCover>(to[1], both & 15);
+    }
+    if (count > 0 && count % 2 != 0)
+      colors.put<kCover>(*to, step > 0 ? *two >> 4 : *two & 15);
+  }
+}
+/// (It is not inlined, so that an image without a palette takes no longer.)
+ESPP_RENDER2D_NOINLINE void copy_palette(uint16_t *to, int count, const Source &source,
+                                         size_t place, int step, uint32_t weight) {
+  const Colors colors(source, weight);
+  const auto go = [&]<Cover kCover>(std::integral_constant<Cover, kCover>) {
+    if (source.bits == 8)
+      copy_indexed<8, kCover>(to, count, source.indices, place, step, colors);
+    else
+      copy_indexed<4, kCover>(to, count, source.indices, place, step, colors);
+  };
+  with(colors.cover(), go);
+}
+
 /// A place in an image, pixels with 16 bits below, and how far it is to that of the next pixel in
 /// the picture. (Without a sign, as what is one step beyond may be too large for one.)
 struct Walk {
@@ -189,6 +312,37 @@ ESPP_RENDER2D_NOINLINE void walk_through(uint16_t *to, int count, const uint16_t
       put_pixel<decltype(keyed)::value, decltype(blended)::value>(*into++, color, key, weight);
     }
   });
+}
+/// And those of one with a palette.
+template <int kBits, Cover kCover>
+ESPP_RENDER2D_NOINLINE void walk_indexed(uint16_t *to, int count, const Source &source,
+                                         size_t place, const Walk &walk, const Colors &palette) {
+  const Colors colors = palette;
+  const uint8_t *const indices = source.indices;
+  const uint32_t step_u = walk.step_u, step_v = walk.step_v;
+  const int stride = source.stride;
+  uint32_t u = walk.u, v = walk.v;
+  for (int left = count; left > 0; left--) {
+    const size_t at =
+        place + static_cast<size_t>(static_cast<int>(v >> 16) * stride + static_cast<int>(u >> 16));
+    u += step_u;
+    v += step_v;
+    uint32_t index = kBits == 8 ? indices[at] : indices[at / 2];
+    if (kBits == 4) // the left one is the upper half
+      index = at % 2 == 0 ? index >> 4 : index & 15;
+    colors.put<kCover>(*to++, index);
+  }
+}
+ESPP_RENDER2D_NOINLINE void walk_palette(uint16_t *to, int count, const Source &source,
+                                         size_t place, const Walk &walk, uint32_t weight) {
+  const Colors colors(source, weight);
+  const auto go = [&]<Cover kCover>(std::integral_constant<Cover, kCover>) {
+    if (source.bits == 8)
+      walk_indexed<8, kCover>(to, count, source, place, walk, colors);
+    else
+      walk_indexed<4, kCover>(to, count, source, place, walk, colors);
+  };
+  with(colors.cover(), go);
 }
 } // namespace
 
@@ -305,11 +459,18 @@ struct Renderer::Around {
 // What there is of each kind. (They are not in Thing, as a variant of what is in a class that is
 // not complete yet has no default constructor with GCC before 15)
 struct Renderer::Picture {
-  Image image{};
+  Source source{};
+  int width{0}, height{0};
   Placed placed{};
 };
 struct Renderer::Tiles {
-  TileMap map{};
+  Source source{}; ///< the sheet
+  const uint8_t *numbers{nullptr};
+  int16_t columns{0}, rows{0}, tile_width{0}, tile_height{0};
+  int16_t beside{0}; ///< how many tiles there are next to each other on the sheet
+  int16_t tiles{0};  ///< and how many a number can be of
+  int16_t empty{-1};
+  bool repeat{false};
   Placed placed{};
 };
 struct Renderer::Outlined {
@@ -329,8 +490,8 @@ struct Renderer::Thing {
   uint32_t weight{kFull};
   std::variant<Picture, Tiles, Outlined, Letters> what{};
 
-  Through through(const std::optional<uint16_t> &transparent) const {
-    return {.weight = weight, .keyed = transparent.has_value(), .key = transparent.value_or(0)};
+  Through through(const Source &source) const {
+    return {.weight = weight, .keyed = source.keyed, .key = source.key};
   }
 };
 
@@ -362,6 +523,7 @@ Renderer::~Renderer() = default;
 
 void Renderer::begin(const Camera &camera) {
   things_used_ = corners_used_ = letters_used_ = 0;
+  known_ = {};
   counts_ = {};
   std::fill_n(now_.get(), strips(), Hash{}.sum);
   look(camera);
@@ -421,6 +583,43 @@ void Renderer::done(const Thing &thing, const Hash &hash) {
     all.add(static_cast<uint32_t>(hash.sum >> 32));
     now_[strip] = std::max<uint64_t>(all.sum, 1);
   }
+}
+
+/// What an image is, and what is in its palette: there may be other colors now than in the last
+/// picture.
+void Renderer::add_to(Hash &hash, const Image &image) {
+  hash.add(image.width);
+  hash.add(image.height);
+  hash.add(image.line());
+  if (image.pixels != nullptr) {
+    hash.add(image.pixels);
+    hash.add(image.transparent ? int{*image.transparent} : -1);
+    return;
+  }
+  hash.add(image.indices);
+  hash.add(static_cast<uint32_t>(image.first));
+  const size_t most = size_t{1} << image.bits;
+  const auto colors = image.palette.colors.first(most);
+  const auto opacity = image.palette.opacity.first(std::min(image.palette.opacity.size(), most));
+  const auto same = [](const auto &a, const auto &b) {
+    return a.data() == b.data() && a.size() == b.size();
+  };
+  auto known = std::find_if(known_.begin(), known_.end(), [&](const Known &one) {
+    return same(one.palette.colors, colors) && same(one.palette.opacity, opacity);
+  });
+  if (known == known_.end()) {
+    Hash all;
+    for (size_t i = 0; i < colors.size(); i += 2)
+      all.add(colors[i] | static_cast<uint32_t>(colors[i + 1]) << 16);
+    all.add(static_cast<uint32_t>(opacity.size()));
+    for (const uint8_t part : opacity)
+      all.add(uint32_t{part});
+    known = known_.begin() + static_cast<ptrdiff_t>(next_known_);
+    *known = {.palette = {.colors = colors, .opacity = opacity}, .sum = all.sum};
+    next_known_ = (next_known_ + 1) % known_.size();
+  }
+  hash.add(static_cast<uint32_t>(known->sum));
+  hash.add(static_cast<uint32_t>(known->sum >> 32));
 }
 
 /// Where an image is in the picture.
@@ -488,14 +687,11 @@ bool Renderer::draw(const Image &image, const Frame &frame, const Sprite &how) {
   Thing *const thing = put(around, how.opacity);
   if (thing == nullptr)
     return false;
-  thing->what = Picture{.image = image, .placed = placed};
+  thing->what = Picture{
+      .source = Source(image), .width = image.width, .height = image.height, .placed = placed};
   Hash hash;
   hash.add(0);
-  hash.add(image.pixels);
-  hash.add(image.width);
-  hash.add(image.height);
-  hash.add(image.line());
-  hash.add(image.transparent ? int{*image.transparent} : -1);
+  add_to(hash, image);
   hash.add(thing->weight);
   placed.add_to(hash);
   done(*thing, hash);
@@ -532,17 +728,26 @@ bool Renderer::draw(const TileMap &map, const Vector &at, const Layer &how) {
   Thing *const thing = put(around, how.opacity);
   if (thing == nullptr)
     return false;
-  thing->what = Tiles{.map = map, .placed = placed};
+  const int beside = map.sheet.width / map.tile_width,
+            tiles = beside * (map.sheet.height / map.tile_height);
+  const auto small = [](int v) { return static_cast<int16_t>(v); };
+  thing->what = Tiles{.source = Source(map.sheet),
+                      .numbers = map.tiles.data(),
+                      .columns = small(map.columns),
+                      .rows = small(map.rows),
+                      .tile_width = small(map.tile_width),
+                      .tile_height = small(map.tile_height),
+                      .beside = small(beside),
+                      .tiles = small(std::min(tiles, 256)),
+                      .empty = small(map.empty ? int{*map.empty} : -1),
+                      .repeat = map.repeat,
+                      .placed = placed};
   Hash hash;
   hash.add(1);
   hash.add(map.tiles.data());
   hash.add(map.columns);
   hash.add(map.rows);
-  hash.add(map.sheet.pixels);
-  hash.add(map.sheet.width);
-  hash.add(map.sheet.height);
-  hash.add(map.sheet.line());
-  hash.add(map.sheet.transparent ? int{*map.sheet.transparent} : -1);
+  add_to(hash, map.sheet);
   hash.add(map.tile_width);
   hash.add(map.tile_height);
   hash.add(map.empty ? int{*map.empty} : -1);
@@ -745,9 +950,9 @@ bool Renderer::render(size_t strip, std::span<uint16_t> pixels) {
     if (thing->top >= into.end || thing->bottom <= into.first)
       continue;
     if (const auto *const picture = std::get_if<Picture>(&thing->what); picture != nullptr)
-      draw_image(*thing, picture->image, picture->placed, into);
+      draw_image(*thing, *picture, into);
     else if (const auto *const tiles = std::get_if<Tiles>(&thing->what); tiles != nullptr)
-      draw_tiles(*thing, tiles->map, tiles->placed, into);
+      draw_tiles(*thing, *tiles, into);
     else if (std::holds_alternative<Outlined>(thing->what))
       draw_shape(*thing, into);
     else
@@ -757,69 +962,86 @@ bool Renderer::render(size_t strip, std::span<uint16_t> pixels) {
   return true;
 }
 
-void Renderer::draw_image(const Thing &thing, const Image &image, const Placed &placed,
-                          const Strip &strip) {
-  const Through through = thing.through(image.transparent);
-  const int stride = image.line();
+void Renderer::draw_image(const Thing &thing, const Picture &picture, const Strip &strip) {
+  const Source &source = picture.source;
+  const Placed &placed = picture.placed;
+  const Through through = thing.through(source);
   const int first = std::max(thing.top, strip.first), end = std::min(thing.bottom, strip.end);
+  const uint16_t *const pixels = source.indices == nullptr ? source.colors : nullptr;
+  const int stride = source.stride;
   if (placed.upright) {
-    const int column =
-        placed.flip_x ? image.width - 1 - (thing.left - placed.x) : thing.left - placed.x;
-    for (int y = first; y < end; y++) {
-      const int line = placed.flip_y ? image.height - 1 - (y - placed.y) : y - placed.y;
-      copy_through(strip.line(y) + thing.left,
-                   image.pixels + static_cast<ptrdiff_t>(line) * stride + column,
-                   placed.flip_x ? -1 : 1, thing.right - thing.left, through);
+    const int left = thing.left, count = thing.right - left, step = placed.flip_x ? -1 : 1;
+    const int column = placed.flip_x ? picture.width - 1 - (left - placed.x) : left - placed.x;
+    // (one line after another, and not a multiplication for each)
+    const int line = placed.flip_y ? picture.height - 1 - (first - placed.y) : first - placed.y;
+    const ptrdiff_t down = placed.flip_y ? -stride : stride;
+    ptrdiff_t place = static_cast<ptrdiff_t>(line) * stride + column;
+    uint16_t *to = strip.line(first) + left;
+    for (int y = first; y < end; y++, place += down, to += strip.width) {
+      if (pixels != nullptr)
+        copy_through(to, pixels + place, step, count, through);
+      else
+        copy_palette(to, count, source, source.first + static_cast<size_t>(place), step,
+                     through.weight);
     }
     return;
   }
-  const Placed::Lines lines(placed, image.width, image.height);
+  const Placed::Lines lines(placed, picture.width, picture.height);
   for (int y = first; y < end; y++) {
     int left = thing.left, right = thing.right;
     const Walk walk = lines.along(y, left, right);
-    walk_through(strip.line(y) + left, right - left, image.pixels, stride, walk, through);
+    uint16_t *const to = strip.line(y) + left;
+    if (pixels != nullptr)
+      walk_through(to, right - left, pixels, stride, walk, through);
+    else
+      walk_palette(to, right - left, source, source.first, walk, through.weight);
   }
 }
 
-void Renderer::draw_tiles(const Thing &thing, const TileMap &map, const Placed &placed,
-                          const Strip &strip) {
-  const Through through = thing.through(map.sheet.transparent);
-  const int width = map.width(), height = map.height(), stride = map.sheet.line();
-  const int beside = map.sheet.width / map.tile_width,
-            tiles = beside * (map.sheet.height / map.tile_height),
-            empty = map.empty ? int{*map.empty} : -1;
-  const bool as_it_is = !through.keyed && through.weight == kFull;
+void Renderer::draw_tiles(const Thing &thing, const Tiles &map, const Strip &strip) {
+  const Source &source = map.source;
+  const Placed &placed = map.placed;
+  const Through through = thing.through(source);
+  const int stride = source.stride, columns = map.columns, tile_width = map.tile_width,
+            tile_height = map.tile_height, beside = map.beside, tiles = map.tiles,
+            empty = map.empty;
+  const int width = columns * tile_width, height = map.rows * tile_height;
+  const uint16_t *const pixels = source.indices == nullptr ? source.colors : nullptr;
+  const bool as_it_is = pixels != nullptr && !through.keyed && through.weight == kFull;
   // (Numbers are less than 256, for which this is as good as a division, and takes less time)
   const int inverse = 65536 / beside + 1;
-  const uint8_t *const numbers = map.tiles.data();
-  const uint16_t *const sheet = map.sheet.pixels;
-  const int columns = map.columns, tile_width = map.tile_width,
-            tile_lines = map.tile_height * stride;
-  const auto pixels_of = [=](int column, int row) -> const uint16_t * {
+  const uint8_t *const numbers = map.numbers;
+  const auto tile_lines = static_cast<size_t>(tile_height) * static_cast<size_t>(stride);
+  constexpr size_t kNone = std::numeric_limits<size_t>::max();
+  // The place of its first pixel
+  const auto tile_at = [=, first_place = source.first](int column, int row) {
     const int tile = numbers[row * columns + column];
     if (tile >= tiles || tile == empty)
-      return nullptr;
+      return kNone;
     const int above = tile * inverse >> 16;
-    return sheet + static_cast<ptrdiff_t>(above) * tile_lines +
-           (tile - above * beside) * tile_width;
+    return first_place + static_cast<size_t>(above) * tile_lines +
+           static_cast<size_t>((tile - above * beside) * tile_width);
   };
   const auto around = [](int v, int size) { return v % size + (v % size < 0 ? size : 0); };
   const int first = std::max(thing.top, strip.first), end = std::min(thing.bottom, strip.end);
   if (placed.upright) {
     for (int y = first; y < end; y++) {
       const int line = map.repeat ? around(y - placed.y, height) : y - placed.y;
-      const int row = line / map.tile_height, down = line % map.tile_height;
+      const int row = line / tile_height, down = line % tile_height;
       const int from = map.repeat ? around(thing.left - placed.x, width) : thing.left - placed.x;
-      int column = from / map.tile_width, across = from % map.tile_width;
+      int column = from / tile_width, across = from % tile_width;
       uint16_t *to = strip.line(y) + thing.left;
       for (int left = thing.right - thing.left; left > 0;) {
         const int count = std::min(tile_width - across, left);
-        if (const uint16_t *const tile = pixels_of(column, row); tile != nullptr) {
-          const uint16_t *const pixels = tile + static_cast<ptrdiff_t>(down) * stride + across;
+        if (size_t place = tile_at(column, row); place != kNone) {
+          place +=
+              static_cast<size_t>(down) * static_cast<size_t>(stride) + static_cast<size_t>(across);
           if (as_it_is)
-            copy(to, pixels, count);
+            copy(to, pixels + place, count);
+          else if (pixels != nullptr)
+            copy_through(to, pixels + place, 1, count, through);
           else
-            copy_through(to, pixels, 1, count, through);
+            copy_palette(to, count, source, place, 1, through.weight);
         }
         to += count;
         left -= count;
@@ -871,18 +1093,23 @@ void Renderer::draw_tiles(const Thing &thing, const TileMap &map, const Placed &
     }
     uint16_t *to = strip.line(y) + left;
     while (left < right) {
-      const int column = static_cast<int>(walk.u >> 16) / map.tile_width,
-                row = static_cast<int>(walk.v >> 16) / map.tile_height;
+      const int column = static_cast<int>(walk.u >> 16) / tile_width,
+                row = static_cast<int>(walk.v >> 16) / tile_height;
       // Go on in this tile as long as it is the same one
       Walk in_tile = walk;
-      in_tile.u -= static_cast<uint32_t>(column * map.tile_width) << 16;
-      in_tile.v -= static_cast<uint32_t>(row * map.tile_height) << 16;
+      in_tile.u -= static_cast<uint32_t>(column * tile_width) << 16;
+      in_tile.v -= static_cast<uint32_t>(row * tile_height) << 16;
       const uint32_t steps =
-          std::min({steps_to(in_tile.u, walk.step_u, static_cast<uint32_t>(map.tile_width) << 16),
-                    steps_to(in_tile.v, walk.step_v, static_cast<uint32_t>(map.tile_height) << 16),
+          std::min({steps_to(in_tile.u, walk.step_u, static_cast<uint32_t>(tile_width) << 16),
+                    steps_to(in_tile.v, walk.step_v, static_cast<uint32_t>(tile_height) << 16),
                     static_cast<uint32_t>(right - left)});
-      if (const uint16_t *const tile = pixels_of(column, row); tile != nullptr)
-        walk_through(to, static_cast<int>(steps), tile, stride, in_tile, through);
+      if (const size_t place = tile_at(column, row); place != kNone) {
+        const int count = static_cast<int>(steps);
+        if (pixels != nullptr)
+          walk_through(to, count, pixels + place, stride, in_tile, through);
+        else
+          walk_palette(to, count, source, place, in_tile, through.weight);
+      }
       to += steps;
       left += static_cast<int>(steps);
       walk.u += steps * walk.step_u;

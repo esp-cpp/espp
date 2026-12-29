@@ -48,7 +48,7 @@ public:
     size_t max_vertices{2048};
     /// Of all that is in view and faces the camera, 8 bytes each, or 16 on a computer.
     size_t max_triangles{2048};
-    size_t max_meshes{128}; ///< how many things there are in view, 30 bytes each, or some more
+    size_t max_meshes{128}; ///< how many things there are in view, 38 bytes each, or some more
     /// The color where there is nothing. Without one the strip is drawn over what is in it, with
     /// the low byte of a pixel first.
     std::optional<uint16_t> background{0};
@@ -156,7 +156,14 @@ private:
   enum class Look : uint8_t { Colored, Textured };
   /// What a call of draw() put in.
   struct Batch {
-    Texture texture{};
+    const uint16_t *colors{nullptr}; ///< the texture's own ones, or those of its palette
+    const uint8_t *indices{nullptr};
+    const uint8_t *opacity{nullptr};
+    uint16_t opacities{0}; ///< how many of the palette's colors have one
+    uint16_t left_out{0};  ///< a color that is
+    bool transparent{false};
+    uint8_t bits{16}; ///< of a pixel of the texture: its color, or an index of 8 or 4
+    uint8_t log2_width{0}, log2_height{0};
     Look look{Look::Colored};
     uint8_t first{255}, last{0}; ///< the strips it is in
     float nearest{0};            ///< how far away it is at the least
@@ -175,7 +182,7 @@ private:
   void fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const;
   template <bool kShaded>
   static void draw_colored(const Surface &surface, const Start &start, int count);
-  template <bool kShaded, bool kTransparent>
+  template <int kBits, bool kShaded, bool kTransparent>
   static void draw_textured(const Surface &surface, const Start &start, int left);
 
   Config config_;

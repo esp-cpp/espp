@@ -778,6 +778,63 @@ TEST_CASE("a texture is upright, repeats, and may leave pixels out") {
   CHECK(differing(draw(scene), picture) < 30); // (300.1 is not as exact as 0.1)
 }
 
+TEST_CASE("a texture with a palette is the same as one with those colors") {
+  Random random(31);
+  size_t seen = 0, with_holes = 0;
+  for (int run = 0; run < 1500; run++) {
+    CAPTURE(run);
+    const int bits = random.below(2) ? 4 : 8;
+    const auto log2_width = static_cast<uint8_t>(random.below(9)),
+               log2_height = static_cast<uint8_t>(random.below(9));
+    const size_t count = size_t(1) << (log2_width + log2_height), most = size_t(1) << bits;
+    // (all of it in memory of just the right size)
+    std::vector<uint16_t> colors(most), texels(count);
+    std::generate(colors.begin(), colors.end(),
+                  [&] { return static_cast<uint16_t>(random.below(65536)); });
+    constexpr uint16_t kHole = 0xf81f;
+    std::replace(colors.begin(), colors.end(), kHole, uint16_t(0));
+    const size_t opacities = random.below(2) ? 0 : random.below(3) ? 1 + random.below(most) : most;
+    std::vector<uint8_t> opacity(opacities), indices(bits == 8 ? count : (count + 1) / 2);
+    std::generate(opacity.begin(), opacity.end(), [&] {
+      return static_cast<uint8_t>(std::array{0, 127, 128, 255}[random.below(4)]);
+    });
+    for (size_t i = 0; i < count; i++) {
+      const auto index = static_cast<size_t>(random.below(most));
+      if (bits == 8)
+        indices[i] = static_cast<uint8_t>(index);
+      else
+        indices[i / 2] = static_cast<uint8_t>(indices[i / 2] | index << (i % 2 == 0 ? 4 : 0));
+      const bool is_hole = index < opacity.size() && opacity[index] < 128;
+      texels[i] = is_hole ? kHole : colors[index];
+    }
+    const Texture own{.texels = texels.data(),
+                      .log2_width = log2_width,
+                      .log2_height = log2_height,
+                      .transparent = kHole},
+        indexed{.log2_width = log2_width,
+                .log2_height = log2_height,
+                .indices = indices.data(),
+                .bits = static_cast<uint8_t>(bits),
+                .palette = {.colors = colors, .opacity = opacity}};
+    REQUIRE(indexed.is_valid());
+    const Shape box = espp::render3d::make_box(V(1, 1, 1), {}, random(0.2f, 9));
+    Scene scene{.camera = camera_at(V(random(-3, 3), random(-3, 3), 2.5f)),
+                .things = {{.mesh = box.mesh(),
+                            .material = {.texture = &own,
+                                         .lit = random.below(2) == 0,
+                                         .two_sided = random.below(2) == 0}}}};
+    const auto config = config_of(80, 60, 1 + static_cast<int>(random.below(60)));
+    const auto expected = draw(scene, config);
+    scene.things[0].material.texture = &indexed;
+    const auto picture = draw(scene, config);
+    REQUIRE(differing(picture, expected) == 0);
+    seen += expected.counts.triangles_drawn > 0;
+    with_holes += std::count(texels.begin(), texels.end(), kHole) > 0;
+  }
+  CHECK(seen > 1000);
+  CHECK(with_holes > 400);
+}
+
 TEST_CASE("each vertex can have a color of its own") {
   constexpr uint16_t kRed = 0xf800, kBlue = 0x001f;
   const Shape box = espp::render3d::make_box(V(1, 1, 1));
@@ -1160,6 +1217,20 @@ TEST_CASE("what makes no sense draws nothing, and does no harm") {
     const Shape box = espp::render3d::make_box(V(1, 1, 1));
     const std::vector<uint16_t> texels(512), few(box.vertices.size() - 1, 0x1234);
     const Texture none{}, large{.texels = texels.data(), .log2_width = 9, .log2_height = 0};
+    // indices with too few colors, of an odd size, or without any
+    const std::vector<uint8_t> indices(256);
+    const auto with = [&](uint8_t bits, size_t colors, const uint8_t *from) {
+      return Texture{.log2_width = 4,
+                     .log2_height = 4,
+                     .indices = from,
+                     .bits = bits,
+                     .palette = {.colors = std::span(texels).first(colors)}};
+    };
+    const std::array bad{with(8, 255, indices.data()),  with(4, 15, indices.data()),
+                         with(5, 512, indices.data()),  with(0, 512, indices.data()),
+                         with(16, 512, indices.data()), with(8, 256, nullptr)};
+    CHECK(with(8, 256, indices.data()).is_valid());
+    CHECK(with(4, 16, indices.data()).is_valid());
     Scene scene{.camera = camera_at(V(3, 3, 3)),
                 .things = {{.mesh = box.mesh(), .material = {.color = 0x4321}}}};
     const auto plain = draw(scene);
@@ -1167,6 +1238,19 @@ TEST_CASE("what makes no sense draws nothing, and does no harm") {
       scene.things[0].material.texture = texture;
       CHECK(differing(draw(scene), plain) == 0);
     }
+    for (const Texture &texture : bad) {
+      CHECK(!texture.is_valid());
+      scene.things[0].material.texture = &texture;
+      CHECK(differing(draw(scene), plain) == 0);
+    }
+    // its own pixels count, if there are both
+    Texture both = with(8, 256, indices.data());
+    both.palette = {};
+    CHECK(!both.is_valid());
+    both.texels = texels.data();
+    CHECK(both.is_valid());
+    scene.things[0].material.texture = &both;
+    CHECK(draw(scene).at(40, 30) == 0);
     scene.things[0].material.texture = nullptr;
     scene.things[0].mesh.colors = few;
     CHECK(differing(draw(scene), plain) == 0);
