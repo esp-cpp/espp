@@ -86,7 +86,10 @@ jobs:
   # test (by default UBSan only prints and carries on). LeakSanitizer is off:
   # function-local statics and the like would be noise, as in
   # host_sanitizers.yml. The web and python tests are not affected by the
-  # flags, so they are skipped here.
+  # flags, so they are skipped here. -O1, as AddressSanitizer advises: without
+  # it the slowest tests take six times as long, and reach their time limits.
+  # (With both GCC takes parts of its own <regex> for uninitialized, so that
+  # warning is left to the other jobs.)
   host-tests-sanitized:
     name: Host tests (ASan + UBSan)
     runs-on: ubuntu-latest
@@ -105,7 +108,7 @@ jobs:
       - name: Build and run the C++ host tests under ASan + UBSan
         env:
           CXX: g++
-          CXXFLAGS: "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          CXXFLAGS: "-O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -Wno-maybe-uninitialized"
           LDFLAGS: "-fsanitize=address,undefined"
           ASAN_OPTIONS: "detect_leaks=0"
           UBSAN_OPTIONS: "print_stacktrace=1"
