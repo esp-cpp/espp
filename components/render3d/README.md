@@ -242,10 +242,11 @@ part of the picture changes it helps a lot to send [no more than that](#on-a-dis
 
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
-for each triangle and 38 for each thing in view. `render()` takes up to 1.2 KB of stack, and 2 KB where there is
-something that can be seen through.
-**Flash:** about 30 KB on an ESP32 and 32 KB on an ESP32-S3. `CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 7 KB of that: light has no
-color on textures then, but still on everything else.
+for each triangle and 38 for each thing in view. `render()` takes up to 1.2 KB of stack on an
+ESP32-S3, and 2 KB where there is something that can be seen through.
+**Flash:** 31 KB on an ESP32, 33 KB on an ESP32-S3, and 43 to 49 KB on an ESP32-S2, C3 and P4.
+`CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 7 to 10 KB of that: light has no color on textures then, but still on
+everything else.
 
 What makes a difference:
 

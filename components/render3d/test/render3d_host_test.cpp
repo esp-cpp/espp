@@ -1303,7 +1303,7 @@ TEST_CASE("what can be seen through goes over what is behind it, the furthest fi
   size_t layers = 0, wide_layers = 0, wide_wrong = 0;
   for (int run = 0; run < 900; run++) {
     CAPTURE(run);
-    // (they are drawn 32 pixels of a line at a time)
+    // (they are drawn 32 or 64 pixels of a line at a time, by the chip)
     const bool wide = run % 9 == 0;
     const int width = wide ? 300 : 32, height = wide ? 24 : 32;
     std::vector<Shape> shapes;

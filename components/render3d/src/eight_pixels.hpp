@@ -218,12 +218,12 @@ struct alignas(16) Weights {
                  "ee.vldbc.16.ip q5, %[from], 2\n"
                  "ee.vmul.u16    q0, q0, q3\n" // the weight of each
                  "ee.vldbc.16.ip q6, %[from], 2\n"
-                 "ssai 0\n"
                  : [own] "+&r"(own), [from] "+&r"(from)
                  :
                  : "memory");
     if (is_mixed)
-      asm volatile("ee.vsubs.s16   q1, q4, q0\n"
+      asm volatile("ssai 0\n"
+                   "ee.vsubs.s16   q1, q4, q0\n"
                    "ee.vmul.u16    q2, q0, q5\n"
                    "ee.vmul.u16    q3, q1, q5\n"
                    "ee.vmul.u16    q4, q0, q6\n"
@@ -238,7 +238,8 @@ struct alignas(16) Weights {
                    :
                    : "memory");
     else
-      asm volatile("ee.vmul.u16    q2, q0, q4\n"
+      asm volatile("ssai 0\n"
+                   "ee.vmul.u16    q2, q0, q4\n"
                    "ee.vmul.u16    q3, q0, q6\n"
                    "ee.vst.128.ip  q0, %[a], 0\n"
                    "ee.vst.128.ip  q2, %[b], 80\n"

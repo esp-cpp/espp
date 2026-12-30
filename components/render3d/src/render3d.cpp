@@ -58,6 +58,21 @@ constexpr bool kColoredOnTextures = false;
 #else
 constexpr bool kColoredOnTextures = true;
 #endif
+/// Whether a line is drawn in parts of up to 32 pixels, each of which begins with what is exactly
+/// right there. That is for what is done to eight pixels at a time, which takes them from a buffer.
+/// (And for all that has to come out as that does.)
+#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(ESPP_RENDER3D_IN_PARTS)
+constexpr bool kInParts = true;
+#else
+constexpr bool kInParts = false;
+#endif
+/// Whether the chip calculates with floats itself. Without that each time takes as long as some ten
+/// pixels, so there it is better to do so less often.
+#if defined(__XTENSA_SOFT_FLOAT__) || (defined(__riscv) && !defined(__riscv_flen))
+constexpr bool kFastFloats = false;
+#else
+constexpr bool kFastFloats = true;
+#endif
 /// The most pixels from one that is worked out exactly on a texture to the next, 2 to this power.
 constexpr int kLongRun = 6;
 /// And in light that has a color: see Shades.
@@ -1094,20 +1109,20 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
 } // namespace
 
 namespace {
-/// How much light there is at the first pixel of a line in light that has a color.
+/// How much red, green and blue there is at the first pixel of a line.
 template <typename Surface, typename Line>
-inline uint32_t shades_at(const Surface &surface, const Line &line) {
+inline std::array<uint32_t, 3> shade_at(const Surface &surface, const Line &line) {
   std::array<uint32_t, 3> shade;
   for (size_t i = 0; i < 3; i++)
     shade[i] = static_cast<uint32_t>(to_fixed(surface.shade[i](line.right, line.down)));
-  return Shades::pack(shade, surface.shades_rest, line.count);
+  return shade;
 }
-
 } // namespace
 
 template <int kBits, Shine kShine, Holes kHoles>
 ESPP_RENDER3D_INLINE void Renderer::draw_textured_line(const Surface &surface, const Line &line) {
-  constexpr int kLongest = kLongRun;
+  constexpr bool kColored = kShine == Shine::Colored;
+  constexpr int kLongest = kColored ? kLongRunColored : kLongRun;
   TexturedRun run{.pixel = line.pixel, .depth = line.depth};
   if constexpr (kHoles == Holes::Soft)
     run.weight = line.weight;
@@ -1117,13 +1132,17 @@ ESPP_RENDER3D_INLINE void Renderer::draw_textured_line(const Surface &surface, c
   int left = line.count;
   if constexpr (kShine == Shine::Gray)
     run.shade = static_cast<uint32_t>(to_fixed(surface.shade[0](right, down)));
-  else if constexpr (kShine == Shine::Colored)
-    run.shade = shades_at(surface, line);
+  std::array<uint32_t, 3> shade{};
+  if constexpr (kColored)
+    shade = shade_at(surface, line);
+  if constexpr (kColored && kInParts) // (one part is not longer than those can be)
+    run.shade = Shades::pack(shade, surface.shades_rest, left);
 
   // most lines are short, and only one run
-  const int needed = std::bit_width(static_cast<uint32_t>(left - 1)); // 2 to this is enough
+  constexpr int kMostInOne = kFastFloats ? kLongest : -1; // (2 to this)
+  const int needed = std::bit_width(static_cast<uint32_t>(left - 1));
   const bool is_one =
-      needed <= kLongest &&
+      needed <= kMostInOne &&
       (needed <= surface.always || inverse >= surface.enough[static_cast<size_t>(needed)]);
   int count = left;
   int log2 = kLongest;
@@ -1181,6 +1200,11 @@ ESPP_RENDER3D_INLINE void Renderer::draw_textured_line(const Surface &surface, c
       v_here = v_there;
       log2 = std::min(log2 + 1, kLongest);
     }
+    if constexpr (kColored && !kInParts) {
+      run.shade = Shades::pack(shade, surface.shades_rest, count);
+      for (size_t i = 0; i < 3; i++)
+        shade[i] += surface.shade_step[i] * static_cast<uint32_t>(count);
+    }
     draw_run<kBits, kShine, kHoles>(surface, run, count);
     left -= count;
   } while (left > 0);
@@ -1193,7 +1217,7 @@ ESPP_RENDER3D_INLINE void Renderer::draw_textured_line(const Surface &surface, c
 ESPP_RENDER3D_INLINE void Renderer::light_up(const Surface &surface, const Line &line,
                                              const uint16_t *colors) {
   const int behind = eight::behind(line.pixel), eights = (behind + line.count + 7) >> 3;
-  const uint32_t shades = shades_at(surface, line);
+  const uint32_t shades = Shades::pack(shade_at(surface, line), surface.shades_rest, line.count);
   const eight::Light &light = *surface.light;
   const auto at_first = [&](uint32_t shade, size_t color) {
     return static_cast<int16_t>(static_cast<int>(shade) - behind * light.steps[color]);
@@ -1220,8 +1244,7 @@ template <int kBits, Shine kShine, Holes kHoles>
 void Renderer::draw_textured(const Surface &surface, const Line *line, const Line *last) {
   for (; line != last; line++) {
     not_counted(line);
-    if constexpr (kShine == Shine::Colored) {
-      // (see Shades for why it is only so many at a time)
+    if constexpr (kShine == Shine::Colored && kInParts) {
       constexpr int kMost = 1 << kLongRunColored;
       for (int done = 0; done < line->count; done += kMost) {
         Line part = *line;
@@ -1263,15 +1286,11 @@ struct Over {
   const uint16_t *colors, *depths; ///< and what is to be put there
   const uint16_t *weights;         ///< how opaque each pixel is, or none
 };
-/// A depth that is nearer by the least that there is.
-inline uint16_t nearer(uint16_t depth) {
-  return static_cast<uint16_t>(depth + (depth < 0xffff ? 1 : 0));
-}
 template <Blend kBlend, bool kSoft>
 ESPP_RENDER3D_NOINLINE void put_over(const Over &over, int count, uint32_t weight) {
   auto [to, before, colors, depths, weights] = over;
   for (; count > 0; count--) {
-    if (*depths++ != nearer(*before++)) { // (see draw_over())
+    if (*depths++ > *before++ + 1) { // (see draw_over())
       uint32_t part = weight;
       if constexpr (kSoft)
         part = (*weights * weight + kFull / 2) / kFull;
@@ -1290,11 +1309,11 @@ ESPP_RENDER3D_NOINLINE void put_over(const Over &over, int count, uint32_t weigh
 /// a time, but not into the picture: next to it, over a copy of the depths. Where the depth is
 /// another one then, a pixel of it is to be seen, and goes over the one in the picture.
 ///
-/// In that copy all is nearer by the least that there is. So something that is drawn once more, to
-/// make it brighter, does not come out in front of itself here and there, by how its depths are
-/// rounded.
+/// But only where it is nearer by more than the least that there is. So something that is drawn
+/// once more, to make it brighter, does not come out in front of itself here and there, by how its
+/// depths are rounded.
 void Renderer::draw_over(const Surface &surface, const Line *line, const Line *last) {
-  constexpr int kMost = 32; // (more is hardly faster, and takes more of the stack)
+  constexpr int kMost = kInParts ? 32 : 64;
 #if ESPP_RENDER3D_EIGHT
   constexpr size_t kRoom = kMost + 8;
   alignas(16) std::array<uint16_t, kRoom> colors, weights;
@@ -1341,7 +1360,7 @@ void Renderer::draw_over(const Surface &surface, const Line *line, const Line *l
       };
       in_eights<kRoom>(surface.begin, surface.end, pixel, behind, count, eights, put);
 #else
-      std::transform(depth, depth + count, depths.begin(), nearer);
+      std::copy_n(depth, count, depths.begin());
       surface.draw(surface, &aside, &aside + 1);
       put({pixel, depth, colors.data(), depths.data(), weights.data()}, count, surface.weight);
 #endif
@@ -1559,6 +1578,7 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
       one.right = static_cast<float>(x) + 0.5f - a->x;
       one.down = y - a->y;
       one.count = count;
+      one.weight = nullptr;
       if (used == lines.size()) {
         draw(surface, lines.data(), lines.data() + used);
         used = 0;

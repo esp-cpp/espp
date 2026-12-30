@@ -27,13 +27,11 @@ fi
 
 TARGETS="${TARGETS:-esp32 esp32s3}"
 if [ "$TARGETS" != "${TARGETS%% *}" ]; then
-  # several chips: once more for each, in a build directory of its own
+  # several chips: once more for each
   failed=""
   for target in $TARGETS; do
-    build="$BUILD"
-    [ "$target" = esp32 ] || build="${BUILD}_$target"
     echo "== $target"
-    TARGETS="$target" BUILD="$build" "${BASH_SOURCE[0]}" "$@" || failed="$failed $target"
+    TARGETS="$target" BUILD="$BUILD" "${BASH_SOURCE[0]}" "$@" || failed="$failed $target"
   done
   [ -z "$failed" ] || echo "failed on:$failed" >&2
   [ -z "$failed" ]
@@ -46,6 +44,8 @@ case "$TARGETS" in
     echo "there is no QEMU machine for $TARGETS here" >&2
     exit 2 ;;
 esac
+
+[ "$TARGETS" = esp32 ] || BUILD="${BUILD}_$TARGETS" # each has a build directory of its own
 
 components="$*"
 # sdkconfig in the build dir, so the source tree stays clean and a different
