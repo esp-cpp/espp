@@ -174,6 +174,61 @@ for wrong in ({"reach": 0}, {"reach": -1}, {"reach": math.nan}, {"brightness": -
 check(raises(TypeError, lambda: r.begin(above, lamps=[None])), "nothing as a lamp")
 check(raises(TypeError, lambda: r.begin(above, lamps=one)), "a lamp that is not in a list")
 
+# --- sprites, shadows and fog ------------------------------------------------------------
+
+def from_above(place=(0, 0), **more):
+    """The color of the floor at a place, seen from above, after draw(renderer)."""
+    r = render3d.Renderer(100, 100, max_vertices=4000, max_triangles=4000)
+    draw = more.pop("draw", lambda r: None)
+    r.begin(above, light=(0, 1, 0), ambient=1, **more)
+    r.draw(floor, lit=False)
+    draw(r)
+    picture = r.picture()
+    scale = 50 / (10 * math.tan(0.3))
+    i = 3 * (100 * int(50 + place[1] * scale) + int(50 + place[0] * scale))
+    return tuple(picture[i : i + 3])
+
+WHITE = (255, 255, 255)
+check(from_above() == WHITE, f"the floor by itself: {from_above()}")
+sprite = render3d.Sprite((0, 1, 0), width=2, height=2, color=RED)
+seen = from_above(draw=lambda r: check(r.draw_sprites([sprite]) is True, "a sprite is seen"))
+check(seen == (255, 0, 0), f"a sprite: {seen}")
+seen = from_above(draw=lambda r: r.draw_sprites((sprite,), blend=render3d.Blend.Mix, opacity=0.5))
+check(seen[0] == 255 and 120 < seen[1] < 136, f"half of it: {seen}")
+seen = from_above(draw=lambda r: r.draw_sprites([sprite], texture=render3d.Texture(1, 1, bytes([255, 255, 0, 255]))))
+check(seen == (255, 0, 0), f"with a texture, which has its color: {seen}")
+check(from_above(draw=lambda r: check(r.draw_sprites([]) is False, "no sprites")) == WHITE, "nothing drawn")
+parts = render3d.Texture(2, 1, bytes([255, 0, 0, 255, 0, 0, 255, 255]))
+for part, color in (((0, 0, 0.5, 1), (255, 0, 0)), ((0.5, 0, 0.5, 1), (0, 0, 255)), ((1, 0, -0.5, 1), (0, 0, 255))):
+    one = render3d.Sprite((0, 1, 0), width=2, height=2, part=part)
+    check(one.part == part, f"its part: {one.part}")
+    seen = from_above(draw=lambda r: r.draw_sprites([one], texture=parts))
+    check(seen == color, f"part {part} of a texture: {seen}")
+one = render3d.Sprite((1, 2, 3), width=4, height=5, turn=0.5, along=(0, 1, 0), color=GREEN, opacity=0.25)
+check((one.position, one.width, one.height, one.turn, one.along, one.color, one.opacity)
+      == ((1, 2, 3), 4, 5, 0.5, (0, 1, 0), GREEN, 0.25), f"a sprite: {one}")
+check(raises(ValueError, lambda: render3d.Sprite((0, 0, 0), width=0)), "a sprite without a size")
+check(raises(TypeError, lambda: view.begin().draw_sprites([None])), "nothing as a sprite")
+
+ball = render3d.make_ball(1)
+high = collision.Frame3f((0, 3, 0))
+seen = from_above(place=(0.8, 0.8), draw=lambda r: r.draw_shadow(ball, high))
+check(seen == WHITE, f"beside the shadow: {seen}")
+seen = from_above(draw=lambda r: check(r.draw_shadow(ball, high) is True, "a shadow is seen"))
+check(120 < seen[0] < 136, f"in it: {seen}")
+seen = from_above(draw=lambda r: r.draw_shadow(ball, high, opacity=1, color=BLUE))
+check(seen == (0, 0, 255), f"with a color: {seen}")
+check(from_above(draw=lambda r: r.draw_shadow(ball, high, normal=(0, -1, 0))) == WHITE, "on a ceiling")
+check(from_above(draw=lambda r: r.draw_shadow(ball, high, on=(0, 5, 0))) == WHITE, "above the ball")
+
+fog = render3d.Fog(2, 8, color=BLUE)
+check((fog.start, fog.end, fog.color, fog.background) == (2, 8, BLUE, True), f"fog: {fog}")
+seen = from_above(fog=fog)
+check(seen == (0, 0, 255), f"beyond the fog: {seen}")
+seen = from_above(fog=render3d.Fog(100, 200))
+check(seen == WHITE, f"before it: {seen}")
+check(raises(ValueError, lambda: render3d.Fog(5, 5)), "fog that ends where it begins")
+
 # --- textures ----------------------------------------------------------------------------
 
 four = bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255, 255, 255])  # red, green, hole, white
