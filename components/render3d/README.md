@@ -187,47 +187,48 @@ have to be done with one picture before the next begins.
 
 ## What it costs
 
-**Time** for a picture of 320 x 240 on an ESP32-S3-BOX-3 at 240 MHz, with the meshes in
+**Time** for a picture of 320 x 240 on an ESP32-S3-BOX at 240 MHz, with the meshes in
 external memory, until its last strip is made:
 
 | What there is to see | triangles | on one core | on two | on two, lit |
 |---|---|---|---|---|
-| a room and a crate, textures all over the picture | 36 | 16 ms | 9 ms | 12 ms |
-| a room full of furniture | 972 | 21 ms | 14 ms | 17 ms |
+| a room and a crate, textures all over the picture | 36 | 15 ms | 9 ms | 12 ms |
+| a room full of furniture | 972 | 21 ms | 14 ms | 16 ms |
 | a thing near by | 108 | 12 ms | 7 ms | 9 ms |
 | a figure | 352 | 9 ms | 6 ms | 7 ms |
-| a more detailed one | 628 | 12 ms | 8 ms | 9 ms |
+| a more detailed one | 628 | 11 ms | 7 ms | 8 ms |
 
 **With a palette,** on one core, for a wall with a texture all over the picture, in external memory:
 
 | texture | RGB565 | 8 bits | 4 bits |
 |---|---|---|---|
-| 64 x 64 | 8.9 ms | 9.6 ms | 11.2 ms |
-| the same, lit | 13.0 ms | 14.3 ms | 16.3 ms |
-| 256 x 256, which repeats and recedes, lit | 20.3 ms | 18.8 ms | 20.5 ms |
+| 64 x 64 | 8.4 ms | 9.1 ms | 10.7 ms |
+| the same, lit | 12.4 ms | 13.7 ms | 15.3 ms |
+| 256 x 256, which repeats and recedes, lit | 19.5 ms | 18.1 ms | 19.5 ms |
 
 A large one can be faster with it, as more of it is in the cache. If some colors are left out that takes 3 to 7 ms
 more, with a palette or without.
 
 **Light** is worked out for each vertex: a lamp takes 0.3 ms for 1000 of those that it reaches. Without a texture its
 color costs nothing more. On a texture the three colors have to be made darker one by one, on those triangles on which
-the light is not white or gray. For a wall with a texture of 64 x 64 all over the picture, on one core:
+the light is not white or gray. An ESP32-S3 does that to eight pixels at a time, so there it hardly takes longer. For a
+wall with a texture of 64 x 64 all over the picture, on one core:
 
 | light | RGB565 | 8 bits | 4 bits |
 |---|---|---|---|
-| none that counts (`lit = false`) | 8.9 ms | 9.6 ms | 11.2 ms |
-| white | 13.0 ms | 14.3 ms | 16.3 ms |
-| with a color | 17.6 ms | 18.3 ms | 20.0 ms |
+| none that counts (`lit = false`) | 8.4 ms | 9.1 ms | 10.7 ms |
+| white | 12.4 ms | 13.7 ms | 15.3 ms |
+| with a color | 13.6 ms | 14.3 ms | 15.9 ms |
 
 **What can be seen through** is first drawn aside, and then put over what is there. For something in front of a wall and
 all over the picture, on one core:
 
 | | no texture | with one of 64 x 64 |
 |---|---|---|
-| it hides the wall | 6 ms | 13 ms |
-| `Blend::Mix` | 18 ms | 24 ms |
-| `Blend::Add` | 20 ms | 23 ms (not `lit`) |
-| `Blend::Mix`, and each color with its own opacity | | 43 ms |
+| it hides the wall | 6 ms | 12 ms |
+| `Blend::Mix` | 11 ms | 18 ms |
+| `Blend::Add` | 11 ms | 14 ms (not `lit`) |
+| `Blend::Mix`, and each color with its own opacity | | 34 ms |
 
 Most such things are small: one that takes a twentieth of the picture takes a twentieth of that. With `Blend::Mix` the
 triangles of a thing are also put in order in `draw()`: 0.03 ms for 20 of them, 0.5 ms for 220 and 2.6 ms for 960.
@@ -241,13 +242,18 @@ part of the picture changes it helps a lot to send [no more than that](#on-a-dis
 
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
-for each triangle and 38 for each thing in view. `render()` takes about 1 KB of stack.
-**Flash:** 21 KB on an ESP32 or ESP32-S3. `CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 4 KB of that: light has no
-color on textures then, but still on everything else.
+for each triangle and 38 for each thing in view. `render()` takes up to 1.3 KB of stack on an
+ESP32-S3, and 2 KB where there is something that can be seen through.
+**Flash:** 31 KB on an ESP32, 33 KB on an ESP32-S3, and 43 to 49 KB on an ESP32-S2, C3 and P4.
+`CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 7 to 10 KB of that: light has no color on textures then, but still on
+everything else.
 
 What makes a difference:
 
-- **How much of the picture is covered**, and how often. Most of the time is in the pixels.
+- **How much of the picture is covered**, and how often.
+- **How long the lines are.** Of a wall of small triangles, on which a line of the picture has only ten pixels in each,
+  most of the time is where these begin: that takes as long as six to ten pixels more. So make them no smaller than the light
+  needs.
 - **Internal memory** for the buffers of a strip, always. For the renderer itself it is worth
   1 to 3 ms with 1800 vertices, by how fast the external memory is: give it some from `heap_caps_malloc(..., MALLOC_CAP_INTERNAL)`
   where the allocator would take external memory for as much.

@@ -34,7 +34,7 @@ inline constexpr size_t kMostVertices = kManyVertices ? size_t(1) << 24 : 65536;
 
 namespace detail {
 /// The light on a texture: none that changes it, or as much of each color, or of each another.
-enum class Shine : uint8_t { Full, Gray, Colored };
+enum class Shine : uint8_t { Full, Gray, Colored, Later };
 /// What of a texture is left out: nothing, or what is not opaque enough, or a part of each pixel.
 enum class Holes : uint8_t { None, Cut, Soft };
 

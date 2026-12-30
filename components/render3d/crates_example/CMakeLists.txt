@@ -12,7 +12,7 @@ set(EXTRA_COMPONENT_DIRS
 
 set(
   COMPONENTS
-  "main esptool_py logger task render3d collision esp-box"
+  "main esptool_py logger task render2d render3d collision esp-box"
   CACHE STRING
   "List of components to include"
   )

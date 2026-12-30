@@ -9,6 +9,10 @@ target_compile_definitions(render3d_16_bit_host_test PRIVATE ESPP_RENDER3D_AS_ON
 espp_add_component_test(render3d_gray_light_host_test DOCTEST SOURCES render3d_host_test.cpp ../src/render3d.cpp
   TIMEOUT 300)
 target_compile_definitions(render3d_gray_light_host_test PRIVATE ESPP_RENDER3D_GRAY_LIGHT_ON_TEXTURES)
+# And with lines in parts, as on an ESP32-S3, which does some things to eight pixels at a time.
+espp_add_component_test(render3d_in_parts_host_test DOCTEST SOURCES render3d_host_test.cpp ../src/render3d.cpp
+  TIMEOUT 300)
+target_compile_definitions(render3d_in_parts_host_test PRIVATE ESPP_RENDER3D_IN_PARTS)
 # The room of the crates example (../crates_example), and how a finger moves what is in it.
 espp_add_component_test(crates_host_test
   DOCTEST
