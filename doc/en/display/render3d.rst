@@ -17,6 +17,8 @@ each can go to the display as soon as it is done.
   A `Texture` with a `Palette` takes a half or a quarter of the memory.
 * `Light` comes from far away and from all round, and any number of `Lamp` shine at a place,
   each with a color.
+* `Blend`: whether a thing can be seen through, as glass or smoke, or is added to what is
+  behind it, as fire or a glow.
 * `Shape`: a box, a ball, a bar with round ends or a floor, and what a shape of the
   :doc:`collision <../math/collision>` component looks like.
 * `Frame` is where a thing is. It is the one that `collision` uses, so what is drawn at

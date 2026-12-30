@@ -27,11 +27,14 @@
 #endif
 #if defined(__GNUC__)
 #define ESPP_RENDER3D_INLINE __attribute__((always_inline)) inline
+#define ESPP_RENDER3D_NOINLINE __attribute__((noinline)) // a loop needs the registers for itself
 #else
 #define ESPP_RENDER3D_INLINE inline
+#define ESPP_RENDER3D_NOINLINE
 #endif
 
 using namespace espp::render3d;
+using espp::render3d::detail::Holes;
 using espp::render3d::detail::Number;
 using espp::render3d::detail::Shine;
 
@@ -145,6 +148,28 @@ inline float to_steps(float shade, float most) {
   return (0.02f + shade * ((most + 0.96f) / 255.0f)) * 65536.0f;
 }
 
+/// How many steps there are from nothing of a color to all of it.
+constexpr uint32_t kFull = 32;
+/// The colors of a pixel with room between them, so that all can be multiplied at once.
+constexpr uint32_t kApart = 0x07e0f81f;
+inline uint32_t apart(uint32_t color) { return (color | color << 16) & kApart; }
+inline uint16_t together(uint32_t colors) { return static_cast<uint16_t>(colors | colors >> 16); }
+/// Half a step of each of them, when they are times kFull: so that they are rounded to the nearest.
+/// (A little at a time would never change them otherwise, but for green, which has more steps.)
+constexpr uint32_t kHalves = 0x02008010;
+/// A color over another one, `weight` of kFull.
+inline uint16_t mixed(uint32_t color, uint32_t below, uint32_t weight) {
+  static_assert(kFull == 32);
+  const uint32_t under = apart(below);
+  return together((((under << 5) + (apart(color) - under) * weight + kHalves) >> 5) & kApart);
+}
+/// And added to it. What is more than there can be is all of it.
+inline uint16_t added(uint32_t color, uint32_t below, uint32_t weight) {
+  const uint32_t sum = apart(below) + ((apart(color) * weight + kHalves) >> 5 & kApart);
+  const uint32_t red_blue = sum & 0x00010020, green = sum & 0x08000000; // the bit above each
+  return together((sum | (red_blue - (red_blue >> 5)) | (green - (green >> 6))) & kApart);
+}
+
 /// How much red, green and blue falls on a pixel, all in one number, which goes on from pixel to
 /// pixel by adding another one. Red and green are 1 to 32 with 11 bits each, of which 5 are below
 /// the whole number, and blue is less by 1, so that it needs only 10.
@@ -226,6 +251,7 @@ struct Renderer::Surface {
   const uint16_t *colors{nullptr};
   const uint8_t *indices{nullptr}, *opacity{nullptr};
   uint32_t opacities{0};
+  int bits{0}; ///< that an index has
   uint32_t u_mask{0}, v_mask{0};
   int log2_width{0};
   float u_step{0}, v_step{0};    ///< (where on the texture, times the inverse)
@@ -234,12 +260,19 @@ struct Renderer::Surface {
   /// be.
   std::array<float, kLongRun + 1> enough{};
   int always{0};
+  /// What draws its pixels, if they are not drawn into the picture but go over what is there: see
+  /// draw_over().
+  DrawLine draw_line{nullptr};
+  Blend blend{Blend::Cover};
+  uint32_t weight{0};
+  bool soft{false}; ///< whether each pixel has its own as well
 };
 
 /// The first pixel of a line.
 struct Renderer::Start {
   uint16_t *pixel{nullptr}, *depth{nullptr};
   float inverse{0}, u{0}, v{0};
+  uint8_t *weight{nullptr}; ///< with Holes::Soft: where to say how opaque each pixel is
   std::array<uint32_t, 3> shade{};
 };
 
@@ -293,7 +326,7 @@ void Renderer::set_up(std::span<std::byte> memory) {
 }
 
 void Renderer::begin(const Camera &camera, const Light &light, std::span<const Lamp> lamps) {
-  points_used_ = triangles_used_ = batches_used_ = 0;
+  points_used_ = triangles_used_ = batches_used_ = covering_ = 0;
   counts_ = {};
   seeing_ = valid_ && camera.is_valid();
   if (!seeing_)
@@ -329,6 +362,18 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
     return false;
   const size_t vertices = mesh.vertices.size();
   const bool textured = material.texture != nullptr && material.texture->is_valid();
+  Blend blend = material.blend;
+  uint32_t weight = kFull;
+  if (blend != Blend::Cover) {
+    const float opacity = material.opacity;
+    weight = opacity > 0 ? static_cast<uint32_t>(std::min(opacity, 1.0f) * kFull + 0.5f) : 0;
+    if (weight == 0)
+      return false;
+    const bool soft = textured && material.texture->texels == nullptr &&
+                      !material.texture->palette.opacity.empty();
+    if (blend == Blend::Mix && weight == kFull && !soft)
+      blend = Blend::Cover; // there is nothing to be seen through it
+  }
   const bool colored = !textured && mesh.colors.size() >= vertices && vertices > 0;
   if (batches_used_ == config_.max_meshes || vertices > config_.max_vertices - points_used_) {
     counts_.left_out++;
@@ -336,14 +381,16 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
   }
 
   Batch &batch = batches_[batches_used_];
-  batch = {.look = textured ? Look::Textured : Look::Colored,
-           .nearest = center.z() - r,
+  batch = {.blend = blend,
+           .weight = static_cast<uint8_t>(weight),
+           .nearest = blend == Blend::Cover ? center.z() - r : center.z(),
            .triangles = static_cast<uint32_t>(triangles_used_)};
   if (textured) {
     const Texture &texture = *material.texture;
     batch.log2_width = texture.log2_width;
     batch.log2_height = texture.log2_height;
     if (texture.texels != nullptr) {
+      batch.bits = 16;
       batch.colors = texture.texels;
       batch.transparent = texture.transparent.has_value();
       batch.left_out = texture.transparent.value_or(0);
@@ -409,16 +456,51 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
   }
   counts_.vertices = points_used_;
   counts_.triangles += triangles;
-  // the nearest first, so that most of what is hidden is not drawn before
   Number *const end = order_ + batches_used_;
-  Number *const place =
-      std::upper_bound(order_, end, batch.nearest, [this](float nearest, Number other) {
-        return nearest < batches_[other].nearest;
-      });
+  Number *place = nullptr;
+  if (blend == Blend::Cover) {
+    // the nearest first, so that most of what is hidden is not drawn before
+    place = std::upper_bound(
+        order_, order_ + covering_, batch.nearest,
+        [this](float nearest, Number other) { return nearest < batches_[other].nearest; });
+    covering_++;
+  } else {
+    // the furthest first, and after all that can hide it
+    place = std::upper_bound(
+        order_ + covering_, end, batch.nearest,
+        [this](float nearest, Number other) { return nearest > batches_[other].nearest; });
+    // and its triangles as well (it makes no difference in which order they are added)
+    if (blend == Blend::Mix)
+      sort_triangles(triangles_ + batch.triangles, triangles_ + triangles_used_,
+                     material.two_sided);
+  }
   std::move_backward(place, end, end + 1);
   *place = static_cast<Number>(batches_used_++);
   counts_.meshes_drawn++;
   return true;
+}
+
+/// Those that are seen from behind come first, as they are the far side of a closed thing, and then
+/// the others, each from the furthest to the nearest.
+void Renderer::sort_triangles(Triangle *first, Triangle *last, bool two_sided) const {
+  Triangle *middle = first;
+  if (two_sided)
+    middle = std::partition(first, last, [this](const Triangle &triangle) {
+      const Point &a = points_[triangle.points[0]], &b = points_[triangle.points[1]],
+                  &c = points_[triangle.points[2]];
+      return (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y) > 0; // (see put())
+    });
+  const auto how_near = [this](const Triangle &triangle) {
+    const auto &[a, b, c] = triangle.points;
+    return points_[a].inverse + points_[b].inverse + points_[c].inverse;
+  };
+  const auto is_further = [&](const Triangle &a, const Triangle &b) {
+    return how_near(a) < how_near(b);
+  };
+  for (const auto &[from, to] : {std::pair(first, middle), std::pair(middle, last)}) {
+    std::make_heap(from, to, is_further);
+    std::sort_heap(from, to, is_further);
+  }
 }
 
 Renderer::Corner Renderer::corner(const Drawing &drawing, size_t vertex) const {
@@ -637,18 +719,21 @@ namespace {
 struct TexturedRun {
   uint16_t *pixel{nullptr}, *depth{nullptr};
   float inverse{0};
-  uint32_t shade{0}; ///< how bright, or Shades
+  uint32_t shade{0};        ///< how bright, or Shades
+  uint8_t *weight{nullptr}; ///< with Holes::Soft
   uint32_t u{0}, v{0}, u_step{0}, v_step{0};
 };
 
 /// Draw one, and go on to the pixel after it. (It is inlined, because at a call all the floats that
 /// are in registers go to memory and back, which takes longer than a short run does.)
-/// @tparam kBits How many bits a pixel of the texture has: its color, or an index of 8 or 4.
+/// @tparam kBits How many bits a pixel of the texture has: its color, or an index of 8 or 4. Or 0
+/// for an index of either, which takes longer.
 /// @tparam kShine How it is lit: not at all, or all of it, or each of red, green and blue.
-template <int kBits, Shine kShine, bool kTransparent, typename Surface>
+/// @tparam kHoles What is left out. With Holes::Soft it tells how opaque each pixel is as well.
+template <int kBits, Shine kShine, Holes kHoles, typename Surface>
 ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int count) {
 #if ESPP_RENDER3D_XTENSA
-  if constexpr (!kTransparent) {
+  if constexpr (kHoles == Holes::None) {
     constexpr bool kShaded = kShine == Shine::Gray, kColored = kShine == Shine::Colored;
     static_assert(kDepthShift == 11 && kFraction == 10);
     // (without what is left of it above the texture's width, so that there is nothing to mask)
@@ -820,7 +905,7 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
     return;
   }
 #endif
-  auto [pixel, depth, inverse, shade, u, v, u_step, v_step] = run;
+  auto [pixel, depth, inverse, shade, weight, u, v, u_step, v_step] = run;
   const uint32_t shade_step =
       kShine == Shine::Colored ? surface.shades_step : surface.shade_step[0];
   const uint16_t *const colors = surface.colors;
@@ -835,23 +920,27 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
       uint32_t place = ((v >> kFraction) & v_mask) | ((u >> kFraction) & u_mask);
       bool is_there = true;
       if constexpr (kBits < 16) {
-        if constexpr (kBits == 8)
+        if (kBits == 8 || (kBits == 0 && surface.bits == 8))
           place = indices[place];
         else // the left one of two is the upper half
           place = place % 2 == 0 ? indices[place / 2] >> 4 : indices[place / 2] & 15;
-        is_there = !kTransparent || place >= opacities || opacity[place] >= 128;
+        if constexpr (kHoles == Holes::Soft) {
+          static_assert(kFull == 32);
+          *weight = static_cast<uint8_t>(place < opacities ? (opacity[place] + 4U) >> 3 : kFull);
+          is_there = *weight > 0;
+        } else {
+          is_there = kHoles == Holes::None || place >= opacities || opacity[place] >= 128;
+        }
       }
       const uint32_t texel = colors[place];
       if constexpr (kBits == 16)
-        is_there = !kTransparent || texel != left_out;
+        is_there = kHoles == Holes::None || texel != left_out;
       if (is_there) {
         *depth = far_off;
         if constexpr (kShine == Shine::Colored) {
           *pixel = Shades::apply(texel, shade);
         } else if constexpr (kShine == Shine::Gray) { // each channel times how bright, 1 to 32
-          const uint32_t apart = (texel | texel << 16) & 0x07e0f81fU;
-          const uint32_t lit = ((apart * (shade >> 16)) >> 5) & 0x07e0f81fU;
-          *pixel = static_cast<uint16_t>(lit | lit >> 16);
+          *pixel = together((apart(texel) * (shade >> 16) >> 5) & kApart);
         } else {
           *pixel = static_cast<uint16_t>(texel);
         }
@@ -864,18 +953,24 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
     v += v_step;
     if constexpr (kShine != Shine::Full)
       shade += shade_step;
+    if constexpr (kHoles == Holes::Soft)
+      weight++;
   } while (depth != end);
   run.pixel = pixel;
   run.depth = depth;
   run.shade = shade;
+  if constexpr (kHoles == Holes::Soft)
+    run.weight = weight;
 }
 } // namespace
 
-template <int kBits, Shine kShine, bool kTransparent>
+template <int kBits, Shine kShine, Holes kHoles>
 void Renderer::draw_textured(const Surface &surface, const Start &start, int left) {
   constexpr bool kColored = kShine == Shine::Colored;
   constexpr int kLongest = kColored ? kLongRunColored : kLongRun;
   TexturedRun run{.pixel = start.pixel, .depth = start.depth, .shade = start.shade[0]};
+  if constexpr (kHoles == Holes::Soft)
+    run.weight = start.weight;
   auto shade = start.shade;
   float inverse = start.inverse, u_over = start.u, v_over = start.v;
   float ahead = reciprocal(inverse);
@@ -911,12 +1006,80 @@ void Renderer::draw_textured(const Surface &surface, const Start &start, int lef
       for (size_t i = 0; i < 3; i++)
         shade[i] += surface.shade_step[i] * static_cast<uint32_t>(count);
     }
-    draw_run<kBits, kShine, kTransparent>(surface, run, count);
+    draw_run<kBits, kShine, kHoles>(surface, run, count);
     inverse = next;
     u_here = u_there;
     v_here = v_there;
     left -= count;
     log2 = std::min(log2 + 1, kLongest);
+  }
+}
+
+namespace {
+/// Pixels that go over those that are in the picture, where their depth is another one.
+struct Over {
+  uint16_t *to;
+  const uint16_t *before;          ///< the depths in the picture
+  const uint16_t *colors, *depths; ///< and what is to be put there
+  const uint8_t *weights;          ///< how opaque each pixel is, or none
+};
+template <Blend kBlend, bool kSoft>
+ESPP_RENDER3D_NOINLINE void put_over(const Over &over, int count, uint32_t weight) {
+  auto [to, before, colors, depths, weights] = over;
+  for (; count > 0; count--) {
+    if (*depths++ != *before++ + 1) { // (see draw_over())
+      uint32_t part = weight;
+      if constexpr (kSoft)
+        part = (*weights * weight + kFull / 2) / kFull;
+      *to = kBlend == Blend::Mix ? mixed(*colors, *to, part) : added(*colors, *to, part);
+    }
+    to++;
+    colors++;
+    if constexpr (kSoft)
+      weights++;
+  }
+}
+} // namespace
+
+/// Pixels of something that can be seen through. They are drawn as those of anything else, a few at
+/// a time, but not into the picture: next to it, over a copy of the depths. Where the depth is
+/// another one then, a pixel of it is to be seen, and goes over the one in the picture.
+///
+/// In that copy all is nearer by the least that there is. So something that is drawn once more, to
+/// make it brighter, does not come out in front of itself here and there, by how its depths are
+/// rounded.
+void Renderer::draw_over(const Surface &surface, const Start &first, int count) {
+  constexpr int kMost = 64;
+  std::array<uint16_t, kMost> colors, depths;
+  std::array<uint8_t, kMost> weights;
+  Start start = first;
+  const bool is_mixed = surface.blend == Blend::Mix;
+  const auto put = surface.soft
+                       ? (is_mixed ? &put_over<Blend::Mix, true> : &put_over<Blend::Add, true>)
+                       : (is_mixed ? &put_over<Blend::Mix, false> : &put_over<Blend::Add, false>);
+  while (true) {
+    const int some = std::min(count, kMost);
+    std::transform(start.depth, start.depth + some, depths.begin(),
+                   [](uint16_t depth) { return static_cast<uint16_t>(depth + 1); });
+    Start aside = start;
+    aside.pixel = colors.data();
+    aside.depth = depths.data();
+    aside.weight = weights.data();
+    surface.draw_line(surface, aside, some);
+    put({start.pixel, start.depth, colors.data(), depths.data(), weights.data()}, some,
+        surface.weight);
+    count -= some;
+    if (count == 0)
+      return;
+    const auto far_on = static_cast<float>(some);
+    start.pixel += some;
+    start.depth += some;
+    start.inverse = std::clamp(start.inverse + surface.inverse_step * far_on, surface.furthest,
+                               surface.nearest);
+    start.u += surface.u_step * far_on;
+    start.v += surface.v_step * far_on;
+    for (size_t i = 0; i < 3; i++)
+      start.shade[i] += surface.shade_step[i] * static_cast<uint32_t>(some);
   }
 }
 
@@ -963,7 +1126,9 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   const Slope inverse = slope(a->inverse, b->inverse, c->inverse);
   const auto [furthest, nearest] = std::minmax({a->inverse, b->inverse, c->inverse});
 
-  const bool textured = batch.look == Look::Textured;
+  const bool textured = batch.bits > 0, blended = batch.blend != Blend::Cover;
+  // (then each color of a palette can be more or less opaque)
+  const bool soft = blended && batch.transparent && batch.bits < 16;
   Surface surface{.inverse_step = inverse.right, .furthest = furthest, .nearest = nearest};
   Slope u{}, v{};
   if (textured) {
@@ -971,6 +1136,7 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     surface.indices = batch.indices;
     surface.opacity = batch.opacity;
     surface.opacities = batch.opacities;
+    surface.bits = batch.bits;
     surface.color = batch.left_out;
     surface.log2_width = batch.log2_width;
     surface.u_mask = (1U << batch.log2_width) - 1;
@@ -1008,7 +1174,8 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
       const auto &[red, green, blue, unused] = point->shade;
       return std::abs(red - green) <= 5 && std::abs(blue - green) <= 5;
     };
-    if (kColoredOnTextures && (!is_gray(a) || !is_gray(b) || !is_gray(c)))
+    // (there is one loop for all soft ones, for light of any color)
+    if (soft || (kColoredOnTextures && (!is_gray(a) || !is_gray(b) || !is_gray(c))))
       shine = Shine::Colored;
     else if (a->shade[1] != 255 || b->shade[1] != 255 || c->shade[1] != 255)
       shine = Shine::Gray;
@@ -1041,11 +1208,10 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     }
   }
 
-  using DrawLine = void (*)(const Surface &, const Start &, int);
   const auto textured_line = [&]<int kBits>(std::integral_constant<int, kBits>) -> DrawLine {
     const auto line = [&]<Shine kShine>(std::integral_constant<Shine, kShine>) -> DrawLine {
-      return batch.transparent ? &Renderer::draw_textured<kBits, kShine, true>
-                               : &Renderer::draw_textured<kBits, kShine, false>;
+      return batch.transparent ? &Renderer::draw_textured<kBits, kShine, Holes::Cut>
+                               : &Renderer::draw_textured<kBits, kShine, Holes::None>;
     };
     if constexpr (kColoredOnTextures) {
       if (shine == Shine::Colored)
@@ -1055,10 +1221,20 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
                                 : line(std::integral_constant<Shine, Shine::Full>{});
   };
   DrawLine draw_line = shaded ? &Renderer::draw_colored<true> : &Renderer::draw_colored<false>;
-  if (textured)
+  if (soft)
+    draw_line = &Renderer::draw_textured<0, Shine::Colored, Holes::Soft>;
+  else if (textured)
     draw_line = batch.bits == 16  ? textured_line(std::integral_constant<int, 16>{})
                 : batch.bits == 8 ? textured_line(std::integral_constant<int, 8>{})
                                   : textured_line(std::integral_constant<int, 4>{});
+
+  if (blended) {
+    surface.draw_line = draw_line;
+    surface.blend = batch.blend;
+    surface.weight = batch.weight;
+    surface.soft = soft;
+    draw_line = &Renderer::draw_over;
+  }
 
   // The edges: where each is on a line comes from its upper end alone, so two triangles that
   // share one leave no gap and do not overlap.

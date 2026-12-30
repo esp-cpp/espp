@@ -16,6 +16,7 @@ and each can go to the display as soon as it is done.
   - [A picture](#a-picture)
   - [Things](#things)
   - [Light](#light)
+  - [Glass, smoke and fire](#glass-smoke-and-fire)
   - [Where they are](#where-they-are)
   - [On a display](#on-a-display)
   - [On two cores](#on-two-cores)
@@ -47,7 +48,7 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 - **`begin()`** takes the `Camera` (where it is, how wide it sees, how near and how far),
   the `Light` (a direction, and how bright it is where that does not reach) and [lamps](#light).
 - **`draw()`** puts a thing into the picture. The order does not matter: what is nearer
-  hides what is behind it. What is out of view is left out at once.
+  hides what is behind it, or [can be seen through](#glass-smoke-and-fire). What is out of view is left out at once.
 - **`render()`** makes one strip, in RGB565. `Config::swap_bytes` gives the pixels the
   way that most displays on SPI want them. On a board with external memory take the buffers
   from internal memory (`MALLOC_CAP_INTERNAL`), where a `std::vector` as large may not be.
@@ -99,6 +100,32 @@ renderer.begin(camera, {.direction = moon, .ambient = 0.3f, .color = rgb565(120,
   `lit`.
 - **Nothing gets brighter than its own color,** which is how it looks if it is not `lit`. So lamps are for the dark: where
   the light is full already they add nothing. A `brightness` of more than 1 makes a lamp shine further.
+
+## Glass, smoke and fire
+
+`Material::blend` says how a thing goes over what is behind it, and `Material::opacity` how much of its color there is:
+
+```cpp
+// a pane of glass, of which the far side is seen as well
+renderer.draw(box, frame, {.color = rgb565(150, 210, 230), .two_sided = true, .blend = Blend::Mix, .opacity = 0.35f});
+// a flame, which makes what is behind it brighter: where its texture is black there is nothing of it
+renderer.draw(square, facing, {.texture = &flame, .lit = false, .blend = Blend::Add});
+```
+
+- **`Blend::Mix`** is for what covers a part of what is behind it: glass, water, smoke. With an `opacity` of 1 it covers
+  all, so a thing can fade in and out.
+- **`Blend::Add`** is for what shines: fire, a beam, the glow round a lamp.
+- **With a palette** each color can have an opacity of its own (`Palette::opacity`), for a soft edge. That takes the most
+  time. (Without a `blend` those that are less than half opaque are left out.)
+- **The order is worked out for you:** such things are drawn after all others, the furthest first, whenever you draw them.
+  A thing counts as far away as its middle is. So where two of them go through each other, or one is inside another one,
+  the wrong one may be on top. Within a thing its far side comes first, so a closed one without hollows is always right.
+  Of a sheet that lies in folds and is seen from both sides, make several things.
+- **To make a thing brighter,** when it is touched or hit, draw it once more with `Blend::Add`.
+- **They hide nothing,** also not each other.
+
+In the picture above the glow round the balls is of four squares that face the camera, each with a texture of 16 colors, and
+one of the crates is of glass.
 
 ## Where they are
 
@@ -192,6 +219,19 @@ the light is not white or gray. For a wall with a texture of 64 x 64 all over th
 | white | 13.0 ms | 14.3 ms | 16.3 ms |
 | with a color | 17.6 ms | 18.3 ms | 20.0 ms |
 
+**What can be seen through** is first drawn aside, and then put over what is there. For something in front of a wall and
+all over the picture, on one core:
+
+| | no texture | with one of 64 x 64 |
+|---|---|---|
+| it hides the wall | 6 ms | 13 ms |
+| `Blend::Mix` | 18 ms | 24 ms |
+| `Blend::Add` | 20 ms | 23 ms (not `lit`) |
+| `Blend::Mix`, and each color with its own opacity | | 43 ms |
+
+Most such things are small: one that takes a twentieth of the picture takes a twentieth of that. With `Blend::Mix` the
+triangles of a thing are also put in order in `draw()`: 0.03 ms for 20 of them, 0.5 ms for 220 and 2.6 ms for 960.
+
 Giving the pixels to the display the other way round (`Config::swap_bytes`) takes 0.1 ms with
 the vector instructions of an ESP32-S3, and 2 ms on one core without them.
 
@@ -202,7 +242,7 @@ part of the picture changes it helps a lot to send [no more than that](#on-a-dis
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
 for each triangle and 38 for each thing in view. `render()` takes about 1 KB of stack.
-**Flash:** 18 KB on an ESP32 or ESP32-S3. `CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 4 KB of that: light has no
+**Flash:** 21 KB on an ESP32 or ESP32-S3. `CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 4 KB of that: light has no
 color on textures then, but still on everything else.
 
 What makes a difference:
@@ -239,7 +279,7 @@ would do, define `ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER` for all that is compile
 
 ## What it does not do
 
-- **No shadows, mirrors or fog,** and nothing half transparent.
+- **No shadows, mirrors or fog.**
 - **Light and the colors of vertices** go evenly over the picture from corner to corner, and not
   over the surface as a texture does. On a large triangle that reaches far ahead they are in the
   wrong place: make it of smaller ones.
@@ -284,7 +324,7 @@ A `Texture` takes pixels of four bytes, as `png.decode()` gives them, or with `p
 which have four bytes each (there can be fewer than its bits can say). `with_palette()` is the same texture in
 other colors.
 
-`begin()` takes `lamps=[render3d.Lamp((0, 1, 0), reach=3, color=render3d.rgb565(255, 60, 40))]`, and `light_color` and
+`draw()` takes `blend=render3d.Blend.Mix` and `opacity=0.35`. `begin()` takes `lamps=[render3d.Lamp((0, 1, 0), reach=3, color=render3d.rgb565(255, 60, 40))]`, and `light_color` and
 `ambient_color`.
 
 `picture()` makes use of several threads by itself, and other threads of Python go on meanwhile. For a

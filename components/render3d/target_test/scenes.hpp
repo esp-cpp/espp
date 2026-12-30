@@ -109,7 +109,9 @@ Drawn draw_scene(uint32_t scene) {
                   {.texture = kind < 8 ? &texture : nullptr,
                    .color = color(),
                    .lit = one_of(2) == 0,
-                   .two_sided = one_of(4) > 0});
+                   .two_sided = one_of(4) > 0,
+                   .blend = static_cast<Blend>(std::max(one_of(6) - 3, 0)),
+                   .opacity = number(0, 1)});
   }
 
   // the pixels begin at any even address, and there is one more on both sides

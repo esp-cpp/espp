@@ -35,6 +35,8 @@ inline constexpr size_t kMostVertices = kManyVertices ? size_t(1) << 24 : 65536;
 namespace detail {
 /// The light on a texture: none that changes it, or as much of each color, or of each another.
 enum class Shine : uint8_t { Full, Gray, Colored };
+/// What of a texture is left out: nothing, or what is not opaque enough, or a part of each pixel.
+enum class Holes : uint8_t { None, Cut, Soft };
 
 /// The number of a vertex in a picture.
 using Number = std::conditional_t<kManyVertices, uint32_t, uint16_t>;
@@ -111,8 +113,9 @@ constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
 /// It looks at them, so they can be in flash, and have to stay where they are.
 struct Palette {
   std::span<const uint16_t> colors{}; ///< RGB565: 256 of them, or 16 with Texture::bits of 4
-  /// How opaque the first of them are, 0 to 255: those that are less than 128 are left out. The
-  /// colors for which there is none are opaque, so those with holes are best the first ones.
+  /// How opaque the first of them are, 0 to 255: those that are less than 128 are left out, but
+  /// with Material::blend each is as opaque as it says. The colors for which there is none are
+  /// opaque, so those with holes are best the first ones.
   std::span<const uint8_t> opacity{};
 };
 
@@ -209,14 +212,32 @@ struct Mesh {
 } // namespace as_on_a_microcontroller
 #endif
 
+/// @brief How a thing goes over what is behind it.
+enum class Blend : uint8_t {
+  Cover, ///< it hides it
+  /// It lets some of it be seen, by Material::opacity: for glass, water or smoke. With a palette
+  /// each color has an opacity of its own as well, for a soft edge.
+  Mix,
+  Add, ///< its color is added to it, so that it gets brighter: for fire, a beam or a glow
+};
+
 /// @brief What a mesh looks like.
 struct Material {
-  const Texture *texture{nullptr}; ///< a picture on it, or none
-  uint16_t color{0xffff};          ///< the color of it all, without a texture or Mesh::colors
-  bool lit{true};                  ///< whether the light counts, or it is as bright everywhere
+  /// A picture on it, or none. It is copied, but not what it looks at: its pixels and palette.
+  const Texture *texture{nullptr};
+  uint16_t color{0xffff}; ///< the color of it all, without a texture or Mesh::colors
+  bool lit{true};         ///< whether the light counts, or it is as bright everywhere
   /// Whether its triangles are seen from behind as well. A closed thing has no need of that, and
   /// takes half as long without it.
   bool two_sided{false};
+  /// Whether it can be seen through. Such things are drawn after all others, the furthest first by
+  /// where their middles are. So where two of them go through each other, or one is round another
+  /// one, they may be drawn the wrong way round. Within a thing its triangles are drawn the
+  /// furthest first too, but with `two_sided` those that are seen from behind before all others, as
+  /// they are the far side of a closed one. So make several things of a sheet that lies in folds.
+  Blend blend{Blend::Cover};
+  /// With Blend::Mix and Blend::Add how much of its color there is, from 0, not to be seen, to 1.
+  float opacity{1};
 };
 
 /// @brief The light: from far away, so the same direction everywhere, and some from all round.

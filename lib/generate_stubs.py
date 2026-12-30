@@ -54,6 +54,7 @@ STUB_FILES = [
 # write `Logger.Verbosity.WARN`.
 _ENUM_LOCATIONS = [
     "Verbosity:espp._espp.Logger",
+    "Blend:espp._espp.render3d",
     "QosBand:espp._espp",
     "Dscp:espp._espp",
     "MediaType:espp._espp",

@@ -7,7 +7,57 @@ import espp._espp.collision
 import espp._espp.gltf
 import typing
 import typing_extensions
-__all__: list[str] = ['Camera', 'Counts', 'Lamp', 'Mesh', 'Renderer', 'Texture', 'make_ball', 'make_box', 'make_capsule', 'make_floor', 'make_shape', 'rgb565']
+__all__: list[str] = ['Blend', 'Camera', 'Counts', 'Lamp', 'Mesh', 'Renderer', 'Texture', 'make_ball', 'make_box', 'make_capsule', 'make_floor', 'make_shape', 'rgb565']
+class Blend:
+    """
+    How a thing goes over what is behind it.
+    
+    Members:
+    
+      Cover : It hides it
+    
+      Mix : It lets some of it be seen, by its opacity: for glass, water or smoke. With a palette each color can be more or less opaque as well
+    
+      Add : Its color is added to it, so that it gets brighter: for fire, a beam or a glow
+    """
+    Add: typing.ClassVar[Blend]
+    Cover: typing.ClassVar[Blend]
+    Mix: typing.ClassVar[Blend]
+    __members__: typing.ClassVar[dict[str, Blend]]
+    @typing.overload
+    def __eq__(self, other: Blend) -> bool:
+        ...
+    @typing.overload
+    def __eq__(self, other: typing.Any) -> bool:
+        ...
+    def __getstate__(self) -> int:
+        ...
+    def __hash__(self) -> int:
+        ...
+    def __index__(self) -> int:
+        ...
+    def __init__(self, value: typing.SupportsInt | typing.SupportsIndex) -> None:
+        ...
+    def __int__(self) -> int:
+        ...
+    @typing.overload
+    def __ne__(self, other: Blend) -> bool:
+        ...
+    @typing.overload
+    def __ne__(self, other: typing.Any) -> bool:
+        ...
+    def __repr__(self) -> str:
+        ...
+    def __setstate__(self, state: typing.SupportsInt | typing.SupportsIndex) -> None:
+        ...
+    def __str__(self) -> str:
+        ...
+    @property
+    def name(self) -> str:
+        ...
+    @property
+    def value(self) -> int:
+        ...
 class Lamp:
     """
     A light at a place, such as a lamp or a fire: all round it, and less the further away something is.
@@ -36,7 +86,7 @@ class Texture:
     """
     def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, pixels: typing_extensions.Buffer, *, holes: bool = False, palette: typing_extensions.Buffer | None = None, bits: typing.SupportsInt | typing.SupportsIndex = 8) -> None:
         """
-        pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() gives them. holes: leave out those that are less than half opaque. palette: up to 256 colors, four such bytes for each, of which those are always left out; those that there are not are black. Then pixels are the numbers of them, a byte each, or with bits=4 and up to 16 colors two in a byte, the left one in its upper half, and without a gap between the rows.
+        pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() gives them. holes: leave out those that are less than half opaque. palette: up to 256 colors, four such bytes for each, of which those are always left out, but with Blend.Mix and Blend.Add each can be more or less opaque; those that there are not are black. Then pixels are the numbers of them, a byte each, or with bits=4 and up to 16 colors two in a byte, the left one in its upper half, and without a gap between the rows.
         """
     def __repr__(self) -> str:
         ...
@@ -164,9 +214,9 @@ class Renderer:
         Begin a new picture. light: toward the light. ambient: how bright what it does not reach is, 0 to 1. light_color, ambient_color: of both, as rgb565() makes them. lamps: any number of Lamp, of which the first eight that reach a mesh count for it.
         """
     @typing.overload
-    def draw(self, mesh: Mesh, frame: espp._espp.collision.Frame3f | None = None, *, texture: Texture | None = None, color: typing.SupportsInt | typing.SupportsIndex = 65535, lit: bool = True, two_sided: bool = False) -> bool:
+    def draw(self, mesh: Mesh, frame: espp._espp.collision.Frame3f | None = None, *, texture: Texture | None = None, color: typing.SupportsInt | typing.SupportsIndex = 65535, lit: bool = True, two_sided: bool = False, blend: Blend = Blend.Cover, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> bool:
         """
-        Put a thing into the picture. color: of all of it, if it has no texture and no colors of its own. Returns whether any of it is to be seen.
+        Put a thing into the picture. color: of all of it, if it has no texture and no colors of its own. blend: whether it can be seen through, and opacity how much of its color there is then, 0 to 1. Such things are drawn after all others, the furthest first. Returns whether any of it is to be seen.
         """
     @typing.overload
     def draw(self, model: espp._espp.gltf.Model, frame: espp._espp.collision.Frame3f | None = None) -> bool:

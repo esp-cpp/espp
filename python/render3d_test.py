@@ -253,6 +253,45 @@ for what, wrong in {
 }.items():
     check(raises(ValueError, wrong), f"no texture: {what}")
 
+# --- what can be seen through ------------------------------------------------------------
+
+Blend = render3d.Blend
+
+
+def through(*things, x=0, y=0):
+    """The color of some squares, one before the other, over the blue background."""
+    renderer = view.begin()
+    for z, thing in things:
+        renderer.draw(square, collision.Frame3f((0, 0, z)), lit=False, **thing)
+    pixels_per_unit = 48 / (10 * math.tan(0.5))
+    return view.at(int(32 + x * pixels_per_unit), int(24 - y * pixels_per_unit))
+
+
+def about(color, *want):
+    return all(abs(a - b) <= 9 for a, b in zip(color, want))
+
+
+half_red, half_green = (dict(color=c, blend=Blend.Mix, opacity=0.5) for c in (RED, GREEN))
+check(about(through((0, half_red)), 128, 0, 128), f"half of red: {through((0, half_red))}")
+check(about(through((0, {**half_red, "opacity": 0.25})), 64, 0, 191), "a quarter of it")
+check(through((0, {**half_red, "blend": Blend.Add, "opacity": 1})) == (255, 0, 255), "red that is added")
+check(through((0, {**half_red, "blend": Blend.Cover})) == (255, 0, 0), "it hides what is behind it")
+# (the nearest one last, whichever is drawn first)
+for things in (((0, half_red), (0.5, half_green)), ((0.5, half_green), (0, half_red))):
+    check(about(through(*things), 64, 128, 64), f"two of them: {through(*things)}")
+check(about(through((0, half_red), (0.5, {"color": GREEN})), 0, 255, 0), "behind something")
+check(about(through((0, {"color": GREEN}), (0.5, half_red)), 128, 128, 0), "in front of it")
+r = view.begin()
+for opacity in (0, -1, math.nan):
+    check(r.draw(square, blend=Blend.Mix, opacity=opacity) is False, f"nothing of it: {opacity}")
+check(r.draw(square, blend=Blend.Mix, opacity=0.1) is True, "a little of it")
+soft = render3d.Texture(2, 1, bytes((0, 1)), palette=bytes((255, 0, 0, 64, 255, 0, 0, 192)))
+check(about(through((0, dict(texture=soft, blend=Blend.Mix)), x=-0.5), 64, 0, 191), "a color that is a quarter opaque")
+check(about(through((0, dict(texture=soft, blend=Blend.Mix)), x=0.5), 191, 0, 64), "and one that is three quarters")
+check(through((0, dict(texture=soft)), x=-0.5) == (0, 0, 255), "without that it is left out")
+check(through((0, dict(texture=soft)), x=0.5) == (255, 0, 0), "or not")
+check(raises(TypeError, lambda: r.draw(square, blend=1)), "a number as a blend")
+
 # many textures that nothing keeps but the picture: none may be where another one was
 r = view.begin()
 for i in range(40):
