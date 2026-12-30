@@ -154,14 +154,18 @@ constexpr uint32_t kFull = 32;
 constexpr uint32_t kApart = 0x07e0f81f;
 inline uint32_t apart(uint32_t color) { return (color | color << 16) & kApart; }
 inline uint16_t together(uint32_t colors) { return static_cast<uint16_t>(colors | colors >> 16); }
+/// Half a step of each of them, when they are times kFull: so that they are rounded to the nearest.
+/// (A little at a time would never change them otherwise, but for green, which has more steps.)
+constexpr uint32_t kHalves = 0x02008010;
 /// A color over another one, `weight` of kFull.
 inline uint16_t mixed(uint32_t color, uint32_t below, uint32_t weight) {
+  static_assert(kFull == 32);
   const uint32_t under = apart(below);
-  return together((under + ((apart(color) - under) * weight >> 5)) & kApart);
+  return together((((under << 5) + (apart(color) - under) * weight + kHalves) >> 5) & kApart);
 }
 /// And added to it. What is more than there can be is all of it.
 inline uint16_t added(uint32_t color, uint32_t below, uint32_t weight) {
-  const uint32_t sum = apart(below) + (apart(color) * weight >> 5 & kApart);
+  const uint32_t sum = apart(below) + ((apart(color) * weight + kHalves) >> 5 & kApart);
   const uint32_t red_blue = sum & 0x00010020, green = sum & 0x08000000; // the bit above each
   return together((sum | (red_blue - (red_blue >> 5)) | (green - (green >> 6))) & kApart);
 }
@@ -1023,7 +1027,7 @@ template <Blend kBlend, bool kSoft>
 ESPP_RENDER3D_NOINLINE void put_over(const Over &over, int count, uint32_t weight) {
   auto [to, before, colors, depths, weights] = over;
   for (; count > 0; count--) {
-    if (*depths++ != *before++) {
+    if (*depths++ != *before++ + 1) { // (see draw_over())
       uint32_t part = weight;
       if constexpr (kSoft)
         part = (*weights * weight + kFull / 2) / kFull;
@@ -1040,6 +1044,10 @@ ESPP_RENDER3D_NOINLINE void put_over(const Over &over, int count, uint32_t weigh
 /// Pixels of something that can be seen through. They are drawn as those of anything else, a few at
 /// a time, but not into the picture: next to it, over a copy of the depths. Where the depth is
 /// another one then, a pixel of it is to be seen, and goes over the one in the picture.
+///
+/// In that copy all is nearer by the least that there is. So something that is drawn once more, to
+/// make it brighter, does not come out in front of itself here and there, by how its depths are
+/// rounded.
 void Renderer::draw_over(const Surface &surface, const Start &first, int count) {
   constexpr int kMost = 64;
   std::array<uint16_t, kMost> colors, depths;
@@ -1051,7 +1059,8 @@ void Renderer::draw_over(const Surface &surface, const Start &first, int count) 
                        : (is_mixed ? &put_over<Blend::Mix, false> : &put_over<Blend::Add, false>);
   while (true) {
     const int some = std::min(count, kMost);
-    std::memcpy(depths.data(), start.depth, static_cast<size_t>(some) * sizeof(uint16_t));
+    std::transform(start.depth, start.depth + some, depths.begin(),
+                   [](uint16_t depth) { return static_cast<uint16_t>(depth + 1); });
     Start aside = start;
     aside.pixel = colors.data();
     aside.depth = depths.data();

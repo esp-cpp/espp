@@ -223,15 +223,18 @@ enum class Blend : uint8_t {
 
 /// @brief What a mesh looks like.
 struct Material {
-  const Texture *texture{nullptr}; ///< a picture on it, or none
-  uint16_t color{0xffff};          ///< the color of it all, without a texture or Mesh::colors
-  bool lit{true};                  ///< whether the light counts, or it is as bright everywhere
+  /// A picture on it, or none. It is copied, but not what it looks at: its pixels and palette.
+  const Texture *texture{nullptr};
+  uint16_t color{0xffff}; ///< the color of it all, without a texture or Mesh::colors
+  bool lit{true};         ///< whether the light counts, or it is as bright everywhere
   /// Whether its triangles are seen from behind as well. A closed thing has no need of that, and
   /// takes half as long without it.
   bool two_sided{false};
   /// Whether it can be seen through. Such things are drawn after all others, the furthest first by
-  /// where their middles are, and within each its triangles likewise. So where two of them go
-  /// through each other, or one is round another one, they may be drawn the wrong way round.
+  /// where their middles are. So where two of them go through each other, or one is round another
+  /// one, they may be drawn the wrong way round. Within a thing its triangles are drawn the
+  /// furthest first too, but with `two_sided` those that are seen from behind before all others, as
+  /// they are the far side of a closed one. So make several things of a sheet that lies in folds.
   Blend blend{Blend::Cover};
   /// With Blend::Mix and Blend::Add how much of its color there is, from 0, not to be seen, to 1.
   float opacity{1};

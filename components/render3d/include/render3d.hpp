@@ -129,7 +129,9 @@ public:
   /// @brief Put a thing into the picture.
   /// @param mesh Its surface.
   /// @param frame Where it is.
-  /// @param material What it looks like. It is copied, but its texture has to stay where it is.
+  /// @param material What it looks like. It and its texture are copied, but the pixels and the
+  /// palette
+  ///        of that have to stay where they are until the last render().
   /// @return Whether any of it is to be seen: it is in view, and there was room for it.
   bool draw(const Mesh &mesh, const Frame &frame, const Material &material = {});
 

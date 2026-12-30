@@ -120,6 +120,8 @@ renderer.draw(square, facing, {.texture = &flame, .lit = false, .blend = Blend::
 - **The order is worked out for you:** such things are drawn after all others, the furthest first, whenever you draw them.
   A thing counts as far away as its middle is. So where two of them go through each other, or one is inside another one,
   the wrong one may be on top. Within a thing its far side comes first, so a closed one without hollows is always right.
+  Of a sheet that lies in folds and is seen from both sides, make several things.
+- **To make a thing brighter,** when it is touched or hit, draw it once more with `Blend::Add`.
 - **They hide nothing,** also not each other.
 
 In the picture above the glow round the balls is of four squares that face the camera, each with a texture of 16 colors, and
@@ -223,11 +225,12 @@ all over the picture, on one core:
 | | no texture | with one of 64 x 64 |
 |---|---|---|
 | it hides the wall | 6 ms | 13 ms |
-| `Blend::Mix` | 16 ms | 23 ms |
-| `Blend::Add` | 19 ms | 21 ms (not `lit`) |
-| `Blend::Mix`, and each color with its own opacity | | 41 ms |
+| `Blend::Mix` | 18 ms | 24 ms |
+| `Blend::Add` | 20 ms | 23 ms (not `lit`) |
+| `Blend::Mix`, and each color with its own opacity | | 43 ms |
 
-Most such things are small: one that takes a twentieth of the picture takes a twentieth of that.
+Most such things are small: one that takes a twentieth of the picture takes a twentieth of that. With `Blend::Mix` the
+triangles of a thing are also put in order in `draw()`: 0.03 ms for 20 of them, 0.5 ms for 220 and 2.6 ms for 960.
 
 Giving the pixels to the display the other way round (`Config::swap_bytes`) takes 0.1 ms with
 the vector instructions of an ESP32-S3, and 2 ms on one core without them.
