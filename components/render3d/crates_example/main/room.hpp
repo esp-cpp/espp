@@ -78,6 +78,8 @@ private:
   /// The same of small pieces, for the lamps: what is lit is worked out at the vertices.
   std::array<espp::render3d::Shape, 2> fine_room_{};
   std::array<espp::render3d::Mesh, 2> fine_room_meshes_{};
+  /// A square for the glow round each ball.
+  std::array<espp::render3d::Shape, kBalls> halos_{};
   bool is_light_{true};
   espp::render3d::Camera camera_{};
   size_t next_ball_{0};

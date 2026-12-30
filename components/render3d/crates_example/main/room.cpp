@@ -60,6 +60,33 @@ constexpr std::array<uint16_t, Room::kBalls> kColors{color(230, 70, 60), color(7
 constexpr std::array<uint16_t, Room::kBalls> kGlows{color(255, 60, 40), color(40, 120, 255),
                                                     color(255, 190, 40), color(60, 255, 80)};
 
+/// The glow round them: how bright it is, 0 to 15, in 64 x 64 pixels, two in a byte. Each of them
+/// has the same with colors of its own.
+constexpr int kHaloSize = 64;
+constexpr auto kHalo = [] {
+  std::array<uint8_t, kHaloSize * kHaloSize / 2> halo{};
+  constexpr int kRim = (kHaloSize - 1) * (kHaloSize - 1);
+  for (int i = 0; i < kHaloSize * kHaloSize; i++) {
+    const int x = 2 * (i % kHaloSize) - kHaloSize + 1, y = 2 * (i / kHaloSize) - kHaloSize + 1;
+    const int left = kRim - x * x - y * y; // nothing at the rim, and the most in the middle
+    const int bright =
+        left > 0 ? (15 * (left / 64) * (left / 64)) / ((kRim / 64) * (kRim / 64)) : 0;
+    uint8_t &two = halo[static_cast<size_t>(i / 2)];
+    two = static_cast<uint8_t>(two | bright << (i % 2 == 0 ? 4 : 0));
+  }
+  return halo;
+}();
+constexpr auto kHaloColors = [] {
+  std::array<std::array<uint16_t, 16>, Room::kBalls> all{};
+  for (size_t ball = 0; ball < Room::kBalls; ball++) {
+    const int red = kGlows[ball] >> 11, green = kGlows[ball] >> 5 & 63, blue = kGlows[ball] & 31;
+    for (int i = 0; i < 16; i++)
+      all[ball][static_cast<size_t>(i)] =
+          static_cast<uint16_t>((red * i / 15) << 11 | (green * i / 15) << 5 | blue * i / 15);
+  }
+  return all;
+}();
+
 /// One side of the room, seen from inside, of small squares.
 /// @param axis Which way it is from the middle of the room, and `side` is 1 or -1.
 void add_side(render3d::Shape &shape, size_t axis, float side) {
@@ -135,7 +162,12 @@ Room::Room()
     look.shape = std::visit([](const auto &shape) { return render3d::make_shape(shape); },
                             world_.bodies()[look.body].shape);
     look.mesh = look.shape.mesh();
-    if (i < kCrates)
+    if (i == kCrates - 1) // one of them is of glass, so its far side is seen as well
+      look.material = {.color = color(150, 210, 230),
+                       .two_sided = true,
+                       .blend = render3d::Blend::Mix,
+                       .opacity = 0.35f};
+    else if (i < kCrates)
       look.material.texture = &kWoodTexture;
     else
       look.material.color = kColors[i - kCrates];
@@ -158,6 +190,15 @@ Room::Room()
   add_side(fine_room_[1], 1, 1);
   for (size_t i = 0; i < 2; i++)
     fine_room_meshes_[i] = fine_room_[i].mesh();
+  for (size_t i = 0; i < kBalls; i++) {
+    const float size = 2.6f * world_.bodies()[kWalls + kCrates + i].reach;
+    const Vector x(size, 0, 0), y(0, size, 0), out(0, 0, 1);
+    halos_[i] = {.vertices = {{y - x, out, 0, 0},
+                              {(x + y) * -1.0f, out, 0, 1},
+                              {x - y, out, 1, 1},
+                              {x + y, out, 1, 0}},
+                 .triangles = {0, 1, 2, 0, 2, 3}};
+  }
   camera_ = render3d::Camera::looking(Vector(0, 1.45f, 3.3f), Vector(0, 1.0f, 0));
   camera_.field_of_view = 0.78f;
 }
@@ -189,6 +230,21 @@ void Room::draw(render3d::Renderer &renderer) const {
   const auto &walls = is_light_ ? room_meshes_ : fine_room_meshes_;
   renderer.draw(walls[0], {}, {.texture = &kBrickTexture, .lit = !is_light_});
   renderer.draw(walls[1], {}, {.texture = &kTileTexture, .lit = !is_light_});
+  if (is_light_)
+    return;
+  // the glow round the balls, on squares that face the camera
+  const auto &[right, down, ahead] = camera_.frame.axes;
+  Frame facing{.origin = {}, .axes = {right, down * -1.0f, ahead * -1.0f}};
+  for (size_t i = 0; i < kBalls; i++) {
+    facing.origin = world_.bodies()[kWalls + kCrates + i].position;
+    const render3d::Texture halo{.log2_width = 6,
+                                 .log2_height = 6,
+                                 .indices = kHalo.data(),
+                                 .bits = 4,
+                                 .palette = {.colors = kHaloColors[i]}};
+    renderer.draw(halos_[i].mesh(), facing,
+                  {.texture = &halo, .lit = false, .blend = render3d::Blend::Add, .opacity = 0.5f});
+  }
 }
 
 void Room::stir(const Vector &way) {

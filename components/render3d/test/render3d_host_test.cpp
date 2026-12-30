@@ -26,6 +26,7 @@
 #include "render3d_shapes.hpp"
 
 using espp::Quaternion;
+using espp::render3d::Blend;
 using espp::render3d::Camera;
 using espp::render3d::Frame;
 using espp::render3d::kMostVertices;
@@ -1215,6 +1216,387 @@ TEST_CASE("colored light on a texture runs evenly, also where it is brightest an
     REQUIRE(wrong == 0);
   }
   CHECK(steep > 50000);
+}
+
+namespace {
+/// A picture and its depths, which say what is seen where.
+struct Deep {
+  std::vector<uint16_t> pixels{}, depths{};
+};
+Deep draw_deep(const Scene &scene, int width = 80, int height = 60) {
+  Renderer renderer(config_of(width, height, height));
+  Deep deep{.pixels = std::vector<uint16_t>(renderer.strip_pixels())};
+  deep.depths = deep.pixels;
+  renderer.begin(scene.camera, scene.light, scene.lamps);
+  for (const auto &thing : scene.things)
+    renderer.draw(thing.mesh, thing.frame, thing.material);
+  CHECK(renderer.render(0, deep.pixels, deep.depths));
+  return deep;
+}
+/// Things that can be seen through, put over a picture one after another: by what each of them
+/// would be as any other thing, and in double.
+class Layers {
+public:
+  explicit Layers(const Deep &below)
+      : below_(below)
+      , colors_(below.pixels.size()) {
+    std::transform(below.pixels.begin(), below.pixels.end(), colors_.begin(), channels);
+  }
+  /// @param alone The picture with that thing in it, which hides what is behind it.
+  /// @param opacity Of a pixel.
+  void put(const Deep &alone, Blend blend, const auto &opacity) {
+    for (size_t i = 0; i < colors_.size(); i++) {
+      if (alone.depths[i] == below_.depths[i])
+        continue;
+      layers_++;
+      const auto color = channels(alone.pixels[i]);
+      const double part = std::round(opacity(i) * 32) / 32;
+      for (size_t c = 0; c < 3; c++) {
+        double &is = colors_[i][c];
+        is =
+            blend == Blend::Mix ? is + (color[c] - is) * part : std::min(is + color[c] * part, 1.0);
+      }
+    }
+  }
+  /// How many pixels are not like that. Each layer may cut off a part of a step.
+  /// @param more What else they may be off by, 0 to 1.
+  size_t wrong(const Deep &picture, int most_layers, double more = 0) const {
+    size_t count = 0;
+    for (size_t i = 0; i < colors_.size(); i++) {
+      const auto is = channels(picture.pixels[i]);
+      for (size_t c = 0; c < 3; c++) {
+        const double step = c == 1 ? 1 / 63.0 : 1 / 31.0;
+        if (std::abs(is[c] - colors_[i][c]) > (most_layers + 0.01) * step + more) {
+          count++;
+          break;
+        }
+      }
+    }
+    return count;
+  }
+  size_t layers() const { return layers_; } ///< how many pixels were put
+
+private:
+  Deep below_;
+  std::vector<std::array<double, 3>> colors_;
+  size_t layers_{0};
+};
+} // namespace
+
+TEST_CASE("what can be seen through goes over what is behind it, the furthest first") {
+  Random random(51);
+  const auto small = pattern(3, 2), large = pattern(5, 6);
+  std::vector<uint16_t> palette = pattern(4, 0, 7);
+  std::vector<uint8_t> indices(32);
+  std::generate(indices.begin(), indices.end(),
+                [&] { return static_cast<uint8_t>(random.below(256)); });
+  Texture textures[] = {{small.data(), 3, 2},
+                        {large.data(), 5, 6},
+                        {small.data(), 3, 2},
+                        {.log2_width = 3,
+                         .log2_height = 3,
+                         .indices = indices.data(),
+                         .bits = 4,
+                         .palette = {.colors = palette}}};
+  textures[2].transparent = small[3];
+  size_t layers = 0;
+  for (int run = 0; run < 300; run++) {
+    CAPTURE(run);
+    // (a wide one, as they are drawn a part of a line at a time)
+    const bool wide = run % 3 == 0;
+    const int width = wide ? 300 : 80, height = wide ? 24 : 60;
+    std::vector<Shape> shapes;
+    shapes.reserve(16);
+    Scene scene{.camera = camera_at(random.vector(2) + V(0, 0, 6), random.vector()),
+                .light = {.direction = random.vector(), .ambient = random(0, 1)}};
+    if (random.below(2) == 0)
+      scene.lamps = {{.position = random.vector(3),
+                      .reach = 5,
+                      .color = static_cast<uint16_t>(random.below(65536))}};
+    const auto any = [&] {
+      shapes.push_back(
+          random.below(2) == 0
+              ? espp::render3d::make_box(
+                    V(random(0.2f, 1.2f), random(0.2f, 1.2f), random(0.2f, 1.2f)), {},
+                    random(0.3f, 3))
+              : espp::render3d::make_ball(random(0.2f, 1.2f), {}, 5 + int(random.below(16))));
+      const size_t look = random.below(7);
+      return Thing{.mesh = shapes.back().mesh(),
+                   .frame = random.frame(random.vector(2.5f)),
+                   .material = {.texture = look < 4 ? &textures[look] : nullptr,
+                                .color = static_cast<uint16_t>(random.below(65536)),
+                                .lit = random.below(3) > 0}};
+    };
+    for (size_t i = random.below(5); i > 0; i--)
+      scene.things.push_back(any());
+    if (wide)
+      scene.camera.field_of_view = 0.05f;
+    const Deep below = draw_deep(scene, width, height);
+    Layers expected(below);
+    // (they are closed and without hollows, so each of them is seen once at each pixel)
+    std::vector<Thing> clear;
+    for (size_t i = 1 + random.below(4); i > 0; i--) {
+      clear.push_back(any());
+      clear.back().material.blend = random.below(2) == 0 ? Blend::Mix : Blend::Add;
+      clear.back().material.opacity = random(0.03f, 0.98f); // (above that it covers all)
+    }
+    const auto ahead = [&](const Thing &thing) {
+      return (thing.frame.origin - scene.camera.frame.origin).dot(scene.camera.frame.axes[2]);
+    };
+    auto in_order = clear;
+    std::sort(in_order.begin(), in_order.end(),
+              [&](const Thing &a, const Thing &b) { return ahead(a) > ahead(b); });
+    for (const Thing &thing : in_order) {
+      Scene with = scene;
+      with.things.push_back(thing);
+      with.things.back().material.blend = Blend::Cover;
+      expected.put(draw_deep(with, width, height), thing.material.blend,
+                   [&](size_t) { return double(thing.material.opacity); });
+    }
+    // whenever they are drawn
+    Scene all = scene;
+    for (const Thing &thing : clear)
+      all.things.insert(all.things.begin() +
+                            static_cast<std::ptrdiff_t>(random.below(all.things.size() + 1)),
+                        thing);
+    const Deep picture = draw_deep(all, width, height);
+    // (from one part of a line to the next it is worked out anew where it is on a texture)
+    CHECK(expected.wrong(picture, static_cast<int>(clear.size())) <= (wide ? 12 : 0));
+    CHECK(picture.depths == below.depths); // none of them hides anything
+    // and in strips of any height
+    CHECK(draw(all, config_of(width, height, 1 + int(random.below(static_cast<size_t>(height)))))
+              .pixels == picture.pixels);
+    layers += expected.layers();
+  }
+  CHECK(layers > 100000);
+}
+
+TEST_CASE("each color of a palette can be more or less opaque") {
+  // Those of a picture of the indices say which color is where
+  Random random(52);
+  size_t layers = 0;
+  for (int run = 0; run < 300; run++) {
+    CAPTURE(run);
+    const bool halves = run % 2 == 0;
+    const size_t count = halves ? 16 : 256;
+    std::vector<uint8_t> indices(halves ? 128 : 256), opacity(1 + random.below(count));
+    std::generate(indices.begin(), indices.end(),
+                  [&] { return static_cast<uint8_t>(random.below(256)); });
+    std::generate(opacity.begin(), opacity.end(), [&] {
+      return static_cast<uint8_t>(random.below(4) == 0 ? 255 * random.below(2) : random.below(256));
+    });
+    std::vector<uint16_t> colors(count), numbers(count);
+    std::iota(numbers.begin(), numbers.end(), uint16_t(0));
+    std::generate(colors.begin(), colors.end(),
+                  [&] { return static_cast<uint16_t>(random.below(65536)); });
+    Texture texture{.log2_width = 4,
+                    .log2_height = 4,
+                    .indices = indices.data(),
+                    .bits = static_cast<uint8_t>(halves ? 4 : 8),
+                    .palette = {.colors = numbers}};
+    const Shape box = espp::render3d::make_box(V(1, 1, 1), {}, random(0.5f, 2)),
+                wall = espp::render3d::make_box(V(3, 3, 0.1f));
+    Scene scene{.camera = camera_at(random.vector(1) + V(0, 0, 5)),
+                .light = {.direction = random.vector(), .ambient = random(0, 1)}};
+    if (random.below(2) == 0)
+      scene.light.color = static_cast<uint16_t>(random.below(65536));
+    scene.things = {{.mesh = wall.mesh(),
+                     .frame = {.origin = V(0, 0, random(-2, 1))},
+                     .material = {.color = static_cast<uint16_t>(random.below(65536))}}};
+    const Deep below = draw_deep(scene);
+    const Blend blend = random.below(3) == 0 ? Blend::Add : Blend::Mix;
+    const float of_all = random.below(2) == 0 ? 1 : random(0.1f, 1);
+    scene.things.push_back({.mesh = box.mesh(),
+                            .frame = random.frame(V(0, 0, 0)),
+                            .material = {.texture = &texture, .lit = false}});
+    const Deep which = draw_deep(scene);
+    Material &material = scene.things.back().material;
+    material.lit = random.below(3) > 0;
+    texture.palette.colors = colors;
+    const Deep alone = draw_deep(scene);
+    CHECK(alone.depths == which.depths);
+    texture.palette.opacity = opacity;
+    material.blend = blend;
+    material.opacity = of_all;
+    const Deep picture = draw_deep(scene);
+    Layers expected(below);
+    expected.put(alone, blend, [&](size_t i) {
+      const size_t index = which.pixels[i];
+      const double part = index < opacity.size() ? std::round(opacity[index] * 32 / 255.0) / 32 : 1;
+      return part * std::round(double(of_all) * 32) / 32;
+    });
+    // (there is one loop for them, which rounds how bright they are, and where one pixel of the
+    // texture ends, a little differently)
+    CHECK(expected.wrong(picture, 1, 1 / 32.0) <= 5);
+    CHECK(picture.depths == below.depths);
+    layers += expected.layers();
+  }
+  CHECK(layers > 100000);
+}
+
+TEST_CASE("the panes of one thing go over each other, the furthest first") {
+  Random random(54);
+  for (int run = 0; run < 100; run++) {
+    CAPTURE(run);
+    // some panes one behind the other, in any order, each larger or smaller than the others
+    std::vector<float> places(2 + random.below(6));
+    for (size_t i = 0; i < places.size(); i++)
+      places[i] = -1 + 0.4f * static_cast<float>(i);
+    std::vector<size_t> order(places.size());
+    std::iota(order.begin(), order.end(), size_t(0));
+    for (size_t i = order.size(); i > 1; i--)
+      std::swap(order[i - 1], order[random.below(i)]);
+    std::vector<Shape> panes(places.size());
+    std::vector<std::vector<uint16_t>> colors(places.size());
+    for (size_t i = 0; i < panes.size(); i++) {
+      const float x = random(0.3f, 1.5f), y = random(0.3f, 1.5f), z = places[i];
+      for (const V &corner : {V(-x, y, z), V(-x, -y, z), V(x, -y, z), V(x, y, z)})
+        panes[i].vertices.push_back({.position = corner, .normal = V(0, 0, 1)});
+      panes[i].triangles = {0, 1, 2, 0, 2, 3};
+      colors[i].assign(4, static_cast<uint16_t>(random.below(65536)));
+    }
+    Shape all;
+    std::vector<uint16_t> all_colors;
+    for (const size_t i : order) {
+      const auto first = static_cast<uint16_t>(all.vertices.size());
+      all.vertices.insert(all.vertices.end(), panes[i].vertices.begin(), panes[i].vertices.end());
+      all_colors.insert(all_colors.end(), colors[i].begin(), colors[i].end());
+      for (const uint16_t corner : panes[i].triangles)
+        all.triangles.push_back(static_cast<uint16_t>(first + corner));
+    }
+    const float opacity = random(0.1f, 0.9f);
+    Scene scene{.camera = camera_at(random.vector(0.5f) + V(0, 0, 6))};
+    Layers expected(draw_deep(scene));
+    for (size_t i = 0; i < panes.size(); i++) {
+      scene.things = {{.mesh = Mesh::of(panes[i].vertices, panes[i].triangles, colors[i]),
+                       .material = {.lit = false}}};
+      expected.put(draw_deep(scene), Blend::Mix, [&](size_t) { return double(opacity); });
+    }
+    scene.things = {{.mesh = Mesh::of(all.vertices, all.triangles, all_colors),
+                     .material = {.lit = false,
+                                  .two_sided = random.below(2) == 0,
+                                  .blend = Blend::Mix,
+                                  .opacity = opacity}}};
+    CHECK(expected.wrong(draw_deep(scene), static_cast<int>(panes.size())) == 0);
+  }
+}
+
+TEST_CASE("colors are added exactly, and what is more than there can be is all of it") {
+  Random random(55);
+  const auto below = pattern(6, 6, 11), above = pattern(6, 6, 12);
+  const Texture under{below.data(), 6, 6}, over{above.data(), 6, 6};
+  // a pixel of the texture is one of the picture, or a few
+  const Shape square = espp::render3d::make_floor(1, 1);
+  Scene scene{.camera = Camera::looking(V(0, 4, 0), V(), V(0, 0, -1)),
+              .things = {{.mesh = square.mesh(), .material = {.texture = &under, .lit = false}}}};
+  scene.camera.field_of_view = 0.55f;
+  const Deep first = draw_deep(scene, 90, 90);
+  scene.things[0].material.texture = &over;
+  const Deep second = draw_deep(scene, 90, 90);
+  scene.things[0].material.texture = &under;
+  scene.things.push_back({.mesh = square.mesh(),
+                          .frame = {.origin = V(0, 0.003f, 0)},
+                          .material = {.texture = &over, .lit = false, .blend = Blend::Add}});
+  const Deep both = draw_deep(scene, 90, 90);
+  int seen = 0, wrong = 0, full = 0;
+  for (size_t i = 0; i < both.pixels.size(); i++) {
+    const uint16_t a = first.pixels[i], b = second.pixels[i], is = both.pixels[i];
+    if (a == kNothing || b == kNothing)
+      continue;
+    seen++;
+    const int r = std::min(red(a) + red(b), 31), g = std::min(green(a) + green(b), 63),
+              blue_of_both = std::min(blue(a) + blue(b), 31);
+    full += r == 31 || g == 63 || blue_of_both == 31;
+    wrong += is != (r << 11 | g << 5 | blue_of_both);
+  }
+  CHECK(seen > 5000);
+  CHECK(full > 2500);
+  CHECK(wrong < seen / 20); // (the upper one is a hair larger, so some pixels are of another one)
+}
+
+TEST_CASE("the far side of glass is behind its near side") {
+  Random random(53);
+  for (int run = 0; run < 200; run++) {
+    CAPTURE(run);
+    const Shape box =
+        random.below(2) == 0
+            ? espp::render3d::make_box(
+                  V(random(0.4f, 1.5f), random(0.4f, 1.5f), random(0.4f, 1.5f)))
+            : espp::render3d::make_ball(random(0.5f, 1.5f), {}, 6 + int(random.below(12)));
+    Shape inside = box; // the same, seen from the other side
+    for (size_t i = 0; i < inside.triangles.size(); i += 3)
+      std::swap(inside.triangles[i], inside.triangles[i + 1]);
+    std::vector<uint16_t> colors(box.vertices.size());
+    std::generate(colors.begin(), colors.end(),
+                  [&] { return static_cast<uint16_t>(random.below(65536)); });
+    const Frame frame = random.frame(V(0, 0, 0));
+    Scene scene{.camera = camera_at(random.vector(1) + V(0, 0, 5))};
+    const Deep below = draw_deep(scene);
+    Layers expected(below);
+    const double opacity = double(random(0.1f, 0.9f));
+    for (const Shape *shape : std::array<const Shape *, 2>{&inside, &box}) {
+      scene.things = {{.mesh = Mesh::of(shape->vertices, shape->triangles, colors),
+                       .frame = frame,
+                       .material = {.lit = false}}};
+      expected.put(draw_deep(scene), Blend::Mix, [&](size_t) { return opacity; });
+    }
+    scene.things[0].material = {.lit = false,
+                                .two_sided = true,
+                                .blend = Blend::Mix,
+                                .opacity = static_cast<float>(opacity)};
+    // (a few, where a triangle is right on the edge of what is seen from outside)
+    CHECK(expected.wrong(draw_deep(scene), 2) <= 3);
+    CHECK(expected.layers() > 50);
+  }
+}
+
+TEST_CASE("nothing, all of it, and what makes no sense, as opacity") {
+  const Room room(3);
+  const Scene &before = room.scene;
+  const Picture expected = draw(before);
+  const Shape ball = espp::render3d::make_ball(1);
+  Renderer renderer(config_of());
+  const auto with = [&](Blend blend, float opacity, uint16_t color = 0xffff) {
+    Scene scene = before;
+    scene.things.push_back(
+        {.mesh = ball.mesh(),
+         .frame = {.origin = before.camera.frame.origin + before.camera.frame.axes[2] * 3},
+         .material = {.color = color, .lit = false, .blend = blend, .opacity = opacity}});
+    return draw(scene);
+  };
+  for (const Blend blend : {Blend::Mix, Blend::Add}) {
+    for (const float opacity : {0.0f, -1.0f, 0.01f, kNan, -kInfinity}) { // (1/32 is the least)
+      CAPTURE(opacity);
+      CHECK(differing(with(blend, opacity), expected) == 0);
+      renderer.begin(before.camera);
+      CHECK(!renderer.draw(ball.mesh(), {}, {.blend = blend, .opacity = opacity}));
+    }
+    for (const float opacity : {1.0f, 2.0f, kInfinity})
+      CHECK(with(blend, opacity).at(40, 30) == 0xffff);
+  }
+  // all of it is as if it could not be seen through, and Material::opacity is only for the others
+  CHECK(differing(with(Blend::Mix, 1), with(Blend::Cover, 1)) == 0);
+  CHECK(differing(with(Blend::Cover, 0.2f), with(Blend::Cover, 1)) == 0);
+  CHECK(differing(with(Blend::Mix, 0.5f), with(Blend::Cover, 1)) > 100);
+  // black adds nothing, and half of white over black is gray
+  CHECK(differing(with(Blend::Add, 1, 0), expected) == 0);
+  Scene dark{.camera = before.camera};
+  dark.things = {{.mesh = ball.mesh(),
+                  .frame = {.origin = before.camera.frame.origin + before.camera.frame.axes[2] * 3},
+                  .material = {.lit = false, .blend = Blend::Mix, .opacity = 0.5f}}};
+  auto config = config_of();
+  config.background = 0;
+  CHECK(draw(dark, config).at(40, 30) == (15 << 11 | 31 << 5 | 15));
+  // over a picture that is there already
+  config.background.reset();
+  config.strip_height = config.height;
+  Renderer over(config);
+  std::vector<uint16_t> pixels(over.strip_pixels(), 0xf800), depths(over.strip_pixels());
+  over.begin(dark.camera);
+  CHECK(over.draw(dark.things[0].mesh, dark.things[0].frame, dark.things[0].material));
+  CHECK(over.render(0, pixels, depths));
+  CHECK(pixels[0] == 0xf800);
+  CHECK(pixels[30 * 80 + 40] == (31 << 11 | 31 << 5 | 15));
 }
 
 TEST_CASE("each vertex can have a color of its own") {

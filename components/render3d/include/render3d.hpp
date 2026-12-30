@@ -29,8 +29,9 @@ namespace render3d {
  * Light can have a color, and there can be lamps. That costs something for each vertex, and with a
  * texture also for each pixel on which a light falls that is not white or gray.
  *
- * What is nearer hides what is further away, whatever the order they are drawn in. Things that
- * reach out of the picture or behind the camera are cut off where they do.
+ * What is nearer hides what is further away, whatever the order they are drawn in, or it can be
+ * seen through: see Material::blend. Things that reach out of the picture or behind the camera are
+ * cut off where they do.
  *
  * It allocates only when it is made, and takes the memory that Config says, or what it is given.
  * What does not fit into that is left out, and counted in Counts::left_out.
@@ -162,8 +163,6 @@ private:
     std::array<detail::Number, 3> points{};
     uint8_t first{0}, last{0}; ///< the strips it is in
   };
-  /// What the pixels of a triangle are made of.
-  enum class Look : uint8_t { Colored, Textured };
   /// What a call of draw() put in.
   struct Batch {
     const uint16_t *colors{nullptr}; ///< the texture's own ones, or those of its palette
@@ -172,11 +171,13 @@ private:
     uint16_t opacities{0}; ///< how many of the palette's colors have one
     uint16_t left_out{0};  ///< a color that is
     bool transparent{false};
-    uint8_t bits{16}; ///< of a pixel of the texture: its color, or an index of 8 or 4
+    /// Of a pixel of the texture: its color, or an index of 8 or 4. Or 0 if there is no texture.
+    uint8_t bits{0};
     uint8_t log2_width{0}, log2_height{0};
-    Look look{Look::Colored};
+    Blend blend{Blend::Cover};
+    uint8_t weight{0}; ///< how much of its color there is, if it does not cover what is behind it
     uint8_t first{255}, last{0}; ///< the strips it is in
-    float nearest{0};            ///< how far away it is at the least
+    float nearest{0};            ///< how far away it is at the least, or its middle
     uint32_t triangles{0}, count{0};
   };
   struct Drawing; ///< what draw() works with
@@ -189,11 +190,14 @@ private:
   Point project(const Corner &from, float most_beside) const;
   void cut(const Drawing &drawing, const std::array<detail::Number, 3> &triangle);
   void put(const Drawing &drawing, const std::array<detail::Number, 3> &points);
+  void sort_triangles(Triangle *first, Triangle *last, bool two_sided) const;
   void fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const;
   template <bool kShaded>
   static void draw_colored(const Surface &surface, const Start &start, int count);
-  template <int kBits, detail::Shine kShine, bool kTransparent>
+  template <int kBits, detail::Shine kShine, detail::Holes kHoles>
   static void draw_textured(const Surface &surface, const Start &start, int left);
+  using DrawLine = void (*)(const Surface &surface, const Start &start, int count);
+  static void draw_over(const Surface &surface, const Start &start, int count);
 
   Config config_;
   bool valid_{false};
@@ -201,8 +205,10 @@ private:
   Point *points_{nullptr};
   Triangle *triangles_{nullptr};
   Batch *batches_{nullptr};
-  detail::Number *order_{nullptr}; ///< the batches, the nearest first
+  /// The batches: the nearest first, and then those that can be seen through, the furthest first.
+  detail::Number *order_{nullptr};
   size_t points_used_{0}, triangles_used_{0}, batches_used_{0};
+  size_t covering_{0}; ///< how many of the batches cannot be seen through
   Counts counts_{};
 
   bool seeing_{false}; ///< whether the camera is valid
