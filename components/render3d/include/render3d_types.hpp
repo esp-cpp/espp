@@ -33,6 +33,9 @@ inline constexpr bool kManyVertices = true;
 inline constexpr size_t kMostVertices = kManyVertices ? size_t(1) << 24 : 65536;
 
 namespace detail {
+/// The light on a texture: none that changes it, or as much of each color, or of each another.
+enum class Shine : uint8_t { Full, Gray, Colored };
+
 /// The number of a vertex in a picture.
 using Number = std::conditional_t<kManyVertices, uint32_t, uint16_t>;
 
@@ -220,6 +223,23 @@ struct Material {
 struct Light {
   Vector direction{0.4f, 0.8f, 0.45f}; ///< toward the light, of any length
   float ambient{0.35f};                ///< how bright what it does not reach is, 0 to 1
+  uint16_t color{0xffff};              ///< its color, RGB565: a gray is less of it, and 0 is none
+  uint16_t ambient_color{0xffff};      ///< and that of the light from all round
+};
+
+/// @brief A light at a place, such as a lamp, a fire or an explosion: all round it, and less the
+///        further away something is. There can be many of them.
+///
+/// What it adds is worked out at each vertex, as all light is. So what is near a lamp has to be of
+/// triangles that are not much larger than it reaches: see make_floor().
+///
+/// All light together makes a thing no brighter than it is in white light, as if it were not
+/// Material::lit. So by day a lamp is hardly seen.
+struct Lamp {
+  Vector position{};      ///< where it is, in the world
+  float reach{3};         ///< how far it shines: from there on there is nothing of it, > 0
+  uint16_t color{0xffff}; ///< its color, RGB565
+  float brightness{1};    ///< next to it, 1 as the light, or more: then it is seen further away
 };
 
 /// @brief Where the scene is seen from.

@@ -5,6 +5,10 @@ espp_add_component_test(render3d_host_test DOCTEST SOURCES render3d_host_test.cp
 espp_add_component_test(render3d_16_bit_host_test DOCTEST SOURCES render3d_host_test.cpp ../src/render3d.cpp
   TIMEOUT 300)
 target_compile_definitions(render3d_16_bit_host_test PRIVATE ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER)
+# And without the loops for the color of light on textures (../Kconfig).
+espp_add_component_test(render3d_gray_light_host_test DOCTEST SOURCES render3d_host_test.cpp ../src/render3d.cpp
+  TIMEOUT 300)
+target_compile_definitions(render3d_gray_light_host_test PRIVATE ESPP_RENDER3D_GRAY_LIGHT_ON_TEXTURES)
 # The room of the crates example (../crates_example), and how a finger moves what is in it.
 espp_add_component_test(crates_host_test
   DOCTEST

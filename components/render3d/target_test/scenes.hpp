@@ -63,7 +63,18 @@ Drawn draw_scene(uint32_t scene) {
   camera.furthest = camera.nearest * std::exp(number(3, 9));
   camera.field_of_view = number(0.3f, 2.4f);
   const Vector3f direction = vector(1);
-  renderer.begin(camera, {.direction = direction, .ambient = number(0, 1)});
+  Light light{.direction = direction, .ambient = number(0, 1)};
+  std::vector<Lamp> lamps;
+  if (one_of(2) == 0) { // light of any color, and lamps
+    light.color = color();
+    light.ambient_color = color();
+    for (int count = one_of(6); count > 0; count--)
+      lamps.push_back({.position = vector(camera.nearest * 20),
+                       .reach = camera.nearest * number(5, 60),
+                       .color = color(),
+                       .brightness = number(0.2f, 3)});
+  }
+  renderer.begin(camera, light, lamps);
   for (int things = 1 + one_of(4); things > 0; things--) {
     const float ahead = camera.nearest * std::exp(number(0.2f, 4));
     const float size = ahead * number(0.1f, 2.5f), repeats = std::exp(number(-3, 4));

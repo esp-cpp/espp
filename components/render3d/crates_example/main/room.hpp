@@ -37,6 +37,9 @@ public:
   std::optional<size_t> held() const {
     return held_ ? std::optional<size_t>(held_->body) : std::nullopt;
   }
+  /// Switch the light on or off. Without it the balls glow, each in its color.
+  void set_light(bool on) { is_light_ = on; }
+  bool is_light() const { return is_light_; }
   /// Let time go on.
   void step(float seconds);
   /// Push everything a little that way, each thing with another speed and spin. Where there is no
@@ -61,6 +64,8 @@ private:
 
   /// Which way a point of the picture is from the camera.
   Vector way_to(float x, float y) const;
+  /// The light of the balls in the dark.
+  std::array<espp::render3d::Lamp, kBalls> glows() const;
   /// Where the middle of what is held is to be.
   Vector place_of_held() const;
 
@@ -70,6 +75,10 @@ private:
   std::array<std::vector<uint16_t>, 2>
       inward_{}; ///< the triangles of the walls, and of floor and ceiling
   std::array<espp::render3d::Mesh, 2> room_meshes_{};
+  /// The same of small pieces, for the lamps: what is lit is worked out at the vertices.
+  std::array<espp::render3d::Shape, 2> fine_room_{};
+  std::array<espp::render3d::Mesh, 2> fine_room_meshes_{};
+  bool is_light_{true};
   espp::render3d::Camera camera_{};
   size_t next_ball_{0};
   std::optional<Held> held_{};

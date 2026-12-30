@@ -7,7 +7,29 @@ import espp._espp.collision
 import espp._espp.gltf
 import typing
 import typing_extensions
-__all__: list[str] = ['Camera', 'Counts', 'Mesh', 'Renderer', 'Texture', 'make_ball', 'make_box', 'make_capsule', 'make_floor', 'make_shape', 'rgb565']
+__all__: list[str] = ['Camera', 'Counts', 'Lamp', 'Mesh', 'Renderer', 'Texture', 'make_ball', 'make_box', 'make_capsule', 'make_floor', 'make_shape', 'rgb565']
+class Lamp:
+    """
+    A light at a place, such as a lamp or a fire: all round it, and less the further away something is.
+    """
+    def __init__(self, position: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, reach: typing.SupportsFloat | typing.SupportsIndex = 3.0, color: typing.SupportsInt | typing.SupportsIndex = 65535, brightness: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> None:
+        """
+        reach: from there on there is nothing of it. color: as rgb565() makes it. brightness: next to it, 1 as the light, or more. What is near one has to be of triangles that are not much larger than it reaches, as it is worked out at their corners.
+        """
+    def __repr__(self) -> str:
+        ...
+    @property
+    def brightness(self) -> float:
+        ...
+    @property
+    def color(self) -> int:
+        ...
+    @property
+    def position(self) -> tuple[float, float, float]:
+        ...
+    @property
+    def reach(self) -> float:
+        ...
 class Texture:
     """
     A picture to put on a mesh: a power of two pixels each way, up to 256, and it repeats.
@@ -137,9 +159,9 @@ class Renderer:
         """
         background: the color where there is nothing, or None, which is black here. swap_bytes: whether render() gives the high byte of a pixel first, as most displays want it.
         """
-    def begin(self, camera: Camera, *, light: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.4000000059604645, 0.800000011920929, 0.44999998807907104), ambient: typing.SupportsFloat | typing.SupportsIndex = 0.3499999940395355) -> None:
+    def begin(self, camera: Camera, *, light: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.4000000059604645, 0.800000011920929, 0.44999998807907104), ambient: typing.SupportsFloat | typing.SupportsIndex = 0.3499999940395355, light_color: typing.SupportsInt | typing.SupportsIndex = 65535, ambient_color: typing.SupportsInt | typing.SupportsIndex = 65535, lamps: collections.abc.Sequence[Lamp] = []) -> None:
         """
-        Begin a new picture. light: toward the light. ambient: how bright what it does not reach is, 0 to 1.
+        Begin a new picture. light: toward the light. ambient: how bright what it does not reach is, 0 to 1. light_color, ambient_color: of both, as rgb565() makes them. lamps: any number of Lamp, of which the first eight that reach a mesh count for it.
         """
     @typing.overload
     def draw(self, mesh: Mesh, frame: espp._espp.collision.Frame3f | None = None, *, texture: Texture | None = None, color: typing.SupportsInt | typing.SupportsIndex = 65535, lit: bool = True, two_sided: bool = False) -> bool:

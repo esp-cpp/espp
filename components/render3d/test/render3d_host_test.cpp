@@ -29,6 +29,7 @@ using espp::Quaternion;
 using espp::render3d::Camera;
 using espp::render3d::Frame;
 using espp::render3d::kMostVertices;
+using espp::render3d::Lamp;
 using espp::render3d::Light;
 using espp::render3d::Material;
 using espp::render3d::Mesh;
@@ -58,6 +59,11 @@ namespace {
 constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
 constexpr float kInfinity = std::numeric_limits<float>::infinity();
 constexpr uint16_t kNothing = 0x0821; // a background that nothing else has
+#if defined(ESPP_RENDER3D_GRAY_LIGHT_ON_TEXTURES)
+constexpr bool kColoredOnTextures = false;
+#else
+constexpr bool kColoredOnTextures = true;
+#endif
 
 struct Thing {
   Mesh mesh{};
@@ -68,6 +74,7 @@ struct Scene {
   Camera camera{};
   Light light{};
   std::vector<Thing> things{};
+  std::vector<Lamp> lamps{};
 };
 
 /// A whole picture, with a margin round its buffers that nothing may write to.
@@ -85,7 +92,7 @@ Picture draw(const Scene &scene, Renderer &renderer) {
   picture.pixels.resize(static_cast<size_t>(config.width * config.height));
   std::vector<uint16_t> pixels(renderer.strip_pixels() + 2 * kMargin, kMark), depths = pixels;
   const size_t allocated = g_allocations;
-  renderer.begin(scene.camera, scene.light);
+  renderer.begin(scene.camera, scene.light, scene.lamps);
   for (const auto &thing : scene.things)
     renderer.draw(thing.mesh, thing.frame, thing.material);
   bool good = true;
@@ -150,17 +157,38 @@ std::array<double, 3> channels(uint16_t c) {
 struct Facet {
   const Thing *thing{nullptr};
   std::array<const Vertex *, 3> vertices{};
-  std::array<D, 3> at{};            ///< its corners, x to the right, y down and z ahead
-  std::array<double, 3> bright{};   ///< and how much light falls on them
-  std::array<uint16_t, 3> colors{}; ///< without a texture
+  std::array<D, 3> at{}; ///< its corners, x to the right, y down and z ahead
+  std::array<std::array<double, 3>, 3> bright{}; ///< and how much red, green, blue falls on them
+  std::array<uint16_t, 3> colors{};              ///< without a texture
 };
+/// How much light falls on a place, of each color.
+std::array<double, 3> light_on(const Scene &scene, const D &place, const D &normal) {
+  const double ambient = std::clamp(double(scene.light.ambient), 0.0, 1.0),
+               facing = std::max(normal.dot(exact(scene.light.direction).normalized()), 0.0);
+  std::array<double, 3> all{};
+  for (size_t c = 0; c < 3; c++)
+    all[c] = channels(scene.light.ambient_color)[c] * ambient +
+             channels(scene.light.color)[c] * (1 - ambient) * std::min(facing, 1.0);
+  for (const Lamp &lamp : scene.lamps) {
+    const D way = exact(lamp.position) - place;
+    const double away = std::sqrt(way.magnitude_squared()), share = away / double(lamp.reach);
+    if (!(share < 1) || !(away > 0))
+      continue;
+    const double falls = double(lamp.brightness) * std::max(normal.dot(way) / away, 0.0) *
+                         std::pow(1 - share * share, 2);
+    for (size_t c = 0; c < 3; c++)
+      all[c] += channels(lamp.color)[c] * falls;
+  }
+  // (nothing is brighter than it is)
+  std::replace_if(
+      all.begin(), all.end(), [](double part) { return part > 1; }, 1.0);
+  return all;
+}
 std::vector<Facet> facets_of(const Scene &scene) {
   const auto turned = [](const Frame &f, const D &v) {
     return exact(f.axes[0]) * v.x() + exact(f.axes[1]) * v.y() + exact(f.axes[2]) * v.z();
   };
   const Frame &camera = scene.camera.frame;
-  const D toward = exact(scene.light.direction).normalized();
-  const double ambient = std::clamp(double(scene.light.ambient), 0.0, 1.0);
   std::vector<Facet> facets;
   for (const auto &thing : scene.things) {
     const auto &of = thing.mesh.triangles;
@@ -168,14 +196,14 @@ std::vector<Facet> facets_of(const Scene &scene) {
       Facet facet{.thing = &thing};
       for (size_t i = 0; i < 3; i++) {
         const Vertex &vertex = thing.mesh.vertices[of[t + i]];
-        const D way = exact(thing.frame.origin) + turned(thing.frame, exact(vertex.position)) -
-                      exact(camera.origin);
+        const D place = exact(thing.frame.origin) + turned(thing.frame, exact(vertex.position));
+        const D way = place - exact(camera.origin);
         facet.vertices[i] = &vertex;
         facet.at[i] = D(exact(camera.axes[0]).dot(way), exact(camera.axes[1]).dot(way),
                         exact(camera.axes[2]).dot(way));
-        const double facing = turned(thing.frame, exact(vertex.normal)).dot(toward);
-        facet.bright[i] =
-            thing.material.lit ? ambient + (1 - ambient) * std::clamp(facing, 0.0, 1.0) : 1.0;
+        facet.bright[i] = {1, 1, 1};
+        if (thing.material.lit)
+          facet.bright[i] = light_on(scene, place, turned(thing.frame, exact(vertex.normal)));
         facet.colors[i] =
             thing.mesh.colors.empty() ? thing.material.color : thing.mesh.colors[of[t + i]];
       }
@@ -235,9 +263,14 @@ std::vector<Seen> look(const std::vector<Facet> &facets, const Camera &camera, i
       const uint16_t color = texture->texels[y * static_cast<size_t>(texture->width()) + x];
       if (texture->transparent && color == *texture->transparent)
         continue;
-      const auto light = even(bright[0], bright[1], bright[2]);
       const auto full = channels(color);
       for (size_t i = 0; i < 3; i++) { // (and how bright is one of 1/32 to 32/32)
+        const auto most = [&](size_t corner) {
+          const auto &[red, green, blue] = bright[corner];
+          const double gray = 0.299 * red + 0.587 * green + 0.114 * blue;
+          return kColoredOnTextures ? bright[corner][i] : gray;
+        };
+        const auto light = even(most(0), most(1), most(2));
         seen.low[i] = full[i] * (light[0] - 1 / 32.0);
         seen.high[i] = full[i] * (light[1] + 1 / 32.0);
       }
@@ -245,8 +278,8 @@ std::vector<Seen> look(const std::vector<Facet> &facets, const Camera &camera, i
       const std::array full{channels(facet.colors[0]), channels(facet.colors[1]),
                             channels(facet.colors[2])};
       for (size_t i = 0; i < 3; i++) {
-        const auto from_to =
-            even(full[0][i] * bright[0], full[1][i] * bright[1], full[2][i] * bright[2]);
+        const auto at = [&](size_t corner) { return full[corner][i] * bright[corner][i]; };
+        const auto from_to = even(at(0), at(1), at(2));
         seen.low[i] = from_to[0];
         seen.high[i] = from_to[1];
       }
@@ -415,7 +448,7 @@ TEST_CASE("random scenes are what the judge sees") {
   const auto small = pattern(3, 2), large = pattern(5, 6), leaf = pattern(4, 4, 9);
   const Texture textures[] = {{small.data(), 3, 2}, {large.data(), 5, 6}, {leaf.data(), 4, 4}};
   int seen = 0, wrong = 0;
-  for (uint32_t seed = 0; seed < 40; seed++) {
+  for (uint32_t seed = 0; seed < 80; seed++) {
     Random random(seed);
     std::vector<Shape> shapes;
     std::vector<std::vector<uint16_t>> colors;
@@ -425,6 +458,17 @@ TEST_CASE("random scenes are what the judge sees") {
     cut_out.reserve(16);
     Scene scene{.camera = camera_at(random.vector(3) + V(0, 0, 5), random.vector()),
                 .light = {.direction = random.vector(), .ambient = random(0, 1)}};
+    if (seed % 2 == 1) { // light of any color, and lamps
+      const auto color = [&] { return static_cast<uint16_t>(random.below(65536)); };
+      scene.light.color = color();
+      scene.light.ambient_color = color();
+      scene.light.ambient *= random(0, 1);
+      for (size_t i = random.below(Renderer::kMostLamps + 1); i > 0; i--)
+        scene.lamps.push_back({.position = random.vector(3),
+                               .reach = random(0.5f, 6),
+                               .color = color(),
+                               .brightness = random(0.2f, 3)});
+    }
     scene.camera.field_of_view = random(0.3f, 2.2f);
     scene.camera.nearest = random(0.05f, 1);
     if (random.below(3) == 0)
@@ -489,8 +533,9 @@ TEST_CASE("random scenes are what the judge sees") {
     wrong += judged.wrong;
     seen += judged.seen;
   }
-  CHECK(seen > 40000);
+  CHECK(seen > 80000);
   CHECK(wrong < seen / 3000);
+  MESSAGE(wrong << " of " << seen << " pixels are not what the judge sees");
 }
 
 namespace {
@@ -823,6 +868,12 @@ TEST_CASE("a texture with a palette is the same as one with those colors") {
                             .material = {.texture = &own,
                                          .lit = random.below(2) == 0,
                                          .two_sided = random.below(2) == 0}}}};
+    if (random.below(2) == 0) {
+      scene.light.color = static_cast<uint16_t>(random.below(65536));
+      scene.lamps.push_back({.position = random.vector(3),
+                             .reach = random(1, 8),
+                             .color = static_cast<uint16_t>(random.below(65536))});
+    }
     const auto config = config_of(80, 60, 1 + static_cast<int>(random.below(60)));
     const auto expected = draw(scene, config);
     scene.things[0].material.texture = &indexed;
@@ -833,6 +884,337 @@ TEST_CASE("a texture with a palette is the same as one with those colors") {
   }
   CHECK(seen > 1000);
   CHECK(with_holes > 400);
+}
+
+namespace {
+/// A floor of small pieces, seen from above: x is to the right in the picture and z down, and
+/// (0, 0) is in its middle.
+struct Below {
+  Shape floor = espp::render3d::make_floor(4, 4, 1, 32);
+  std::vector<uint16_t> white = std::vector<uint16_t>(1, 0xffff);
+  Texture texture{white.data(), 0, 0};
+  Scene scene{.light = {.direction = V(0, 1, 0), .ambient = 0, .color = 0}};
+  Below() {
+    scene.camera = Camera::looking(V(0, 10, 0), V(), V(0, 0, -1));
+    scene.camera.field_of_view = 0.6f; // 6.19 of it from the top to the bottom
+    scene.things = {{.mesh = floor.mesh(), .material = {.texture = &texture}}};
+  }
+  Picture picture() const { return draw(scene, config_of(160, 120, 40)); }
+};
+int red(uint16_t color) { return color >> 11; }
+int green(uint16_t color) { return color >> 5 & 63; }
+int blue(uint16_t color) { return color & 31; }
+/// The pixel at a place on that floor.
+uint16_t at_place(const Picture &picture, float x, float z) {
+  const float scale = 60 / (10 * std::tan(0.3f));
+  return picture.at(static_cast<int>(80 + x * scale), static_cast<int>(60 + z * scale));
+}
+} // namespace
+
+TEST_CASE("a lamp shines all round it, as far as it reaches") {
+  Below below;
+  for (const bool textured : {true, false}) {
+    CAPTURE(textured);
+    below.scene.things[0].material.texture = textured ? &below.texture : nullptr;
+    const int none = textured ? 1 : 0; // (a texture is never all dark)
+    below.scene.lamps.clear();
+    const auto dark = below.picture();
+    CHECK(red(dark.at(80, 60)) <= none);
+    below.scene.lamps = {{.position = V(1, 1, -0.5f), .reach = 2.5f}};
+    auto picture = below.picture();
+    // the brightest right below it, less the further away, and the same all round it
+    int last = 32;
+    for (const float away : {0.0f, 0.5f, 1.0f, 1.5f, 2.0f}) {
+      CAPTURE(away);
+      const int here = red(at_place(picture, 1 - away, -0.5f));
+      CHECK(here < last);
+      CHECK(std::abs(red(at_place(picture, 1, -0.5f + away)) - here) <= 1);
+      last = here;
+      // (1 / the distance for how it falls on the floor, times how much is left there)
+      const float squared = 1 + away * away, left = 1 - squared / 6.25f;
+      const float falls = std::max(left, 0.0f) * std::max(left, 0.0f) / std::sqrt(squared);
+      CHECK(std::abs(static_cast<float>(here) - 31 * falls) <= 1.6f);
+      if (!textured) // (that is only as exact as 1/32)
+        CHECK(std::abs(static_cast<float>(green(at_place(picture, 1 - away, -0.5f))) -
+                       63 * falls) <= 1.3f);
+    }
+    // it reaches 2.29 to each side on the floor, and beyond that there is nothing of it
+    CHECK(red(at_place(picture, -1.4f, -0.5f)) <= none);
+    CHECK(red(at_place(picture, -3, 2)) <= none);
+    // one that is twice as bright, and one below the floor
+    const int once = red(at_place(picture, 0, -0.5f));
+    below.scene.lamps[0].brightness = 2;
+    CHECK(std::abs(red(at_place(below.picture(), 0, -0.5f)) - 2 * once) <= 2);
+    below.scene.lamps[0].brightness = 100; // (brighter than white it does not get)
+    CHECK(at_place(below.picture(), 1, -0.5f) == 0xffff);
+    below.scene.lamps[0] = {.position = V(1, -1, -0.5f), .reach = 2.5f};
+    CHECK(differing(below.picture(), dark) == 0);
+    // what is not lit is as it is
+    below.scene.lamps[0].position = V(0, 1, 0);
+    below.scene.things[0].material.lit = false;
+    picture = below.picture();
+    CHECK(picture.at(80, 60) == 0xffff);
+    CHECK(at_place(picture, 2, 2) == 0xffff);
+    below.scene.things[0].material.lit = true;
+  }
+}
+
+TEST_CASE("light has a color") {
+  Below below;
+  for (const bool textured : {true, false}) {
+    CAPTURE(textured);
+    if (textured && !kColoredOnTextures)
+      continue;
+    below.scene.things[0].material.texture = textured ? &below.texture : nullptr;
+    const auto seen = [&] { return below.picture().at(80, 60); };
+    const auto near = [&](uint16_t color, int r, int g, int b) {
+      CAPTURE(color);
+      CHECK(std::abs(red(color) - r) <= 1);
+      CHECK(std::abs(green(color) - g) <= 2);
+      CHECK(std::abs(blue(color) - b) <= 1);
+    };
+    below.scene.lamps.clear();
+    below.scene.light = {.direction = V(0, 1, 0), .ambient = 0, .color = rgb565(255, 128, 0)};
+    near(seen(), 31, 32, 0);
+    below.scene.light.color = rgb565(255, 255, 0);
+    near(seen(), 31, 63, 0);
+    below.scene.light.color = rgb565(0, 255, 255);
+    near(seen(), 0, 63, 31);
+    below.scene.light.color = rgb565(255, 0, 255);
+    near(seen(), 31, 0, 31);
+    below.scene.light = {
+        .direction = V(0, -1, 0), .ambient = 1, .ambient_color = rgb565(64, 0, 255)};
+    near(seen(), 8, 0, 31);
+    // half of each: what is from all round, and what is from above
+    below.scene.light = {.direction = V(0, 1, 0),
+                         .ambient = 0.5f,
+                         .color = rgb565(255, 0, 0),
+                         .ambient_color = rgb565(0, 0, 255)};
+    near(seen(), 16, 0, 16);
+    // and lamps, whose colors add up
+    below.scene.light = {.ambient = 0, .color = 0};
+    below.scene.lamps = {{.position = V(-1.5f, 1, 0), .color = rgb565(255, 0, 0)},
+                         {.position = V(1.5f, 1, 0), .color = rgb565(0, 255, 0)}};
+    const auto picture = below.picture();
+    const auto left = at_place(picture, -2.5f, 0), middle = at_place(picture, 0, 0),
+               right = at_place(picture, 2.5f, 0);
+    CHECK(red(left) > 10);
+    CHECK(green(left) <= 2);
+    CHECK(green(right) > 20);
+    CHECK(red(right) <= 1);
+    CHECK(red(middle) > 4);
+    CHECK(std::abs(2 * red(middle) - green(middle)) <= 3);
+    CHECK(blue(middle) <= 1);
+  }
+}
+
+TEST_CASE("the first lamps that reach a thing count for it") {
+  // Two halves of a floor. Around one of them there are many lamps, and for each half those that do
+  // not reach it are as if they were not there
+  Below below;
+  const Shape half = espp::render3d::make_floor(1, 1, 1, 8);
+  below.scene.things = {
+      {.mesh = half.mesh(), .frame = {.origin = V(-2, 0, 0)}, .material = {.color = 0xffff}},
+      {.mesh = half.mesh(), .frame = {.origin = V(2, 0, 0)}, .material = {.color = 0xffff}}};
+  const Lamp left{.position = V(-2, 1, 0), .reach = 2, .color = 0x001f},
+      right{.position = V(2, 1, 0), .reach = 2, .color = 0x001f};
+  below.scene.lamps = {left, right};
+  const auto expected = below.picture();
+  CHECK(blue(at_place(expected, -2, 0)) > 10);
+  CHECK(blue(at_place(expected, 2, 0)) > 10);
+  below.scene.lamps.clear();
+  for (size_t i = 0; i < 3 * Renderer::kMostLamps; i++)
+    below.scene.lamps.push_back({.position = V(2, 1, 20), .reach = 2, .color = 0xf800});
+  below.scene.lamps.push_back(left);
+  below.scene.lamps.push_back(right);
+  CHECK(differing(below.picture(), expected) == 0);
+  // as many as count reach the right one before its own, and add nothing: that one is left out
+  below.scene.lamps = {left};
+  for (size_t i = 0; i < Renderer::kMostLamps; i++)
+    below.scene.lamps.push_back({.position = V(2, -1, 0), .reach = 2, .color = 0xf800});
+  below.scene.lamps.push_back(right);
+  const auto crowded = below.picture();
+  CHECK(at_place(crowded, -2, 0) == at_place(expected, -2, 0));
+  CHECK(at_place(crowded, 2, 0) == 0);
+  below.scene.lamps.erase(below.scene.lamps.begin() + 1); // one less, and it counts
+  CHECK(differing(below.picture(), expected) == 0);
+  // what counts is where the thing is, and not where its frame has its origin
+  const Shape beside = espp::render3d::make_floor(1, 1, 1, 8);
+  Shape moved = beside;
+  for (auto &vertex : moved.vertices)
+    vertex.position = vertex.position + V(7, 0, 3);
+  below.scene.things[0] = {.mesh = moved.mesh(),
+                           .frame = Frame::from(V(-2 - 3, 0, 7), // (which a quarter turn undoes)
+                                                Quaternion<float>::from_axis_angle(
+                                                    V(0, 1, 0), std::numbers::pi_v<float> / 2)),
+                           .material = {.color = 0xffff}};
+  below.scene.lamps = {left, right};
+  auto picture = below.picture();
+  int unlike =
+      0; // (its small pieces are cut in two the other way, which makes a little difference)
+  for (size_t i = 0; i < picture.pixels.size(); i++)
+    unlike += std::abs(blue(picture.pixels[i]) - blue(expected.pixels[i])) > 2 ? 1 : 0;
+  CHECK(unlike < 10);
+  CHECK(at_place(picture, -2, 0) == at_place(expected, -2, 0));
+  below.scene.things[0] = {
+      .mesh = half.mesh(), .frame = {.origin = V(-2, 0, 0)}, .material = {.color = 0xffff}};
+  // lamps that make no sense are as if they were not there
+  below.scene.lamps = {left, right};
+  for (const Lamp &bad :
+       {Lamp{.position = V(-2, 1, 0), .reach = 0}, Lamp{.position = V(-2, 1, 0), .reach = -3},
+        Lamp{.position = V(-2, 1, 0), .reach = kNan}, Lamp{.position = V(-2, kNan, 0)},
+        Lamp{.position = V(kInfinity, 1, 0)}, Lamp{.position = V(-2, 1, 0), .brightness = 0},
+        Lamp{.position = V(-2, 1, 0), .brightness = -2},
+        Lamp{.position = V(-2, 1, 0), .brightness = kNan},
+        Lamp{.position = V(-2, 0, 0), .reach = 1e-30f},
+        Lamp{.position = V(-2, 1, 0), .color = 0}}) {
+    below.scene.lamps.insert(below.scene.lamps.begin(), bad);
+    CHECK(differing(below.picture(), expected) == 0);
+    below.scene.lamps.erase(below.scene.lamps.begin());
+  }
+  // one that reaches for ever, and one that is right on a vertex, do no harm
+  below.scene.lamps = {{.position = V(-2, 1, 0), .reach = kInfinity},
+                       {.position = V(-2, 0, 0)},
+                       {.position = V(2, 1, 0), .reach = 1e30f}};
+  below.picture();
+  // nor does one that is endlessly bright: it takes nothing from the others
+  below.scene.lamps = {
+      left, right, {.position = V(-2, 1, 0), .color = 0xf800, .brightness = kInfinity}};
+  const auto red_as_well = below.picture();
+  CHECK(red(at_place(red_as_well, -2, 0)) == 31);
+  CHECK(blue(at_place(red_as_well, -2, 0)) == blue(at_place(expected, -2, 0)));
+}
+
+TEST_CASE("a texture and a color look the same in any light") {
+  if (!kColoredOnTextures)
+    return;
+  Random random(43);
+  Below below;
+  for (int run = 0; run < 60; run++) {
+    CAPTURE(run);
+    const auto color = [&] { return static_cast<uint16_t>(random.below(65536)); };
+    const uint16_t own = color();
+    const Texture texture{&own, 0, 0};
+    below.scene.light = {.direction = random.vector(),
+                         .ambient = random(0, 1),
+                         .color = random.below(3) == 0 ? uint16_t(0xffff) : color(),
+                         .ambient_color = random.below(3) == 0 ? uint16_t(0xffff) : color()};
+    below.scene.lamps.clear();
+    for (size_t i = random.below(5); i > 0; i--)
+      below.scene.lamps.push_back({.position = random.vector(3) + V(0, 1, 0),
+                                   .reach = random(1, 9),
+                                   .color = color(),
+                                   .brightness = random(0.2f, 5)});
+    below.scene.things[0].material = {.color = own};
+    const auto plain = below.picture();
+    below.scene.things[0].material = {.texture = &texture};
+    const auto textured = below.picture();
+    int unlike = 0;
+    for (size_t i = 0; i < plain.pixels.size(); i++) {
+      const uint16_t a = plain.pixels[i], b = textured.pixels[i];
+      unlike += std::abs(red(a) - red(b)) > 1 || std::abs(green(a) - green(b)) > 3 ||
+                std::abs(blue(a) - blue(b)) > 1;
+    }
+    CHECK(unlike == 0);
+  }
+}
+
+TEST_CASE("gray light leaves a texture its colors") {
+  Below below;
+  below.scene.things[0].material.texture = &below.texture; // (a white one)
+  for (int gray = 0; gray < 256; gray++) {
+    CAPTURE(gray);
+    const auto part = static_cast<uint8_t>(gray);
+    below.scene.light.color = rgb565(part, part, part);
+    const uint16_t pixel = below.picture().at(80, 60);
+    // each of its colors is as many of 32 parts of it as the others
+    bool same = false;
+    for (int bright = 1; bright <= 32; bright++)
+      same = same || (red(pixel) == 31 * bright / 32 && green(pixel) == 63 * bright / 32 &&
+                      blue(pixel) == 31 * bright / 32);
+    CHECK(same);
+    CHECK(std::abs(green(pixel) - 63 * gray / 255) <= 3);
+  }
+}
+
+TEST_CASE("colored light on a texture runs evenly, also where it is brightest and darkest") {
+  if (!kColoredOnTextures)
+    return;
+  // How bright each color is goes along a line in one number for all three. So none of them may run
+  // over into the next one: a triangle all over the picture, from any light to any other, and to
+  // all of it and none
+  Random random(41);
+  const std::vector<uint16_t> white(1, 0xffff);
+  const Texture texture{white.data(), 0, 0};
+  constexpr int kWidth = 240, kHeight = 6;
+  const Camera camera = camera_at(V(0, 0, 3));
+  const float high = 3 * std::tan(camera.field_of_view / 2), wide = high * kWidth / kHeight;
+  size_t wrong = 0, steep = 0;
+  for (int run = 0; run < 1000; run++) {
+    CAPTURE(run);
+    // three lights, each of which one of the corners can turn to by its normal
+    const std::array<V, 3> corners{V(-wide, random() * high, 0), V(wide, -high, 0),
+                                   V(random() * wide, 2 * high, 0)};
+    Shape shape;
+    std::array<std::array<double, 3>, 3> light{};
+    for (size_t k = 0; k < 3; k++) {
+      shape.vertices.push_back({.position = corners[k], .normal = V(0, 0, 1)});
+      shape.triangles.push_back(static_cast<uint16_t>(k));
+    }
+    // a lamp next to each corner, which reaches no other
+    Scene scene{.camera = camera, .light = {.ambient = 0, .color = 0}};
+    scene.camera.furthest = 1000;
+    for (size_t k = 0; k < 3; k++) {
+      std::array<uint8_t, 3> color{};
+      for (size_t c = 0; c < 3; c++) {
+        const size_t kind = random.below(4);
+        const auto little = static_cast<uint8_t>(random.below(24));
+        color[c] = static_cast<uint8_t>(kind == 0   ? little
+                                        : kind == 1 ? 255 - little
+                                                    : random.below(256));
+      }
+      // (some are white, so that the light of a triangle has a color only at one or two corners)
+      const uint16_t packed =
+          random.below(3) == 0 ? uint16_t(0xffff) : rgb565(color[0], color[1], color[2]);
+      const float reach = 0.5f;
+      scene.lamps.push_back({.position = corners[k] + V(0, 0, 0.05f),
+                             .reach = reach,
+                             .color = packed,
+                             .brightness = 1 / ((1 - 0.01f) * (1 - 0.01f))});
+      for (size_t c = 0; c < 3; c++)
+        light[k][c] = channels(packed)[c];
+    }
+    scene.things = {{.mesh = shape.mesh(), .material = {.texture = &texture, .two_sided = true}}};
+    const auto picture = draw(scene, config_of(kWidth, kHeight, kHeight));
+    // where the middle of a pixel is between the corners
+    const auto &[a, b, c] = corners;
+    const double area = double(b.x() - a.x()) * double(c.y() - a.y()) -
+                        double(c.x() - a.x()) * double(b.y() - a.y());
+    for (int y = 0; y < kHeight; y++) {
+      for (int x = 0; x < kWidth; x++) {
+        const uint16_t pixel = picture.at(x, y);
+        if (pixel == kNothing)
+          continue;
+        const double px = ((x + 0.5) / kWidth * 2 - 1) * double(wide),
+                     py = (1 - (y + 0.5) / kHeight * 2) * double(high);
+        const double of_b = ((px - double(a.x())) * double(c.y() - a.y()) -
+                             double(c.x() - a.x()) * (py - double(a.y()))) /
+                            area,
+                     of_c = (double(b.x() - a.x()) * (py - double(a.y())) -
+                             (px - double(a.x())) * double(b.y() - a.y())) /
+                            area;
+        const std::array<int, 3> is{red(pixel), green(pixel) / 2, blue(pixel)};
+        for (size_t k = 0; k < 3; k++) {
+          const double want = 31 * (light[0][k] + (light[1][k] - light[0][k]) * of_b +
+                                    (light[2][k] - light[0][k]) * of_c);
+          wrong += std::abs(is[k] - want) > 1.6 ? 1 : 0;
+          steep += std::abs(light[0][k] - light[1][k]) > 0.5 ? 1 : 0;
+        }
+      }
+    }
+    REQUIRE(wrong == 0);
+  }
+  CHECK(steep > 50000);
 }
 
 TEST_CASE("each vertex can have a color of its own") {
@@ -879,7 +1261,7 @@ TEST_CASE("the display's byte order, and a picture that is drawn on") {
   std::vector<uint16_t> pixels(75 * 50), depths(75 * 50);
   for (size_t i = 0; i < pixels.size(); i++)
     pixels[i] = static_cast<uint16_t>(i);
-  renderer.begin(scene.camera, scene.light);
+  renderer.begin(scene.camera, scene.light, scene.lamps);
   for (const auto &thing : scene.things)
     renderer.draw(thing.mesh, thing.frame, thing.material);
   REQUIRE(renderer.render(0, pixels, depths));

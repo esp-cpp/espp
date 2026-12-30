@@ -15,6 +15,7 @@ and each can go to the display as soon as it is done.
 - [Render3D Component](#render3d-component)
   - [A picture](#a-picture)
   - [Things](#things)
+  - [Light](#light)
   - [Where they are](#where-they-are)
   - [On a display](#on-a-display)
   - [On two cores](#on-two-cores)
@@ -43,8 +44,8 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 }
 ```
 
-- **`begin()`** takes the `Camera` (where it is, how wide it sees, how near and how far)
-  and the `Light` (a direction, and how bright it is where that does not reach).
+- **`begin()`** takes the `Camera` (where it is, how wide it sees, how near and how far),
+  the `Light` (a direction, and how bright it is where that does not reach) and [lamps](#light).
 - **`draw()`** puts a thing into the picture. The order does not matter: what is nearer
   hides what is behind it. What is out of view is left out at once.
 - **`render()`** makes one strip, in RGB565. `Config::swap_bytes` gives the pixels the
@@ -74,6 +75,30 @@ it looks like is its `Material`: a `Texture`, one color, or a color for each ver
 `render3d_shapes.hpp` makes simple ones: `make_box()`, `make_ball()`, `make_capsule()` and
 `make_floor()`. `make_shape()` makes what a `Box`, a `Ball` or a `Capsule` of the
 [`collision`](../collision) component looks like.
+
+## Light
+
+There is one `Light` from far away, such as the sun, and some from all round. Both can have a color. And there can
+be any number of `Lamp`, each at a place, with a color and as far as it reaches:
+
+```cpp
+const std::array<Lamp, 2> lamps{
+    {{.position = Vector(-1, 1, 0), .reach = 3, .color = rgb565(255, 60, 40)},
+     {.position = fire, .reach = 2 + flicker, .color = rgb565(255, 160, 40), .brightness = 2}}};
+renderer.begin(camera, {.direction = moon, .ambient = 0.3f, .color = rgb565(120, 140, 255)}, lamps);
+```
+
+![A dark room in which four balls glow](./crates_example/dark.png)
+
+- **Small triangles near a lamp.** How bright something is is worked out at the vertices, and goes evenly from
+  one to the next. A lamp over the middle of a large triangle is not seen on it. `make_floor()` takes `pieces` for that.
+- **Up to 8 lamps for each thing** (`Renderer::kMostLamps`): the first ones that reach it. There can be many more in the
+  scene, and those that do not reach a thing cost it next to nothing.
+- **The lamps are looked at until the last `draw()`,** so they have to be there until then.
+- **A lamp shines through walls,** as there are no shadows. It cannot be seen itself: draw something there that is not
+  `lit`.
+- **Nothing gets brighter than its own color,** which is how it looks if it is not `lit`. So lamps are for the dark: where
+  the light is full already they add nothing. A `brightness` of more than 1 makes a lamp shine further.
 
 ## Where they are
 
@@ -157,6 +182,16 @@ external memory, until its last strip is made:
 A large one can be faster with it, as more of it is in the cache. If some colors are left out that takes 3 to 7 ms
 more, with a palette or without.
 
+**Light** is worked out for each vertex: a lamp takes 0.3 ms for 1000 of those that it reaches. Without a texture its
+color costs nothing more. On a texture the three colors have to be made darker one by one, on those triangles on which
+the light is not white or gray. For a wall with a texture of 64 x 64 all over the picture, on one core:
+
+| light | RGB565 | 8 bits | 4 bits |
+|---|---|---|---|
+| none that counts (`lit = false`) | 8.9 ms | 9.6 ms | 11.2 ms |
+| white | 13.0 ms | 14.3 ms | 16.3 ms |
+| with a color | 17.6 ms | 18.3 ms | 20.0 ms |
+
 Giving the pixels to the display the other way round (`Config::swap_bytes`) takes 0.1 ms with
 the vector instructions of an ESP32-S3, and 2 ms on one core without them.
 
@@ -167,7 +202,8 @@ part of the picture changes it helps a lot to send [no more than that](#on-a-dis
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
 for each triangle and 38 for each thing in view. `render()` takes about 1 KB of stack.
-**Flash:** 13 KB on an ESP32 or ESP32-S3.
+**Flash:** 18 KB on an ESP32 or ESP32-S3. `CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 4 KB of that: light has no
+color on textures then, but still on everything else.
 
 What makes a difference:
 
@@ -203,7 +239,7 @@ would do, define `ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER` for all that is compile
 
 ## What it does not do
 
-- **No shadows, mirrors or fog,** one light, and nothing half transparent.
+- **No shadows, mirrors or fog,** and nothing half transparent.
 - **Light and the colors of vertices** go evenly over the picture from corner to corner, and not
   over the surface as a texture does. On a large triangle that reaches far ahead they are in the
   wrong place: make it of smaller ones.
@@ -248,6 +284,9 @@ A `Texture` takes pixels of four bytes, as `png.decode()` gives them, or with `p
 which have four bytes each (there can be fewer than its bits can say). `with_palette()` is the same texture in
 other colors.
 
+`begin()` takes `lamps=[render3d.Lamp((0, 1, 0), reach=3, color=render3d.rgb565(255, 60, 40))]`, and `light_color` and
+`ambient_color`.
+
 `picture()` makes use of several threads by itself, and other threads of Python go on meanwhile. For a
 large scene give the renderer room: `render3d.Renderer(1920, 1080, max_vertices=2_000_000,
 max_triangles=1_000_000, max_meshes=50_000)`. `renderer.counts.left_out` is 0 if it was enough.
@@ -258,4 +297,5 @@ The [example](./example) draws the scene above, tells how long that takes on one
 two, and prints the picture as text, so that it runs on any board.
 
 The [crates example](./crates_example) is a room full of crates and balls on an ESP32-S3-BOX-3:
-tilt it, and they tumble to where down is now, and touch it to throw a ball in.
+tilt it, and they tumble to where down is now, and touch it to throw a ball in. Switch the light off, and the
+balls glow.

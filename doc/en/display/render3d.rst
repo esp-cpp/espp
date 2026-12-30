@@ -15,6 +15,8 @@ each can go to the display as soon as it is done.
 * `Mesh`, `Vertex`, `Material` and `Texture` are what a thing is: triangles, which can
   stay in flash, with a texture, one color, or a color for each vertex.
   A `Texture` with a `Palette` takes a half or a quarter of the memory.
+* `Light` comes from far away and from all round, and any number of `Lamp` shine at a place,
+  each with a color.
 * `Shape`: a box, a ball, a bar with round ends or a floor, and what a shape of the
   :doc:`collision <../math/collision>` component looks like.
 * `Frame` is where a thing is. It is the one that `collision` uses, so what is drawn at

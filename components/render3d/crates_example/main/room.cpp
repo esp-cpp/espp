@@ -56,6 +56,42 @@ constexpr render3d::Texture kWoodTexture{kWood.data(), 5, 5}, kBrickTexture{kBri
     kTileTexture{kTiles.data(), 5, 5};
 constexpr std::array<uint16_t, Room::kBalls> kColors{color(230, 70, 60), color(70, 160, 230),
                                                      color(240, 190, 50), color(110, 200, 100)};
+/// What light they give when they glow, which is stronger than they look.
+constexpr std::array<uint16_t, Room::kBalls> kGlows{color(255, 60, 40), color(40, 120, 255),
+                                                    color(255, 190, 40), color(60, 255, 80)};
+
+/// One side of the room, seen from inside, of small squares.
+/// @param axis Which way it is from the middle of the room, and `side` is 1 or -1.
+void add_side(render3d::Shape &shape, size_t axis, float side) {
+  constexpr int kPieces = 8;
+  const size_t across = (axis + 1) % 3, up = (axis + 2) % 3;
+  const auto first = static_cast<uint16_t>(shape.vertices.size());
+  for (int j = 0; j <= kPieces; j++) {
+    for (int i = 0; i <= kPieces; i++) {
+      const float a = static_cast<float>(i) / kPieces, b = static_cast<float>(j) / kPieces;
+      // (on the sides along x it is y that goes across, and the bricks are to lie on each other)
+      render3d::Vertex vertex{.u = 3 * (axis == 0 ? b : a), .v = 3 * (1 - (axis == 0 ? a : b))};
+      vertex.position[axis] = side * kHalf[axis];
+      vertex.position[across] = (2 * a - 1) * kHalf[across];
+      vertex.position[up] = (2 * b - 1) * kHalf[up];
+      vertex.position = vertex.position + Vector(0, kHalf.y(), 0);
+      vertex.normal[axis] = -side;
+      shape.vertices.push_back(vertex);
+    }
+  }
+  for (int j = 0; j < kPieces; j++) {
+    for (int i = 0; i < kPieces; i++) {
+      const auto a = static_cast<uint16_t>(first + j * (kPieces + 1) + i),
+                 c = static_cast<uint16_t>(a + kPieces + 1);
+      const auto b = static_cast<uint16_t>(a + 1), d = static_cast<uint16_t>(c + 1);
+      // counter-clockwise from inside
+      if (side < 0)
+        shape.triangles.insert(shape.triangles.end(), {a, b, d, a, d, c});
+      else
+        shape.triangles.insert(shape.triangles.end(), {a, d, b, a, c, d});
+    }
+  }
+}
 } // namespace
 
 Room::Room()
@@ -114,19 +150,45 @@ Room::Room()
   }
   for (size_t i = 0; i < 2; i++)
     room_meshes_[i] = render3d::Mesh::of(room_.vertices, inward_[i]);
+  // and for the dark, without the side toward the camera, which is never seen
+  add_side(fine_room_[0], 0, -1);
+  add_side(fine_room_[0], 0, 1);
+  add_side(fine_room_[0], 2, -1);
+  add_side(fine_room_[1], 1, -1);
+  add_side(fine_room_[1], 1, 1);
+  for (size_t i = 0; i < 2; i++)
+    fine_room_meshes_[i] = fine_room_[i].mesh();
   camera_ = render3d::Camera::looking(Vector(0, 1.45f, 3.3f), Vector(0, 1.0f, 0));
   camera_.field_of_view = 0.78f;
 }
 
+std::array<render3d::Lamp, Room::kBalls> Room::glows() const {
+  std::array<render3d::Lamp, kBalls> lamps;
+  for (size_t i = 0; i < kBalls; i++)
+    lamps[i] = {.position = world_.bodies()[kWalls + kCrates + i].position,
+                .reach = 2.6f,
+                .color = kGlows[i],
+                .brightness = 2.4f};
+  return lamps;
+}
+
 void Room::draw(render3d::Renderer &renderer) const {
-  renderer.begin(camera_, {.direction = Vector(0.3f, 0.9f, 0.5f), .ambient = 0.4f});
-  for (const auto &look : looks_) {
+  const auto lamps = glows(); // (they are looked at until the last draw())
+  if (is_light_)
+    renderer.begin(camera_, {.direction = Vector(0.3f, 0.9f, 0.5f), .ambient = 0.4f});
+  else // only a little is left of what comes from all round, and that is blue
+    renderer.begin(camera_, {.ambient = 0.35f, .color = 0, .ambient_color = color(110, 130, 255)},
+                   lamps);
+  for (size_t i = 0; i < looks_.size(); i++) {
+    const Look &look = looks_[i];
     auto material = look.material;
-    material.lit = !(held_ && held_->body == look.body); // what is held is bright all over
+    const bool is_held = held_ && held_->body == look.body, is_lamp = !is_light_ && i >= kCrates;
+    material.lit = !is_held && !is_lamp; // these are bright all over
     renderer.draw(look.mesh, world_.bodies()[look.body].frame, material);
   }
-  renderer.draw(room_meshes_[0], {}, {.texture = &kBrickTexture, .lit = false});
-  renderer.draw(room_meshes_[1], {}, {.texture = &kTileTexture, .lit = false});
+  const auto &walls = is_light_ ? room_meshes_ : fine_room_meshes_;
+  renderer.draw(walls[0], {}, {.texture = &kBrickTexture, .lit = !is_light_});
+  renderer.draw(walls[1], {}, {.texture = &kTileTexture, .lit = !is_light_});
 }
 
 void Room::stir(const Vector &way) {
