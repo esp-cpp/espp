@@ -1127,8 +1127,9 @@ void make_ready_for_shadows(uint16_t *depths, size_t count) {
   eight::make_even(depths + done, static_cast<int>(eights));
   done += eights * 8;
 #elif defined(__GNUC__)
-  // Two at a time. (With std::memcpy, which needs no type of its own, GCC calls that for an ESP32)
-  using Two = uint32_t __attribute__((__may_alias__));
+  // Two at a time. (With std::memcpy, which needs no type of its own, GCC calls that for an ESP32.
+  // And clang does not see the attribute in `using Two = uint32_t __attribute__(...)`)
+  typedef uint32_t __attribute__((__may_alias__)) Two;
   if (count > 0 && reinterpret_cast<uintptr_t>(depths) % sizeof(Two) != 0)
     depths[done++] = ready(depths[0]);
   for (; done + 2 <= count; done += 2) {
