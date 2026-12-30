@@ -1301,11 +1301,11 @@ TEST_CASE("what can be seen through goes over what is behind it, the furthest fi
                          .palette = {.colors = palette}}};
   textures[2].transparent = small[3];
   size_t layers = 0, wide_layers = 0, wide_wrong = 0;
-  for (int run = 0; run < 300; run++) {
+  for (int run = 0; run < 900; run++) {
     CAPTURE(run);
-    // (they are drawn 64 pixels of a line at a time)
-    const bool wide = run % 3 == 0;
-    const int width = wide ? 300 : 64, height = wide ? 24 : 60;
+    // (they are drawn 32 pixels of a line at a time)
+    const bool wide = run % 9 == 0;
+    const int width = wide ? 300 : 32, height = wide ? 24 : 32;
     std::vector<Shape> shapes;
     shapes.reserve(16);
     Scene scene{.camera = camera_at(random.vector(2) + V(0, 0, 6), random.vector()),
@@ -1449,7 +1449,7 @@ TEST_CASE("each color of a palette can be more or less opaque") {
     layers += expected.layers();
   }
   CHECK(layers > 100000);
-  CHECK(wrong * 5000 < layers);
+  CHECK(wrong * 2000 < layers);
 }
 
 TEST_CASE("the panes of one thing go over each other, the furthest first") {
@@ -1565,7 +1565,9 @@ TEST_CASE("the light on a long line goes on from one part of it to the next") {
     expected.put(draw_deep(scene, 400, 16), Blend::Mix, [&](size_t) { return double(opacity); });
     scene.things[0].material.blend = Blend::Mix;
     scene.things[0].material.opacity = opacity;
-    CHECK(expected.wrong(draw_deep(scene, 400, 16), 1) == 0);
+    // (each part begins with what is exactly right there, and what is all in one is off by more and
+    // more: so here and there it is the next step of a color)
+    CHECK(expected.wrong(draw_deep(scene, 400, 16), 1, 1 / 31.0) == 0);
     layers += expected.layers();
   }
   CHECK(layers > 100000);

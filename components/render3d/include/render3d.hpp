@@ -185,7 +185,7 @@ private:
   struct Drawing; ///< what draw() works with
   struct Strip;   ///< and render()
   struct Surface;
-  struct Start;
+  struct Line;
 
   void set_up(std::span<std::byte> memory);
   Corner corner(const Drawing &drawing, size_t vertex) const;
@@ -194,12 +194,17 @@ private:
   void put(const Drawing &drawing, const std::array<detail::Number, 3> &points);
   void sort_triangles(Triangle *first, Triangle *last, bool two_sided) const;
   void fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const;
+  /// What draws some lines of a triangle.
+  using DrawLines = void (*)(const Surface &surface, const Line *line, const Line *last);
   template <bool kShaded>
-  static void draw_colored(const Surface &surface, const Start &start, int count);
+  static void draw_colored(const Surface &surface, const Line *line, const Line *last);
   template <int kBits, detail::Shine kShine, detail::Holes kHoles>
-  static void draw_textured(const Surface &surface, const Start &start, int left);
-  using DrawLine = void (*)(const Surface &surface, const Start &start, int count);
-  static void draw_over(const Surface &surface, const Start &start, int count);
+  static void draw_textured_line(const Surface &surface, const Line &line);
+  static void light_up(const Surface &surface, const Line &line, const uint16_t *colors);
+  static void call_light_up(const Surface &surface, const Line &line, const uint16_t *colors);
+  template <int kBits, detail::Shine kShine, detail::Holes kHoles>
+  static void draw_textured(const Surface &surface, const Line *line, const Line *last);
+  static void draw_over(const Surface &surface, const Line *line, const Line *last);
 
   Config config_;
   bool valid_{false};
