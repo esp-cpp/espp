@@ -35,7 +35,7 @@ rocket.draw(renderer, frame);
 
 - **`load()`** takes a file that is in memory, or a part of the program (`EMBED_FILES`), and
   **`load_file()`** one from a file system: flash, an SD card. The file is not needed any more then.
-- **`draw()`** puts all of it into a picture. `parts()` are the pieces that look the same all
+- **`draw()`** puts all of it into a picture, and `draw_shadow()` its shadow on a floor. `parts()` are the pieces that look the same all
   over, each with its `render3d::Mesh`, `render3d::Material` and the name of its node, for when
   you want to draw only some, or in another color.
 - **`center()`** and **`half()`** tell where it is and how large, and `counts()` what there was in

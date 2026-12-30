@@ -1117,3 +1117,14 @@ bool Model::draw(render3d::Renderer &renderer, const render3d::Frame &frame) con
     seen = renderer.draw(part.mesh, frame, part.material) || seen;
   return seen;
 }
+
+bool Model::draw_shadow(render3d::Renderer &renderer, const render3d::Frame &frame,
+                        const render3d::Shadow &shadow) const {
+  bool seen = false;
+  for (const Part &part : parts_) {
+    render3d::Shadow of_part = shadow;
+    of_part.two_sided = shadow.two_sided || part.material.two_sided;
+    seen = renderer.draw_shadow(part.mesh, frame, of_part) || seen;
+  }
+  return seen;
+}

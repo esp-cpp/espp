@@ -186,6 +186,15 @@ public:
   /// @return Whether any of it is to be seen.
   bool draw(render3d::Renderer &renderer, const render3d::Frame &frame) const;
 
+  /// @brief Put its shadow into a picture.
+  /// @param renderer The renderer, after its begin().
+  /// @param frame Where the model is.
+  /// @param shadow What it falls on, and how dark it is. What is seen from both sides in the file
+  ///        throws one from both as well.
+  /// @return Whether any of it is to be seen.
+  bool draw_shadow(render3d::Renderer &renderer, const render3d::Frame &frame,
+                   const render3d::Shadow &shadow = {}) const;
+
 private:
   class Loader;
   Result give_up(Result why);
