@@ -33,6 +33,7 @@ em++ -std=c++23 -Os -flto -fno-exceptions -fno-rtti -Wno-c23-extensions \
   -I"$components/collision/include" -I"$components/math/include" \
   -I"$components/format/include" -isystem "$fmt" --embed-dir="$components/gltf/example/main" \
   "$here/scene_lab_wasm.cpp" "$here/scene_lab.cpp" "$example/world.cpp" "$example/room.cpp" \
+  "$example/effects.cpp" \
   "$components/gltf/src/gltf.cpp" "$components/gltf/src/cgltf.cpp" "$components/png/src/png.cpp" \
   "$components/render3d/src/render3d.cpp" \
   -sMODULARIZE -sEXPORT_NAME=SceneLabModule -sENVIRONMENT=web,node -sSINGLE_FILE=1 \

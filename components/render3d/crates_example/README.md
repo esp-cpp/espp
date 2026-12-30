@@ -25,6 +25,8 @@ What makes it:
   tilted. It also finds what a finger points at, and pulls it along. It is a part of this example,
   and the [Scene Lab](https://esp-cpp.github.io/espp/apps/scene_lab.html) in the browser runs it
   as well.
+- `effects.hpp` is what flies about for a moment, the glow round a lamp, and where in a room something has its
+  shadow. The Scene Lab uses it too.
 - `room.hpp` is what there is in the room, what it looks like, and what a finger does. What you hold
   stays as far away as it was, or comes nearer where it would be in the floor or in a wall.
 - With the light on everything throws a shadow on the floor, on the wall behind and on the one at the left. That
