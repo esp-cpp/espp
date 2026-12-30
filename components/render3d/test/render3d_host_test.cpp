@@ -1612,10 +1612,13 @@ TEST_CASE("something that is drawn once more is not in front of itself") {
                             .frame = random.frame(random.vector(0.5f)),
                             .material = {.texture = random.below(2) == 0 ? &texture : nullptr,
                                          .color = 0x4208,
-                                         .lit = false}}}};
+                                         .lit = false},
+                            .throws = run % 2 == 0}},
+                .shadows = {{.on = V(0, -1.5f, 0)}}}; // (depths are rounded for those)
     const Deep once = draw_deep(scene, 320, 120);
     scene.things.push_back(scene.things[0]);
     scene.things[1].material = {.lit = false, .blend = Blend::Add};
+    scene.things[1].throws = false;
     CHECK(draw_deep(scene, 320, 120).pixels == once.pixels);
     seen += static_cast<int>(once.pixels.size()) -
             static_cast<int>(std::count(once.depths.begin(), once.depths.end(), uint16_t(0)));
@@ -1768,9 +1771,10 @@ Sheet sheet_of(const Sprite &sprite, const Camera &camera, int width, int height
   for (size_t i = 0; i < 4; i++) {
     const double x = i < 2 ? 0 : 1, y = i == 0 || i == 3 ? 0 : 1;
     const D at = exact(sprite.position) + right * (2 * x - 1) + up * (1 - 2 * y);
-    // (it ends 1/16 of a pixel of the texture before the edge)
-    const auto place = [](double from, double size, double share, int pixels) {
-      const double less = (size < 0 ? -1.0 : 1.0) / 16 / pixels;
+    // (it ends 1/16 of a pixel of the texture before the edge, or 3/16 if it recedes)
+    const double edge = sprite.along.magnitude_squared() > 0 ? 3 / 16.0 : 1 / 16.0;
+    const auto place = [&](double from, double size, double share, int pixels) {
+      const double less = (size < 0 ? -edge : edge) / pixels;
       return static_cast<float>(from + less + (size - 2 * less) * share);
     };
     sheet.vertices[i] = {.position = V(float(at.x()), float(at.y()), float(at.z())),
@@ -1865,9 +1869,14 @@ TEST_CASE("a sprite shows nothing of what is beside its part of a texture") {
   for (int run = 0; run < 3000; run++) {
     const int part = static_cast<int>(random.below(16));
     Sprite sprite = any_sprite(random, V(random(-0.3f, 0.3f), random(-0.3f, 0.3f), 0));
-    // (small and large ones, and those whose edges are right at the middles of pixels)
+    // (small and large ones, and those whose edges are right at the middles of pixels: 1 is 20)
     if (run % 3 == 0)
       sprite.width = sprite.height = static_cast<float>(1 + random.below(60)) * 0.05f;
+    if (run % 6 == 0) {
+      sprite.position = V(0, 0, 0);
+      sprite.turn = 0;
+      sprite.along = {};
+    }
     if (run % 7 == 0) // as large as the picture, or much larger
       sprite.position.z(random(1.5f, 2.8f));
     sprite.part = {.u = static_cast<float>(part % 4) / 4,
@@ -1964,35 +1973,49 @@ TEST_CASE("sprites go over each other, the furthest first") {
                      .bits = 4,
                      .palette = {.colors = colors, .opacity = opacity}};
   size_t different = 0;
-  for (int run = 0; run < 200; run++) {
+  for (int run = 0; run < 600; run++) {
     CAPTURE(run);
-    Scene scene{.camera = camera_at(V(0, 0, 4))};
+    Scene scene;
     const Shape wall = espp::render3d::make_box(V(3, 3, 0.1f));
     scene.things = {
         {.mesh = wall.mesh(), .frame = {.origin = V(0, 0, -2)}, .material = {.color = 0x5bcf}}};
     Sprites sprites{.material = {.texture = random.below(2) == 0 ? &soft : nullptr,
                                  .blend = run % 4 == 0 ? Blend::Add : Blend::Mix,
                                  .opacity = random(0.3f, 1)}};
-    for (int i = 0; i < 8; i++) { // (each at another distance)
-      sprites.all.push_back(any_sprite(random, V(random(), random(), 0.15f * float(i) - 0.6f)));
+    // Each at another distance, or all as far away, or round the camera, where they are cut
+    const int where = run % 3;
+    const V eye =
+        where == 1 ? V(0, 0, 4) : random.vector().normalized() * (where == 0 ? 4.0f : 0.6f);
+    scene.camera = camera_at(eye);
+    for (int i = 0; i < 8; i++) {
+      const V at = random.vector(where == 2 ? 1.5f : 1.0f);
+      sprites.all.push_back(any_sprite(random, where == 1 ? V(at.x(), at.y(), 0) : at));
       Sprite &sprite = sprites.all.back();
-      sprite.along = {};
+      if (i % 2 == 0) // half of them stand upright, and are seen from above or below
+        sprite.along = V(0, 1, 0);
       sprite.color = static_cast<uint16_t>(random.below(65536));
-      sprite.opacity = random(-0.1f, 1.1f);
+      sprite.opacity = random(-0.1f, 0.95f); // (one by itself that is all there hides others)
     }
     // one after the other, each as a thing of its own
-    Scene one_by_one = scene;
-    for (const Sprite &sprite : sprites.all)
-      one_by_one.sprites.push_back({.all = {sprite}, .material = sprites.material});
-    const auto expected = draw(one_by_one);
-    // or all at once, in any order
-    for (size_t i = 7; i > 0; i--)
-      std::swap(sprites.all[i], sprites.all[random.below(i + 1)]);
+    const auto one_by_one = [&] {
+      Scene all = scene;
+      all.sprites.clear();
+      for (const Sprite &sprite : sprites.all)
+        all.sprites.push_back({.all = {sprite}, .material = sprites.material});
+      return draw(all);
+    };
+    const auto expected = one_by_one();
+    // or all at once, in any order. (Of those that are as far away the last one is on top)
+    if (where != 1) {
+      for (size_t i = 7; i > 0; i--)
+        std::swap(sprites.all[i], sprites.all[random.below(i + 1)]);
+    }
     scene.sprites = {sprites};
     const auto picture = draw(scene);
     CHECK(differing(picture, expected) == 0);
-    std::reverse(scene.sprites[0].all.begin(), scene.sprites[0].all.end());
-    CHECK(differing(draw(scene), expected) == 0);
+    std::reverse(sprites.all.begin(), sprites.all.end());
+    scene.sprites = {sprites};
+    CHECK(differing(draw(scene), where == 1 ? one_by_one() : expected) == 0);
     CHECK(picture.counts.meshes == 2);
     different += differing(draw({.camera = scene.camera, .things = scene.things}), expected);
     // an opacity of all of them is that of each
@@ -2067,6 +2090,18 @@ TEST_CASE("sprites are left out where there is no room for them") {
   CHECK(renderer.draw_sprites(both));
   CHECK(renderer.counts().vertices == 8);
   CHECK(renderer.counts().left_out == 0);
+  // nor do those that are behind the camera, but so near that they might be in view
+  for (const V &along : {V(), V(0, 1, 0), V(0.3f, 1, 0.5f)}) {
+    std::vector<Sprite> behind(
+        100, Sprite{.position = V(0, 0, 3.05f), .width = 0.4f, .height = 0.4f, .along = along});
+    behind.push_back({.position = V(0, 0, 0)});
+    auto small = config_of(160, 120);
+    small.max_vertices = 40;
+    Renderer another(small);
+    another.begin(scene.camera);
+    CHECK(another.draw_sprites(behind));
+    CHECK(another.counts().left_out == 0);
+  }
   // nor do those that are not in view
   for (Sprite &sprite : scene.sprites[1].all)
     sprite.position = sprite.position + V(0, 0, 50);
@@ -2160,9 +2195,10 @@ TEST_CASE("a shadow is where the light does not get to") {
       const D beside = to - way * (to.dot(way) / way.dot(way));
       return beside.magnitude() > 1.001 * double(scene.things[i].mesh.radius);
     };
-    // (what is in the surface by no more than 1/32 of the size of the thing may count as well)
+    // (of what is in the surface as much may count that the shadow comes out by 1/32 of the size of
+    // the thing)
     const auto deepest = [&](size_t i) {
-      return double(scene.things[i].mesh.radius) / 32 / double(light.dot(normal));
+      return double(scene.things[i].mesh.radius) / 32 / double(light.magnitude());
     };
     const auto is_dark = [&](double px, double py) -> std::optional<int> {
       const D way = exact(camera.frame.axes[0]) * ((px - 40) * slope) +
@@ -2228,6 +2264,83 @@ TEST_CASE("a shadow is where the light does not get to") {
   CHECK(wrong * 5000 < shadowed + lit);
 }
 
+TEST_CASE("in the corner of a room nothing is in two shadows") {
+  // a floor and two walls that meet, and things that throw theirs on all of them
+  Random random(80);
+  const Shape side = espp::render3d::make_floor(4, 4),
+              box = espp::render3d::make_box(V(0.5f, 0.4f, 0.3f)),
+              ball = espp::render3d::make_ball(0.4f);
+  size_t shadowed = 0, touching = 0;
+  for (int run = 0; run < 100; run++) {
+    CAPTURE(run);
+    Scene scene{.camera =
+                    camera_at(V(random(1, 5), random(1, 5), random(1, 5)), V(0.5f, 0.5f, 0.5f)),
+                .light = {.direction = V(random(0.3f, 1), random(0.3f, 1), random(0.3f, 1))}};
+    const Material white{.color = 0xffff, .lit = false};
+    scene.things = {{.mesh = side.mesh(), .frame = {.origin = V(4, 0, 4)}, .material = white},
+                    {.mesh = side.mesh(),
+                     .frame = {.origin = V(0, 4, 4), .axes = {V(0, 0, 1), V(1, 0, 0), V(0, 1, 0)}},
+                     .material = white},
+                    {.mesh = side.mesh(),
+                     .frame = {.origin = V(4, 4, 0), .axes = {V(0, 1, 0), V(0, 0, 1), V(1, 0, 0)}},
+                     .material = white}};
+    for (int i = 0; i < 3; i++)
+      scene.things.push_back(
+          {.mesh = i == 0 ? ball.mesh() : box.mesh(),
+           .frame = random.frame(V(random(0.6f, 2), random(0.6f, 2), random(0.6f, 2))),
+           .material = {.color = 0xf800, .lit = false},
+           .throws = true});
+    scene.shadows = {{.normal = V(0, 1, 0)}, {.normal = V(1, 0, 0)}, {.normal = V(0, 0, 1)}};
+    std::swap(scene.shadows[random.below(3)], scene.shadows[random.below(3)]);
+    const auto picture = draw(scene, config_of(320, 240, 48));
+    size_t other = 0;
+    for (const uint16_t pixel : picture.pixels) {
+      const bool dark = pixel == rgb565(132, 130, 132);
+      shadowed += dark;
+      // (a thing that goes into a wall is as near there as the shadow on it)
+      const bool touches = pixel == 0x8000;
+      touching += touches;
+      other += !dark && !touches && pixel != 0xffff && pixel != 0xf800 && pixel != kNothing;
+    }
+    CHECK(other == 0);
+  }
+  CHECK(shadowed > 100000);
+  CHECK(touching < 20);
+}
+
+TEST_CASE("what can be seen through and lies on the floor is seen in a shadow as well") {
+  // a puddle a hair above it, or the floor itself once more, which is not in front of itself
+  const Shape floor = espp::render3d::make_floor(4, 4),
+              box = espp::render3d::make_box(V(1, 0.1f, 1)),
+              puddle = espp::render3d::make_floor(1.5f, 1.5f);
+  Renderer renderer(config_of(160, 120, 120));
+  std::vector<uint16_t> pixels(renderer.strip_pixels()), depths = pixels;
+  const auto picture = [&](bool has_shadow, float height, const Shape &shape) {
+    renderer.begin(camera_at(V(0, 3, 4)), {.direction = V(0.3f, 1, 0.2f)});
+    renderer.draw(floor.mesh(), {}, {.color = 0xffff, .lit = false});
+    if (has_shadow)
+      renderer.draw_shadow(box.mesh(), {.origin = V(0, 1, 0)}, {.opacity = 1});
+    renderer.draw(shape.mesh(), {.origin = V(0, height, 0)},
+                  {.color = 0x07e0, .lit = false, .blend = Blend::Mix, .opacity = 0.5f});
+    REQUIRE(renderer.render(0, pixels, depths));
+    return pixels;
+  };
+  const auto count = [](const std::vector<uint16_t> &all, uint16_t color) {
+    return std::count(all.begin(), all.end(), color);
+  };
+  const uint16_t wet = rgb565(132, 255, 132), wet_and_dark = rgb565(0, 128, 0);
+  const auto dry = count(picture(false, 0.008f, puddle), wet);
+  CHECK(dry > 2000);
+  const auto shadowed = picture(true, 0.008f, puddle);
+  CHECK(count(shadowed, wet_and_dark) > 1000);
+  CHECK(count(shadowed, wet) + count(shadowed, wet_and_dark) == dry);
+  for (const bool has_shadow : {false, true}) {
+    const auto twice = picture(has_shadow, 0, floor);
+    CHECK(count(twice, wet) + count(twice, wet_and_dark) == 0);
+    CHECK((count(twice, 0) > 1000) == has_shadow);
+  }
+}
+
 TEST_CASE("where there is no shadow") {
   const Shape ball = espp::render3d::make_ball(0.5f), floor = espp::render3d::make_floor(5, 5);
   Renderer renderer(config_of());
@@ -2256,6 +2369,13 @@ TEST_CASE("where there is no shadow") {
   CHECK(!is_there(V(0, 1, 0), {.on = V(0, 2, 0)}));
   CHECK(!is_there(V(0, 1, 0), {}, V(0, 1, 9)));    // behind the camera
   CHECK(!is_there(V(1, 0.3f, 0), {}, V(0, 9, 0))); // far beside the picture
+  // from behind what it falls on none is seen
+  for (const float height : {3.0f, 0.8f, -0.8f, -3.0f}) {
+    renderer.begin(camera_at(V(0, height, 5)), {.direction = V(0, 1, 0)});
+    CHECK(renderer.draw_shadow(ball.mesh(), {.origin = V(0, 1, 0)}) == (height > 0));
+    CHECK(!renderer.draw_shadow(ball.mesh(), {.origin = V(0, 1, 0)},
+                                {.on = V(0, -5, 0), .normal = V(0, -1, 0)}));
+  }
   // the thing may be out of the picture, and its shadow in it
   renderer.begin(camera_at(V(0, 1, 5)), {.direction = V(0, 1, 0)});
   CHECK(!renderer.draw(ball.mesh(), {.origin = V(0, 9, 0)}));
@@ -2301,6 +2421,43 @@ TEST_CASE("where there is no shadow") {
         std::count(expected.pixels.begin(), expected.pixels.end(), 0));
 }
 
+TEST_CASE("the shadow of a thing that is a little in the floor begins at the thing") {
+  // a box that is 1 wide, seen from above, and light from its left
+  const Shape floor = espp::render3d::make_floor(5, 5),
+              box = espp::render3d::make_box(V(0.5f, 0.5f, 0.5f));
+  for (const float high : {0.06f, 0.1f, 0.3f, 1.0f}) {
+    for (const float part_in_it : {0.0f, 0.005f, 0.02f, 0.03f, 0.2f, 0.6f}) {
+      CAPTURE(high);
+      CAPTURE(part_in_it);
+      Scene scene{.camera = camera_at(V(0, 6, 0.001f)),
+                  .light = {.direction = V(-1, high, 0)},
+                  .things = {{.mesh = floor.mesh(), .material = {.color = 0xffff, .lit = false}},
+                             {.mesh = box.mesh(),
+                              .frame = {.origin = V(0, 0.5f - part_in_it, 0)},
+                              .material = {.color = 0xf800, .lit = false},
+                              .throws = true}},
+                  .shadows = {{.opacity = 1}}};
+      const auto picture = draw(scene, config_of(200, 100, 50));
+      int left = 200, right = -1, dark_left = 200, dark_right = -1;
+      for (int x = 0; x < 200; x++) {
+        if (picture.at(x, 50) == 0xf800) {
+          left = std::min(left, x);
+          right = std::max(right, x);
+        } else if (picture.at(x, 50) == 0) {
+          dark_left = std::min(dark_left, x);
+          dark_right = std::max(dark_right, x);
+        }
+      }
+      CHECK(right - left > 14);
+      CHECK(dark_left >= left - 1); // (1/32 of its size is less than a pixel)
+      // and goes on to where that of its upper edge is
+      const float pixel = 12 * std::tan(0.5f) / 100, end = 0.5f + (1 - part_in_it) / high;
+      CHECK(std::abs(static_cast<float>(std::min(dark_right, 199) - 100) * pixel -
+                     std::min(end, 99 * pixel)) < 0.15f);
+    }
+  }
+}
+
 TEST_CASE("glass, smoke and glow go over a shadow, whenever they are drawn") {
   const Shape floor = espp::render3d::make_floor(5, 5), ball = espp::render3d::make_ball(0.5f),
               pane = espp::render3d::make_box(V(1.5f, 0.01f, 1.5f));
@@ -2325,7 +2482,8 @@ TEST_CASE("glass, smoke and glow go over a shadow, whenever they are drawn") {
 
 namespace {
 /// How much is left of something in fog, by its depth: 0 to 1, in steps of 1/32. (All depths whose
-/// upper half is the same are in as much.)
+/// upper half is the same are in as much, and in none if one of them is nearer than where it
+/// begins.)
 double left_in(const Fog &fog, uint16_t depth, double nearest) {
   if (depth == 0)
     return fog.background ? 0 : 1;
@@ -2333,19 +2491,20 @@ double left_in(const Fog &fog, uint16_t depth, double nearest) {
   const auto ahead_at = [&](double part) {
     return nearest / std::ldexp(1 + (upper % 16 + part) / 16, upper / 16 - 15);
   };
-  const double ahead = ahead_at(0.5);
   if (ahead_at(0) >= double(fog.to)) // (nothing is left of any that is that far away)
     return 0;
-  if (ahead <= double(fog.from))
+  if (ahead_at(255 / 256.0) < double(fog.from))
     return 1;
-  const double left = (double(fog.to) - ahead) / (double(fog.to) - double(fog.from));
-  return std::round(left * left * 32) / 32;
+  const double left = (double(fog.to) - ahead_at(0.5)) / (double(fog.to) - double(fog.from));
+  return left > 0 ? std::round(std::min(left * left, 1.0) * 32) / 32 : 1;
 }
 /// Whether that does not depend on how numbers are rounded.
 bool is_clear_cut(const Fog &fog, double nearest) {
   Fog a = fog, b = fog;
   a.to *= 1 + 1e-5f;
   b.to *= 1 - 1e-5f;
+  a.from += 1e-5f;
+  b.from -= 1e-5f;
   for (int upper = 0; upper < 256; upper++) {
     const auto depth = static_cast<uint16_t>(upper << 8);
     if (left_in(a, depth, nearest) != left_in(b, depth, nearest))
@@ -2438,6 +2597,16 @@ TEST_CASE("fog begins where it should, and gets thicker evenly") {
   }
 }
 
+TEST_CASE("fog that never ends") {
+  Room room(4);
+  const auto clear = draw(room.scene);
+  // the further it goes on the thinner it is, and in the end there is none
+  room.scene.fog = Fog{.from = 1, .to = 1e9f};
+  CHECK(differing(draw(room.scene), clear) == 0);
+  room.scene.fog = Fog{.from = 1, .to = kInfinity};
+  CHECK(differing(draw(room.scene), clear) == 0);
+}
+
 TEST_CASE("what can be seen through is in the fog as well") {
   Random random(77);
   size_t layers = 0;
@@ -2506,6 +2675,16 @@ TEST_CASE("what is beyond the fog is not drawn") {
   CHECK(differing(clear, foggy) == 80 * 60);
   scene.fog.reset();
   CHECK(differing(draw(scene, renderer), clear) == 0);
+  // nor in one of a camera with which nothing can be drawn
+  scene.fog = fog;
+  draw(scene, renderer);
+  scene.fog.reset();
+  const Camera camera = scene.camera;
+  scene.camera.field_of_view = 0;
+  const auto nothing = draw(scene, renderer);
+  CHECK(std::all_of(nothing.pixels.begin(), nothing.pixels.end(),
+                    [](uint16_t p) { return p == kNothing; }));
+  scene.camera = camera;
   // or another one is, or the same one from another camera
   // (one thing is other than before each time)
   Renderer another(config_of());

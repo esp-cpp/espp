@@ -291,7 +291,7 @@ class Renderer:
         """
     def draw_sprites(self, sprites: collections.abc.Sequence[Sprite], *, texture: Texture | None = None, lit: bool = True, blend: Blend = Blend.Cover, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> bool:
         """
-        Put pictures that face the camera into it, any number of Sprite, with the same texture. lit: all light counts, wherever it comes from. With a blend they go over each other the right way round, and over others by how far away they are on average. Returns whether any of them is to be seen.
+        Put pictures that face the camera into it, any number of Sprite, with the same texture. lit: all light counts, wherever it comes from. With Blend.Mix they go over each other the furthest first, and over others by how far away they are on average. Returns whether any of them is to be seen.
         """
     def first_line(self, strip: typing.SupportsInt | typing.SupportsIndex) -> int:
         """

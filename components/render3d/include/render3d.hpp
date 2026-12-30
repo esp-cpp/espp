@@ -52,7 +52,9 @@ public:
     size_t max_vertices{2048};
     /// Of all that is in view and faces the camera, 8 bytes each, or 16 on a computer.
     size_t max_triangles{2048};
-    size_t max_meshes{128}; ///< how many things there are in view, 38 bytes each, or some more
+    /// How many things there are in view, 38 bytes each, or some more. A shadow is one as well, and
+    /// so are all sprites of a call.
+    size_t max_meshes{128};
     /// The color where there is nothing. Without one the strip is drawn over what is in it, with
     /// the low byte of a pixel first.
     std::optional<uint16_t> background{0};
@@ -62,12 +64,12 @@ public:
 
   /// What there was to do for a picture.
   struct Counts {
-    size_t meshes{0};          ///< the calls of draw()
+    size_t meshes{0};          ///< the calls of draw(), draw_sprites() and draw_shadow()
     size_t meshes_drawn{0};    ///< those of things that are at least partly in view
     size_t triangles{0};       ///< how many triangles those have
     size_t triangles_drawn{0}; ///< those that are in view and face the camera
     size_t vertices{0};        ///< how many vertices they took
-    size_t left_out{0};        ///< the meshes and triangles for which there was no room
+    size_t left_out{0};        ///< the meshes, sprites and triangles for which there was no room
   };
 
   /// @brief Make a renderer, which allocates the memory it needs.
@@ -137,28 +139,32 @@ public:
   /// @return Whether any of it is to be seen: it is in view, and there was room for it.
   bool draw(const Mesh &mesh, const Frame &frame, const Material &material = {});
 
-  /// @brief Put pictures that face the camera into it: sparks, puffs of smoke or trees. Each takes
-  /// 4
-  ///        vertices and 2 triangles.
+  /// @brief Put pictures that face the camera into it: sparks, puffs of smoke or trees.
   ///
   /// They have no side that is away from the light, so with Material::lit all of it counts wherever
-  /// it comes from. All of a call are one thing: with a Material::blend they go over each other
-  /// the right way round, and over others by how far away they are on average.
+  /// it comes from. All of a call are one thing: with Blend::Mix they go over each other the
+  /// furthest first by where their middles are, and of those that are as far away the last one is
+  /// on top. Over other things they go by how far away they are on average.
+  ///
+  /// Each takes 2 triangles and 4 vertices, or 5 with Blend::Mix, and a few more if it reaches
+  /// right before the camera.
   /// @param sprites Where they are, how large, and of which color. They are only looked at now.
   /// @param material What they look like: its color does not count, as each has its own.
   /// @return Whether any of them is to be seen.
   bool draw_sprites(std::span<const Sprite> sprites, const Material &material = {});
 
   /// @brief Put the shadow of a thing on something flat, such as a floor. It is drawn over all that
-  ///        cannot be seen through, and where several of them are on each other it is no darker.
+  ///        cannot be seen through, and where several of them are on each other it is no darker:
+  ///        there it is as dark as the first of them.
   ///
   /// What it falls on has to be drawn as well, and hides it where it ends if there is something in
   /// front. It takes as many vertices and triangles as the thing does, so a simpler mesh may do.
   /// @param mesh The surface of the thing. It is best closed: see Shadow::two_sided.
   /// @param frame Where it is.
   /// @param shadow What it falls on, and how dark it is.
-  /// @return Whether any of it is to be seen. There is none if the Light comes from behind what it
-  ///         would fall on, or from right beside it.
+  /// @return Whether any of it is to be seen. There is none if the Light or the camera is behind
+  /// what
+  ///         it would fall on, or the light comes from right beside it.
   bool draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &shadow = {});
 
   /// @brief Make one strip of the picture.
@@ -204,7 +210,7 @@ private:
     uint8_t bits{0};
     uint8_t log2_width{0}, log2_height{0};
     Blend blend{Blend::Cover};
-    bool is_shadow{false};
+    enum class Kind : uint8_t { Mesh, Sprites, Shadow } kind{Kind::Mesh};
     uint8_t first{255}, last{0}; ///< the strips it is in
     float nearest{0};            ///< how far away it is at the least, or its middle
     uint32_t triangles{0}, count{0};
@@ -224,9 +230,10 @@ private:
   Corner corner(const Drawing &drawing, size_t vertex) const;
   Point project(const Drawing &drawing, const Corner &from, float most_beside) const;
   void locate(Point &point, const Vector &at, float most_beside) const;
-  void cut(const Drawing &drawing, const std::array<detail::Number, 3> &triangle);
+  void cut(const Drawing &drawing, std::span<const detail::Number> shape);
   bool put(const Drawing &drawing, const std::array<detail::Number, 3> &points);
   void sort_triangles(Triangle *first, Triangle *last, bool two_sided) const;
+  void sort_sprites(Triangle *first, Triangle *last) const;
   void fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const;
   /// What draws some lines of a triangle.
   using DrawLines = void (*)(const Surface &surface, const Line *line, const Line *last);

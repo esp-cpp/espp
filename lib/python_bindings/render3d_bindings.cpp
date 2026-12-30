@@ -660,8 +660,9 @@ void bind_render3d(py::module &m) {
           py::arg("sprites"), py::kw_only(), py::arg("texture") = py::none(), py::arg("lit") = true,
           py::arg("blend") = Blend::Cover, py::arg("opacity") = 1.0f,
           "Put pictures that face the camera into it, any number of Sprite, with the same texture. "
-          "lit: all light counts, wherever it comes from. With a blend they go over each other the "
-          "right way round, and over others by how far away they are on average. Returns whether "
+          "lit: all light counts, wherever it comes from. With Blend.Mix they go over each other "
+          "the furthest first, and over others by how far away they are on average. Returns "
+          "whether "
           "any of them is to be seen.")
       .def(
           "draw_shadow",

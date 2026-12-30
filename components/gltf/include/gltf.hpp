@@ -186,7 +186,7 @@ public:
   /// @return Whether any of it is to be seen.
   bool draw(render3d::Renderer &renderer, const render3d::Frame &frame) const;
 
-  /// @brief Put its shadow into a picture.
+  /// @brief Put its shadow into a picture. All of its pieces throw one, and all are as dark.
   /// @param renderer The renderer, after its begin().
   /// @param frame Where the model is.
   /// @param shadow What it falls on, and how dark it is. What is seen from both sides in the file

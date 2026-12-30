@@ -144,6 +144,54 @@ TEST_CASE("copying depths and finding out where they are the same, eight at a ti
   CHECK(wrong == 0);
 }
 
+TEST_CASE("depths that say what is in a shadow, eight at a time") {
+  Buffer<kPixels> depths, before, marked;
+  Buffer<kPixels + 24> buffer, changed;
+  uint16_t *const copy = buffer.data() + 8;
+  size_t wrong = 0;
+  for (int run = 0; run < 4000; run++) {
+    const size_t eights = 1 + static_cast<size_t>(below(9)), count = eights * 8;
+    // (some are where numbers less than 0 begin; there is none as large as can be)
+    std::generate(depths.begin(), depths.end(), [] {
+      return static_cast<uint16_t>(below(4) > 0 ? any() % 0xfff0 : 0x7ffd + below(5));
+    });
+    before = depths;
+    eight::make_even(depths.data(), static_cast<int>(eights));
+    for (size_t i = 0; i < kPixels; i++)
+      wrong += depths[i] != (i < count ? (before[i] + 1) / 2 * 2 : before[i]) ? 1 : 0;
+    // some are in one already
+    std::transform(depths.begin(), depths.end(), depths.begin(),
+                   [](uint16_t depth) { return static_cast<uint16_t>(depth | below(2)); });
+    before = depths;
+    buffer.fill(kUntouched);
+    marked.fill(kUntouched);
+    eight::copy_nearer(depths.data(), copy, static_cast<int>(eights));
+    for (size_t i = 0; i < count; i++) {
+      if (below(2) == 0)
+        copy[i] = static_cast<uint16_t>(copy[i] ^ 1U << below(16));
+    }
+    changed = buffer;
+    eight::find_same_or_marked(depths.data(), copy, marked.data(), static_cast<int>(eights));
+    wrong += depths != before ? 1 : 0;
+    for (size_t i = 0; i < buffer.size(); i++) {
+      const bool is_beside = i < 8 || (i >= 8 + count && i < 16 + count);
+      const bool stays =
+          is_beside ||
+          (i < 8 + count && (changed[i] == nearer(depths[i - 8]) || depths[i - 8] % 2 != 0));
+      wrong += buffer[i] != (stays ? 0xffff : i >= 16 + count ? kUntouched : 0) ? 1 : 0;
+      if (i >= 8 && i < 8 + kPixels)
+        wrong += marked[i - 8] != (i >= 8 + count ? kUntouched
+                                   : stays        ? depths[i - 8]
+                                                  : depths[i - 8] | 1)
+                     ? 1
+                     : 0;
+    }
+    if (run % 256 == 0)
+      vTaskDelay(1);
+  }
+  CHECK(wrong == 0);
+}
+
 TEST_CASE("light with a color on eight pixels at a time") {
   Buffer<kPixels> colors, drawn, to, before;
   size_t wrong = 0;

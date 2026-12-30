@@ -183,6 +183,64 @@ inline void find_same(const uint16_t *depths, uint16_t *copy, int eights) {
   // clang-format on
 }
 
+/// Each depth to the next even number.
+inline void make_even(uint16_t *depths, int eights) {
+  static constexpr std::array<uint16_t, 3> kNumbers{0x8000, 1, 0xfffe};
+  const uint16_t *numbers = kNumbers.data();
+  // clang-format off
+  asm volatile("ee.vldbc.16.ip q5, %[numbers], 2\n"
+               "ee.vldbc.16.ip q6, %[numbers], 2\n"
+               "ee.vldbc.16.ip q7, %[numbers], 0\n"
+               "loopnez %[eights], 1f\n"
+               "ee.vld.128.ip  q0, %[depths], 0\n"
+               "ee.xorq        q0, q0, q5\n" // (see copy_nearer())
+               "ee.vadds.s16   q0, q0, q6\n"
+               "ee.xorq        q0, q0, q5\n"
+               "ee.andq        q0, q0, q7\n"
+               "ee.vst.128.ip  q0, %[depths], 16\n"
+               "1:\n"
+               : [depths] "+&r"(depths), [numbers] "+&r"(numbers), [eights] "+&r"(eights)
+               :
+               : "memory");
+  // clang-format on
+}
+
+/// What find_same() does, and also 0xffff where a depth is odd already. The others are made odd.
+/// @param marked The depths after that.
+inline void find_same_or_marked(const uint16_t *depths, uint16_t *copy, uint16_t *marked,
+                                int eights) {
+  static constexpr std::array<uint16_t, 2> kNumbers{0x8000, 1};
+  const uint16_t *numbers = kNumbers.data();
+  uint16_t *before = copy - 8;
+  // clang-format off
+  asm volatile("ee.vldbc.16.ip q6, %[numbers], 2\n"
+               "ee.vldbc.16.ip q7, %[numbers], 0\n"
+               "ee.vcmp.eq.s16 q5, q7, q7\n"
+               "ee.vst.128.ip  q5, %[before], 0\n"
+               "loopnez %[eights], 1f\n"
+               "ee.vld.128.ip  q0, %[depths], 16\n"
+               "ee.vld.128.ip  q1, %[copy], 0\n"
+               "ee.xorq        q2, q0, q6\n"
+               "ee.vadds.s16   q2, q2, q7\n"
+               "ee.andq        q3, q0, q7\n"
+               "ee.xorq        q2, q2, q6\n"
+               "ee.vcmp.eq.s16 q3, q3, q7\n"
+               "ee.vcmp.eq.s16 q2, q2, q1\n"
+               "ee.orq         q2, q2, q3\n"
+               "ee.notq        q3, q2\n"
+               "ee.vst.128.ip  q2, %[copy], 16\n"
+               "ee.andq        q3, q3, q7\n"
+               "ee.orq         q0, q0, q3\n"
+               "ee.vst.128.ip  q0, %[marked], 16\n"
+               "1:\n"
+               "ee.vst.128.ip  q5, %[copy], 0\n"
+               : [depths] "+&r"(depths), [copy] "+&r"(copy), [before] "+&r"(before),
+                 [marked] "+&r"(marked), [numbers] "+&r"(numbers), [eights] "+&r"(eights)
+               :
+               : "memory");
+  // clang-format on
+}
+
 /// Each number eight times.
 template <size_t kCount>
 inline void fill(std::array<Lanes, kCount> &table, const std::array<uint16_t, kCount> &numbers) {

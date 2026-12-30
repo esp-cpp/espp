@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 #include "swap_bytes.hpp"
 
@@ -232,11 +233,14 @@ inline uint16_t mixed(uint32_t color, uint32_t below, uint32_t weight) {
   const uint32_t under = apart(below);
   return together((((under << 5) + (apart(color) - under) * weight + kHalves) >> 5) & kApart);
 }
-/// And added to it. What is more than there can be is all of it.
-inline uint16_t added(uint32_t color, uint32_t below, uint32_t weight) {
-  const uint32_t sum = apart(below) + ((apart(color) * weight + kHalves) >> 5 & kApart);
+/// The sum of two colors that are apart. What is more than there can be is all of it.
+inline uint16_t capped(uint32_t sum) {
   const uint32_t red_blue = sum & 0x00010020, green = sum & 0x08000000; // the bit above each
   return together((sum | (red_blue - (red_blue >> 5)) | (green - (green >> 6))) & kApart);
+}
+/// A color added to another one.
+inline uint16_t added(uint32_t color, uint32_t below, uint32_t weight) {
+  return capped(apart(below) + ((apart(color) * weight + kHalves) >> 5 & kApart));
 }
 
 /// How much of kFull an opacity is.
@@ -260,9 +264,9 @@ Blend blend_of(const Material &material, bool all_of_it) {
                                                                          : material.blend;
 }
 
-/// How much nearer a shadow is than what it falls on: 4 to 8 steps of a depth. By how its depths
-/// are rounded it is in front of that then, and no shadow is in front of another one.
-constexpr float kRaised = 1 + 4 / 4096.0f;
+/// How much nearer a shadow is than what it falls on: 5 to 10 steps of a depth, so that it is in
+/// front of that however its depths are rounded.
+constexpr float kRaised = 1 + 5 / 4096.0f;
 /// The least that the light has to come from above for a shadow: from there on it is 20 times as
 /// long as what throws it.
 constexpr float kLowestLight = 0.05f;
@@ -333,7 +337,8 @@ struct Renderer::Drawing {
   std::array<float, 3> bright{1, 1, 1}; ///< of red, green and blue, where it is not lit
   /// Of a shadow: what is above the surface it falls on goes `away` from the light for each unit of
   /// that. That is seen from the camera, and how far above it something is comes from the mesh. A
-  /// triangle is cut where it goes into the surface, if that is deeper than `deepest`.
+  /// triangle is cut where it goes into the surface, if that is deeper than `deepest`: with less
+  /// its shadow comes out no further than 1/32 of the size of the thing on the side of the light.
   bool is_shadow{false};
   Vector away{}, up{};
   float high{0}, deepest{0};
@@ -390,7 +395,7 @@ struct Renderer::Surface {
   uint32_t weight{0};
   bool soft{false};            ///< whether each pixel has its own as well
   bool is_even{false};         ///< whether all of it has the same color
-  bool is_shadow{false};       ///< then nothing else goes over it where it is
+  bool is_shadow{false};       ///< then it is only seen where there is none: all of it is even
   const uint8_t *fog{nullptr}; ///< how much is left of a pixel in it, by its depth, or none
   uint16_t fog_color{0};
 #if ESPP_RENDER3D_EIGHT
@@ -460,6 +465,7 @@ void Renderer::begin(const Camera &camera, const Light &light, std::span<const L
                      const std::optional<Fog> &fog) {
   points_used_ = triangles_used_ = batches_used_ = covering_ = 0;
   counts_ = {};
+  foggy_ = false;
   seeing_ = valid_ && camera.is_valid();
   if (!seeing_)
     return;
@@ -496,16 +502,16 @@ void Renderer::set_fog(const Fog &fog) {
   const float deep = fog.to - fog.from;
   clearer_[0] = fog.background ? 0 : kFull;
   for (uint32_t i = 1; i < clearer_.size(); i++) {
-    // the furthest and the middle of those depths that begin with this
+    // the furthest, the middle and the nearest of those depths that begin with this
     const auto ahead = [&](uint32_t depth) {
       return nearest_ / std::bit_cast<float>(0x38000000U + (depth << kDepthShift));
     };
-    const float middle = ahead(i << 8 | 128), left = (fog.to - middle) / deep;
+    const float middle = ahead(i << 8 | 128), left = 1 - (middle - fog.from) / deep;
     // (it gets thicker quickly at first, and then slowly, as fog does)
     if (ahead(i << 8) >= fog.to)
       clearer_[i] = 0;
     else
-      clearer_[i] = middle <= fog.from ? kFull : weight_of(left * left);
+      clearer_[i] = ahead(i << 8 | 255) < fog.from ? kFull : weight_of(left * left);
   }
 }
 
@@ -577,8 +583,9 @@ bool Renderer::draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &s
   const Vector up = shadow.normal.normalized();
   const float toward = up.dot(light_), high = up.dot(frame.to_world(mesh.center) - shadow.on),
               r = mesh.radius;
-  // (what is behind the surface throws no shadow on it)
-  if (weight == 0 || !(toward > kLowestLight && high + r > 0))
+  // (what is behind the surface throws no shadow on it, and from there none is seen)
+  if (weight == 0 ||
+      !(toward > kLowestLight && high + r > 0 && up.dot(camera_.origin - shadow.on) > 0))
     return false;
   const Frame at = frame.seen_from(camera_);
   const Vector away = camera_.turn_to_body(light_) * (1 / toward);
@@ -595,7 +602,7 @@ bool Renderer::draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &s
   }
   // before all others that can be seen through, as if it were the furthest of them
   batch->nearest = std::numeric_limits<float>::max();
-  batch->is_shadow = true;
+  batch->kind = Batch::Kind::Shadow;
   const Vector up_in_mesh = frame.turn_to_body(up);
   const Drawing drawing{.mesh = mesh,
                         .material = material,
@@ -607,7 +614,7 @@ bool Renderer::draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &s
                         .away = away,
                         .up = up_in_mesh,
                         .high = high - up_in_mesh.dot(mesh.center),
-                        .deepest = r * (-1 / 32.0f)};
+                        .deepest = r * toward * (-1 / 32.0f)};
   add(drawing);
   return finish(*batch, drawing.first_point, shadow.two_sided);
 }
@@ -627,8 +634,7 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
                }));
   // the four corners of each, as the camera sees them
   std::array<Vertex, 4> corners;
-  static constexpr std::array<uint16_t, 6> kTriangles{0, 1, 2, 0, 2, 3};
-  const Mesh mesh{.vertices = corners, .triangles = kTriangles};
+  const Mesh mesh{.vertices = corners};
   Material look = material;
   look.color = 0xffff; // each has its own
   look.lit = false;    // and its light as well
@@ -637,7 +643,6 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
   const size_t first_point = points_used_;
   Batch *batch = nullptr;
   float nearest = furthest_, ahead = 0, count = 0;
-  float edge_u = 0, edge_v = 0;
   for (const Sprite &sprite : sprites) {
     const Vector center = camera_.to_body(sprite.position);
     const float half_width = sprite.width / 2, half_height = sprite.height / 2;
@@ -656,7 +661,11 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
         continue; // only its end is seen
       right = right * (1 / beside);
     } else {
-      const float c = std::cos(sprite.turn), s = std::sin(sprite.turn);
+      if (!(center.z() >= nearest_ && center.z() <= furthest_))
+        continue; // all of it is as far ahead
+      const bool is_upright = sprite.turn == 0;
+      const float c = is_upright ? 1 : std::cos(sprite.turn),
+                  s = is_upright ? 0 : std::sin(sprite.turn);
       right = Vector(c, -s, 0); // (y is down)
       up = Vector(-s, -c, 0);
     }
@@ -666,21 +675,28 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
         counts_.left_out++;
         return false;
       }
+      batch->kind = Batch::Kind::Sprites;
       drawing.batch = batch;
       drawing.textured = batch->bits > 0;
       drawing.width = static_cast<float>(1 << batch->log2_width);
       drawing.height = static_cast<float>(1 << batch->log2_height);
-      // It ends a little before the edge of its part of the texture. A place that is worked out may
-      // be a little beyond it, and there is something else, or the other side of it.
-      edge_u = 1 / 16.0f / drawing.width;
-      edge_v = 1 / 16.0f / drawing.height;
     }
-    if (corners.size() > config_.max_vertices - points_used_) {
+    // (those that go over each other are put in order by a point before their corners, which only
+    // says how far ahead the middle is: see sort_sprites())
+    const size_t before = points_used_, more = blend == Blend::Mix ? 1 : 0;
+    if (corners.size() + more > config_.max_vertices - points_used_) {
       counts_.left_out++;
       continue;
     }
+    if (more > 0)
+      points_[points_used_++] = {.x = center.z()};
+    // It ends a little before the edge of its part of the texture. A place that is worked out may
+    // be a little beyond it, and there is something else, or the other side of it. (Where one side
+    // of it is nearer than the other that is off by up to 1/8 of a pixel more: see fill())
     const Sprite::Part &part = sprite.part;
-    const float in_u = std::copysign(edge_u, part.width), in_v = std::copysign(edge_v, part.height);
+    const float edge = length > 0 ? 3 / 16.0f : 1 / 16.0f;
+    const float in_u = std::copysign(edge / drawing.width, part.width),
+                in_v = std::copysign(edge / drawing.height, part.height);
     const float left = part.u + in_u, top = part.v + in_v, right_end = part.u + part.width - in_u,
                 bottom = part.v + part.height - in_v;
     right = right * half_width;
@@ -695,30 +711,30 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
       for (size_t c = 0; c < 3; c++)
         drawing.bright[c] *= light[c];
     }
-    drawing.first_point = points_used_;
     // (all of its corners are as bright, so that is worked out only once)
     Point point = project(drawing, corner(drawing, 0), kFarBeside);
     bool is_known = true;
+    std::array<Number, 4> of;
     for (size_t i = 0; i < corners.size(); i++) {
       point.u = corners[i].u * drawing.width;
       point.v = corners[i].v * drawing.height;
       point.inverse = 0;
       locate(point, corners[i].position, kFarBeside);
       is_known = is_known && point.inverse > 0;
-      points_[points_used_ + i] = point;
+      of[i] = static_cast<Number>(points_used_ + i);
+      points_[of[i]] = point;
     }
+    const size_t triangles_before = triangles_used_;
     if (is_known) {
-      const auto at = [&](size_t i) { return static_cast<Number>(points_used_ + i); };
-      const std::array<Number, 4> of{at(0), at(1), at(2), at(3)};
       points_used_ += corners.size();
-      const bool one = put(drawing, {of[0], of[1], of[2]}),
-                 other = put(drawing, {of[0], of[2], of[3]});
-      counts_.triangles += 2;
-      if (!one && !other)
-        points_used_ -= corners.size();
-    } else {
-      add(drawing); // which cuts it
+      put(drawing, {of[0], of[1], of[2]});
+      put(drawing, {of[0], of[2], of[3]});
+    } else { // (all of it at once, so that its triangles have one corner in common here as well)
+      cut(drawing, std::array<Number, 4>{0, 1, 2, 3});
     }
+    counts_.triangles += 2;
+    if (triangles_used_ == triangles_before)
+      points_used_ = before;
     nearest = std::min(nearest, center.z() - r);
     ahead += center.z();
     count++;
@@ -827,8 +843,12 @@ bool Renderer::finish(const Batch &batch, size_t first_point, bool two_sided) {
         [this](float nearest, Number other) { return nearest > batches_[other].nearest; });
     // and its triangles as well (it makes no difference in which order they are added, and a shadow
     // is flat)
-    if (batch.blend == Blend::Mix && !batch.is_shadow)
-      sort_triangles(triangles_ + batch.triangles, triangles_ + triangles_used_, two_sided);
+    Triangle *const first = triangles_ + batch.triangles, *const last =
+                                                              triangles_ + triangles_used_;
+    if (batch.blend == Blend::Mix && batch.kind == Batch::Kind::Sprites)
+      sort_sprites(first, last);
+    else if (batch.blend == Blend::Mix && batch.kind == Batch::Kind::Mesh)
+      sort_triangles(first, last, two_sided);
   }
   std::move_backward(place, end, end + 1);
   *place = static_cast<Number>(batches_used_++);
@@ -857,6 +877,18 @@ void Renderer::sort_triangles(Triangle *first, Triangle *last, bool two_sided) c
     std::make_heap(from, to, is_further);
     std::sort_heap(from, to, is_further);
   }
+}
+
+/// The triangles of sprites, from the furthest to the nearest by how far ahead the middle of each
+/// sprite is. So those of one stay together, and where two are as far away the later one is on top.
+void Renderer::sort_sprites(Triangle *first, Triangle *last) const {
+  const auto is_further = [this](const Triangle &a, const Triangle &b) {
+    const Number of_a = a.points[0], of_b = b.points[0]; // (all of a sprite have that in common)
+    const float ahead_a = points_[of_a - 1].x, ahead_b = points_[of_b - 1].x;
+    return ahead_a > ahead_b || (ahead_a == ahead_b && of_a < of_b);
+  };
+  std::make_heap(first, last, is_further);
+  std::sort_heap(first, last, is_further);
 }
 
 Renderer::Corner Renderer::corner(const Drawing &drawing, size_t vertex) const {
@@ -932,15 +964,18 @@ void Renderer::locate(Point &point, const Vector &at, float most_beside) const {
   }
 }
 
-void Renderer::cut(const Drawing &drawing, const std::array<Number, 3> &triangle) {
+/// Put in what is in view of a triangle, or of a flat shape with four corners.
+void Renderer::cut(const Drawing &drawing, std::span<const Number> shape) {
   // Each side of the view takes a piece off, and so does what a shadow falls on, and leaves at most
   // one corner more than there was. A triangle that lies along where two of them meet may get more
   // by rounding: what does not fit is nothing to be seen. (Each step below puts in up to two.)
-  constexpr size_t kSides = 7, kMost = 3 + kSides + 1;
-  std::array<Corner, kMost> corners, left;
-  size_t count = 3;
+  constexpr size_t kSides = 7, kMost = 4 + kSides + 1;
+  std::array<std::array<Corner, kMost>, 2> room;
+  Corner *corners = room[0].data(),
+         *left = room[1].data(); // (what is left of them goes to and fro)
+  size_t count = shape.size();
   for (size_t i = 0; i < count; i++)
-    corners[i] = corner(drawing, triangle[i]);
+    corners[i] = corner(drawing, shape[i]);
   // Only where a corner has no place on the screen, and not at the sides of the picture already:
   // the triangle beyond an edge may not have to be cut, and the edge has to be the same one in both
   const float beside = kFarBeside / scale_;
@@ -964,6 +999,9 @@ void Renderer::cut(const Drawing &drawing, const std::array<Number, 3> &triangle
     }
   };
   for (size_t side = drawing.is_shadow ? 0 : 1; side < kSides && count > 0; side++) {
+    if (std::all_of(corners, corners + count,
+                    [&](const Corner &one) { return inside(one, side) >= 0; }))
+      continue; // it takes nothing off
     size_t kept = 0;
     for (size_t i = 0; i < count && kept + 2 <= kMost; i++) {
       const Corner &from = corners[i], &to = corners[i + 1 < count ? i + 1 : 0];
@@ -1074,12 +1112,35 @@ ESPP_RENDER3D_NOINLINE void put_fog(const uint8_t *left, uint16_t color, const u
 #endif
   put_fog_one_by_one(left, color, depths, pixels, count);
 }
-/// A shadow hides those that come after it.
-void keep_nearer(const uint16_t *depths, uint16_t *in_picture, int count) {
-  for (; count > 0; count--, depths++, in_picture++) {
-    if (*depths > *in_picture + 1) // (see Renderer::draw_over())
-      *in_picture = *depths;
+/// The lowest bit of a depth says whether a pixel is in a shadow already, so that it gets no darker
+/// where another one is as well, on whatever that falls. Before the first shadow it is 0 in all of
+/// them: each is as near as it was or nearer by one step.
+void make_ready_for_shadows(uint16_t *depths, size_t count) {
+  // (none of them is so near that there is no next one)
+  constexpr auto ready = [](uint32_t depth) { return static_cast<uint16_t>((depth + 1) & 0xfffe); };
+#if ESPP_RENDER3D_EIGHT
+  const size_t before =
+      std::min<size_t>((8 - static_cast<size_t>(eight::behind(depths))) % 8, count);
+  for (size_t i = 0; i < before; i++)
+    depths[i] = ready(depths[i]);
+  const size_t eights = (count - before) / 8;
+  eight::make_even(depths + before, static_cast<int>(eights));
+  size_t done = before + eights * 8;
+#else
+  // two at a time
+  const size_t before = reinterpret_cast<uintptr_t>(depths) % sizeof(uint32_t) == 0 ? 0 : 1;
+  if (before < count && before > 0)
+    depths[0] = ready(depths[0]);
+  size_t done = before;
+  for (; done + 2 <= count; done += 2) {
+    uint32_t two;
+    std::memcpy(&two, std::assume_aligned<sizeof(two)>(depths + done), sizeof(two));
+    two = (two + 0x00010001) & 0xfffefffe;
+    std::memcpy(std::assume_aligned<sizeof(two)>(depths + done), &two, sizeof(two));
   }
+#endif
+  for (; done < count; done++)
+    depths[done] = ready(depths[done]);
 }
 } // namespace
 
@@ -1110,6 +1171,10 @@ bool Renderer::render(size_t strip, std::span<uint16_t> pixels, std::span<uint16
   draw_all(0, covering_);
   if (foggy_) // (what can be seen through gets its own fog: see draw_over())
     put_fog(clearer_.data(), fog_.color, depths.data(), pixels.data(), count, false);
+  // (Shadows come first. If there are any the depths are made ready in all strips, so that what
+  // comes after them is the same however high those are)
+  if (batches_used_ > covering_ && batches_[order_[covering_]].kind == Batch::Kind::Shadow)
+    make_ready_for_shadows(depths.data(), count);
   draw_all(covering_, batches_used_);
   if (config_.swap_bytes)
     espp::swap_bytes(pixels.first(count));
@@ -1696,23 +1761,38 @@ ESPP_RENDER3D_NOINLINE void put_over(const Over &over, int count, uint32_t weigh
 #endif
 } // namespace
 
-/// Pixels of one color that go over those in the picture, each by itself: see draw_over().
+/// Pixels of one color that go over those in the picture, each by itself: see draw_over(). (What is
+/// the same for all of them is not looked up again for each.)
 void Renderer::draw_even(const Surface &surface, const Line &line) {
-  const bool is_mixed = surface.blend == Blend::Mix;
+  const bool is_mixed = surface.blend == Blend::Mix, is_shadow = surface.is_shadow;
+  const uint32_t weight = surface.weight, rest = is_mixed ? kFull - weight : 1;
+  // what there is of a color in each pixel, as mixed() and added() have it
+  const auto part_of = [&](uint32_t color) {
+    const uint32_t part = apart(color) * weight + kHalves;
+    return is_mixed ? part : part >> 5 & kApart;
+  };
+  const uint32_t color = surface.color, fog_color = surface.fog_color;
+  const uint8_t *const fog = surface.fog;
+  uint32_t part = part_of(color);
+  const float step = surface.inverse.right;
   float inverse =
       std::clamp(surface.inverse(line.right, line.down), surface.furthest, surface.nearest);
   uint16_t *pixel = line.pixel, *depth = line.depth;
   for (const uint16_t *const end = depth + line.count; depth != end; depth++, pixel++) {
-    const uint32_t far_off = static_cast<uint32_t>(bits(inverse)) >> kDepthShift & 0xffff;
-    inverse += surface.inverse.right;
-    if (far_off <= *depth + 1U)
+    const uint32_t far_off = static_cast<uint32_t>(bits(inverse)) >> kDepthShift & 0xffff,
+                   before = *depth;
+    inverse += step;
+    if (far_off <= before + 1)
       continue;
-    uint32_t color = surface.color;
-    if (surface.fog != nullptr)
-      color = mixed(color, surface.fog_color, surface.fog[far_off >> 8]);
-    *pixel = is_mixed ? mixed(color, *pixel, surface.weight) : added(color, *pixel, surface.weight);
-    if (surface.is_shadow)
-      *depth = static_cast<uint16_t>(far_off);
+    if (is_shadow) { // (see make_ready_for_shadows())
+      if (before % 2 != 0)
+        continue;
+      *depth = static_cast<uint16_t>(before | 1);
+    }
+    if (fog != nullptr)
+      part = part_of(mixed(color, fog_color, fog[far_off >> 8]));
+    const uint32_t sum = apart(*pixel) * rest + part;
+    *pixel = is_mixed ? together(sum >> 5 & kApart) : capped(sum);
   }
 }
 
@@ -1767,9 +1847,13 @@ void Renderer::draw_over(const Surface &surface, const Line *line, const Line *l
       surface.draw(surface, &aside, &aside + 1);
       if (surface.fog != nullptr)
         put_fog(surface.fog, surface.fog_color, aside.depth, aside.pixel, count, true);
-      if (surface.is_shadow)
-        keep_nearer(aside.depth, depth, count);
-      eight::find_same(depth - depth_behind, depths, depth_eights);
+      if (surface.is_shadow) { // (which have no weights)
+        eight::find_same_or_marked(depth - depth_behind, depths, weights.data(), depth_eights);
+        std::memcpy(depth, weights.data() + depth_behind,
+                    static_cast<size_t>(count) * sizeof(*depth));
+      } else {
+        eight::find_same(depth - depth_behind, depths, depth_eights);
+      }
       const uint16_t *const stays = depths + depth_behind - behind;
       const auto put = [&](uint16_t *pixels) {
         if (surface.soft)
@@ -1782,13 +1866,17 @@ void Renderer::draw_over(const Surface &surface, const Line *line, const Line *l
       };
       in_eights<kRoom>(surface.begin, surface.end, pixel, behind, count, eights, put);
 #else
+      if (surface.is_even) { // (in parts, as on an ESP32-S3)
+        aside.pixel = pixel;
+        aside.depth = depth;
+        draw_even(surface, aside);
+        continue;
+      }
       std::copy_n(depth, count, depths.begin());
       surface.draw(surface, &aside, &aside + 1);
       if (surface.fog != nullptr)
         put_fog(surface.fog, surface.fog_color, depths.data(), colors.data(), count, false);
       put({pixel, depth, colors.data(), depths.data(), weights.data()}, count, surface.weight);
-      if (surface.is_shadow)
-        keep_nearer(depths.data(), depth, count);
 #endif
     }
   }
@@ -1917,8 +2005,9 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
 #endif
     }
     // where the light is the same all over it, few colors get it once and for all
+    // (if it is so large that it is worth it)
     if (blended && shine == Shine::Colored && batch.bits == 4 && a->shade == b->shade &&
-        a->shade == c->shade) {
+        a->shade == c->shade && std::abs(area) > 64) {
       shine = Shine::Ready;
       const uint32_t light_on_it = Shades::pack(shade_at(surface, Line{}), {}, 0);
       for (size_t i = 0; i < ready.size(); i++) {
@@ -1967,7 +2056,7 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     surface.weight = a->shade[3];
     surface.soft = soft;
     surface.is_even = !textured && !shaded;
-    surface.is_shadow = batch.is_shadow;
+    surface.is_shadow = batch.kind == Batch::Kind::Shadow;
     if (foggy_) {
       surface.fog = clearer_.data();
       surface.fog_color = batch.blend == Blend::Mix ? fog_.color : 0; // (it takes away from light)

@@ -124,7 +124,8 @@ renderer.draw(beam, frame, {.texture = &rays, .lit = false, .blend = Blend::Add}
   A thing counts as far away as its middle is. So where two of them go through each other, or one is inside another one,
   the wrong one may be on top. Within a thing its far side comes first, so a closed one without hollows is always right.
   Of a sheet that lies in folds and is seen from both sides, make several things.
-- **To make a thing brighter,** when it is touched or hit, draw it once more with `Blend::Add`.
+- **To make a thing brighter,** when it is touched or hit, draw it with `lit = false`. (Drawn once more with `Blend::Add` it
+  is not seen, as it is not in front of itself.)
 - **They hide nothing,** also not each other.
 
 In the picture above one of the crates is of glass, and the glow round the balls is of four [sprites](#sprites) with a texture
@@ -153,8 +154,9 @@ renderer.draw_sprites(smoke, {.texture = &soft_disc, .blend = Blend::Mix});
 - **`Sprite::part`** is a part of the texture, for one that has several pictures, such as those of an explosion. With a width
   of less than 0 left is right.
 - **They are lit from all sides,** as smoke is: all light counts, wherever it comes from.
-- **Those of a call are one thing.** With a `blend` they go over each other in the right order. But where some of them are in
-  front of a pane of glass and others behind it, draw them with two calls.
+- **Those of a call are one thing.** With `Blend::Mix` they go over each other in the right order, the furthest first by their
+  middles, and of those that are as far away the last one is on top. But where some of them are in front of a pane of glass
+  and others behind it, draw them with two calls.
 
 ## Shadows
 
@@ -166,9 +168,12 @@ renderer.draw_shadow(crate_mesh, crate_frame);                        // on the 
 renderer.draw_shadow(crate_mesh, crate_frame, {.on = Vector(0, 0, -2), .normal = Vector(0, 0, 1)}); // on a wall
 ```
 
-- **Where several of them are on each other** it is no darker than one.
+- **Where several of them are on each other** it is no darker than one: as dark as the first that is drawn.
 - **It ends where what it falls on does** if there is something in front of it there, as a wall is in front of what is beyond
   it. So with a shadow on the floor and one on the wall it goes on from the one to the other. But it is also seen beyond the edge of a table, in the air.
+- **From behind** what it falls on none is seen.
+- **It is a hair in front of that,** by 1/800 of how far away it is, so where a thing stands on the floor its shadow may lie
+  over the lowest pixel of it.
 - **On other things there is none.** A crate throws no shadow on the crate beside it, and what can be seen through is drawn over
   it.
 - **It takes as many triangles as the thing.** A simpler mesh may do for it, as for a ball a disc that faces the light.
@@ -185,10 +190,11 @@ renderer.begin(camera, light, lamps, Fog{.color = rgb565(190, 205, 220), .from =
 
 - **Nothing nearer than `from` has any,** and from `to` on there is nothing else to be seen. What is beyond that is left out
   at once, so fog hides where a large world ends, and saves time.
-- **Where nothing was drawn it is all fog.** With `background = false` it leaves that as it is, for a sky.
+- **Where nothing was drawn it is all fog.** With `background = false` it leaves that as it is, for a sky. (Then what is beyond
+  the fog is still drawn, in its color, as it hides the sky.)
 - **It is worked out for each pixel,** and for what can be seen through as well: a glow far away gets weaker in it.
-- **Between the two** it has 32 steps, and there are 16 to 32 distances from one to twice as far. So with `from` and `to` close
-  together its steps can be seen.
+- **Between the two** it has 32 steps, and it changes 16 times from one distance to twice as far. So with `from` and `to`
+  close together its steps can be seen.
 - **At night** it is dark, and as blue as the light from all round.
 
 ## Where they are
@@ -302,11 +308,14 @@ triangles of a thing are also put in order in `draw()`: 0.03 ms for 20 of them, 
 
 | | |
 |---|---|
-| a puff of smoke of 70 x 70 pixels, with 16 colors that are more or less opaque | 1.0 ms |
-| a glow as large, added | 0.8 ms |
+| a puff of smoke of 70 x 70 pixels, with 16 colors that are more or less opaque | 1.5 ms |
+| a glow as large, added | 1.1 ms |
 | a spark of 2 x 9 pixels, along its way | 0.03 ms |
-| the shadow of a box, a fifth of the picture | 1.3 ms |
+| the shadow of a box, a fifth of the picture | 3 ms |
 | fog, wherever it begins | 2.9 ms |
+
+An ESP32-S2 and a C3 do not calculate with floats themselves, so there it takes long to find out where things are: a spark
+takes about 0.5 ms.
 
 Giving the pixels to the display the other way round (`Config::swap_bytes`) takes 0.1 ms with
 the vector instructions of an ESP32-S3, and 2 ms on one core without them.
@@ -319,8 +328,8 @@ part of the picture changes it helps a lot to send [no more than that](#on-a-dis
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
 for each triangle and 38 for each thing in view. `render()` takes up to 1.3 KB of stack on an
 ESP32-S3, and 2.2 KB where there is something that can be seen through.
-**Flash:** 38 KB on an ESP32, 41 KB on an ESP32-S3, and 51 to 62 KB on an ESP32-S2, C3 and P4. That is with sprites, 3 to
-4 KB of it, and shadows, 1 to 3 KB, which are left out of a program that does not draw any.
+**Flash:** 40 KB on an ESP32, 42 KB on an ESP32-S3, and 52 to 63 KB on an ESP32-S2, C3 and P4. That is with sprites, 3 to
+5 KB of it, and shadows, 1 to 2 KB, which are left out of a program that does not draw any.
 `CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 7 to 10 KB: light has no color on textures then, but still on
 everything else.
 

@@ -70,7 +70,7 @@ extern "C" void app_main(void) {
   const render3d::Renderer::Config config{.width = kWidth,
                                           .height = kHeight,
                                           .strip_height = kStripHeight,
-                                          .max_vertices = 2000,
+                                          .max_vertices = 2300,
                                           .max_triangles = 1100,
                                           .max_meshes = 56,
                                           .background = std::nullopt}; // there is a wall everywhere
