@@ -1911,8 +1911,8 @@ TEST_CASE("the light on a sprite comes from all sides") {
     if (many)
       scene.light.ambient_color = scene.light.color = 0;
     for (size_t i = many ? 12 : random.below(8); i > 0; i--)
-      scene.lamps.push_back({.position = random.vector(many ? 1 : 3),
-                             .reach = many ? 5 : random(-0.5f, 4),
+      scene.lamps.push_back({.position = random.vector(many ? 1.0f : 3.0f),
+                             .reach = many ? 5.0f : random(-0.5f, 4),
                              .color = static_cast<uint16_t>(random.below(65536)),
                              .brightness = many ? random(0.05f, 0.2f) : random(-0.2f, 2)});
     const V at = random.vector(0.2f);
@@ -2513,8 +2513,13 @@ TEST_CASE("what is beyond the fog is not drawn") {
   auto before = draw(scene, another);
   for (int change = 0; change < 4; change++) {
     CAPTURE(change);
-    (change == 0 ? scene.fog->from : change == 1 ? scene.fog->to : scene.camera.nearest) *= 1.5f;
-    if (change == 3)
+    if (change == 0)
+      scene.fog->from *= 1.5f;
+    else if (change == 1)
+      scene.fog->to *= 1.5f;
+    else if (change == 2)
+      scene.camera.nearest *= 1.5f;
+    else
       scene.fog->background = false;
     const auto now = draw(scene, another);
     CHECK(differing(now, draw(scene)) == 0);
