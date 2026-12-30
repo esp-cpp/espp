@@ -163,8 +163,7 @@ public:
   /// @param frame Where it is.
   /// @param shadow What it falls on, and how dark it is.
   /// @return Whether any of it is to be seen. There is none if the Light or the camera is behind
-  /// what
-  ///         it would fall on, or the light comes from right beside it.
+  ///         what it would fall on, or the light comes from right beside it.
   bool draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &shadow = {});
 
   /// @brief Make one strip of the picture.

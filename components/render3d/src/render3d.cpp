@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <memory>
 
 #include "swap_bytes.hpp"
 
@@ -1117,26 +1116,24 @@ ESPP_RENDER3D_NOINLINE void put_fog(const uint8_t *left, uint16_t color, const u
 /// them: each is as near as it was or nearer by one step.
 void make_ready_for_shadows(uint16_t *depths, size_t count) {
   // (none of them is so near that there is no next one)
-  constexpr auto ready = [](uint32_t depth) { return static_cast<uint16_t>((depth + 1) & 0xfffe); };
+  const auto ready = [](uint32_t depth) { return static_cast<uint16_t>((depth + 1) & 0xfffe); };
+  size_t done = 0;
 #if ESPP_RENDER3D_EIGHT
   const size_t before =
       std::min<size_t>((8 - static_cast<size_t>(eight::behind(depths))) % 8, count);
-  for (size_t i = 0; i < before; i++)
-    depths[i] = ready(depths[i]);
-  const size_t eights = (count - before) / 8;
-  eight::make_even(depths + before, static_cast<int>(eights));
-  size_t done = before + eights * 8;
-#else
-  // two at a time
-  const size_t before = reinterpret_cast<uintptr_t>(depths) % sizeof(uint32_t) == 0 ? 0 : 1;
-  if (before < count && before > 0)
-    depths[0] = ready(depths[0]);
-  size_t done = before;
+  for (; done < before; done++)
+    depths[done] = ready(depths[done]);
+  const size_t eights = (count - done) / 8;
+  eight::make_even(depths + done, static_cast<int>(eights));
+  done += eights * 8;
+#elif defined(__GNUC__)
+  // Two at a time. (With std::memcpy, which needs no type of its own, GCC calls that for an ESP32)
+  using Two = uint32_t __attribute__((__may_alias__));
+  if (count > 0 && reinterpret_cast<uintptr_t>(depths) % sizeof(Two) != 0)
+    depths[done++] = ready(depths[0]);
   for (; done + 2 <= count; done += 2) {
-    uint32_t two;
-    std::memcpy(&two, std::assume_aligned<sizeof(two)>(depths + done), sizeof(two));
+    Two &two = *reinterpret_cast<Two *>(depths + done);
     two = (two + 0x00010001) & 0xfffefffe;
-    std::memcpy(std::assume_aligned<sizeof(two)>(depths + done), &two, sizeof(two));
   }
 #endif
   for (; done < count; done++)

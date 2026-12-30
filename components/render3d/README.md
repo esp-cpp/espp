@@ -194,7 +194,7 @@ renderer.begin(camera, light, lamps, Fog{.color = rgb565(190, 205, 220), .from =
   the fog is still drawn, in its color, as it hides the sky.)
 - **It is worked out for each pixel,** and for what can be seen through as well: a glow far away gets weaker in it.
 - **Between the two** it has 32 steps, and it changes 16 times from one distance to twice as far. So with `from` and `to`
-  close together its steps can be seen.
+  close together its steps can be seen, and it may begin a little before `from` if both are in the same step.
 - **At night** it is dark, and as blue as the light from all round.
 
 ## Where they are

@@ -2341,6 +2341,38 @@ TEST_CASE("what can be seen through and lies on the floor is seen in a shadow as
   }
 }
 
+TEST_CASE("a shadow is the same wherever the buffers begin, and however small they are") {
+  const Shape floor = espp::render3d::make_floor(4, 4),
+              box = espp::render3d::make_box(V(0.5f, 0.2f, 0.5f));
+  for (const int width : {1, 2, 3, 7, 16, 41}) {
+    std::vector<uint16_t> expected;
+    for (const int strip_height : {120, 1, 2, 5}) {
+      for (const size_t off : {0, 1, 2, 3}) {
+        CAPTURE(width);
+        CAPTURE(strip_height);
+        CAPTURE(off);
+        Renderer renderer(config_of(width, 120, strip_height));
+        Camera camera = camera_at(V(0, 3, 4));
+        renderer.begin(camera, {.direction = V(0.1f, 1, 0.2f)});
+        CHECK(renderer.draw(floor.mesh(), {}, {.color = 0xffff, .lit = false}));
+        CHECK(renderer.draw_shadow(box.mesh(), {.origin = V(0, 0.6f, 0)}));
+        std::vector<uint16_t> pixels(renderer.strip_pixels() + off), depths = pixels, all;
+        for (size_t strip = 0; strip < renderer.strips(); strip++) {
+          const auto count = static_cast<size_t>(renderer.lines(strip) * width);
+          CHECK(renderer.render(strip, std::span(pixels).subspan(off, count),
+                                std::span(depths).subspan(off, count)));
+          all.insert(all.end(), pixels.begin() + static_cast<std::ptrdiff_t>(off),
+                     pixels.begin() + static_cast<std::ptrdiff_t>(off + count));
+        }
+        if (expected.empty())
+          expected = all;
+        CHECK(all == expected);
+      }
+    }
+    CHECK(std::count(expected.begin(), expected.end(), rgb565(132, 130, 132)) >= 5 * width);
+  }
+}
+
 TEST_CASE("where there is no shadow") {
   const Shape ball = espp::render3d::make_ball(0.5f), floor = espp::render3d::make_floor(5, 5);
   Renderer renderer(config_of());
