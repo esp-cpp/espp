@@ -24,6 +24,8 @@
 #include "render3d.hpp"
 #include "render3d_shapes.hpp"
 
+#include "effects.hpp" // of the crates example
+#include "shown.hpp"
 #include "world.hpp" // of the crates example
 
 namespace espp::scene_lab {
@@ -40,6 +42,15 @@ struct View {
 
 /// What a thing in the scene is.
 enum class Kind : uint8_t { Box, Ball, Capsule, Model, ModelInBall };
+
+/// What there is in the scene besides the things.
+struct Effects {
+  bool dark{false};   ///< without the light: then the balls are lamps, and what is hit gives sparks
+  bool shadows{true}; ///< from the light
+  bool bits{true};    ///< dust, or sparks in the dark
+  bool fog{false};
+  float sight{8}; ///< how far one can see in the fog, m
+};
 
 class Lab {
 public:
@@ -60,7 +71,7 @@ public:
   int width() const { return width_; }
   int height() const { return height_; }
   /// The picture: red, green, blue and 255 for each pixel.
-  const std::vector<uint8_t> &rgba() const { return rgba_; }
+  const std::vector<uint8_t> &rgba() const { return shown_.rgba(); }
 
   // ---- a model ----
 
@@ -96,6 +107,11 @@ public:
   bool place(int id, const Vector &position);
   /// Turn it a little further about an axis of the room.
   bool turn(int id, const Vector &axis, float angle);
+  /// How it looks: what is in a file stays as it is there.
+  /// @param opacity Of what can be seen through, or adds its light.
+  bool paint(int id, uint16_t color, render3d::Blend blend, float opacity);
+  /// Make a box of wood again, as it is at first.
+  bool make_wooden(int id);
   /// All that there is.
   std::string things() const;
 
@@ -112,11 +128,15 @@ public:
   void stir();
   /// Throw a ball toward a place in the picture.
   void throw_ball(float x, float y);
+  void set_effects(const Effects &effects);
   /// Let time go on.
   void step(float seconds);
 
   /// Draw the scene, and tell what that takes.
   std::string draw_scene(const View &view);
+  /// How a program draws all of that: not each thing, but one of each kind.
+  /// @param id The thing whose looks it has.
+  std::string scene_program(int id) const;
   /// Where things touch, how far the one that is asked about is from the others, and where all of
   /// that is in the picture that was drawn last.
   std::string look(int id) const;
@@ -142,6 +162,7 @@ private:
     float natural{0};                 ///< half its longest side in the file
     std::unique_ptr<const gltf::Model> model{};
     bool thrown{false};
+    render3d::Shape disc{}; ///< of a ball: what its shadow is that of
   };
   struct Held {
     int id{0};
@@ -153,8 +174,8 @@ private:
 
   gltf::Result read(Source &source, gltf::Model &model, float scale) const;
   std::string tell_model(gltf::Result result) const;
-  /// @param fill Puts into the renderer what there is.
-  void draw(const render3d::Camera &camera, const auto &fill);
+  /// @param begin Begins a picture with the camera, and puts into it what there is.
+  void draw(const render3d::Camera &camera, const auto &begin);
   std::string tell_drawn(size_t renderer_bytes) const;
   /// The camera that looks from a place at another, and what a program says to have it.
   struct Seen {
@@ -174,13 +195,14 @@ private:
                               float natural) const;
   void build_world(std::span<const crates::Body> bodies);
   void put(crates::Body &one, const Vector &position) const;
+  void draw_shadows(render3d::Renderer &renderer) const;
   std::optional<Vector> ray(float x, float y) const;
   std::optional<std::array<float, 2>> in_picture(const Vector &point) const;
 
   int width_{0}, height_{0};
   std::unique_ptr<render3d::Renderer> renderer_{};
   std::vector<uint16_t> pixels_{}, depths_{};
-  std::vector<uint8_t> rgba_{};
+  Shown shown_{};
   render3d::Camera camera_{};
 
   std::shared_ptr<Source> source_{};
@@ -196,6 +218,9 @@ private:
   Vector half_{}; ///< half the room's size: its middle is above the floor by as much
   render3d::Shape room_{};
   std::array<std::vector<uint16_t>, 2> inward_{};
+  std::array<render3d::Shape, 2> fine_room_{}; ///< the same of small pieces, for the lamps
+  Effects effects_{};
+  crates::Bits bits_{};
   std::vector<std::unique_ptr<Thing>> things_{};
   int next_id_{1};
   size_t next_thrown_{0};

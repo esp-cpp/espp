@@ -22,6 +22,10 @@ fit into a microcontroller's internal memory.
 
 It can also draw over a picture of :doc:`render3d <render3d>`, for a score or buttons.
 
+The **Scene Lab** web app (`scene_lab.html`, see :doc:`web_apps <../web_apps>`) draws with it in
+the browser: play on the table of the pinball example, or put a scene together and take the C++ for
+it along. It also makes images with a `Palette` out of pictures, as a header file.
+
 From Python (the `espp` package) all of this is in `espp.render2d`, and `picture()` gives
 all of the picture at once.
 

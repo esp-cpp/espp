@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <iterator>
 #include <numbers>
 #include <numeric>
@@ -13,6 +11,7 @@
 #include "collision_contacts.hpp"
 
 #include "room.hpp" // of the crates example
+#include "saying.hpp"
 
 using namespace espp::scene_lab;
 using espp::render3d::rgb565;
@@ -27,87 +26,17 @@ constexpr std::array<uint8_t, 3> kBackground{32, 36, 48};
 constexpr float kFieldOfView = 0.9f; // from the top of the picture to its bottom, rad
 const Vector kLight(0.4f, 0.8f, 0.6f);
 constexpr float kAmbient = 0.4f;
+// and in the dark: only a little is left of what comes from all round, and that is blue
+constexpr render3d::Light kNight{
+    .ambient = 0.35f, .color = 0, .ambient_color = rgb565(110, 130, 255)};
+constexpr float kLampReach = 2.6f, kLampBrightness = 2.4f;
+constexpr uint16_t kHotMetal = rgb565(255, 200, 110);
+constexpr uint16_t kHaze = rgb565(178, 188, 204), kNightHaze = rgb565(16, 20, 36);
+constexpr float kFogBegins = 0.3f;                  // of how far one can see in it
 constexpr float kSmallest = 0.03f, kLargest = 0.6f; // half a thing's size, m
 constexpr float kDensity = 200;                     // kg/m^3
 constexpr float kFar = 30;                          // further than all there is, m
 constexpr float kTouches = 0.002f;                  // m
-
-/// Writes JSON.
-class Json {
-public:
-  Json &open(char what) {
-    comma();
-    text_ += what;
-    first_ = true;
-    return *this;
-  }
-  Json &close(char what) {
-    text_ += what;
-    first_ = false;
-    return *this;
-  }
-  Json &key(std::string_view name) {
-    comma();
-    quote(name);
-    text_ += ':';
-    first_ = true; // (what comes next takes no comma)
-    return *this;
-  }
-  Json &text(std::string_view value) {
-    comma();
-    quote(value);
-    return *this;
-  }
-  Json &yes(bool value) { return raw(value ? "true" : "false"); }
-  Json &number(size_t value) { return raw(std::to_string(value)); }
-  Json &number(int value) { return raw(std::to_string(value)); }
-  Json &number(float value) {
-    if (!std::isfinite(value))
-      return raw("null");
-    std::array<char, 32> digits{};
-    std::snprintf(digits.data(), digits.size(), "%.6g", static_cast<double>(value));
-    return raw(digits.data());
-  }
-  Json &numbers(std::span<const float> values) {
-    open('[');
-    for (const float value : values)
-      number(value);
-    return close(']');
-  }
-  Json &vector(const Vector &v) { return numbers(std::array{v.x(), v.y(), v.z()}); }
-  /// Something that is JSON already.
-  Json &object(std::string_view json) { return raw(json); }
-  std::string take() { return std::move(text_); }
-
-private:
-  Json &raw(std::string_view value) {
-    comma();
-    text_ += value;
-    return *this;
-  }
-  void comma() {
-    if (!first_)
-      text_ += ',';
-    first_ = false;
-  }
-  void quote(std::string_view value) {
-    text_ += '"';
-    for (const char c : value) {
-      if (static_cast<unsigned char>(c) < 0x20) {
-        std::array<char, 8> code{};
-        std::snprintf(code.data(), code.size(), "\\u%04x", static_cast<unsigned>(c));
-        text_ += code.data();
-        continue;
-      }
-      if (c == '"' || c == '\\')
-        text_ += '\\';
-      text_ += c;
-    }
-    text_ += '"';
-  }
-  std::string text_{};
-  bool first_{true};
-};
 
 /// Textures of 32 x 32 pixels for the room and the crates.
 constexpr int kSize = 32;
@@ -137,6 +66,7 @@ constexpr Texels kPlaster =
     painted([](int x, int y) { return 128 + (x * 5 + y * 11) % 9; }, 220, 226, 255);
 constexpr render3d::Texture kWoodTexture{kWood.data(), 5, 5}, kTileTexture{kTiles.data(), 5, 5},
     kPlasterTexture{kPlaster.data(), 5, 5};
+constexpr std::array<const render3d::Texture *, 2> kRoomTextures{&kPlasterTexture, &kTileTexture};
 constexpr std::array<uint16_t, 6> kColors{rgb565(230, 70, 60),   rgb565(70, 160, 230),
                                           rgb565(240, 190, 50),  rgb565(110, 200, 100),
                                           rgb565(190, 120, 230), rgb565(240, 140, 70)};
@@ -175,9 +105,14 @@ Vector half_of(const crates::Body &body) {
   const auto &box = std::get<collision::Box3<float>>(body.shape);
   return box.half + Vector(box.radius, box.radius, box.radius);
 }
-/// A number that is not below or above the others, or another one if it is none.
-float between(float value, float low, float high, float otherwise) {
-  return std::isfinite(value) ? std::clamp(value, low, high) : otherwise;
+/// The color of the light that something of this color gives: as bright and as strong as it can be.
+uint16_t glow_of(uint16_t color) {
+  const int red = (color >> 11) * 255 / 31, green = (color >> 5 & 63) * 255 / 63,
+            blue = (color & 31) * 255 / 31;
+  const int gray = std::min({red, green, blue}) * 2 / 3,
+            most = std::max(std::max({red, green, blue}) - gray, 1);
+  const auto part = [&](int of) { return static_cast<uint8_t>((of - gray) * 255 / most); };
+  return color == 0 ? color : rgb565(part(red), part(green), part(blue));
 }
 float largest_of(const Vector &v) { return std::max({v.x(), v.y(), v.z()}); }
 /// How far a model reaches from its middle.
@@ -256,24 +191,6 @@ std::array<Vector, 2> eye_round(const Vector &middle, float size, float away, co
   return {at + back * away, at};
 }
 
-/// A number as a program has it, with so many digits after the point.
-std::string written(float value, int digits) {
-  std::array<char, 64> text{};
-  std::snprintf(text.data(), text.size(), "%.*f", digits, static_cast<double>(value));
-  std::string found = text.data();
-  if (std::strtof(found.c_str(), nullptr) == 0)
-    return "0";
-  if (found.find('.') == std::string::npos)
-    return found + ".0f";
-  found.erase(found.find_last_not_of('0') + 1);
-  return found + (found.back() == '.' ? "0f" : "f");
-}
-std::string written(const Vector &v, int digits) {
-  return "Vector(" + written(v.x(), digits) + ", " + written(v.y(), digits) + ", " +
-         written(v.z(), digits) + ")";
-}
-float read_back(const std::string &text) { return std::strtof(text.c_str(), nullptr); }
-
 /// A little more than there was, since it may be seen from elsewhere: but not more than there can
 /// be on a microcontroller.
 size_t with_room(size_t count, size_t step) {
@@ -300,6 +217,10 @@ Lab::Lab(MostMemory most_memory)
     auto &to = inward_[i / 12 == 1 ? 1 : 0]; // (floor and ceiling have another texture)
     to.insert(to.end(), {room_.triangles[i], room_.triangles[i + 2], room_.triangles[i + 1]});
   }
+  for (size_t axis = 0; axis < 3; axis++) {
+    for (const float side : {-1.0f, 1.0f})
+      crates::add_side(fine_room_[axis == 1 ? 1 : 0], half_, axis, side);
+  }
   build_world({});
   set_display(320, 240);
 }
@@ -321,16 +242,15 @@ bool Lab::set_display(int wide, int high) {
   height_ = high;
   pixels_.assign(renderer_->strip_pixels(), 0);
   depths_ = pixels_;
-  rgba_.assign(4 * static_cast<size_t>(wide) * static_cast<size_t>(high), 255);
+  shown_.resize(wide, high, kStripHeight);
   most_ = {};
   return true;
 }
 
-void Lab::draw(const render3d::Camera &camera, const auto &fill) {
+void Lab::draw(const render3d::Camera &camera, const auto &begin) {
   camera_ = camera;
   for (;;) {
-    renderer_->begin(camera, {.direction = kLight, .ambient = kAmbient});
-    fill(*renderer_);
+    begin(*renderer_);
     auto config = renderer_->config();
     if (renderer_->counts().left_out == 0 || config.max_vertices == render3d::kMostVertices)
       break;
@@ -340,16 +260,10 @@ void Lab::draw(const render3d::Camera &camera, const auto &fill) {
     more(config.max_meshes);
     renderer_ = std::make_unique<render3d::Renderer>(config);
   }
-  uint8_t *to = rgba_.data();
+  shown_.begin();
   for (size_t strip = 0; strip < renderer_->strips(); strip++) {
     renderer_->render(strip, pixels_, depths_);
-    const size_t count = static_cast<size_t>(renderer_->lines(strip)) * static_cast<size_t>(width_);
-    for (size_t i = 0; i < count; i++, to += 4) {
-      const uint32_t pixel = pixels_[i];
-      to[0] = static_cast<uint8_t>((pixel >> 11) * 255 / 31);
-      to[1] = static_cast<uint8_t>((pixel >> 5 & 63) * 255 / 63);
-      to[2] = static_cast<uint8_t>((pixel & 31) * 255 / 31);
-    }
+    shown_.take(strip, pixels_);
   }
 }
 
@@ -362,6 +276,7 @@ std::string Lab::tell_drawn(size_t renderer_bytes) const {
   json.key("renderer_bytes").number(renderer_bytes);
   // pixels and depths of a strip, and the pixels of the one that is on its way to the display
   json.key("strip_bytes").number(3 * sizeof(uint16_t) * renderer_->strip_pixels());
+  shown_.tell(json);
   return json.close('}').take();
 }
 
@@ -520,6 +435,7 @@ std::string Lab::draw_model(const View &view) {
   const auto [text, camera] = seen(from, at, away, size * 1.01f + at.magnitude());
   seen_ = text;
   draw(camera, [&](render3d::Renderer &renderer) {
+    renderer.begin(camera_, {.direction = kLight, .ambient = kAmbient});
     if (model_ != nullptr)
       model_->draw(renderer, {});
   });
@@ -589,6 +505,7 @@ std::unique_ptr<Lab::Thing> Lab::make(Kind kind, const Vector &size, std::shared
     break;
   case Kind::Ball:
     thing->shape = render3d::make_ball(x);
+    thing->disc = crates::disc_toward(kLight.normalized(), x);
     break;
   case Kind::Capsule:
     thing->shape = render3d::make_capsule(Vector(0, -y, 0), Vector(0, y, 0), x);
@@ -649,6 +566,7 @@ void Lab::build_world(std::span<const crates::Body> bodies) {
 void Lab::reset(bool with_crates) {
   things_.clear();
   held_.reset();
+  bits_.clear();
   next_thrown_ = 0;
   if (!with_crates) {
     build_world({});
@@ -711,7 +629,7 @@ bool Lab::resize(int id, const Vector &size) {
     return false;
   other->id = id;
   other->thrown = thing.thrown;
-  other->material.color = thing.material.color;
+  other->material = thing.material;
   auto one = body_of(*other, {});
   one.turn = body(*index).turn;
   put(one, body(*index).position);
@@ -749,6 +667,28 @@ bool Lab::turn(int id, const Vector &axis, float angle) {
   return true;
 }
 
+bool Lab::paint(int id, uint16_t color, render3d::Blend blend, float opacity) {
+  const auto index = index_of(id);
+  if (!index || things_[*index]->model != nullptr)
+    return false;
+  things_[*index]->material = {.color = color,
+                               .lit = blend != render3d::Blend::Add,
+                               // what is behind is seen through what is before it
+                               .two_sided = blend == render3d::Blend::Mix,
+                               .blend = blend,
+                               .opacity = between(opacity, 0, 1, 1)};
+  return true;
+}
+
+bool Lab::make_wooden(int id) {
+  const auto index = index_of(id);
+  if (!index || things_[*index]->kind != Kind::Box)
+    return false;
+  auto &material = things_[*index]->material;
+  material = {.texture = &kWoodTexture, .color = material.color};
+  return true;
+}
+
 std::string Lab::things() const {
   Json json;
   json.open('[');
@@ -756,7 +696,14 @@ std::string Lab::things() const {
     const Thing &thing = *things_[i];
     json.open('{').key("id").number(thing.id).key("kind").text(name_of(thing.kind));
     json.key("size").vector(thing.size).key("position").vector(body(i).position);
-    json.key("asleep").yes(body(i).asleep).close('}');
+    json.key("asleep").yes(body(i).asleep);
+    if (thing.model == nullptr) {
+      json.key("color").text(hex_of(thing.material.color));
+      json.key("blend").number(static_cast<int>(thing.material.blend));
+      json.key("opacity").number(thing.material.opacity);
+      json.key("wood").yes(thing.material.texture != nullptr);
+    }
+    json.close('}');
   }
   return json.close(']').take();
 }
@@ -852,6 +799,14 @@ void Lab::throw_ball(float x, float y) {
   ball.velocity = way.normalized() * 8;
 }
 
+void Lab::set_effects(const Effects &effects) {
+  effects_ = effects;
+  effects_.sight = between(effects.sight, 1, kFar, kFar);
+  bits_.set_sparks(effects.dark);
+  if (!effects.bits)
+    bits_.clear();
+}
+
 void Lab::step(float seconds) {
   if (!(seconds > 1e-5f))
     return;
@@ -864,6 +819,18 @@ void Lab::step(float seconds) {
     if (index)
       world_->pull = crates::World::Pull{.body = walls() + *index, .to = *held_->to};
     world_->step(seconds / static_cast<float>(steps));
+    if (!effects_.bits)
+      continue;
+    bits_.move(seconds / static_cast<float>(steps), world_->gravity);
+    for (const auto &hit : world_->hits()) {
+      // sparks have the color of a ball, or that of hot metal
+      uint16_t color = kHotMetal;
+      for (const size_t one : {hit.a, hit.b}) {
+        if (one >= walls() && things_[one - walls()]->kind == Kind::Ball)
+          color = glow_of(things_[one - walls()]->material.color);
+      }
+      bits_.scatter(hit, color);
+    }
   }
 }
 
@@ -874,19 +841,139 @@ std::string Lab::draw_scene(const View &view) {
   camera.field_of_view = kFieldOfView;
   camera.nearest = 0.05f;
   camera.furthest = kFar;
+  const bool dark = effects_.dark;
+  std::vector<render3d::Lamp> lamps;
+  for (size_t i = 0; dark && i < things_.size(); i++) {
+    if (things_[i]->kind == Kind::Ball)
+      lamps.push_back({.position = body(i).position,
+                       .reach = kLampReach,
+                       .color = glow_of(things_[i]->material.color),
+                       .brightness = kLampBrightness});
+  }
+  std::optional<render3d::Fog> fog;
+  if (effects_.fog)
+    fog = {.color = dark ? kNightHaze : kHaze,
+           .from = kFogBegins * effects_.sight,
+           .to = effects_.sight};
   draw(camera, [&](render3d::Renderer &renderer) {
+    renderer.begin(camera_,
+                   dark ? kNight : render3d::Light{.direction = kLight, .ambient = kAmbient}, lamps,
+                   fog);
     for (size_t i = 0; i < things_.size(); i++) {
       const Thing &thing = *things_[i];
-      if (thing.model != nullptr)
+      if (thing.model != nullptr) {
         thing.model->draw(renderer, body(i).frame);
-      else
-        renderer.draw(thing.shape.mesh(), body(i).frame, thing.material);
+        continue;
+      }
+      auto material = thing.material;
+      if (dark && thing.kind == Kind::Ball) {
+        material.lit = false; // it is a lamp
+        crates::draw_glow(renderer, body(i).position, thing.size.x(), glow_of(material.color));
+      }
+      renderer.draw(thing.shape.mesh(), body(i).frame, material);
     }
     for (size_t i = 0; i < inward_.size(); i++)
-      renderer.draw(render3d::Mesh::of(room_.vertices, inward_[i]), {},
-                    {.texture = i == 0 ? &kPlasterTexture : &kTileTexture, .lit = false});
+      renderer.draw(dark ? fine_room_[i].mesh() : render3d::Mesh::of(room_.vertices, inward_[i]),
+                    {}, {.texture = kRoomTextures[i], .lit = dark});
+    if (effects_.shadows && !dark)
+      draw_shadows(renderer);
+    bits_.draw(renderer);
   });
   return tell_drawn(0);
+}
+
+void Lab::draw_shadows(render3d::Renderer &renderer) const {
+  for (size_t i = 0; i < things_.size(); i++) {
+    const Thing &thing = *things_[i];
+    const auto &one = body(i);
+    if (thing.material.blend == render3d::Blend::Add)
+      continue; // it is only light
+    const auto draw = [&](render3d::Shadow shadow) {
+      if (thing.model != nullptr) {
+        thing.model->draw_shadow(renderer, one.frame, shadow);
+        return;
+      }
+      if (thing.material.blend == render3d::Blend::Mix)
+        shadow.opacity *= thing.material.opacity;
+      const bool ball = thing.kind == Kind::Ball;
+      renderer.draw_shadow(ball ? thing.disc.mesh() : thing.shape.mesh(),
+                           ball ? Frame{.origin = one.position} : one.frame, shadow);
+    };
+    crates::for_each_shadow(half_, kLight.normalized(), one.position, one.reach, draw);
+  }
+}
+
+std::string Lab::scene_program(int id) const {
+  const auto index = index_of(id);
+  const Thing *thing = index ? things_[*index].get() : nullptr;
+  const bool dark = effects_.dark, model = thing != nullptr && thing->model != nullptr;
+  std::string text = "using namespace espp::render3d;\n";
+  // the light, and the fog
+  if (dark)
+    text += "const Light light{.ambient = " + written(kNight.ambient, 3) +
+            ", .color = 0,\n                  .ambient_color = " + written(kNight.ambient_color) +
+            "};\n"
+            "// one for each ball. They have to stay where they are until the last draw()\n"
+            "const std::array lamps{Lamp{.position = position, .reach = " +
+            written(kLampReach, 3) +
+            ",\n                            .color = color, .brightness = " +
+            written(kLampBrightness, 3) + "}};\n";
+  else
+    text += "const Light light{.direction = " + written(kLight, 3) +
+            ", .ambient = " + written(kAmbient, 3) + "};\n";
+  if (effects_.fog)
+    text += "const Fog fog{.color = " + written(dark ? kNightHaze : kHaze) +
+            ",\n              .from = " + written(kFogBegins * effects_.sight, 2) +
+            ", .to = " + written(effects_.sight, 2) + "};\n";
+  text += "renderer.begin(camera, light";
+  text += dark ? ", lamps" : effects_.fog ? ", {}" : "";
+  text += effects_.fog ? ", fog);\n\n" : ");\n\n";
+
+  // a thing
+  const auto &material = thing != nullptr ? thing->material : render3d::Material{};
+  const bool lamp = dark && thing != nullptr && thing->kind == Kind::Ball;
+  const bool solid = material.blend == render3d::Blend::Cover;
+  if (model) {
+    text += "model.draw(renderer, frame);\n";
+  } else {
+    text += "renderer.draw(mesh, frame, {";
+    if (thing == nullptr || material.texture != nullptr)
+      text += ".texture = &texture";
+    else
+      text += ".color = " + written(material.color);
+    if (!material.lit || lamp)
+      text += ", .lit = false";
+    if (material.two_sided)
+      text += ", .two_sided = true";
+    if (!solid)
+      text += std::string(",\n                            .blend = Blend::") +
+              (material.blend == render3d::Blend::Mix ? "Mix" : "Add") +
+              ", .opacity = " + written(material.opacity, 2);
+    text += "});\n";
+  }
+  if (effects_.shadows && !dark && material.blend != render3d::Blend::Add) {
+    const float opacity = crates::kShadow * (solid ? 1 : material.opacity);
+    text += "// its shadow on the floor. On a wall it is another one\n" +
+            std::string(model ? "model.draw_shadow(renderer, frame, "
+                              : "renderer.draw_shadow(mesh, frame, ") +
+            "{.on = Vector(0, 0, 0), .normal = Vector(0, 1, 0),\n" +
+            std::string(model ? 36 : 35, ' ') + ".opacity = " + written(opacity, 2) + "});\n";
+  }
+
+  // and what is only a picture
+  if (dark)
+    text +=
+        "// the glow round a ball: a texture that is bright in its middle, and black at the rim\n"
+        "const Sprite glow{.position = position, .width = size, .height = size, .color = color};\n"
+        "renderer.draw_sprites({&glow, 1}, {.texture = &bright, .lit = false,\n"
+        "                                   .blend = Blend::Add, .opacity = 0.5f});\n";
+  if (effects_.bits && dark)
+    text += "// sparks: a Sprite for each, whose `along` is the way that it flies\n"
+            "renderer.draw_sprites(sparks, {.lit = false, .blend = Blend::Add});\n";
+  else if (effects_.bits)
+    text += "// dust: a Sprite for each puff, and a texture that cannot be seen at its rim\n"
+            "renderer.draw_sprites(puffs, {.texture = &soft, .blend = Blend::Mix});\n";
+  return text + "// and then renderer.render() for each strip\n";
 }
 
 std::string Lab::look(int id) const {

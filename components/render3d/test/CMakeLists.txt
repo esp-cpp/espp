@@ -24,9 +24,13 @@ espp_add_component_test(crates_host_test
 # that the page calls.
 espp_add_component_test(scene_lab_host_test
   DOCTEST
-  SOURCES scene_lab_host_test.cpp ../console/scene_lab.cpp ../console/scene_lab_wasm.cpp
-          ../crates_example/main/world.cpp ../crates_example/main/room.cpp
-          ../crates_example/main/effects.cpp ../src/render3d.cpp ../../gltf/src/gltf.cpp ../../gltf/src/cgltf.cpp ../../png/src/png.cpp
+  SOURCES scene_lab_host_test.cpp flat_lab_host_test.cpp ../console/scene_lab.cpp
+          ../console/flat_lab.cpp ../console/scene_lab_wasm.cpp ../crates_example/main/world.cpp
+          ../crates_example/main/room.cpp ../crates_example/main/effects.cpp ../src/render3d.cpp
+          ../../render2d/src/render2d.cpp ../../render2d/pinball_example/main/table.cpp
+          ../../dirty_regions/src/dirty_regions.cpp ../../gltf/src/gltf.cpp ../../gltf/src/cgltf.cpp
+          ../../png/src/png.cpp
   INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../console ${CMAKE_CURRENT_SOURCE_DIR}/../crates_example/main
+           ../../render2d/pinball_example/main ../../render2d/example/main ../../gltf/src
            ../../gltf/detail/cgltf
   TIMEOUT 300) # for the sanitizers

@@ -1,14 +1,19 @@
-// WebAssembly entry points of the Scene Lab (scene_lab.hpp) for ../web/scene_lab.html. Built by
-// build_wasm.sh. What returns a text returns JSON, which stays valid until the next call.
+// WebAssembly entry points of the Scene Lab (scene_lab.hpp and flat_lab.hpp) for
+// ../web/scene_lab.html. Built by build_wasm.sh. What returns a text returns JSON, which stays
+// valid until the next call.
 
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <utility>
 
+#include "art.hpp" // of render2d's example
+#include "flat_lab.hpp"
 #include "scene_lab.hpp"
 
+using espp::scene_lab::FlatLab;
 using espp::scene_lab::Kind;
 using espp::scene_lab::Lab;
 using espp::scene_lab::Vector;
@@ -60,6 +65,10 @@ Lab &lab() {
 #else
   static Lab the_one;
 #endif
+  return the_one;
+}
+FlatLab &flat() {
+  static FlatLab the_one;
   return the_one;
 }
 std::string page_text; // what the last call returned
@@ -117,6 +126,26 @@ int sl_place(int id, float x, float y, float z) { return lab().place(id, Vector(
 int sl_turn(int id, float x, float y, float z, float angle) {
   return lab().turn(id, Vector(x, y, z), angle);
 }
+/// @param blend 0 covers what is behind it, 1 lets it be seen, 2 adds its light to it. 3 is for a
+/// box
+///        that is of wood again.
+int sl_paint(int id, int color, int blend, float opacity) {
+  if (blend == 3)
+    return lab().make_wooden(id);
+  return blend >= 0 && blend <= 2 &&
+         lab().paint(id, static_cast<uint16_t>(color), static_cast<espp::render3d::Blend>(blend),
+                     opacity);
+}
+/// @param which 1 for the dark, 2 for shadows, 4 for dust and sparks and 8 for fog, added up.
+/// @param sight How far one can see in the fog, m.
+void sl_effects(int which, float sight) {
+  lab().set_effects({.dark = (which & 1) != 0,
+                     .shadows = (which & 2) != 0,
+                     .bits = (which & 4) != 0,
+                     .fog = (which & 8) != 0,
+                     .sight = sight});
+}
+const char *sl_scene_program(int id) { return answer(lab().scene_program(id)); }
 const char *sl_things() { return answer(lab().things()); }
 int sl_grab(float x, float y) { return lab().grab(x, y); }
 int sl_drag(float x, float y, int level, int settle) {
@@ -132,4 +161,83 @@ const char *sl_draw_scene(float turn, float above, float away, float right, floa
       {.turn = turn, .above = above, .away = away, .shift = Vector(right, up, 0)}));
 }
 const char *sl_look(int id) { return answer(lab().look(id)); }
+
+// ---- the 2D tab ----
+
+int sl_flat_display(int width, int height) { return flat().set_display(width, height); }
+const uint8_t *sl_flat_rgba() { return flat().rgba().data(); }
+
+/// Four bytes for each pixel of the rocket of render2d's example: 15 x 24 of them.
+const uint8_t *sl_flat_sample() {
+  static const auto rgba = [] {
+    std::array<uint8_t, 4 * art::kRocket.size()> bytes{};
+    for (size_t i = 0; i < art::kRocket.size(); i++) {
+      const uint32_t pixel = art::kRocket[i];
+      if (pixel == art::kClear)
+        continue;
+      bytes[4 * i] = static_cast<uint8_t>((pixel >> 11) * 255 / 31);
+      bytes[4 * i + 1] = static_cast<uint8_t>((pixel >> 5 & 63) * 255 / 63);
+      bytes[4 * i + 2] = static_cast<uint8_t>((pixel & 31) * 255 / 31);
+      bytes[4 * i + 3] = 255;
+    }
+    return bytes;
+  }();
+  return rgba.data();
+}
+/// @param how 16, 256 or 0 for any colors, and 1000 more for soft edges, and 2000 more if it is the
+///        same image again.
+int sl_flat_image(const char *name, int width, int height, const uint8_t *pixels, int how) {
+  return width > 0 && height > 0 &&
+         flat().set_image(name, width, height,
+                          {pixels, 4 * static_cast<size_t>(width) * static_cast<size_t>(height)},
+                          how % 1000, how / 1000 % 2 != 0, how / 2000 != 0);
+}
+const char *sl_flat_tell_image() { return answer(flat().tell_image()); }
+const char *sl_flat_image_header() { return answer(flat().image_header()); }
+
+void sl_flat_reset(int things) { flat().reset(things != 0); }
+int sl_flat_add(int kind, float x, float y) {
+  return kind < 0 || kind > 4 ? -1
+                              : flat().add(static_cast<FlatLab::Kind>(kind), FlatLab::Vector(x, y));
+}
+int sl_flat_remove(int id) { return flat().remove(id); }
+/// @param values Where it is, x and y, its angle, its three sizes, and its opacity.
+/// @param flips 1 for left and right, 2 for top and bottom, added up.
+int sl_flat_change(int id, const void *values, int color, int flips) {
+  std::array<float, 7> v{};
+  std::memcpy(v.data(), values, sizeof(v));
+  return flat().change(id, {.at = FlatLab::Vector(v[0], v[1]),
+                            .angle = v[2],
+                            .size = {v[3], v[4], v[5]},
+                            .color = static_cast<uint16_t>(color),
+                            .opacity = v[6],
+                            .flip_x = (flips & 1) != 0,
+                            .flip_y = (flips & 2) != 0});
+}
+int sl_flat_write(int id, const char *text, size_t size) { return flat().write(id, {text, size}); }
+int sl_flat_move(int id, int to_front) { return flat().move(id, to_front != 0); }
+void sl_flat_ground(int there) { flat().set_ground(there != 0); }
+/// @param moved Whether x and y are in the middle, or it is seen as it is at first.
+void sl_flat_view(int moved, float x, float y, float zoom, float angle) {
+  FlatLab::View view{.zoom = zoom, .angle = angle};
+  if (moved != 0)
+    view.middle = FlatLab::Vector(x, y);
+  flat().set_view(view);
+}
+const char *sl_flat_things() { return answer(flat().things()); }
+int sl_flat_grab(float x, float y) { return flat().grab(x, y); }
+int sl_flat_drag(float x, float y) { return flat().drag(x, y); }
+void sl_flat_release() { flat().release(); }
+const char *sl_flat_draw() { return answer(flat().draw()); }
+const char *sl_flat_program() { return answer(flat().program()); }
+
+void sl_flat_new_table() { flat().new_table(); }
+/// @param pressed 1 for the left flipper, 2 for the right one, 4 to shoot the ball, added up.
+/// @param tilt How far the table is tilted to the right and down, -1 to 1.
+const char *sl_flat_play(float seconds, int pressed, float tilt_x, float tilt_y) {
+  return answer(flat().play(seconds, {.left = (pressed & 1) != 0,
+                                      .right = (pressed & 2) != 0,
+                                      .start = (pressed & 4) != 0,
+                                      .tilt = pinball::Vector(tilt_x, tilt_y)}));
+}
 }

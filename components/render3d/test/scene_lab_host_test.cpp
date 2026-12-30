@@ -6,7 +6,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -18,120 +17,9 @@
 #include <doctest/doctest.h>
 
 #include "scene_lab.hpp"
-
-extern "C" {
-int sl_display(int width, int height);
-const uint8_t *sl_rgba();
-const char *sl_open(const uint8_t *file, size_t size, int largest_texture, size_t beside);
-const char *sl_reopen(int largest_texture);
-const uint8_t *sl_picture_file(size_t picture);
-size_t sl_picture_size(size_t picture);
-int sl_picture(size_t picture, int width, int height, const uint8_t *pixels);
-const char *sl_draw_model(float turn, float above, float away, float right, float up);
-const char *sl_program();
-void sl_reset(int crates);
-int sl_add(int kind, float x, float y, float z);
-int sl_remove(int id);
-int sl_resize(int id, float x, float y, float z);
-int sl_place(int id, float x, float y, float z);
-int sl_turn(int id, float x, float y, float z, float angle);
-const char *sl_things();
-int sl_grab(float x, float y);
-int sl_drag(float x, float y, int level, int settle);
-void sl_release();
-void sl_gravity(float x, float y, float z);
-void sl_stir();
-void sl_throw(float x, float y);
-void sl_step(float seconds);
-const char *sl_draw_scene(float turn, float above, float away, float right, float up);
-const char *sl_look(int id);
-}
+#include "scene_lab_module.hpp"
 
 namespace {
-/// What a text of JSON has: numbers by their path, such as "parts.0.vertices", and texts.
-class Said {
-public:
-  explicit Said(const char *text)
-      : at_(text) {
-    value("");
-    CHECK(*at_ == 0); // there is nothing after it
-  }
-  double number(const std::string &path) const {
-    const auto found = numbers_.find(path);
-    REQUIRE_MESSAGE(found != numbers_.end(), path);
-    return found->second;
-  }
-  std::string text(const std::string &path) const {
-    const auto found = texts_.find(path);
-    REQUIRE_MESSAGE(found != texts_.end(), path);
-    return found->second;
-  }
-  bool has(const std::string &path) const { return numbers_.contains(path); }
-  /// How many there are in an array.
-  size_t count(const std::string &path) const {
-    const auto found = counts_.find(path);
-    REQUIRE_MESSAGE(found != counts_.end(), path);
-    return found->second;
-  }
-
-private:
-  void value(const std::string &path) {
-    const auto inside = [&](const std::string &name) {
-      return path.empty() ? name : path + "." + name;
-    };
-    if (*at_ == '{' || *at_ == '[') {
-      const char end = *at_ == '{' ? '}' : ']';
-      size_t many = 0;
-      for (at_++; *at_ != end; many++) {
-        if (many > 0)
-          expect(',');
-        std::string name = std::to_string(many);
-        if (end == '}') {
-          name = quoted();
-          expect(':');
-        }
-        value(inside(name));
-      }
-      at_++;
-      counts_[path] = many;
-    } else if (*at_ == '"') {
-      texts_[path] = quoted();
-    } else if (*at_ == 't' || *at_ == 'f') {
-      numbers_[path] = *at_ == 't' ? 1 : 0;
-      at_ += *at_ == 't' ? 4 : 5;
-    } else {
-      char *end = nullptr;
-      numbers_[path] = std::strtod(at_, &end);
-      REQUIRE_MESSAGE(end != at_, path);
-      at_ = end;
-    }
-  }
-  std::string quoted() {
-    std::string found;
-    expect('"');
-    while (*at_ != '"') {
-      REQUIRE(static_cast<unsigned char>(*at_) >= 0x20);
-      if (*at_ == '\\' && *++at_ == 'u') {
-        found += static_cast<char>(std::strtol(std::string(at_ + 1, 4).c_str(), nullptr, 16));
-        at_ += 5;
-        continue;
-      }
-      found += *at_++;
-    }
-    at_++;
-    return found;
-  }
-  void expect(char c) {
-    REQUIRE(*at_ == c);
-    at_++;
-  }
-
-  const char *at_;
-  std::map<std::string, double> numbers_{};
-  std::map<std::string, std::string> texts_{};
-  std::map<std::string, size_t> counts_{};
-};
-
 std::vector<uint8_t> rocket() {
   std::ifstream file("../../gltf/example/main/rocket.glb", std::ios::binary);
   std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
@@ -143,19 +31,6 @@ Said open(const std::vector<uint8_t> &file, int texture = 64, size_t beside = 0)
 }
 Said open(const std::string &text) { return open(std::vector<uint8_t>(text.begin(), text.end())); }
 
-/// What a file of this test has in it, without the comments that it begins with.
-std::string program_in(const std::string &name) {
-  std::ifstream file(name);
-  std::string text, line;
-  while (std::getline(file, line)) {
-    if (!line.empty() && line.back() == '\r')
-      line.pop_back();
-    if (!text.empty() || !line.starts_with("//"))
-      text += line + "\n";
-  }
-  REQUIRE(!text.empty());
-  return text;
-}
 /// All of a picture that a renderer makes, as the page has it.
 std::vector<uint8_t> picture_of(const espp::render3d::Renderer &renderer) {
   std::vector<uint8_t> rgba;
@@ -183,6 +58,27 @@ std::vector<uint8_t> as_the_program_draws(std::span<const uint8_t> file) {
 as_the_program_draws(const std::string &path, const espp::gltf::PictureFunction &decode_picture) {
 #include "scene_lab_program_of_files.inc"
   return picture_of(renderer);
+}
+
+/// The programs of the effects, in all that they need. They are compiled here, and not run.
+[[maybe_unused]] void as_the_programs_draw(
+    espp::render3d::Renderer &renderer, const espp::render3d::Camera &camera,
+    const espp::render3d::Mesh &mesh, const espp::render3d::Frame &frame,
+    const espp::render3d::Vector &position, float size, uint16_t color,
+    const espp::render3d::Texture &texture, const espp::render3d::Texture &bright,
+    const espp::render3d::Texture &soft, std::span<const espp::render3d::Sprite> puffs,
+    std::span<const espp::render3d::Sprite> sparks, const espp::gltf::Model &model) {
+  {
+#include "scene_lab_program_by_day.inc"
+  } {
+#include "scene_lab_program_in_fog.inc"
+  } {
+#include "scene_lab_program_in_the_dark.inc"
+  } {
+#include "scene_lab_program_of_a_model.inc"
+  }(void)position;
+  (void)size;
+  (void)color;
 }
 
 /// The picture's pixels that are not as at its top left.
@@ -396,6 +292,7 @@ TEST_CASE("the crates of the example fall and stay in the room") {
   CHECK(all.size() == 14);
   CHECK(std::count_if(all.begin(), all.end(),
                       [](const auto &t) { return t.second.kind == "ball"; }) == 4);
+  sl_effects(0, 8);
   const int drawn = static_cast<int>(Said(sl_draw_scene(0, 0.14f, 1, 0, 0)).number("meshes"));
   CHECK(drawn == 16); // and the walls, and the floor with the ceiling
   // with a gravity that goes round, and balls that are thrown
@@ -613,4 +510,261 @@ TEST_CASE("without gravity things float, and a ball flies where it is thrown") {
   sl_step(-1);
   sl_step(NAN);
   still();
+}
+
+namespace {
+constexpr int kDark = 1, kShadows = 2, kBits = 4, kFog = 8;
+/// How bright the picture is on the average, in a part of it: 0 to 255.
+double brightness(int left, int top, int right, int bottom) {
+  double sum = 0;
+  for (int y = top; y < bottom; y++) {
+    for (int x = left; x < right; x++) {
+      const uint8_t *pixel = sl_rgba() + 4 * (y * 320 + x);
+      sum += pixel[0] + pixel[1] + pixel[2];
+    }
+  }
+  return sum / 3 / ((right - left) * (bottom - top));
+}
+std::vector<uint8_t> picture() { return {sl_rgba(), sl_rgba() + 320 * 240 * 4}; }
+/// How many pixels of two pictures are not the same.
+int others_in(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+  int count = 0;
+  for (size_t i = 0; i < a.size(); i += 4)
+    count += !std::equal(&a[i], &a[i] + 4, &b[i]);
+  return count;
+}
+/// The place of a thing in what sl_things() says.
+std::string place_of(const Said &said, int id) {
+  for (size_t i = 0; i < said.count(""); i++) {
+    if (said.number(std::to_string(i) + ".id") == id)
+      return std::to_string(i) + ".";
+  }
+  FAIL("it is not told");
+  return "";
+}
+} // namespace
+
+TEST_CASE("shadows, the dark and fog") {
+  REQUIRE(sl_display(320, 240) == 1);
+  sl_reset(0);
+  sl_effects(0, 8);
+  const auto draw = [] {
+    sl_draw_scene(0, 0.3f, 1, 0, 0);
+    return picture();
+  };
+  const auto empty = draw();
+  const int box = sl_add(kBox, 0.2f, 0.2f, 0.2f);
+  sl_place(box, 0, 1, 0);
+  const auto plain = draw();
+  const int size = others_in(plain, empty);
+  CHECK(size > 1000);
+  // a shadow is beside the box, and only darkens
+  sl_effects(kShadows, 8);
+  const auto shaded = draw();
+  CHECK(others_in(shaded, plain) > size / 5);
+  for (size_t i = 0; i < shaded.size(); i++)
+    REQUIRE(shaded[i] <= plain[i] + 9); // (a step of 5 bits)
+  // what can be seen through has less of one, and light has none
+  CHECK(sl_paint(box, 0xf800, 1, 0.5f) == 1);
+  const auto glass = draw();
+  sl_effects(0, 8);
+  const auto glass_alone = draw();
+  CHECK(others_in(glass, glass_alone) > size / 5);
+  CHECK(sl_paint(box, 0xf800, 2, 0.5f) == 1);
+  sl_effects(0, 8);
+  const auto light_alone = draw();
+  sl_effects(kShadows, 8);
+  CHECK(others_in(draw(), light_alone) == 0);
+  // in the dark there is a lamp only where a ball is, and no shadow
+  sl_paint(box, 0xf800, 0, 1);
+  sl_effects(kShadows, 8);
+  draw();
+  const double by_day = brightness(0, 0, 320, 240);
+  sl_effects(kDark | kShadows, 8);
+  const auto dark = draw();
+  CHECK(brightness(0, 0, 320, 240) < 0.6 * by_day);
+  sl_effects(kDark, 8);
+  CHECK(others_in(draw(), dark) == 0);
+  const double without = brightness(200, 150, 300, 230);
+  const int ball = sl_add(kBall, 0.15f, 0, 0);
+  sl_place(ball, 0.8f, 0.3f, 0.3f);
+  draw();
+  CHECK(brightness(200, 150, 300, 230) > 1.5 * without);
+  // fog: where one sees no further than to the room there is nothing else
+  sl_effects(kFog, 1);
+  draw();
+  CHECK(to_be_seen(320, 240) == 0);
+  sl_effects(kFog | kDark, 1);
+  draw();
+  CHECK(to_be_seen(320, 240) == 0);
+  sl_effects(kFog, 0); // (no less than that)
+  draw();
+  CHECK(to_be_seen(320, 240) == 0);
+  sl_effects(kFog, 30);
+  const auto thin = draw();
+  CHECK(to_be_seen(320, 240) > 60000);
+  sl_effects(kFog, NAN);
+  CHECK(others_in(draw(), thin) == 0);
+  // The wall behind is 3.4 m and half the room away: just out of sight, and just in it
+  sl_reset(0);
+  const auto color_of_the_wall = [&](float sight) {
+    sl_effects(kFog, sight);
+    sl_draw_scene(0, 0, 1, 0, 0);
+    const uint8_t *middle = sl_rgba() + 4 * (120 * 320 + 160);
+    return std::array{middle[0], middle[1], middle[2]};
+  };
+  const auto fog = color_of_the_wall(1);
+  CHECK(color_of_the_wall(4.5f) == fog);
+  CHECK(color_of_the_wall(5.2f) != fog);
+  sl_effects(kShadows | kBits, 8);
+}
+
+TEST_CASE("what is hit gives dust, and sparks in the dark") {
+  REQUIRE(sl_display(320, 240) == 1);
+  still();
+  for (const int which : {0, kDark}) {
+    // how many pixels there are of it in the most of a second
+    const auto most = [&](int more) {
+      sl_reset(0);
+      sl_effects(which | more, 8);
+      const int box = sl_add(kBox, 0.2f, 0.2f, 0.2f);
+      sl_place(box, 0, 1.5f, 0);
+      std::vector<std::vector<uint8_t>> pictures;
+      for (int i = 0; i < 60; i++) {
+        sl_step(1 / 60.0f);
+        sl_draw_scene(0, 0.3f, 1, 0, 0);
+        pictures.push_back(picture());
+      }
+      return pictures;
+    };
+    const auto with = most(kBits), without = most(0), again = most(0);
+    CHECK((without == again)); // (what flies about never does twice as before)
+    int seen = 0, first = 60;
+    for (int i = 0; i < 60; i++) {
+      const auto n = static_cast<size_t>(i);
+      const int others = others_in(with[n], without[n]);
+      seen = std::max(seen, others);
+      if (others > 0)
+        first = std::min(first, i);
+    }
+    CHECK(seen > (which == 0 ? 100 : 20));
+    CHECK(first > 20); // not before it is on the floor, after half a second
+    CHECK(first < 40);
+  }
+  // they go when they are switched off or the light is, and when the scene begins again
+  for (const int then : {0, kDark | kBits, -1}) {
+    CAPTURE(then);
+    sl_reset(0);
+    sl_effects(kBits, 8);
+    const int box = sl_add(kBox, 0.2f, 0.2f, 0.2f);
+    sl_place(box, 0, 1.5f, 0);
+    for (int i = 0; i < 38; i++)
+      sl_step(1 / 60.0f);
+    const auto draw = [] {
+      sl_draw_scene(0, 0.3f, 1, 0, 0);
+      return picture();
+    };
+    const auto dust = draw();
+    if (then < 0)
+      sl_reset(0);
+    else
+      sl_effects(then, 8);
+    const auto after = draw();
+    sl_effects(std::max(then, 0) & kDark, 8);
+    CHECK(others_in(after, draw()) == 0);
+    CHECK(others_in(after, dust) > 20);
+  }
+  sl_effects(kBits | kShadows, 8);
+  sl_reset(0);
+}
+
+TEST_CASE("how a thing looks") {
+  REQUIRE(sl_display(320, 240) == 1);
+  sl_reset(0);
+  sl_effects(kShadows | kBits, 8);
+  const int box = sl_add(kBox, 0.2f, 0.2f, 0.2f), ball = sl_add(kBall, 0.2f, 0, 0);
+  CHECK(sl_paint(ball, 0x07e0, 1, 0.25f) == 1);
+  const Said said(sl_things());
+  CHECK(said.text(place_of(said, ball) + "color") == "#00ff00");
+  CHECK(said.number(place_of(said, ball) + "blend") == 1);
+  CHECK(said.number(place_of(said, ball) + "opacity") == doctest::Approx(0.25));
+  CHECK(said.number(place_of(said, box) + "blend") == 0);
+  // it stays so when it gets another size
+  sl_resize(ball, 0.3f, 0, 0);
+  const Said larger(sl_things());
+  CHECK(larger.number(place_of(larger, ball) + "blend") == 1);
+  CHECK(larger.text(place_of(larger, ball) + "color") == "#00ff00");
+  // a crate is of wood until it has a color, and can be made so again
+  const auto is_wooden = [&] {
+    const Said now(sl_things());
+    return now.number(place_of(now, box) + "wood") == 1;
+  };
+  CHECK(is_wooden());
+  CHECK(sl_paint(box, 0xf800, 0, 1) == 1);
+  CHECK(!is_wooden());
+  CHECK(sl_paint(box, 0, 3, 1) == 1);
+  CHECK(is_wooden());
+  CHECK(sl_paint(ball, 0, 3, 1) == 0);
+  CHECK(sl_paint(ball, 0, 4, 1) == 0);
+  CHECK(sl_paint(ball, 0, -1, 1) == 0);
+  CHECK(sl_paint(9999, 0, 0, 1) == 0);
+  CHECK(sl_paint(ball, 0, 1, NAN) == 1);
+  CHECK(sl_paint(ball, 0, 1, 7) == 1);
+  const Said most(sl_things());
+  CHECK(most.number(place_of(most, ball) + "opacity") == 1);
+  // but a model is as it is in its file
+  REQUIRE(open(rocket()).text("why").empty());
+  const int model = sl_add(kModel, 0.3f, 0, 0);
+  REQUIRE(model >= 0);
+  CHECK(sl_paint(model, 0, 0, 1) == 0);
+  const Said with_model(sl_things());
+  CHECK(!with_model.has(place_of(with_model, model) + "opacity"));
+}
+
+TEST_CASE("the programs of the effects") {
+  sl_reset(0);
+  const int box = sl_add(kBox, 0.2f, 0.2f, 0.2f), ball = sl_add(kBall, 0.2f, 0, 0);
+  REQUIRE(open(rocket()).text("why").empty());
+  const int model = sl_add(kModel, 0.3f, 0, 0);
+  sl_effects(kShadows | kBits, 8);
+  CHECK(std::string(sl_scene_program(box)) == program_in("scene_lab_program_by_day.inc"));
+  CHECK(std::string(sl_scene_program(-1)) == program_in("scene_lab_program_by_day.inc"));
+  sl_paint(box, 0x55bf, 1, 0.35f);
+  sl_effects(kShadows | kFog, 8);
+  CHECK(std::string(sl_scene_program(box)) == program_in("scene_lab_program_in_fog.inc"));
+  sl_paint(ball, 0xe226, 0, 1);
+  sl_effects(kDark | kShadows | kBits | kFog, 6);
+  CHECK(std::string(sl_scene_program(ball)) == program_in("scene_lab_program_in_the_dark.inc"));
+  sl_effects(kShadows, 8);
+  CHECK(std::string(sl_scene_program(model)) == program_in("scene_lab_program_of_a_model.inc"));
+  sl_effects(kShadows | kBits, 8);
+}
+
+TEST_CASE("what is sent to the display") {
+  REQUIRE(sl_display(320, 240) == 1);
+  still();
+  sl_reset(0);
+  const auto sent = [](const Said &said) {
+    double pixels = 0;
+    for (size_t i = 0; i < said.count("sent"); i++) {
+      const std::string at = "sent." + std::to_string(i) + ".";
+      CHECK(said.number(at + "0") + said.number(at + "2") <= 320);
+      CHECK(said.number(at + "1") + said.number(at + "3") <= 240);
+      pixels += said.number(at + "2") * said.number(at + "3");
+    }
+    return pixels;
+  };
+  const auto draw = [&] { return sent(Said(sl_draw_scene(0, 0.3f, 1, 0, 0))); };
+  CHECK(draw() == 320 * 240);
+  CHECK(draw() == 0);
+  const int ball = sl_add(kBall, 0.1f, 0, 0);
+  sl_place(ball, 0, 0.1f, 0);
+  const double some = draw();
+  CHECK(some > 500);
+  CHECK(some < 320 * 240 / 5);
+  // and there is the same picture as if all of it were sent
+  const auto now = picture();
+  REQUIRE(sl_display(320, 240) == 1);
+  CHECK(draw() == 320 * 240);
+  CHECK(others_in(now, picture()) == 0);
 }

@@ -134,9 +134,15 @@ device may serve a protocol on any dispatcher module id.
   put it into the room of the crates example with boxes, balls and capsules: let
   them fall, tilt the room, throw balls, or stop the time, move things about and
   see how far they are apart and where they touch, as :doc:`collision
-  <math/collision>` finds it. The loader, the renderer, the collisions and the
-  simulation are espp's C++ compiled to WebAssembly; it works offline, with no
-  device, and a model that is opened stays on the computer.
+  <math/collision>` finds it. Switch shadows, dust and fog on and off, make
+  things of glass, or turn the light off, so that the balls are lamps. In 2D play
+  on the table of the :doc:`pinball example <display/render2d_pinball_example>`,
+  or put a scene together of images, shapes and texts, which :doc:`render2d
+  <display/render2d>` draws, and take along the C++ for it and your images, in as
+  many or few colors as you like. It marks which parts of a picture really have to
+  be sent to a display, and how long that takes. All of that is espp's C++
+  compiled to WebAssembly; it works offline, with no device, and what is opened
+  stays on the computer.
 
 - **System Console** (``system_console.html``) — device info (chip, firmware,
   partitions, reset reason, uptime, memory), reboot and reboot-into-bootloader
