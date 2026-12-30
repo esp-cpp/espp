@@ -209,7 +209,7 @@
           <div class="row">
             <button id="openImageBtn" class="primary" title="Open a picture: PNG, JPEG, WebP, GIF">Open…</button>
             <button id="sampleImageBtn" title="The image of render2d's example">Rocket</button>
-            <input id="imageInput" type="file" accept="image/*" hidden>
+            <input id="imageInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.avif" hidden>
           </div>
           <div id="imageName" class="muted" style="margin-top:8px; overflow-wrap:anywhere;"></div>
           <div id="imageProblem" class="problem" role="alert" hidden></div>
@@ -217,7 +217,7 @@
           <div class="field"><label class="lbl" for="imageColors">Colors</label>
             <select id="imageColors"><option value="0">65,536</option><option value="256">256, in a palette</option><option value="16">16, in a palette</option></select></div>
           <div class="checks" style="margin-top:8px;"><label class="check" title="Pixels at the edge can be half transparent. That takes a palette"><input id="imageSoft" type="checkbox"> Soft edges</label></div>
-          <div class="row" style="margin-top:10px;"><button id="saveImageBtn" title="A header file with the image, for your program">Save as C++</button></div>
+          <div class="row" style="margin-top:10px;"><button id="saveImageBtn" title="A header file with this image, for your program">Save as C++</button></div>
           <div class="muted" style="margin-top:8px;">Drop a picture anywhere on the page. It stays on this computer.</div>
         </div>
 
@@ -327,6 +327,7 @@
               <span id="flatSizeLabel" class="lbl">Size</span><input id="f0" type="number"><input id="f1" type="number"><input id="f2" type="number">
             </div>
             <div id="textField" class="field" style="margin-top:8px;"><label class="lbl" for="flatText">Text</label><input id="flatText" type="text" maxlength="64"></div>
+            <div id="textNote" class="note" role="status" hidden>The font has only the letters, digits and signs of ASCII.</div>
             <div class="field" style="margin-top:8px;"><label class="lbl" for="flatOpacity">Opacity</label><input id="flatOpacity" type="range" min="0" max="1" step="0.05"></div>
             <div class="row" style="margin-top:8px;"><input id="flatColor" type="color" aria-label="Color"><span id="flips" class="row"><label class="check"><input id="flipX" type="checkbox"> Mirrored</label><label class="check"><input id="flipY" type="checkbox"> Upside down</label></span></div>
             <div class="row" style="margin-top:8px;"><button id="frontBtn">To the front</button><button id="backBtn">To the back</button><button id="flatRemoveBtn" title="Delete">Take out</button></div>
@@ -349,7 +350,7 @@
         <div class="panel" data-for="flat" data-of="own">
           <h2>In C++</h2>
           <pre id="flatCode" tabindex="0"></pre>
-          <div class="row" style="margin-top:8px;"><button data-copy="flatCode">Copy</button><span class="muted" role="status"></span></div>
+          <div class="row" style="margin-top:8px;"><button data-copy="flatCode">Copy</button><span class="muted" role="status"></span><button id="saveImagesBtn" title="A header file with all images that are in the scene">Save its images</button></div>
         </div>
         <div class="panel" data-for="scene">
           <h2>Its effects in C++</h2>
@@ -577,8 +578,7 @@
       width = w; height = h;
       els.view.width = w; els.view.height = h;
       image = viewCtx.createImageData(w, h);
-      if (document.activeElement !== els.customW) els.customW.value = w;
-      if (document.activeElement !== els.customH) els.customH.value = h;
+      if (!onTable()) { els.customW.value = w; els.customH.value = h; } // (that one is not what was chosen)
       layOut();
     }
     function layOut() {
@@ -600,7 +600,7 @@
       viewCtx.putImageData(image, 0, 0);
       const now = performance.now();
       drawnTimes = drawnTimes.filter((t) => now - t < 1000); drawnTimes.push(now);
-      els.drawn.textContent = (tab === "flat" ? `${said.drawn} things in view` : `${said.triangles} triangles, ${said.vertices} vertices in view`) + (playing && tab !== "model" && !onOwn() ? ` · ${drawnTimes.length} pictures/s` : "");
+      els.drawn.textContent = (tab === "flat" ? `${said.drawn} ${said.drawn === 1 ? "thing" : "things"} in view` : `${said.triangles} triangles, ${said.vertices} vertices in view`) + (playing && tab !== "model" && !onOwn() ? ` · ${drawnTimes.length} pictures/s` : "");
       marksCtx.setTransform(1, 0, 0, 1, 0, 0);
       marksCtx.clearRect(0, 0, els.marks.width, els.marks.height);
       if (tab === "model") costs(said);
@@ -845,7 +845,9 @@
     // ---- the pinball table ----
     let tableSeconds = 0, shoot = false;
     const keys = new Set(); // that are held: "left", "right", "tiltLeft", "tiltRight", "tiltUp"
-    const TABLE_KEYS = { ArrowLeft: "left", ArrowRight: "right", KeyA: "tiltLeft", KeyD: "tiltRight", KeyW: "tiltUp" };
+    const TABLE_KEYS = { ArrowLeft: "left", ArrowRight: "right", a: "tiltLeft", d: "tiltRight", w: "tiltUp" };
+    // by the letter on the key, or by its place where the letters are others, such as Greek ones
+    const keyOf = (e) => /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : { KeyA: "a", KeyD: "d", KeyW: "w" }[e.code] || e.key;
     function playTable() {
       // the left half of the picture is the left flipper and the right half the right one, as on the board
       let pressed = (keys.has("left") ? 1 : 0) | (keys.has("right") ? 2 : 0);
@@ -857,10 +859,12 @@
     }
     // Whether a key is one for the table, and what it does.
     function tableKey(e) {
-      if (!M || !onTable() || e.ctrlKey || e.metaKey || e.altKey || (e.target !== els.marks && e.target !== document.body)) return;
-      const key = TABLE_KEYS[e.code];
+      if (!M || !onTable() || e.ctrlKey || e.metaKey || e.altKey) return;
+      // (a list and the tabs have a use for the arrows, and what can be pressed for the space bar)
+      if (e.target.closest("select, [role=tab]") || (e.key === " " && e.target.closest("button, input, a"))) return;
+      const key = TABLE_KEYS[keyOf(e)];
       if (key) keys.add(key);
-      else if (e.code === "Space" || e.code === "ArrowDown") { if (!e.repeat) { if (!playing) play(true); shoot = true; } }
+      else if (e.key === " " || e.key === "ArrowDown") { if (!e.repeat) { if (!playing) play(true); shoot = true; } }
       else return;
       e.preventDefault();
     }
@@ -883,17 +887,19 @@
       if (!flatThing()) flatPicked = -1;
       if (fields) flatFields();
       const names = [...new Set(flatThings.filter((t) => t.kind === "image").map((t) => t.name))];
-      els.flatCode.textContent = (names.length ? `// ${names.join(", ")}: see "Save as C++"\n` : "") + M.UTF8ToString(M._sl_flat_program());
+      els.saveImagesBtn.hidden = !names.length;
+      els.flatCode.textContent = (names.length ? `// ${names.join(", ")}: in the file of "Save its images"\n` : "") + M.UTF8ToString(M._sl_flat_program());
       dirty = true;
     }
-    function flatFields() {
+    // With `all` the one that has the focus is filled as well: after what was typed was taken.
+    function flatFields(all = false) {
       const t = flatThing();
       els.flatTitle.textContent = t ? { image: "Image", ball: "Ball", box: "Box", bar: "Bar", text: "Text" }[t.kind] : "Nothing picked";
       els.flatTitle.title = t ? t.name : "";
       els.flatNone.hidden = !!t; els.flatPicked.hidden = !t;
       if (!t) return;
-      const set = (el, v) => { if (document.activeElement !== el) el.value = v; };
-      set(els.fx, few(t.at[0], 1)); set(els.fy, few(t.at[1], 1)); set(els.fa, few(t.angle / DEG, 1));
+      const set = (el, v) => { if (all || document.activeElement !== el) el.value = v; };
+      set(els.fx, few(t.at[0], 2)); set(els.fy, few(t.at[1], 2)); set(els.fa, few(t.angle / DEG, 1));
       els.fa.disabled = t.kind === "text"; // (it is always upright)
       [els.f0, els.f1, els.f2].forEach((el, i) => {
         const name = FLAT_SIZES[t.kind][i];
@@ -915,16 +921,17 @@
       withBytes(values, (at) => M._sl_flat_change(t.id, at, rgb565(t.color), (t.flip_x ? 1 : 0) + (t.flip_y ? 2 : 0)));
       flatChanged();
     }
-    // What the fields say. An empty one leaves it as it was.
-    function flatPut() {
+    // What a field says is taken, and nothing of the others: they show it rounded. An empty one leaves
+    // it as it was.
+    function flatPut(field) {
       const t = flatThing();
       if (!t) return;
-      const value = (el, before) => el.value === "" ? before : Number(el.value);
-      flatSet({ ...t, at: [value(els.fx, t.at[0]), value(els.fy, t.at[1])], angle: t.kind === "text" ? 0 : value(els.fa, t.angle / DEG) * DEG,
-        size: t.size.map((v, i) => i < FLAT_SIZES[t.kind].length ? value([els.f0, els.f1, els.f2][i], v * FLAT_TIMES[t.kind][i]) / FLAT_TIMES[t.kind][i] : v),
-        opacity: Number(els.flatOpacity.value), color: t.kind === "image" ? t.color : els.flatColor.value, flip_x: els.flipX.checked, flip_y: els.flipY.checked });
+      const value = (el, now, one = 1) => el === field && el.value !== "" ? Number(el.value) * one : now;
+      flatSet({ ...t, at: [value(els.fx, t.at[0]), value(els.fy, t.at[1])], angle: value(els.fa, t.angle, DEG),
+        size: t.size.map((v, i) => value([els.f0, els.f1, els.f2][i], v, 1 / FLAT_TIMES[t.kind][i])),
+        opacity: value(els.flatOpacity, t.opacity), color: field === els.flatColor ? els.flatColor.value : t.color, flip_x: els.flipX.checked, flip_y: els.flipY.checked });
     }
-    function flatPick(id) { flatPicked = id; flatChanged(); }
+    function flatPick(id) { flatPicked = id; els.textNote.hidden = true; flatChanged(); }
     function flatAdd(kind) {
       // in the middle of what is seen, and not all of them in the same place
       const n = flatThings.length % 5 - 2, v = views.flat;
@@ -954,9 +961,10 @@
     function sendImage(again) {
       const colors = Number(els.imageColors.value), { name, source } = image2d;
       els.imageSoft.disabled = colors === 0;
-      let w = Math.round(Math.min(1024, Math.max(1, Number(els.imageWidth.value) || 1))), h = Math.max(1, Math.round(w * image2d.height / image2d.width));
+      // (an empty field leaves it as it was)
+      let w = Math.round(Math.min(1024, Math.max(1, Number(els.imageWidth.value) || image2d.shown || 1))), h = Math.max(1, Math.round(w * image2d.height / image2d.width));
       if (h > 1024) { h = 1024; w = Math.max(1, Math.round(h * image2d.width / image2d.height)); }
-      if (document.activeElement !== els.imageWidth) els.imageWidth.value = w;
+      els.imageWidth.value = image2d.shown = w;
       const canvas = document.createElement("canvas");
       canvas.width = w; canvas.height = h;
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -1034,6 +1042,7 @@
       return [(e.clientX - box.left) * width / box.width, (e.clientY - box.top) * height / box.height];
     }
     const spread = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1; };
+    const between = () => { const [a, b] = [...pointers.values()].map(inPicture); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
     // In 2D what is below `at` in the picture stays there, or what is in the middle.
     function zoomFlat(by, at = [width / 2, height / 2]) {
       const v = views.flat, zoom = Math.min(16, Math.max(0.25, v.zoom / by));
@@ -1052,10 +1061,13 @@
     function letGo() { M._sl_release(); M._sl_flat_release(); els.marks.classList.remove("held"); }
     els.marks.addEventListener("pointerdown", (e) => {
       if (!M) return;
+      // What is typed into a field is for the thing that is picked until now, so the field has to be
+      // left before another one is.
+      els.marks.focus({ preventScroll: true });
       els.marks.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, e);
       if (onTable()) { if (!playing) play(true); shoot = dirty = true; return; }
-      if (pointers.size === 2) { letGo(); gesture = { kind: "pinch", spread: spread(), moved: true }; return; }
+      if (pointers.size === 2) { letGo(); gesture = { kind: "pinch", spread: spread(), between: between(), moved: true }; return; }
       const [x, y] = inPicture(e);
       gesture = { kind: e.button !== 0 || (tab === "model" && e.shiftKey) ? "shift" : "turn", x: e.clientX, y: e.clientY, moved: false };
       if (tab === "scene" && e.button === 0) {
@@ -1074,7 +1086,12 @@
       pointers.set(e.pointerId, e);
       if (!gesture) return;
       if (gesture.kind === "pinch") {
-        if (pointers.size === 2) { const now = spread(); zoom(gesture.spread / now); gesture.spread = now; }
+        if (pointers.size !== 2) return;
+        const now = spread(), at = between();
+        // (in 2D what is between the fingers stays there)
+        if (tab === "flat") shiftFlat(gesture.between[0] - at[0], gesture.between[1] - at[1]);
+        zoom(gesture.spread / now, at);
+        gesture.spread = now; gesture.between = at;
         return;
       }
       const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
@@ -1173,9 +1190,12 @@
       setDisplay(w, h);
     }
     function wire() {
+      // Who has clicked with the mouse plays on with the keys. (Who has pressed the button with a key
+      // stays there: `detail` is 0 then)
+      const toTable = (e) => { if (e.detail && onTable()) els.marks.focus({ preventScroll: true }); };
       const tabs = Object.keys(TABS);
       for (const [name, el] of Object.entries(TABS)) {
-        el.onclick = () => setTab(name);
+        el.onclick = (e) => { setTab(name); toTable(e); };
         el.onkeydown = (e) => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (by) { setTab(tabs[(tabs.indexOf(tab) + by + tabs.length) % tabs.length]); TABS[tab].focus(); } };
       }
       els.openBtn.onclick = () => els.fileInput.click();
@@ -1210,22 +1230,25 @@
       els.gravity.onchange = () => { gravity(); if (!els.gravity.checked) M._sl_stir(); };
       els.tiltX.oninput = els.tiltZ.oninput = gravity;
       els.levelBtn.onclick = () => { els.tiltX.value = els.tiltZ.value = 0; gravity(); };
-      els.playBtn.onclick = () => play(!playing);
+      els.playBtn.onclick = (e) => { play(!playing); toTable(e); };
       els.showMarks.onchange = els.showSent.onchange = () => { dirty = true; };
       els.dark.onchange = els.shadows.onchange = els.bits.onchange = els.fog.onchange = els.sight.oninput = effects;
       els.paintBlend.onchange = () => paint(Number(els.paintBlend.value));
       els.paintColor.oninput = els.paintOpacity.oninput = () => paint(Number(els.paintBlend.value));
-      els.tableBtn.onclick = () => { setFlat("table"); els.marks.focus({ preventScroll: true }); };
+      els.tableBtn.onclick = (e) => { setFlat("table"); toTable(e); };
       els.ownBtn.onclick = () => setFlat("own");
-      els.newTableBtn.onclick = () => { M._sl_flat_new_table(); if (!playing) play(true); dirty = true; els.marks.focus({ preventScroll: true }); };
+      els.newTableBtn.onclick = (e) => { M._sl_flat_new_table(); if (!playing) play(true); dirty = true; toTable(e); };
       addEventListener("keydown", tableKey);
-      addEventListener("keyup", (e) => keys.delete(TABLE_KEYS[e.code])); // wherever that is
+      addEventListener("keyup", (e) => keys.delete(TABLE_KEYS[keyOf(e)])); // wherever that is
       addEventListener("blur", () => keys.clear());
       els.openImageBtn.onclick = () => els.imageInput.click();
       els.imageInput.onchange = async () => { const [one] = els.imageInput.files; els.imageInput.value = ""; if (one) await openImage(one); };
       els.sampleImageBtn.onclick = sampleImage;
       els.imageWidth.onchange = els.imageColors.onchange = els.imageSoft.onchange = () => sendImage(true);
-      els.saveImageBtn.onclick = () => save(new Blob([M.UTF8ToString(M._sl_flat_image_header())], { type: "text/plain" }), (image2d.name.replace(/\.[^.]*$/, "") || "image").replace(/[^A-Za-z0-9]+/g, "_").toLowerCase() + ".hpp");
+      // (called as the image is in it: my_ball_2.hpp has kMyBall_2)
+      const saveHeader = (at, name) => save(new Blob([M.UTF8ToString(at)], { type: "text/plain" }), name.slice(1).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase() + ".hpp");
+      els.saveImageBtn.onclick = () => { const { name } = json(M._sl_flat_tell_image()); saveHeader(M._sl_flat_image_header(), name); };
+      els.saveImagesBtn.onclick = () => saveHeader(M._sl_flat_images_header(), "kImages");
       els.flatImage.onclick = () => flatAdd("image");
       els.flatBall.onclick = () => flatAdd("ball");
       els.flatBox.onclick = () => flatAdd("box");
@@ -1234,9 +1257,9 @@
       els.ground.onchange = () => { M._sl_flat_ground(els.ground.checked ? 1 : 0); flatChanged(); };
       els.againBtn.onclick = () => flatReset(true);
       els.clearBtn.onclick = () => flatReset(false);
-      for (const el of [els.fx, els.fy, els.fa, els.f0, els.f1, els.f2, els.flipX, els.flipY]) el.onchange = flatPut;
-      els.flatColor.oninput = els.flatOpacity.oninput = flatPut;
-      els.flatText.oninput = () => { withBytes(new TextEncoder().encode(els.flatText.value), (at, n) => M._sl_flat_write(flatPicked, at, n)); flatChanged(); };
+      for (const el of [els.fx, els.fy, els.fa, els.f0, els.f1, els.f2, els.flipX, els.flipY]) el.onchange = () => { flatPut(el); flatFields(true); };
+      for (const el of [els.flatColor, els.flatOpacity]) el.oninput = () => flatPut(el);
+      els.flatText.oninput = () => { withBytes(new TextEncoder().encode(els.flatText.value), (at, n) => M._sl_flat_write(flatPicked, at, n)); els.textNote.hidden = /^[ -~]*$/.test(els.flatText.value); flatChanged(); };
       els.frontBtn.onclick = () => { M._sl_flat_move(flatPicked, 1); flatChanged(); };
       els.backBtn.onclick = () => { M._sl_flat_move(flatPicked, 0); flatChanged(); };
       els.flatRemoveBtn.onclick = flatOut;
@@ -1259,6 +1282,8 @@
       restore(); wire();
       views.scene = firstView("scene"); views.flat = firstView("flat");
       displayPicked();
+      // (a browser that goes back to the page has the boxes as they were left)
+      M._sl_flat_ground(els.ground.checked ? 1 : 0);
       sampleImage(); flatReset(true);
       await openSample();
       reset(true); gravity(); play(true); setTab("model");

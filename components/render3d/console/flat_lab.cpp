@@ -92,6 +92,15 @@ std::vector<uint16_t> thinned(std::vector<uint16_t> colors) {
 
 size_t rounded_up(size_t count, size_t step) { return (count + step - 1) / step * step; }
 
+// How many digits a program has after the point. What is drawn is rounded to that as well, so that
+// it is the very same picture.
+constexpr int kPlaceDigits = 2, kSizeDigits = 3, kAngleDigits = 4, kZoomDigits = 4,
+              kOpacityDigits = 2;
+float rounded(float value, int digits) { return read_back(written(value, digits)); }
+FlatLab::Vector rounded(const FlatLab::Vector &v, int digits) {
+  return FlatLab::Vector(rounded(v.x(), digits), rounded(v.y(), digits));
+}
+
 /// Half the size of a shape or an image to a hand, without its round corners, and their radius.
 struct Outline {
   FlatLab::Vector half{};
@@ -111,7 +120,7 @@ bool FlatLab::set_display(int wide, int high) {
       render2d::Renderer::Config{.width = wide,
                                  .height = high,
                                  .strip_height = kStripHeight,
-                                 .max_things = 128, // (the table has some 60)
+                                 .max_things = 128, // (the table has up to 80)
                                  .max_corners = 4 * kMostThings,
                                  .max_letters = kMostThings * kMostLetters,
                                  .background = kBackground});
@@ -163,23 +172,52 @@ bool FlatLab::set_image(std::string_view name, int wide, int high, std::span<con
                        : colors == 256 ? 8
                                        : 0};
   take_colors(made, bytes, soft);
+  // It looks at where pixels are, and not at what they are. These may be where others were
+  renderer_->forget();
   if (again && picture_ != nullptr) {
     made.name = picture_->name;
     *picture_ = std::move(made);
-    renderer_->forget(); // it does not see that the pixels are others
     return true;
   }
-  // another one may have that name already
+  // It may be there already, by its own name or by one with a number
+  const std::string name_of_it = made.name;
+  for (const Thing &thing : things_) {
+    if (thing.picture == nullptr || !thing.picture->name.starts_with(name_of_it))
+      continue;
+    made.name = thing.picture->name;
+    if (made == *thing.picture) {
+      picture_ = thing.picture;
+      return true;
+    }
+  }
+  made.name = name_of_it;
+  // and another one may have that name, or one that image_header() makes of it
   const auto is_taken = [&](const std::string &wanted) {
-    return std::any_of(things_.begin(), things_.end(), [&](const Thing &thing) {
-      return thing.picture != nullptr && thing.picture->name == wanted;
-    });
+    constexpr std::array<std::string_view, 5> kEnds{"", "Pixels", "Colors", "Opacity", "Indices"};
+    const auto there = pictures();
+    // (render2d has something of that name itself)
+    return wanted == "kSmallFont" ||
+           std::any_of(there.begin(), there.end(), [&](const Picture *one) {
+             return std::any_of(kEnds.begin(), kEnds.end(), [&](std::string_view end) {
+               return one->name + std::string(end) == wanted ||
+                      wanted + std::string(end) == one->name;
+             });
+           });
   };
-  const std::string first = made.name;
   for (int number = 2; is_taken(made.name); number++)
-    made.name = first + "_" + std::to_string(number);
+    made.name = name_of_it + "_" + std::to_string(number);
   picture_ = std::make_shared<Picture>(std::move(made));
   return true;
+}
+
+std::vector<const FlatLab::Picture *> FlatLab::pictures() const {
+  std::vector<const Picture *> found;
+  for (const Thing &thing : things_) {
+    if (thing.picture != nullptr &&
+        std::find(found.begin(), found.end(), thing.picture.get()) == found.end())
+      found.push_back(thing.picture.get());
+  }
+  return found;
 }
 
 void FlatLab::take_colors(Picture &to, std::span<const uint8_t> bytes, bool soft) {
@@ -204,32 +242,52 @@ void FlatLab::take_colors(Picture &to, std::span<const uint8_t> bytes, bool soft
   // seen: these are all one. The colors that are opaque come last, and get what is left. (That many
   // steps and colors did best, in pictures with edges of all kinds)
   constexpr size_t kMostSteps = 8;
-  const size_t most = size_t{1} << to.bits,
-               steps = !soft          ? 1
+  const size_t steps = !soft          ? 1
                        : to.bits == 4 ? 3
                                       : kMostSteps,
-               for_each = to.bits == 4 ? 2 : 16;
+               for_each = to.bits == 4 ? 2 : 16, most = size_t{1} << to.bits;
   const auto step_at = [&](size_t i) { return (bytes[4 * i + 3] * steps + 127) / 255; };
   std::array<std::vector<uint16_t>, kMostSteps + 1> of_step;
-  for (size_t i = 0; i < count; i++)
+  std::array<size_t, kMostSteps + 1> opacities{};
+  for (size_t i = 0; i < count; i++) {
     of_step[step_at(i)].push_back(color_at(i));
+    opacities[step_at(i)] += bytes[4 * i + 3];
+  }
   std::array<espp::gltf::detail::FewerColors, kMostSteps + 1> fewer;
-  std::array<size_t, kMostSteps + 1> first{};
-  for (size_t step = 0; step <= steps; step++) {
-    first[step] = to.colors.size();
+  std::vector<size_t> half_transparent; // those steps that there are
+  size_t needed = of_step[0].empty() ? 0 : 1;
+  for (size_t step = 1; step <= steps; step++) {
     if (of_step[step].empty())
       continue;
-    if (step == 0) {
-      to.colors.push_back(0);
-      to.opacity.push_back(0);
-      continue;
-    }
-    fewer[step].make(thinned(std::move(of_step[step])), std::nullopt,
-                     step < steps ? for_each : most - to.colors.size());
+    opacities[step] /= of_step[step].size();
+    of_step[step] = thinned(std::move(of_step[step]));
+    fewer[step].make(of_step[step], std::nullopt, step < steps ? for_each : most - needed);
+    needed += fewer[step].size();
+    if (step < steps)
+      half_transparent.push_back(step);
+  }
+  // What the opaque ones have no use for goes to the others, such as in a pane of glass, which has
+  // none that are opaque: first to those with the fewest colors, which may have no use for it
+  // either
+  std::sort(half_transparent.begin(), half_transparent.end(),
+            [&](size_t a, size_t b) { return fewer[a].size() < fewer[b].size(); });
+  size_t left = most - (of_step[0].empty() ? 0 : 1) - fewer[steps].size(),
+         others = half_transparent.size();
+  for (const size_t step : half_transparent) {
+    fewer[step].make(of_step[step], std::nullopt, left / others--);
+    left -= fewer[step].size();
+  }
+  std::array<size_t, kMostSteps + 1> first{};
+  if (!of_step[0].empty()) {
+    to.colors.push_back(0);
+    to.opacity.push_back(0);
+  }
+  for (size_t step = 1; step <= steps; step++) {
+    first[step] = to.colors.size();
     for (size_t i = 0; i < fewer[step].size(); i++) {
       to.colors.push_back(fewer[step][i]);
       if (step < steps)
-        to.opacity.push_back(static_cast<uint8_t>(step * 255 / steps));
+        to.opacity.push_back(static_cast<uint8_t>(opacities[step]));
     }
   }
   to.colors.resize(most);
@@ -256,10 +314,13 @@ std::string FlatLab::tell_image() const {
 }
 
 std::string FlatLab::image_header() const {
-  if (picture_ == nullptr)
-    return "";
-  const Picture &one = *picture_;
-  std::string text;
+  return picture_ != nullptr ? header_of({picture_.get()}) : "";
+}
+std::string FlatLab::images_header() const { return header_of(pictures()); }
+
+std::string FlatLab::header_of(const std::vector<const Picture *> &pictures) {
+  std::string text = "#pragma once\n\n// Made by espp's Scene Lab\n\n"
+                     "#include <array>\n#include <cstdint>\n\n#include \"render2d.hpp\"\n";
   const auto list = [&](const std::string &type, const std::string &name, const auto &values) {
     text += "inline constexpr std::array<" + type + ", " + std::to_string(values.size()) + "> " +
             name + "{";
@@ -270,30 +331,32 @@ std::string FlatLab::image_header() const {
     }
     text += "\n};\n";
   };
-  const std::string size = std::to_string(one.width) + " x " + std::to_string(one.height);
-  text = "#pragma once\n\n// " + size + " pixels, " + std::to_string(one.bytes()) +
-         " bytes. Made by espp's Scene Lab.\n\n"
-         "#include <array>\n#include <cstdint>\n\n#include \"render2d.hpp\"\n\n";
-  std::string fields;
-  if (one.bits == 0) {
-    list("uint16_t", one.name + "Pixels", one.pixels);
-    fields = "    .pixels = " + one.name + "Pixels.data(),\n";
-  } else {
-    list("uint16_t", one.name + "Colors", one.colors);
-    if (!one.opacity.empty())
-      list("uint8_t", one.name + "Opacity", one.opacity);
-    list("uint8_t", one.name + "Indices", one.indices);
+  for (const Picture *picture : pictures) {
+    const Picture &one = *picture;
+    const std::string width = std::to_string(one.width), height = std::to_string(one.height);
+    text +=
+        "\n// " + width + " x " + height + " pixels, " + std::to_string(one.bytes()) + " bytes\n";
+    std::string fields;
+    if (one.bits == 0) {
+      list("uint16_t", one.name + "Pixels", one.pixels);
+      fields = "    .pixels = " + one.name + "Pixels.data(),\n";
+    } else {
+      list("uint16_t", one.name + "Colors", one.colors);
+      if (!one.opacity.empty())
+        list("uint8_t", one.name + "Opacity", one.opacity);
+      list("uint8_t", one.name + "Indices", one.indices);
+    }
+    fields += "    .width = " + width + ",\n    .height = " + height + ",\n";
+    if (one.transparent)
+      fields += "    .transparent = " + std::to_string(*one.transparent) + ",\n";
+    if (one.bits != 0)
+      fields += "    .indices = " + one.name +
+                "Indices.data(),\n    .bits = " + std::to_string(one.bits) +
+                ",\n    .palette = {.colors = " + one.name + "Colors" +
+                (one.opacity.empty() ? "" : ", .opacity = " + one.name + "Opacity") + "},\n";
+    text += "inline constexpr espp::render2d::Image " + one.name + "{\n" + fields + "};\n";
   }
-  fields += "    .width = " + std::to_string(one.width) +
-            ",\n    .height = " + std::to_string(one.height) + ",\n";
-  if (one.transparent)
-    fields += "    .transparent = " + std::to_string(*one.transparent) + ",\n";
-  if (one.bits != 0)
-    fields += "    .indices = " + one.name +
-              "Indices.data(),\n    .bits = " + std::to_string(one.bits) +
-              ",\n    .palette = {.colors = " + one.name + "Colors" +
-              (one.opacity.empty() ? "" : ", .opacity = " + one.name + "Opacity") + "},\n";
-  return text + "inline constexpr espp::render2d::Image " + one.name + "{\n" + fields + "};\n";
+  return text;
 }
 
 // ---- a scene ----
@@ -309,9 +372,10 @@ Outline outline_of(FlatLab::Kind kind, const FlatLab::Look &look, const render2d
   case FlatLab::Kind::Ball:
     return {.radius = size[0]};
   case FlatLab::Kind::Box:
-    return {.half = Vector(size[0] - size[2], size[1] - size[2]), .radius = size[2]};
+    return {.half = rounded(Vector(size[0] - size[2], size[1] - size[2]), kSizeDigits),
+            .radius = size[2]};
   case FlatLab::Kind::Bar:
-    return {.half = Vector(size[0] - size[1], 0), .radius = size[1]};
+    return {.half = rounded(Vector(size[0] - size[1], 0), kSizeDigits), .radius = size[1]};
   case FlatLab::Kind::Text:
     break;
   }
@@ -382,13 +446,15 @@ bool FlatLab::change(int id, const Look &look) {
   Thing &thing = things_[*index];
   const Look before = std::exchange(thing.look, look);
   Look &now = thing.look;
-  now.at = Vector(between(look.at.x(), -kFurthest, kFurthest, before.at.x()),
-                  between(look.at.y(), -kFurthest, kFurthest, before.at.y()));
-  now.angle = between(look.angle, -1000, 1000, before.angle);
-  now.opacity = between(look.opacity, 0, 1, before.opacity);
+  now.at = rounded(Vector(between(look.at.x(), -kFurthest, kFurthest, before.at.x()),
+                          between(look.at.y(), -kFurthest, kFurthest, before.at.y())),
+                   kPlaceDigits);
+  now.angle = rounded(between(look.angle, -1000, 1000, before.angle), kAngleDigits);
+  now.opacity = rounded(between(look.opacity, 0, 1, before.opacity), kOpacityDigits);
   now.size = {}; // (those that it has no use for)
   const auto size = [&](size_t i, float low, float high) {
-    now.size[i] = between(look.size[i], low, high, before.size[i]);
+    now.size[i] = rounded(between(look.size[i], low, high, std::clamp(before.size[i], low, high)),
+                          kSizeDigits);
   };
   switch (thing.kind) {
   case Kind::Image:
@@ -421,8 +487,13 @@ bool FlatLab::write(int id, std::string_view text) {
     return false;
   std::string &to = things_[*index].text;
   to.clear();
-  for (const char c : text.substr(0, kMostLetters))
-    to += c == '\n' || (c >= ' ' && c <= '~') ? c : '?'; // (the font has no others)
+  for (const char c : text) {
+    if ((static_cast<unsigned char>(c) & 0xc0) == 0x80)
+      continue; // (it goes with the one before: one letter in UTF-8 can have up to four of them)
+    if (to.size() == kMostLetters)
+      break;
+    to += c == '\n' || (c >= ' ' && c <= '~') ? c : '?'; // the font has no others
+  }
   return true;
 }
 
@@ -439,10 +510,12 @@ bool FlatLab::move(int id, bool to_front) {
 }
 
 void FlatLab::set_view(const View &view) {
-  view_ = {.zoom = between(view.zoom, 0.1f, 16, 1), .angle = between(view.angle, -1000, 1000, 0)};
+  view_ = {.zoom = rounded(between(view.zoom, 0.1f, 16, 1), kZoomDigits),
+           .angle = rounded(between(view.angle, -1000, 1000, 0), kAngleDigits)};
   if (view.middle)
-    view_.middle = Vector(between(view.middle->x(), -kFurthest, kFurthest, 0),
-                          between(view.middle->y(), -kFurthest, kFurthest, 0));
+    view_.middle = rounded(Vector(between(view.middle->x(), -kFurthest, kFurthest, 0),
+                                  between(view.middle->y(), -kFurthest, kFurthest, 0)),
+                           kPlaceDigits);
 }
 
 render2d::Camera FlatLab::camera() const {
@@ -569,29 +642,24 @@ FlatLab::Room FlatLab::room() const {
 
 std::string FlatLab::draw() {
   renderer_->begin(camera());
-  if (ground_)
-    renderer_->draw(kGround);
+  const bool on_ground = ground_ && renderer_->draw(kGround);
   for (const Thing &thing : things_)
     put_in(thing);
   make_strips();
   const auto &counts = renderer_->counts();
   const Room needed = room();
   Json json;
-  json.open('{').key("things").number(counts.things).key("drawn").number(counts.drawn);
+  json.open('{').key("drawn").number(counts.drawn - (on_ground ? 1U : 0U)); // of the things
   json.key("left_out").number(counts.left_out);
   json.key("renderer_bytes")
       .number(112 * needed.things + 8 * needed.corners + needed.letters +
               2 * sizeof(uint64_t) * renderer_->strips());
   // one that is made while the other is on its way to the display
   json.key("strip_bytes").number(2 * sizeof(uint16_t) * renderer_->strip_pixels());
-  size_t images = 0;
-  for (size_t i = 0; i < things_.size(); i++) {
-    const auto &picture = things_[i].picture;
-    const auto is_it = [&](const Thing &other) { return other.picture == picture; };
-    const auto here = things_.begin() + static_cast<std::ptrdiff_t>(i);
-    if (picture != nullptr && std::none_of(things_.begin(), here, is_it))
-      images += picture->bytes();
-  }
+  const auto there = pictures();
+  size_t images =
+      std::accumulate(there.begin(), there.end(), size_t{0},
+                      [](size_t sum, const Picture *one) { return sum + one->bytes(); });
   if (ground_)
     images += sizeof(art::kTiles) + sizeof(art::kMapNumbers);
   json.key("image_bytes").number(images);
@@ -605,8 +673,8 @@ std::string FlatLab::program() const {
     return ",\n                   ." + name + " = " + value;
   };
   const auto number = [](size_t value) { return std::to_string(value); };
-  const auto vector = [](const Vector &v) {
-    return "Vector(" + written(v.x(), 2) + ", " + written(v.y(), 2) + ")";
+  const auto vector = [](const Vector &v, int digits = kPlaceDigits) {
+    return "Vector(" + written(v.x(), digits) + ", " + written(v.y(), digits) + ")";
   };
   std::string text = "using namespace espp::render2d;\nnamespace collision = espp::collision;\n\n"
                      "Renderer renderer({.width = " +
@@ -619,8 +687,8 @@ std::string FlatLab::program() const {
   if (view_.middle || view_.zoom != 1 || view_.angle != 0) {
     const auto seen = camera();
     text += "renderer.begin({.at = " + vector(seen.at) + ", .on = " + vector(seen.on) +
-            ",\n                .zoom = " + written(seen.zoom, 4) +
-            ", .angle = " + written(seen.angle, 4) + "});\n";
+            ",\n                .zoom = " + written(seen.zoom, kZoomDigits) +
+            ", .angle = " + written(seen.angle, kAngleDigits) + "});\n";
   } else {
     text += "renderer.begin();\n";
   }
@@ -631,7 +699,7 @@ std::string FlatLab::program() const {
   for (const Thing &thing : things_) {
     const Look &look = thing.look;
     const std::string opacity =
-        look.opacity < 1 ? ", .opacity = " + written(look.opacity, 2) : std::string();
+        look.opacity < 1 ? ", .opacity = " + written(look.opacity, kOpacityDigits) : std::string();
     const std::string paint = "{.color = " + written(look.color) + opacity + "}";
     if (thing.kind == Kind::Text) {
       text += "renderer.draw_text(" + in_quotes(thing.text) + ", " + vector(look.at) + ",\n" +
@@ -640,22 +708,23 @@ std::string FlatLab::program() const {
       continue;
     }
     const auto [half, radius] = outline_of(thing.kind, look, {});
-    const std::string round = ".radius = " + written(radius, 2) + "}";
+    const std::string round = ".radius = " + written(radius, kSizeDigits) + "}";
     text += "renderer.draw(";
     if (thing.kind == Kind::Image)
       text += thing.picture->name;
     else if (thing.kind == Kind::Ball)
       text += "collision::Ball2<float>{" + round;
     else if (thing.kind == Kind::Box)
-      text += "collision::Box2<float>{.half = " + vector(half) + ", " + round;
+      text += "collision::Box2<float>{.half = " + vector(half, kSizeDigits) + ", " + round;
     else
-      text += "collision::Capsule2<float>{.from = " + vector(-half) + ", .to = " + vector(half) +
-              ", " + round;
+      text += "collision::Capsule2<float>{.from = " + vector(-half, kSizeDigits) +
+              ", .to = " + vector(half, kSizeDigits) + ", " + round;
     text += ",\n              frame_at(" + vector(look.at) +
-            (look.angle != 0 ? ", " + written(look.angle, 4) : std::string()) + "), ";
+            (look.angle != 0 ? ", " + written(look.angle, kAngleDigits) : std::string()) + "), ";
     if (thing.kind == Kind::Image)
-      text += "{.scale = " + written(look.size[0], 3) + (look.flip_x ? ", .flip_x = true" : "") +
-              (look.flip_y ? ", .flip_y = true" : "") + opacity + "}";
+      text += "{.scale = " + written(look.size[0], kSizeDigits) +
+              (look.flip_x ? ", .flip_x = true" : "") + (look.flip_y ? ", .flip_y = true" : "") +
+              opacity + "}";
     else
       text += paint;
     text += ");\n";
@@ -666,8 +735,12 @@ std::string FlatLab::program() const {
 // ---- the pinball table ----
 
 std::string FlatLab::play(float seconds, const pinball::Controls &controls) {
-  if (seconds > 0)
-    table_->advance(std::min(seconds, 0.1f), controls);
+  if (seconds > 0) {
+    pinball::Controls pressed = controls;
+    pressed.tilt =
+        Vector(between(controls.tilt.x(), -1, 1, 0), between(controls.tilt.y(), -1, 1, 0));
+    table_->advance(std::min(seconds, 0.1f), pressed);
+  }
   table_->draw(*renderer_);
   make_strips();
   Json json;

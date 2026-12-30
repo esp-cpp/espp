@@ -1,13 +1,14 @@
 // What the Scene Lab saves for the rocket of render2d's example, with 16 colors.
 #pragma once
 
-// 15 x 24 pixels, 213 bytes. Made by espp's Scene Lab.
+// Made by espp's Scene Lab
 
 #include <array>
 #include <cstdint>
 
 #include "render2d.hpp"
 
+// 15 x 24 pixels, 213 bytes
 inline constexpr std::array<uint16_t, 16> kRocketColors{
     0, 53734, 17596, 65095, 63390, 44407, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 };

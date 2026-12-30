@@ -194,6 +194,7 @@ int sl_flat_image(const char *name, int width, int height, const uint8_t *pixels
 }
 const char *sl_flat_tell_image() { return answer(flat().tell_image()); }
 const char *sl_flat_image_header() { return answer(flat().image_header()); }
+const char *sl_flat_images_header() { return answer(flat().images_header()); }
 
 void sl_flat_reset(int things) { flat().reset(things != 0); }
 int sl_flat_add(int kind, float x, float y) {

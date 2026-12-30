@@ -61,7 +61,8 @@ public:
 
   // ---- an image ----
 
-  /// Take an image, which is the one that is put in from now on.
+  /// Take an image, which is the one that is put in from now on. One that is in the scene already,
+  /// pixel by pixel, is that one again.
   /// @param name What its file is called: a program calls it after that.
   /// @param bytes Four for each pixel: red, green, blue and how opaque it is.
   /// @param colors 16 or 256 for a palette of that many, or 0 for any.
@@ -76,6 +77,8 @@ public:
   std::string tell_image() const;
   /// A header with it, for a program.
   std::string image_header() const;
+  /// And one with all images that program() draws.
+  std::string images_header() const;
 
   // ---- a scene ----
 
@@ -127,13 +130,17 @@ private:
 
     render2d::Image image() const;
     size_t bytes() const;
+    bool operator==(const Picture &) const = default;
   };
+  static std::string header_of(const std::vector<const Picture *> &pictures);
+  /// The images in the scene, each of them once.
+  std::vector<const Picture *> pictures() const;
   struct Thing {
     int id{0};
     Kind kind{Kind::Ball};
     Look look{};
     std::string text{};
-    std::shared_ptr<const Picture> picture{}; ///< of an image
+    std::shared_ptr<Picture> picture{}; ///< of an image
   };
   struct Held {
     int id{0};

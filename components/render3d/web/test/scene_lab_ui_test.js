@@ -481,45 +481,77 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.strictEqual(await page.eval(() => document.getElementById("display").disabled), true);
       assert.match(await page.text("#drawn"), /^\d+ things in view/);
       await page.click("#newTableBtn"); // (and time goes on again)
-      const table = () => page.eval(() => json(M._sl_flat_play(0, 0, 0, 0)));
-      const colorAt = (x, y) => page.eval((a, b) => [...document.getElementById("view").getContext("2d").getImageData(a, b, 1, 1).data].slice(0, 3), x, y);
-      // the tip of the left flipper is yellow above where it rests, when it is up: by a key or a finger
-      const up = async (side) => { await drawn(); await new Promise((r) => setTimeout(r, 150)); await drawn(); return page.eval((x) => { const d = document.getElementById("view").getContext("2d").getImageData(x, 228, 24, 1).data; for (let i = 0; i < d.length; i += 4) if (d[i] > 240 && d[i + 1] > 180 && d[i + 2] < 100) return true; return false; }, side === "left" ? 98 : 178); };
-      const hold = (type, key, code) => page.send("Input.dispatchKeyEvent", { type, key, code });
-      const sides = async () => page.eval(() => [...keys].sort().join());
-      const rest = await picture();
-      await hold("keyDown", "ArrowLeft", "ArrowLeft");
-      assert.strictEqual(await sides(), "left");
-      await page.waitFor(() => true, 100, "a moment"); await drawn(); await drawn();
-      assert.notStrictEqual((await picture()).sum, rest.sum);
-      await hold("keyDown", "ArrowRight", "ArrowRight");
-      assert.strictEqual(await sides(), "left,right");
-      // a key that comes up somewhere else is let go as well
-      await page.eval(() => document.getElementById("saveBtn").focus());
-      await hold("keyUp", "ArrowLeft", "ArrowLeft"); await hold("keyUp", "ArrowRight", "ArrowRight");
-      assert.strictEqual(await sides(), "");
       await page.eval(() => document.getElementById("marks").focus());
-      // the space bar shoots the ball in
+      const table = () => page.eval(() => json(M._sl_flat_play(0, 0, 0, 0)));
+      // what the module is asked for from now on: [pressed, tilt x, tilt y], each time it is another one
+      await page.eval(() => { window.asked = []; const real = M._sl_flat_play; M._sl_flat_play = (s, ...a) => { if (s > 0 && String(a) !== String(asked[asked.length - 1])) asked.push(a); return real(s, ...a); }; });
+      const asked = async (act) => { await drawn(); await page.eval(() => { asked.length = 0; }); await act(); await drawn(); return page.eval(() => asked.filter((a) => a.some((v) => v !== 0)).map((a) => a.join())); };
+      const hold = (type, key, code, more = {}) => page.send("Input.dispatchKeyEvent", { type, key, code, ...more });
+      const press = async (key, code) => { await hold("keyDown", key, code); await drawn(); await hold("keyUp", key, code); };
+      const focused = () => page.eval(() => document.activeElement.id);
+      // the picture has the focus after a click, so the keys work at once
+      assert.strictEqual(await focused(), "marks");
+      assert.deepStrictEqual(await asked(() => press("ArrowLeft", "ArrowLeft")), ["1,0,0"]);
+      assert.deepStrictEqual(await asked(() => press("ArrowRight", "ArrowRight")), ["2,0,0"]);
+      assert.deepStrictEqual(await asked(() => press("a", "KeyA")), ["0,-1,0"]);
+      assert.deepStrictEqual(await asked(() => press("D", "KeyD")), ["0,1,0"]);
+      assert.deepStrictEqual(await asked(() => press("w", "KeyW")), ["0,0,-1"]);
+      // by the letter that is on the key, or by its place where there are none of these letters
+      assert.deepStrictEqual(await asked(() => press("a", "KeyQ")), ["0,-1,0"]);
+      assert.deepStrictEqual(await asked(() => press("q", "KeyA")), []);
+      assert.deepStrictEqual(await asked(() => press("\u0444", "KeyA")), ["0,-1,0"]);
+      assert.deepStrictEqual(await asked(async () => { await hold("keyDown", "ArrowLeft", "ArrowLeft"); await drawn(); await hold("keyDown", "ArrowRight", "ArrowRight"); await drawn(); await hold("keyUp", "ArrowLeft", "ArrowLeft"); await drawn(); await hold("keyUp", "ArrowRight", "ArrowRight"); }), ["1,0,0", "3,0,0", "2,0,0"]);
+      // the flipper is to be seen, and goes back
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await wait(300); await drawn();
+      const rests = await page.eval(() => [...document.getElementById("view").getContext("2d").getImageData(98, 180, 44, 60).data].join());
+      await hold("keyDown", "ArrowLeft", "ArrowLeft"); await wait(300); await drawn();
+      assert.notStrictEqual(await page.eval(() => [...document.getElementById("view").getContext("2d").getImageData(98, 180, 44, 60).data].join()), rests);
+      // a key that comes up somewhere else is let go as well, and all are when the window is left
+      await page.eval(() => document.getElementById("saveBtn").focus());
+      await hold("keyUp", "ArrowLeft", "ArrowLeft"); await wait(300); await drawn();
+      assert.strictEqual(await page.eval(() => [...document.getElementById("view").getContext("2d").getImageData(98, 180, 44, 60).data].join()), rests);
+      await hold("keyDown", "ArrowRight", "ArrowRight");
+      await page.eval(() => dispatchEvent(new Event("blur")));
+      assert.strictEqual(await page.eval(() => keys.size), 0);
+      await hold("keyUp", "ArrowRight", "ArrowRight");
+      // on a button the flippers work as well, but the space bar is the button's
+      assert.deepStrictEqual(await asked(() => press("ArrowLeft", "ArrowLeft")), ["1,0,0"]);
+      await page.eval(() => document.getElementById("showSent").focus());
+      assert.deepStrictEqual(await asked(() => press(" ", "Space")), []);
+      // and a list needs all of its keys
+      await page.eval(() => document.getElementById("bus").focus());
+      assert.deepStrictEqual(await asked(() => press("ArrowLeft", "ArrowLeft")), []);
+      // the space bar shoots the ball in, once
+      await page.eval(() => document.getElementById("marks").focus());
       assert.strictEqual((await table()).waiting, true);
-      await hold("keyDown", " ", "Space"); await hold("keyUp", " ", "Space");
-      await page.waitFor(() => !json(M._sl_flat_play(0, 0, 0, 0)).waiting, 3000, "the ball to be shot");
+      assert.deepStrictEqual(await asked(async () => { await hold("keyDown", " ", "Space"); await drawn(); await hold("keyDown", " ", "Space", { autoRepeat: true }); await drawn(); await hold("keyUp", " ", "Space"); }), ["4,0,0"]);
+      assert.strictEqual((await table()).waiting, false);
+      // after a click on any of these the picture has the focus again
+      const clickOn = async (id) => { const p = await page.eval((n) => { const el = document.getElementById(n); el.scrollIntoView({ block: "center" }); const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }, id); await mouse("mousePressed", p); await mouse("mouseReleased", p); await drawn(); };
+      for (const id of ["playBtn", "playBtn", "newTableBtn", "tableBtn", "tabFlat"]) { await page.eval(() => document.activeElement.blur()); await clickOn(id); assert.strictEqual(await focused(), "marks", id); }
+      assert.strictEqual(await page.eval(() => playing), true);
       // and so does a press on the picture, whose left half is the left flipper
-      await page.click("#newTableBtn");
       assert.strictEqual((await table()).waiting, true);
-      await page.eval(() => { window.asked = []; const real = M._sl_flat_play; M._sl_flat_play = (...a) => { asked.push(a[1]); return real(...a); }; });
       const left = await at(0.2, 0.5), right = await at(0.8, 0.5);
-      await mouse("mousePressed", left); await drawn(); await mouse("mouseReleased", left); await drawn();
-      await mouse("mousePressed", right); await drawn(); await mouse("mouseReleased", right); await drawn();
-      const asked = await page.eval(() => asked);
-      assert.ok(asked.includes(5) && asked.includes(1) && asked.includes(6) && asked.includes(2), asked.join());
-      assert.deepStrictEqual(asked.map((v) => v & 3).filter((v, i, all) => v && v !== all[i - 1]), [1, 2], "the left one and then the right one");
-      assert.strictEqual(asked[asked.length - 1], 0);
+      assert.deepStrictEqual(await asked(async () => { await mouse("mousePressed", left); await drawn(); await mouse("mouseReleased", left); await drawn(); await mouse("mousePressed", right); await drawn(); await mouse("mouseReleased", right); }), ["5,0,0", "1,0,0", "6,0,0", "2,0,0"]);
       assert.strictEqual((await table()).waiting, false);
       // on a stopped one nothing moves
       await page.click("#playBtn");
       p = await picture();
       assert.strictEqual((await picture()).sum, p.sum);
+      // the size that was chosen for the others is there again after it
+      await page.click("#tabModel");
+      p = await picture();
+      assert.deepStrictEqual([p.width, p.height], [240, 135]);
+      await page.set("#display", "custom"); await page.set("#customW", "200"); await page.set("#customH", "300");
+      await page.click("#tabFlat"); await page.set("#bus", "80"); await page.set("#bus", "40");
+      await page.click("#tabModel");
+      p = await picture();
+      assert.deepStrictEqual([p.width, p.height, await number("customW"), await number("customH")], [200, 300, 200, 300]);
+      assert.deepStrictEqual(await page.eval(() => { const s = JSON.parse(localStorage.getItem(STORAGE_KEY)); return [s.w, s.h]; }), ["200", "300"]);
       await page.set("#display", "320x240");
+      await page.click("#tabFlat");
     });
 
     const flat = () => page.eval(() => json(M._sl_flat_things()));
@@ -527,7 +559,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.click("#ownBtn");
       assert.strictEqual(await page.eval(() => document.getElementById("display").disabled), false);
       assert.deepStrictEqual((await flat()).map((t) => t.kind), ["box", "bar", "ball", "image", "text"]);
-      assert.match(await page.text("#flatCode"), /^\/\/ kRocket: see "Save as C\+\+"\nusing namespace espp::render2d;/);
+      assert.match(await page.text("#flatCode"), /^\/\/ kRocket: in the file of "Save its images"\nusing namespace espp::render2d;/);
       await page.click("#clearBtn");
       assert.strictEqual((await flat()).length, 0);
       await page.set("#ground", false);
@@ -572,6 +604,91 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.deepStrictEqual((await flat()).map((t) => t.kind), ["box"]);
       assert.strictEqual(await page.text("#flatTitle"), "Nothing picked");
     });
+    // type into a field as one does: without Enter
+    const type = async (id, text) => { await page.eval((n) => { const el = document.getElementById(n); el.focus(); el.select(); }, id); await page.send("Input.insertText", { text }); };
+    const enter = async () => { for (const type of ["rawKeyDown", "char", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "char" ? "\r" : undefined }); };
+    await test("what is typed is for the thing that was picked, and not for the one that is clicked next", async () => {
+      await page.click("#clearBtn"); await page.click("#resetView");
+      await page.click("#flatBox"); await page.set("#fx", "60"); await page.set("#fy", "120");
+      await page.click("#flatBall"); await page.set("#fx", "250"); await page.set("#fy", "120");
+      await click(60 / 320, 0.5);
+      assert.strictEqual(await page.text("#flatTitle"), "Box");
+      await type("fx", "100");
+      await click(250 / 320, 0.5);
+      assert.strictEqual(await page.text("#flatTitle"), "Ball");
+      assert.deepStrictEqual((await flat()).map((t) => t.at[0]), [100, 250]);
+      assert.strictEqual(await number("fx"), 250);
+      // the same for a text, which is taken with each letter
+      await page.click("#clearBtn");
+      await page.click("#flatTextBtn"); await page.set("#flatText", "ONE"); await page.set("#fx", "20"); await page.set("#fy", "40");
+      await page.click("#flatTextBtn"); await page.set("#flatText", "TWO"); await page.set("#fx", "20"); await page.set("#fy", "160");
+      await page.eval(() => document.getElementById("flatText").focus());
+      await click(30 / 320, 46 / 240);
+      assert.strictEqual(await page.eval(() => document.getElementById("flatText").value), "ONE");
+      // letters that the font has not are one sign each, and it is said why
+      const note = () => page.eval(() => !document.getElementById("textNote").hidden);
+      assert.strictEqual(await note(), false);
+      await page.set("#flatText", "Gr\u00fc\u00dfe \ud83d\ude00!");
+      assert.strictEqual((await flat())[0].text, "Gr??e ?!");
+      assert.strictEqual(await note(), true);
+      // and in the 3D scene
+      await page.click("#tabScene");
+      await page.eval(() => { if (playing) play(false); });
+      await page.click("#emptyBtn"); await page.click("#resetView");
+      await page.click("#addBox"); await page.set("#px", "-600"); await page.set("#py", "1080"); await page.set("#pz", "0");
+      await page.click("#addBall"); await page.set("#px", "600"); await page.set("#py", "1080"); await page.set("#pz", "0");
+      await drawn();
+      const boxAt = await page.eval(() => { const c = json(M._sl_look(things[0].id)).outline.flat(); return [c.reduce((a, p) => a + p[0], 0) / c.length / width, c.reduce((a, p) => a + p[1], 0) / c.length / height]; });
+      await type("px", "300");
+      await click(...boxAt);
+      assert.strictEqual(await page.text("#pickedTitle"), "Box 1");
+      const [box, ball] = await things();
+      near(box.position[0], -0.6, 1e-3, "the box"); near(ball.position[0], 0.3, 1e-3, "the ball");
+      await page.click("#emptyBtn"); await page.click("#tabFlat");
+    });
+    await test("the fields tell what was taken", async () => {
+      await page.click("#clearBtn"); await page.click("#flatBox");
+      await page.set("#f0", "100"); await page.set("#f1", "48");
+      for (const [id, typed, there] of [["f2", "500", 24], ["f0", "99999", 1024], ["f1", "0", 2], ["fx", "12.3456", 12.35], ["fy", "9999", 4096]]) {
+        await type(id, typed); await enter();
+        assert.strictEqual(await number(id), there, id);
+      }
+      // and the others stay as they are, also where the fields show less of them
+      await page.set("#fa", "7.16"); const { angle } = (await flat())[0];
+      await page.set("#fy", "50.25"); await page.set("#flatOpacity", "0.5"); await page.set("#f1", "3");
+      assert.deepStrictEqual([(await flat())[0].angle, (await flat())[0].at], [angle, [12.35, 50.25]]);
+      await page.set("#fa", "0");
+      await type("fx", ""); await page.eval(() => { const el = document.getElementById("fx"); el.value = ""; el.dispatchEvent(new Event("change")); });
+      assert.strictEqual(await number("fx"), 12.35); // (an empty one changes nothing)
+      // click beside it, and nothing is picked. Twice, and the view is as at first
+      await page.set("#fx", "160"); await page.set("#fy", "120"); await page.set("#f0", "20"); await page.set("#f1", "20");
+      await click(0.1, 0.1);
+      assert.strictEqual(await page.text("#flatTitle"), "Nothing picked");
+      await drag([0.1, 0.9], [0.3, 0.7]);
+      assert.strictEqual(await page.eval(() => views.flat.moved), true);
+      const [x, y] = await at(0.1, 0.1);
+      for (const clickCount of [1, 2]) { await mouse("mousePressed", [x, y], { clickCount }); await mouse("mouseReleased", [x, y], { clickCount }); }
+      assert.strictEqual(await page.eval(() => views.flat.moved), false);
+      // there is an end to it, which is told until there is room again
+      await page.eval(() => { for (let i = 0; i < 50; i++) document.getElementById("flatBall").click(); });
+      assert.match(await page.text("#flatNote"), /48 things/);
+      assert.strictEqual(await page.eval(() => document.getElementById("flatNote").hidden), false);
+      assert.strictEqual((await flat()).length, 48);
+      await page.click("#clearBtn");
+      assert.strictEqual(await page.eval(() => document.getElementById("flatNote").hidden), true);
+      await drawn();
+      assert.match(await page.text("#drawn"), /^0 things in view/); // (the ground is none)
+      await page.click("#flatBox"); await drawn();
+      assert.match(await page.text("#drawn"), /^1 thing in view/);
+      // the slider is where the thing's opacity is
+      await page.set("#flatOpacity", "0.25"); await page.click("#flatBall");
+      assert.strictEqual(await number("flatOpacity"), 1);
+      await page.eval(() => flatPick(flatThings[0].id));
+      assert.strictEqual(await number("flatOpacity"), 0.25);
+      await page.click("#flatRemoveBtn"); await page.eval(() => flatPick(-1));
+      // as they were for the next test: one box
+      await page.click("#clearBtn"); await page.set("#ground", false); await page.click("#flatBox");
+    });
     await test("the view of it: what is below the pointer stays there", async () => {
       await page.click("#resetView");
       // in the middle, about which it is turned, so that it stays in the picture
@@ -587,10 +704,10 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       const shifted = await place();
       near(shifted[0] - start[0], 32, 1, "to the right"); near(shifted[1] - start[1], -24, 1, "up");
       assert.deepStrictEqual((await flat())[0].at, before.at); // the thing itself is where it was
+      const angle = async () => { const [t] = await flat(); return Math.atan2(t.corners[1][1] - t.corners[0][1], t.corners[1][0] - t.corners[0][0]); };
+      const straight = await angle();
       await drag([0.2, 0.8], [0.35, 0.8], { modifiers: 8 });
-      const turned = await flat();
-      const angle = (t) => Math.atan2(t.corners[1][1] - t.corners[0][1], t.corners[1][0] - t.corners[0][0]);
-      assert.ok(Math.abs(angle(turned[0]) - Math.PI / 2) > 0.3, "it is turned");
+      assert.ok(Math.abs(await angle() - straight) > 0.3, "it is turned");
       // the wheel, at the thing's corner
       const [x, y] = await place(), [px, py] = await at(x / 320, y / 240);
       await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: px, y: py, deltaX: 0, deltaY: -400 });
@@ -651,20 +768,65 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set("#imageWidth", "64");
       assert.match(await page.text("#imageName"), /64 × 32 · 1\.1 KB in flash/);
       // the header, as it would be saved
-      const saved = await page.eval(async () => {
-        const real = HTMLAnchorElement.prototype.click, got = {};
-        HTMLAnchorElement.prototype.click = function () { got.name = this.download; got.url = this.href; };
-        try { document.getElementById("saveImageBtn").click(); } finally { HTMLAnchorElement.prototype.click = real; }
+      const savedBy = (id) => page.eval(async (button) => {
+        const real = HTMLAnchorElement.prototype.click;
+        const got = await new Promise((yes) => {
+          HTMLAnchorElement.prototype.click = function () { yes({ name: this.download, url: this.href }); };
+          document.getElementById(button).click();
+        });
+        HTMLAnchorElement.prototype.click = real;
         return { name: got.name, text: await (await fetch(got.url)).text() };
-      });
+      }, id);
+      const saved = await savedBy("saveImageBtn");
       assert.strictEqual(saved.name, "my_ball.hpp");
       assert.match(saved.text, /inline constexpr espp::render2d::Image kMyBall\{\n    \.width = 64,\n    \.height = 32,/);
+      // it is mirrored, and turned over
+      const upright = await picture();
+      await page.set("#flipX", true);
+      const mirrored = await picture();
+      assert.notStrictEqual(mirrored.sum, upright.sum);
+      await page.set("#flipY", true);
+      assert.notStrictEqual((await picture()).sum, mirrored.sum);
+      await page.set("#flipX", false); await page.set("#flipY", false);
+      assert.strictEqual((await picture()).sum, upright.sum);
+      // an empty width leaves it as it is, and one that is too large tells what was taken
+      await page.set("#imageWidth", "");
+      assert.strictEqual(await number("imageWidth"), 64);
+      await type("imageWidth", "5000"); await enter();
+      assert.strictEqual(await number("imageWidth"), 1024);
+      await page.set("#imageWidth", "64");
       // two of them are as many bytes as one
       const flash = () => page.eval(() => document.querySelector("#flatCosts tr td.num").textContent);
       await drawn();
       const alone = await flash();
       await page.click("#flatImage"); await drawn();
       assert.strictEqual(await flash(), alone);
+      // all that the program draws can be saved, also when another image is open by now
+      const images = (text) => [...text.matchAll(/render2d::Image (\w+)\{/g)].map((m) => m[1]);
+      await page.click("#sampleImageBtn"); await page.click("#flatImage");
+      assert.match(await page.text("#flatCode"), /^\/\/ kMyBall, kRocket: in the file of "Save its images"/);
+      const both = await savedBy("saveImagesBtn");
+      assert.strictEqual(both.name, "images.hpp");
+      assert.deepStrictEqual(images(both.text), ["kMyBall", "kRocket"]);
+      // and one that is there already is no other one when it is opened again
+      await page.click("#sampleImageBtn");
+      const rocket = await savedBy("saveImageBtn");
+      assert.deepStrictEqual([rocket.name, ...images(rocket.text)], ["rocket.hpp", "kRocket"]);
+      await page.click("#flatRemoveBtn");
+      assert.strictEqual((await savedBy("saveBtn")).name, "scene_2d_320x240.png");
+      // what is copied is the program
+      await page.eval(() => { window.copied = ""; navigator.clipboard.writeText = async (text) => { copied = text; }; });
+      await page.eval(() => document.querySelector("[data-copy=flatCode]").click());
+      assert.strictEqual(await page.eval(() => copied === document.getElementById("flatCode").textContent && copied.length > 100), true);
+      // of two that are opened one after the other the last one counts, however long the first one takes
+      await page.eval(async () => {
+        const file = async (name) => { const c = document.createElement("canvas"); c.width = c.height = 4; return new File([await new Promise((r) => c.toBlob(r))], name); };
+        const real = window.createImageBitmap; let slow = 200;
+        window.createImageBitmap = async (...a) => { const ms = slow; slow = 0; await new Promise((r) => setTimeout(r, ms)); return real(...a); };
+        try { const first = openImage(await file("slow.png")); await openImage(await file("quick.png")); await first; } finally { window.createImageBitmap = real; }
+      });
+      assert.match(await page.text("#imageName"), /^quick\.png/);
+      await page.click("#flatRemoveBtn");
       // what is no picture says so, and what was there stays
       await page.eval(() => openImage(new File(["something else"], "a.png")));
       assert.match(await page.text("#imageProblem"), /a\.png is no picture/);
@@ -732,17 +894,49 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       const apart = (type, by) => page.send("Input.dispatchTouchEvent", { type, touchPoints: by ? [{ x: fx - by, y: fy, id: 1 }, { x: fx + by, y: fy, id: 2 }] : [] });
       await apart("touchStart", 30); await apart("touchMove", 45); await apart("touchMove", 60); await apart("touchEnd", 0);
       near(await page.eval(() => views.flat.zoom), 2, 0.1, "twice as large");
+      // what is between the fingers stays there, and goes along with them
+      await page.click("#resetView"); await page.click("#flatBox");
+      await page.set("#fx", "250"); await page.set("#fy", "60");
+      const pinch = async (steps) => {
+        for (const [i, [x, y, by]] of steps.entries()) { const [cx, cy] = await at(x / 320, y / 240); await page.send("Input.dispatchTouchEvent", { type: i ? "touchMove" : "touchStart", touchPoints: [{ x: cx - by, y: cy, id: 1 }, { x: cx + by, y: cy, id: 2 }] }); }
+        await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        const [t] = await flat();
+        return [(t.corners[0][0] + t.corners[2][0]) / 2, (t.corners[0][1] + t.corners[2][1]) / 2];
+      };
+      const there = await pinch([[250, 60, 20], [250, 60, 30], [250, 60, 40]]);
+      near(there[0], 250, 1.5, "from the left"); near(there[1], 60, 1.5, "from the top");
+      await page.click("#resetView");
+      const along = await pinch([[250, 60, 30], [230, 80, 30], [200, 100, 30]]);
+      near(along[0], 200, 2, "from the left"); near(along[1], 100, 2, "from the top");
+      await page.click("#clearBtn");
     });
     await test("what was chosen is there again", async () => {
       await page.set("#display", "240x135");
       await page.set("#texture", "32");
       await page.set("#bus", "320");
+      await page.set("#ground", false);
       await page.send("Page.reload");
       await new Promise((r) => setTimeout(r, 500));
       await page.waitFor(() => document.body && document.body.dataset.ready === "scene-lab", 20000, "the page again");
       const p = await picture();
       assert.deepStrictEqual([p.width, p.height], [240, 135]);
       assert.deepStrictEqual(await page.eval(() => ["texture", "bus"].map((id) => document.getElementById(id).value)), ["32", "320"]);
+    });
+    await test("the ground is there when its box says so, also after going back to the page", async () => {
+      // (a browser fills in the boxes as they were left, before the module is there)
+      const [checked, there] = await page.eval(() => [document.getElementById("ground").checked, M.UTF8ToString(M._sl_flat_program()).includes("TileMap")]);
+      assert.strictEqual(checked, there);
+      const own = await page.eval(() => location.href);
+      await page.set("#ground", false);
+      await page.send("Page.navigate", { url: "about:blank" });
+      await new Promise((r) => setTimeout(r, 300));
+      const { currentIndex, entries } = await page.send("Page.getNavigationHistory");
+      await page.send("Page.navigateToHistoryEntry", { entryId: entries[currentIndex - 1].id });
+      await new Promise((r) => setTimeout(r, 500));
+      await page.waitFor(() => document.body && document.body.dataset.ready === "scene-lab", 20000, "the page again");
+      assert.strictEqual(await page.eval(() => location.href), own);
+      const [now, drawnThere] = await page.eval(() => [document.getElementById("ground").checked, M.UTF8ToString(M._sl_flat_program()).includes("TileMap")]);
+      assert.strictEqual(now, drawnThere);
     });
     await test("no script errors", async () => assert.deepStrictEqual(page.errors, []));
   } finally {

@@ -127,6 +127,45 @@ float reach_of(const gltf::Model &model) {
   }
   return std::sqrt(squared);
 }
+/// A part of a mesh, which can be a large one.
+struct Part {
+  std::vector<render3d::Vertex> vertices{};
+  std::vector<uint32_t> triangles{};
+  render3d::Mesh mesh() const {
+    return render3d::Mesh::of(vertices, std::span<const uint32_t>(triangles));
+  }
+};
+/// The part of a mesh where `inside` is not less than 0, which has to be linear. It is open where
+/// it is cut, which makes no difference to its shadow.
+Part cut(const render3d::Mesh &mesh, const auto &inside) {
+  Part part;
+  part.vertices.assign(mesh.vertices.begin(), mesh.vertices.end());
+  std::vector<float> places(part.vertices.size());
+  std::transform(part.vertices.begin(), part.vertices.end(), places.begin(),
+                 [&](const render3d::Vertex &vertex) { return inside(vertex.position); });
+  for (size_t i = 0; i + 2 < mesh.triangles.size(); i += 3) {
+    // up to four corners, in their order
+    std::array<size_t, 4> corners{};
+    size_t count = 0;
+    for (size_t k = 0; k < 3; k++) {
+      const size_t from = mesh.triangles[i + k], to = mesh.triangles[i + (k + 1) % 3];
+      if (places[from] >= 0)
+        corners[count++] = from;
+      if ((places[from] >= 0) == (places[to] >= 0))
+        continue;
+      const float share = places[from] / (places[from] - places[to]);
+      const Vector &a = part.vertices[from].position, &b = part.vertices[to].position;
+      const Vector between_them = a + (b - a) * share;
+      corners[count++] = part.vertices.size();
+      part.vertices.push_back({.position = between_them});
+    }
+    for (size_t k = 2; k < count; k++) {
+      for (const size_t corner : {corners[0], corners[k - 1], corners[k]})
+        part.triangles.push_back(static_cast<uint32_t>(corner));
+    }
+  }
+  return part;
+}
 /// Lines round a body, in its own frame: the edges of a box, and circles round a ball and a bar.
 std::vector<std::vector<Vector>> outline_of(const crates::Body &body) {
   constexpr int kParts = 32;
@@ -882,24 +921,55 @@ std::string Lab::draw_scene(const View &view) {
   return tell_drawn(0);
 }
 
+/// A shadow is on all of a plane. In the crates example the next wall hides what is beyond the
+/// edge, but here one can go round the room, and look over its walls and through them from behind.
+/// So of a thing at an edge only that part throws its shadow there whose shadow is in the room.
 void Lab::draw_shadows(render3d::Renderer &renderer) const {
+  const Vector to_light = kLight.normalized(), low(-half_.x(), 0, -half_.z());
   for (size_t i = 0; i < things_.size(); i++) {
     const Thing &thing = *things_[i];
     const auto &one = body(i);
     if (thing.material.blend == render3d::Blend::Add)
       continue; // it is only light
+    const Frame frame = thing.kind == Kind::Ball ? Frame{.origin = one.position} : one.frame;
     const auto draw = [&](render3d::Shadow shadow) {
+      // The light comes from more x, y and z than there is of the room. So a shadow leaves it only
+      // toward less of the two that are along the plane
+      const size_t axis = shadow.normal.x() > 0 ? 0 : shadow.normal.y() > 0 ? 1 : 2;
+      // how far inside the shadow of a place is
+      const auto inside = [&](const Vector &place, size_t along) {
+        return place[along] - low[along] -
+               (place[axis] - low[axis]) * to_light[along] / to_light[axis];
+      };
+      const std::array<size_t, 2> both{(axis + 1) % 3, (axis + 2) % 3};
+      const bool is_inside = std::all_of(both.begin(), both.end(), [&](size_t along) {
+        return inside(one.position, along) >
+               one.reach * std::hypot(1.0f, to_light[along] / to_light[axis]);
+      });
+      const auto throw_it = [&](const render3d::Mesh &mesh) {
+        if (is_inside) {
+          renderer.draw_shadow(mesh, frame, shadow);
+          return;
+        }
+        const auto part =
+            cut(mesh, [&](const Vector &v) { return inside(frame.to_world(v), both[0]); });
+        const auto rest =
+            cut(part.mesh(), [&](const Vector &v) { return inside(frame.to_world(v), both[1]); });
+        if (!rest.triangles.empty())
+          renderer.draw_shadow(rest.mesh(), frame, shadow);
+      };
       if (thing.model != nullptr) {
-        thing.model->draw_shadow(renderer, one.frame, shadow);
+        for (const auto &part : thing.model->parts()) {
+          shadow.two_sided = part.material.two_sided;
+          throw_it(part.mesh);
+        }
         return;
       }
       if (thing.material.blend == render3d::Blend::Mix)
         shadow.opacity *= thing.material.opacity;
-      const bool ball = thing.kind == Kind::Ball;
-      renderer.draw_shadow(ball ? thing.disc.mesh() : thing.shape.mesh(),
-                           ball ? Frame{.origin = one.position} : one.frame, shadow);
+      throw_it(thing.kind == Kind::Ball ? thing.disc.mesh() : thing.shape.mesh());
     };
-    crates::for_each_shadow(half_, kLight.normalized(), one.position, one.reach, draw);
+    crates::for_each_shadow(half_, to_light, one.position, one.reach, draw);
   }
 }
 

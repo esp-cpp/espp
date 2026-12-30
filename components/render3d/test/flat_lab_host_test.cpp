@@ -196,7 +196,7 @@ TEST_CASE("fewer colors than there are") {
   CHECK(errors[0] < 21);
   CHECK(errors[256] < 21);
   CHECK(errors[16] < 23);
-  CHECK(errors[kSoft + 256] < 7);
+  CHECK(errors[kSoft + 256] < 5.6); // (5.36: with steps half as many it is 6.5)
   CHECK(errors[kSoft + 16] < 20);
 }
 
@@ -226,7 +226,8 @@ TEST_CASE("images of any size") {
   });
   REQUIRE(sl_flat_image("rare.png", 1024, 1024, rare.data(), 16 + kAgain) == 1);
   sl_flat_draw();
-  CHECK(pixel(500 - 512 - 400, 100, 320) != std::array{255, 0, 0}); // (it is out of the picture)
+  CHECK(
+      (colors() == std::set<std::array<int, 3>>{{0, 0, 255}, kBackground})); // (it is not in view)
   REQUIRE(change(id, {.x = 112, .y = 512, .size = {1}}));
   sl_flat_draw();
   CHECK(pixel(100, 100) == std::array{255, 0, 0});
@@ -247,6 +248,60 @@ TEST_CASE("images of any size") {
   REQUIRE(sl_flat_image("many.png", 512, 512, many.data(), 256) == 1);
   const Said said(sl_flat_tell_image());
   CHECK(said.number("bytes") == 512 * 512 + 512);
+}
+
+TEST_CASE("an image that is half transparent all over has all colors for that") {
+  // a pane of glass, with a color that changes from one side to the other
+  for (const int opacity : {60, 128, 230}) {
+    CAPTURE(opacity);
+    const auto rgba = painted(64, 64, [&](int x, int y) {
+      return std::array{x * 4, y * 4, 255 - x * 2 - y * 2, opacity};
+    });
+    for (const int how : {kSoft + 16, kSoft + 256}) {
+      CAPTURE(how);
+      begin();
+      REQUIRE(sl_flat_image("glass.png", 64, 64, rgba.data(), how) == 1);
+      const int id = sl_flat_add(kImage, 100, 100);
+      REQUIRE(change(id, {.x = 100, .y = 100, .size = {1}}));
+      sl_flat_draw();
+      double sum = 0;
+      std::set<std::array<int, 3>> found;
+      for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 64; x++) {
+          const uint8_t *from = &rgba[static_cast<size_t>(4 * (y * 64 + x))];
+          const auto now = pixel(68 + x, 68 + y);
+          found.insert(now);
+          for (size_t c = 0; c < 3; c++) {
+            const double wanted = kBackground[c] + (from[c] - kBackground[c]) * from[3] / 255.0;
+            sum += (now[c] - wanted) * (now[c] - wanted);
+          }
+        }
+      }
+      CHECK(std::sqrt(sum / (64 * 64 * 3)) < (how == kSoft + 16 ? 22.0 : 6.0));
+      const size_t least = how == kSoft + 16 ? 12U : opacity == 60 ? 40U : 100U;
+      CHECK(found.size() >= least);
+    }
+  }
+  // and what the opaque pixels have no use for, as in a sign of one color with a wide shadow
+  const auto sign = painted(64, 64, [](int x, int y) {
+    return y < 32 ? std::array{255, 255, 255, 255} : std::array{x * 4, 0, 255 - x * 4, 128};
+  });
+  begin();
+  REQUIRE(sl_flat_image("sign.png", 64, 64, sign.data(), kSoft + 16) == 1);
+  REQUIRE(change(sl_flat_add(kImage, 100, 100), {.x = 100, .y = 100, .size = {1}}));
+  sl_flat_draw();
+  CHECK(colors().size() == 1 + 16); // (with the background)
+  // or those of one opacity, for those of another one
+  for (const int first : {85, 170}) {
+    const auto two = painted(64, 64, [&](int x, int y) {
+      return y < 32 ? std::array{0, 255, 0, first} : std::array{x * 4, 0, 255 - x * 4, 255 - first};
+    });
+    begin();
+    REQUIRE(sl_flat_image("two.png", 64, 64, two.data(), kSoft + 16) == 1);
+    REQUIRE(change(sl_flat_add(kImage, 100, 100), {.x = 100, .y = 100, .size = {1}}));
+    sl_flat_draw();
+    CHECK(colors().size() >= 1 + 14);
+  }
 }
 
 TEST_CASE("the image that is there gets other colors, and another one does not touch it") {
@@ -291,8 +346,42 @@ TEST_CASE("the image that is there gets other colors, and another one does not t
   CHECK(Said(sl_flat_draw()).number("image_bytes") == both);
   sl_flat_ground(1); // four tiles, and 20 x 15 numbers
   CHECK(Said(sl_flat_draw()).number("image_bytes") == both + 4 * 16 * 16 * 2 + 20 * 15);
+  // the header for all of them has each of them once, and that for one has the last one
+  const std::string all = sl_flat_images_header(), last = sl_flat_image_header();
+  const auto times = [](const std::string &text, const std::string &what) {
+    size_t count = 0;
+    for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1))
+      count++;
+    return count;
+  };
+  CHECK(times(all, "render2d::Image kRocket{") == 1);
+  CHECK(times(all, "render2d::Image kRocket_2{") == 1);
+  CHECK(times(all, "#pragma once") == 1);
+  CHECK(times(last, "render2d::Image ") == 1);
+  CHECK(times(last, "render2d::Image kRocket_2{") == 1);
+  // one that is there already is that one again, and not another one with the same name
+  sl_flat_ground(0);
+  REQUIRE(sample(0));
+  CHECK(Said(sl_flat_tell_image()).text("name") == "kRocket");
+  sl_flat_add(kImage, 30, 30);
+  CHECK(Said(sl_flat_draw()).number("image_bytes") == both);
+  REQUIRE(sl_flat_image("rocket.png", 15, 24, gray.data(), 16) == 1);
+  CHECK(Said(sl_flat_tell_image()).text("name") == "kRocket_2");
+  CHECK(std::string(sl_flat_images_header()) == all);
+  // so it changes all that is made of it
+  REQUIRE(sample(0));
+  REQUIRE(sl_flat_image("rocket.png", 15, 24, gray.data(), 256 + kAgain) == 1);
+  CHECK(times(sl_flat_images_header(), "kRocketIndices{") == 1);
+  // the names of the arrays in such a header are taken as well
+  REQUIRE(sl_flat_image("rocket indices.png", 15, 24, sl_flat_sample(), 0) == 1);
+  CHECK(Said(sl_flat_tell_image()).text("name") == "kRocketIndices_2");
+  // and so is that of render2d's own font, which a program has as well
+  REQUIRE(sl_flat_image("small-font.png", 15, 24, sl_flat_sample(), 0) == 1);
+  CHECK(Said(sl_flat_tell_image()).text("name") == "kSmallFont_2");
   sl_flat_remove(second);
   sl_flat_remove(first);
+  sl_flat_reset(0);
+  CHECK(times(sl_flat_images_header(), "render2d::Image ") == 0);
 }
 
 TEST_CASE("a header with an image") {
@@ -338,7 +427,7 @@ TEST_CASE("the program draws the same picture") {
   CHECK(sl_flat_write(text, "\"\\ two\nlines", 12) == 1);
   REQUIRE(change(text, {.x = 20.25f, .y = 20, .size = {1}, .opacity = 0.5f, .color = 0xffe0}));
   const Said said(sl_flat_draw());
-  CHECK(said.number("things") == 7);
+  CHECK(said.number("drawn") == 6); // (the ground is none of them)
   CHECK(said.number("left_out") == 0);
   CHECK(said.number("renderer_bytes") == 112 * 8 + 8 * 16 + 32 + 6 * 16);
   CHECK(said.number("strip_bytes") == 320 * 40 * 4);
@@ -403,15 +492,19 @@ TEST_CASE("things are put in, changed, moved and taken out") {
   CHECK(said.number("1.size.0") == 10);
   CHECK(said.number("1.size.1") == 1);
   CHECK(said.number("1.size.2") == 1);
+  // what was there before has to fit the others as well
+  REQUIRE(change(box, {.x = 100, .y = 100, .size = {50, 50, 50}}));
+  REQUIRE(change(box, {.x = 100, .y = 100, .size = {10, 10, NAN}}));
+  CHECK(Said(sl_flat_things()).number("1.size.2") == 10);
   CHECK(!change(99999, {}));
   CHECK(sl_flat_write(box, "a", 1) == 0);
 
   // a text is upright, and has only the letters that the font has
   const int text = sl_flat_add(kText, 10, 10);
-  CHECK(sl_flat_write(text, "\xc3\xa9t\xc3\xa9\t", 6) == 1);
+  CHECK(sl_flat_write(text, "\xc3\xa9t\xf0\x9f\x98\x80\t", 8) == 1);
   REQUIRE(change(text, {.x = 10, .y = 10, .angle = 1, .size = {2.4f, NAN, 5}}));
   const Said with_text(sl_flat_things());
-  CHECK(with_text.text("2.text") == "??t???");
+  CHECK(with_text.text("2.text") == "?t??"); // (one for each letter, not for each byte)
   CHECK(with_text.number("2.angle") == 0);
   CHECK(with_text.number("2.size.0") == 2);
   CHECK(with_text.number("2.size.1") == 0); // which it has no use for
@@ -436,7 +529,9 @@ TEST_CASE("things are put in, changed, moved and taken out") {
   sl_flat_ground(1);
   const Said full(sl_flat_draw());
   CHECK(full.number("left_out") == 0);
-  CHECK(full.number("drawn") == 49);
+  CHECK(full.number("drawn") == 48);
+  sl_flat_reset(0);
+  CHECK(Said(sl_flat_draw()).number("drawn") == 0);
 }
 
 TEST_CASE("what is grabbed goes where it is dragged") {
@@ -458,6 +553,9 @@ TEST_CASE("what is grabbed goes where it is dragged") {
     const Said said(sl_flat_things());
     CHECK(said.number("0.corners.0.1") - said.number("0.corners.1.1") ==
           doctest::Approx(-60 * zoom).epsilon(0.001));
+    // a finger may be 4 pixels beside something, however large that is in the picture
+    CHECK(sl_flat_grab(160 + 5 * zoom + 3, 120 + 20 * zoom) == bar);
+    CHECK(sl_flat_grab(160 + 5 * zoom + 6, 120 + 20 * zoom) == -1);
     // where it was grabbed stays below the finger
     CHECK(sl_flat_grab(160, 120 + 25 * zoom) == bar);
     CHECK(sl_flat_drag(100, 60) == 1);
@@ -485,6 +583,55 @@ TEST_CASE("what is grabbed goes where it is dragged") {
   CHECK(sl_flat_grab(220, 130) == -1);
   CHECK(sl_flat_grab(150, 130) == -1);
   CHECK(sl_flat_grab(NAN, 0) == -1);
+}
+
+TEST_CASE("what is drawn is what the program says, to the last digit") {
+  begin();
+  const int text = sl_flat_add(kText, 0, 0), box = sl_flat_add(kBox, 0, 0);
+  REQUIRE(change(text, {.x = 19.496f, .y = 7.004f, .size = {1}, .opacity = 0.333f}));
+  REQUIRE(change(
+      box, {.x = 1.0f / 3, .y = 100, .angle = 0.123456f, .size = {20.12345f, 9.87654f, 1.11111f}}));
+  const Said said(sl_flat_things());
+  CHECK(said.number("0.at.0") == doctest::Approx(19.5).epsilon(1e-6)); // (so it is a pixel further)
+  CHECK(said.number("0.at.1") == 7);
+  CHECK(said.number("0.opacity") == doctest::Approx(0.33).epsilon(1e-6));
+  CHECK(said.number("1.at.0") == doctest::Approx(0.33).epsilon(1e-6));
+  CHECK(said.number("1.angle") == doctest::Approx(0.1235).epsilon(1e-6));
+  CHECK(said.number("1.size.0") == doctest::Approx(20.123).epsilon(1e-6));
+  sl_flat_view(1, 10.006f, 1.0f / 3, 1.23456f, 0.77777f);
+  const std::string program = sl_flat_program();
+  for (const std::string part :
+       {"Vector(19.5f, 7.0f)", ".half = Vector(19.012f, 8.766f), .radius = 1.111f",
+        ".at = Vector(10.01f, 0.33f)", ".zoom = 1.2346f, .angle = 0.7778f"})
+    CHECK_MESSAGE(program.find(part) != std::string::npos, program);
+  // also where something is dragged to
+  sl_flat_view(0, 0, 0, 1, 0);
+  sl_flat_draw();
+  REQUIRE(sl_flat_grab(0.333f, 100) == box);
+  sl_flat_drag(200.123f, 100.456f);
+  CHECK(Said(sl_flat_things()).number("1.at.0") == doctest::Approx(200.12).epsilon(1e-6));
+}
+
+TEST_CASE("another image that is where a former one was") {
+  // The first one is taken out and forgotten, so that a later one may get its memory. (Nothing is
+  // drawn in between)
+  for (int i = 0; i < 20; i++) {
+    begin();
+    const auto plain = [](int red) {
+      return painted(40, 40, [&](int, int) { return std::array{red, 0, 0, 255}; });
+    };
+    const Rgba first = plain(255), second = plain(80), third = plain(160);
+    REQUIRE(sl_flat_image("a.png", 40, 40, first.data(), 0) == 1);
+    const int id = sl_flat_add(kImage, 100, 100);
+    sl_flat_draw();
+    CHECK(pixel(100, 100)[0] == 255);
+    sl_flat_remove(id);
+    REQUIRE(sl_flat_image("b.png", 40, 40, second.data(), 0) == 1);
+    REQUIRE(sl_flat_image("c.png", 40, 40, third.data(), 0) == 1);
+    sl_flat_add(kImage, 100, 100);
+    sl_flat_draw();
+    REQUIRE(pixel(100, 100)[0] == 160 / 8 * 255 / 31);
+  }
 }
 
 TEST_CASE("only what has changed is sent") {
@@ -561,6 +708,14 @@ TEST_CASE("the pinball table") {
   sl_flat_play(NAN, 7, 0, 0);
   sl_flat_play(-1, 0, 0, 0);
   CHECK(sent(Said(sl_flat_play(1 / 60.0f, 0, 0, 0))) > 0);
+  // and a ball is not lost by a tilt that is no number
+  sl_flat_new_table();
+  sl_flat_play(1 / 60.0f, 4, 0, 0);
+  for (int i = 0; i < 30; i++)
+    sl_flat_play(1 / 60.0f, 0, NAN, i % 2 == 0 ? NAN : INFINITY);
+  for (seconds = 0; seconds < 600 && Said(sl_flat_play(1 / 60.0f, 0, 0, 0)).number("balls") == 3;)
+    seconds += 1 / 60.0;
+  CHECK(seconds < 600);
   sl_flat_new_table();
   CHECK(Said(sl_flat_play(0, 0, 0, 0)).number("balls") == 3);
 }

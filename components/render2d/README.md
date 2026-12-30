@@ -229,8 +229,8 @@ component, compiled to WebAssembly. Play on the table of the [pinball example](.
 together of images, shapes, texts and tiles, drag, turn and zoom it, and copy the C++ that draws the same picture. It
 marks the parts of each picture that have to be sent to the display, and tells how long that takes.
 
-It also turns pictures (PNG, JPEG, WebP) into an `Image`, as a header file for a program: of any size, with 65,536 colors,
-or with a palette of the 256 or 16 that do best for it, and with soft edges if you like.
+It also turns pictures (PNG, JPEG, WebP) into an `Image`, as a header file for a program: up to 1024 pixels wide and
+high, with 65,536 colors, or with a palette of the 256 or 16 that do best for it. With a palette they can have soft edges.
 
 ## Python
 

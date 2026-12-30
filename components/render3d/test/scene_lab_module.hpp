@@ -48,6 +48,7 @@ const uint8_t *sl_flat_sample();
 int sl_flat_image(const char *name, int width, int height, const uint8_t *pixels, int how);
 const char *sl_flat_tell_image();
 const char *sl_flat_image_header();
+const char *sl_flat_images_header();
 void sl_flat_reset(int things);
 int sl_flat_add(int kind, float x, float y);
 int sl_flat_remove(int id);

@@ -619,6 +619,180 @@ TEST_CASE("shadows, the dark and fog") {
   sl_effects(kShadows | kBits, 8);
 }
 
+TEST_CASE("shadows stay in the room, from wherever one looks") {
+  REQUIRE(sl_display(320, 240) == 1);
+  REQUIRE(open(rocket()).text("why").empty());
+  sl_reset(1);
+  // at the walls, and high up, so that their shadows would go far beyond the edges
+  sl_place(sl_add(kBox, 0.2f, 0.2f, 0.2f), -1.2f, 0.7f, -0.8f);
+  sl_place(sl_add(kBall, 0.2f, 0, 0), 0.3f, 1.6f, -0.9f);
+  sl_place(sl_add(kCapsule, 0.1f, 0.3f, 0), -1.4f, 2.0f, 1.0f);
+  sl_place(sl_add(kModel, 0.3f, 0, 0), -1.2f, 1.7f, -0.8f);
+  int shaded = 0;
+  for (const float turn : {0.0f, 0.6f, 1.6f, 2.5f, 3.0f, 4.2f, -1.2f}) {
+    for (const float above : {-1.2f, -0.3f, 0.2f, 0.5f, 1.3f}) {
+      for (const float away : {0.6f, 1.3f, 2.5f}) {
+        sl_effects(0, 8);
+        sl_draw_scene(turn, above, away, 0, 0);
+        const auto without = picture();
+        sl_effects(kShadows, 8);
+        sl_draw_scene(turn, above, away, 0, 0);
+        const uint8_t *with = sl_rgba();
+        int outside = 0, brighter = 0;
+        for (size_t i = 0; i < without.size(); i += 4) {
+          const uint8_t *before = &without[i], *after = with + i;
+          const bool same = std::equal(before, before + 4, after);
+          shaded += !same;
+          // (the background, which nothing in the room has the color of)
+          outside += !same && before[0] == 32 && before[1] == 36 && before[2] == 49;
+          for (size_t c = 0; c < 3; c++)
+            brighter += after[c] > before[c] + 9;
+        }
+        CAPTURE(turn);
+        CAPTURE(above);
+        CAPTURE(away);
+        CHECK(outside == 0);
+        CHECK(brighter == 0);
+      }
+    }
+  }
+  CHECK(shaded > 100000);
+}
+
+TEST_CASE("what a shadow is made of") {
+  REQUIRE(sl_display(320, 240) == 1);
+  // how much darker it gets, and how many pixels do, by the shadow of one thing on the floor
+  struct Shade {
+    double much{0};
+    int pixels{0};
+  };
+  const auto shade_of = [](int kind, float size, int blend, float opacity) {
+    sl_reset(0);
+    const int id = sl_add(kind, size, size, size);
+    sl_place(id, 0.3f, 1.2f, 0.5f);
+    if (blend >= 0)
+      sl_paint(id, 0x07e0, blend, opacity);
+    std::array<std::vector<uint8_t>, 2> pictures;
+    for (const int which : {0, kShadows}) {
+      sl_effects(which, 8);
+      sl_draw_scene(0, 1.0f, 1, 0, 0);
+      pictures[which == 0 ? 0 : 1] = picture();
+    }
+    Shade shade;
+    for (size_t i = 0; i < pictures[0].size(); i++)
+      shade.much += pictures[0][i] - pictures[1][i];
+    shade.pixels = others_in(pictures[0], pictures[1]);
+    return shade;
+  };
+  const Shade solid = shade_of(kBox, 0.2f, 0, 1), glass = shade_of(kBox, 0.2f, 1, 0.5f);
+  CHECK(solid.pixels > 500);
+  CHECK(glass.pixels > 0.9 * solid.pixels); // (some of it is behind the box)
+  CHECK(glass.much > 0.35 * solid.much);
+  CHECK(glass.much < 0.75 * solid.much); // it is half as dark
+  // a model has one too, also where a part of it is cut off as it would be beyond an edge
+  REQUIRE(open(rocket()).text("why").empty());
+  CHECK(shade_of(kModel, 0.4f, -1, 1).pixels > 300);
+  // that of a ball is as large as the ball: a little smaller than that of the box round it
+  const Shade ball = shade_of(kBall, 0.2f, 0, 1);
+  CHECK(ball.pixels > 0.45 * solid.pixels);
+  CHECK(ball.pixels < 0.9 * solid.pixels);
+}
+
+TEST_CASE("a shadow that goes over an edge is whole up to there") {
+  REQUIRE(sl_display(320, 240) == 1);
+  // Seen from high above, where the walls hide nothing of the floor. The further something is to
+  // the left the more of its shadow is on the wall, and less on the floor: evenly, without gaps
+  for (const int kind : {kBox, kBall}) {
+    CAPTURE(kind);
+    sl_reset(0);
+    const int id = sl_add(kind, 0.25f, 0.25f, 0.25f);
+    std::vector<int> on_floor;
+    for (int step = 0; step <= 16; step++) {
+      sl_place(id, -0.7f - 0.05f * float(step), 1.0f, 0.3f);
+      std::array<std::vector<uint8_t>, 2> pictures;
+      for (const int which : {0, kShadows}) {
+        sl_effects(which, 8);
+        sl_draw_scene(0, 1.5f, 1.2f, 0, 0);
+        pictures[which == 0 ? 0 : 1] = picture();
+      }
+      on_floor.push_back(others_in(pictures[0], pictures[1]));
+    }
+    const int whole = on_floor.front();
+    CHECK(whole > 250);
+    CHECK(on_floor.back() < 0.35 * whole);
+    // with each step of 5 cm it gets less, and never more, as it would with holes in it
+    for (size_t i = 1; i < on_floor.size(); i++) {
+      CAPTURE(i);
+      CHECK(on_floor[i] <= on_floor[i - 1] + 0.01 * whole);
+      CHECK(on_floor[i] >= on_floor[i - 1] - 0.12 * whole);
+    }
+  }
+}
+
+TEST_CASE("the balls are lamps in the dark") {
+  REQUIRE(sl_display(320, 240) == 1);
+  sl_reset(0);
+  const int ball = sl_add(kBall, 0.2f, 0, 0);
+  sl_place(ball, 0, 1.08f, 0); // in the middle of the picture, 28 pixels round
+  const auto draw = [&](int color) {
+    sl_paint(ball, color, 0, 1);
+    sl_effects(kDark, 8);
+    sl_draw_scene(0, 0, 1, 0, 0);
+  };
+  const auto part = [](int x, int y, size_t c) {
+    return static_cast<int>(sl_rgba()[static_cast<size_t>(4 * (y * 320 + x)) + c]);
+  };
+  draw(0xf800);
+  const int radius = 14;
+  // it is bright all over, and not only where a light would be
+  for (const int at : {-radius + 4, 0, radius - 4}) {
+    CHECK(part(160 + at, 120, 0) > 240);
+    CHECK(part(160, 120 + at, 0) > 240);
+  }
+  // round it there is a glow, that gets less
+  const int beside = part(160 + radius + 4, 120, 0), further = part(160 + 2 * radius + 8, 120, 0);
+  CHECK(beside > further + 40);
+  // the wall behind has the color of the light
+  CHECK(further > part(160 + 2 * radius + 8, 120, 1) + 20);
+  draw(0x07e0);
+  CHECK(part(160 + 2 * radius + 8, 120, 1) > part(160 + 2 * radius + 8, 120, 0) + 20);
+  // the floor is of tiles there too, and the walls are not
+  const auto uneven = [&](int left, int top, int right, int bottom) {
+    int low = 255, high = 0;
+    for (int y = top; y < bottom; y++) {
+      for (int x = left; x < right; x++) {
+        low = std::min(low, part(x, y, 1));
+        high = std::max(high, part(x, y, 1));
+      }
+    }
+    return high - low;
+  };
+  sl_draw_scene(0, 0.4f, 1, 0, 0);
+  CHECK(uneven(120, 190, 200, 225) > 1.5 * uneven(120, 60, 200, 85));
+}
+
+TEST_CASE("what is made of light adds as much of it everywhere") {
+  REQUIRE(sl_display(320, 240) == 1);
+  sl_reset(0);
+  sl_effects(0, 8);
+  sl_draw_scene(0.5f, 0.4f, 1, 0, 0);
+  const auto without = picture();
+  const int box = sl_add(kBox, 0.3f, 0.3f, 0.3f);
+  sl_place(box, 0, 1, 0);
+  sl_paint(box, 0x6000, 2, 1); // (12 of 31)
+  sl_draw_scene(0.5f, 0.4f, 1, 0, 0);
+  int count = 0;
+  for (size_t i = 0; i < without.size(); i += 4) {
+    const int more = sl_rgba()[i] - without[i];
+    if (more == 0)
+      continue;
+    count++;
+    REQUIRE(more >= 90); // whichever way a side of it faces
+    REQUIRE(more <= 107);
+  }
+  CHECK(count > 2000);
+}
+
 TEST_CASE("what is hit gives dust, and sparks in the dark") {
   REQUIRE(sl_display(320, 240) == 1);
   still();
@@ -650,6 +824,28 @@ TEST_CASE("what is hit gives dust, and sparks in the dark") {
     CHECK(seen > (which == 0 ? 100 : 20));
     CHECK(first > 20); // not before it is on the floor, after half a second
     CHECK(first < 40);
+  }
+  // sparks have the color of the ball that hit something
+  for (const int color : {0x07e0, 0xf800}) {
+    std::array<std::vector<uint8_t>, 2> pictures;
+    for (const int more : {0, kBits}) {
+      sl_reset(0);
+      sl_effects(kDark | more, 8);
+      const int ball = sl_add(kBall, 0.2f, 0, 0);
+      sl_paint(ball, color, 0, 1);
+      sl_place(ball, 0, 1.5f, 0);
+      for (int i = 0; i < 36; i++)
+        sl_step(1 / 60.0f);
+      sl_draw_scene(0, 0.3f, 1, 0, 0);
+      pictures[more == 0 ? 0 : 1] = picture();
+    }
+    std::array<int, 2> added{};
+    for (size_t i = 0; i < pictures[0].size(); i++) {
+      if (i % 4 < 2)
+        added[i % 4] += pictures[1][i] - pictures[0][i];
+    }
+    CHECK(added[color == 0xf800 ? 0 : 1] > 500);
+    CHECK(added[color == 0xf800 ? 0 : 1] > 3 * added[color == 0xf800 ? 1 : 0]);
   }
   // they go when they are switched off or the light is, and when the scene begins again
   for (const int then : {0, kDark | kBits, -1}) {
