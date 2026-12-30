@@ -1,0 +1,14 @@
+menu "render3d"
+
+    config RENDER3D_GRAY_LIGHT_ON_TEXTURES
+        bool "Leave out the color of light on textures"
+        default n
+        help
+            Light that is not white or gray gives each of red, green and blue of a texture another
+            brightness. The loops for that take about 5 KB of flash, whether there is such a light or
+            not.
+
+            With this they are left out, and such a light only makes a texture brighter or darker.
+            Things without a texture always show its color.
+
+endmenu

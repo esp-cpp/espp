@@ -26,6 +26,9 @@ namespace render3d {
  * each core, can each do some of the strips, with buffers of their own, which takes little more
  * than half the time. Both have to be done before the next begin() or draw(), which do change it.
  *
+ * Light can have a color, and there can be lamps. That costs something for each vertex, and with a
+ * texture also for each pixel on which a light falls that is not white or gray.
+ *
  * What is nearer hides what is further away, whatever the order they are drawn in. Things that
  * reach out of the picture or behind the camera are cut off where they do.
  *
@@ -111,10 +114,16 @@ public:
                             : 0;
   }
 
+  /// The most lamps that shine on a thing at a time.
+  static constexpr size_t kMostLamps = 8;
+
   /// @brief Begin a new picture: nothing is in it.
   /// @param camera Where it is seen from. With one that is not valid nothing is drawn.
   /// @param light The light that falls on it.
-  void begin(const Camera &camera, const Light &light = {});
+  /// @param lamps And others that are at a place, as many as you like. They have to stay where they
+  ///        are, and as they are, until the last draw(). If more than kMostLamps of them reach a
+  ///        thing the first ones count for it.
+  void begin(const Camera &camera, const Light &light = {}, std::span<const Lamp> lamps = {});
 
   /// @brief Put a thing into the picture.
   /// @param mesh Its surface.
@@ -139,8 +148,9 @@ private:
   /// triangles have to be cut.
   struct Point {
     float x{0}, y{0}, inverse{0};
-    float u{0}, v{0};               ///< in pixels of the texture
-    std::array<uint8_t, 4> shade{}; ///< how bright, or red, green and blue
+    float u{0}, v{0}; ///< in pixels of the texture
+    /// Red, green and blue: the color, or with a texture how much of each falls on it.
+    std::array<uint8_t, 4> shade{};
   };
   /// The same in the camera's frame, for what has to be cut.
   struct Corner {
@@ -182,7 +192,7 @@ private:
   void fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const;
   template <bool kShaded>
   static void draw_colored(const Surface &surface, const Start &start, int count);
-  template <int kBits, bool kShaded, bool kTransparent>
+  template <int kBits, detail::Shine kShine, bool kTransparent>
   static void draw_textured(const Surface &surface, const Start &start, int left);
 
   Config config_;
@@ -204,7 +214,8 @@ private:
   float across_x_{0},
       across_y_{0}; ///< and how far something is beyond them, for each x - slope * z
   Vector light_{};
-  float ambient_{0};
+  std::array<float, 3> sun_{}, ambient_{}; ///< how much there is of red, green and blue
+  std::span<const Lamp> lamps_{};
 };
 } // namespace render3d
 } // namespace espp
