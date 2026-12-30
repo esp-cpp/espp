@@ -179,6 +179,9 @@ std::array<double, 3> light_on(const Scene &scene, const D &place, const D &norm
     for (size_t c = 0; c < 3; c++)
       all[c] += channels(lamp.color)[c] * falls;
   }
+  // (nothing is brighter than it is)
+  std::replace_if(
+      all.begin(), all.end(), [](double part) { return part > 1; }, 1.0);
   return all;
 }
 std::vector<Facet> facets_of(const Scene &scene) {
@@ -265,7 +268,7 @@ std::vector<Seen> look(const std::vector<Facet> &facets, const Camera &camera, i
         const auto most = [&](size_t corner) {
           const auto &[red, green, blue] = bright[corner];
           const double gray = 0.299 * red + 0.587 * green + 0.114 * blue;
-          return std::min(kColoredOnTextures ? bright[corner][i] : gray, 1.0);
+          return kColoredOnTextures ? bright[corner][i] : gray;
         };
         const auto light = even(most(0), most(1), most(2));
         seen.low[i] = full[i] * (light[0] - 1 / 32.0);
@@ -275,9 +278,7 @@ std::vector<Seen> look(const std::vector<Facet> &facets, const Camera &camera, i
       const std::array full{channels(facet.colors[0]), channels(facet.colors[1]),
                             channels(facet.colors[2])};
       for (size_t i = 0; i < 3; i++) {
-        const auto at = [&](size_t corner) {
-          return std::min(full[corner][i] * bright[corner][i], 1.0);
-        };
+        const auto at = [&](size_t corner) { return full[corner][i] * bright[corner][i]; };
         const auto from_to = even(at(0), at(1), at(2));
         seen.low[i] = from_to[0];
         seen.high[i] = from_to[1];
@@ -1074,9 +1075,66 @@ TEST_CASE("the first lamps that reach a thing count for it") {
   // one that reaches for ever, and one that is right on a vertex, do no harm
   below.scene.lamps = {{.position = V(-2, 1, 0), .reach = kInfinity},
                        {.position = V(-2, 0, 0)},
-                       {.position = V(2, 1, 0), .reach = 1e30f},
-                       {.position = V(2, 1, 0), .brightness = kInfinity}};
+                       {.position = V(2, 1, 0), .reach = 1e30f}};
   below.picture();
+  // nor does one that is endlessly bright: it takes nothing from the others
+  below.scene.lamps = {
+      left, right, {.position = V(-2, 1, 0), .color = 0xf800, .brightness = kInfinity}};
+  const auto red_as_well = below.picture();
+  CHECK(red(at_place(red_as_well, -2, 0)) == 31);
+  CHECK(blue(at_place(red_as_well, -2, 0)) == blue(at_place(expected, -2, 0)));
+}
+
+TEST_CASE("a texture and a color look the same in any light") {
+  if (!kColoredOnTextures)
+    return;
+  Random random(43);
+  Below below;
+  for (int run = 0; run < 60; run++) {
+    CAPTURE(run);
+    const auto color = [&] { return static_cast<uint16_t>(random.below(65536)); };
+    const uint16_t own = color();
+    const Texture texture{&own, 0, 0};
+    below.scene.light = {.direction = random.vector(),
+                         .ambient = random(0, 1),
+                         .color = random.below(3) == 0 ? uint16_t(0xffff) : color(),
+                         .ambient_color = random.below(3) == 0 ? uint16_t(0xffff) : color()};
+    below.scene.lamps.clear();
+    for (size_t i = random.below(5); i > 0; i--)
+      below.scene.lamps.push_back({.position = random.vector(3) + V(0, 1, 0),
+                                   .reach = random(1, 9),
+                                   .color = color(),
+                                   .brightness = random(0.2f, 5)});
+    below.scene.things[0].material = {.color = own};
+    const auto plain = below.picture();
+    below.scene.things[0].material = {.texture = &texture};
+    const auto textured = below.picture();
+    int unlike = 0;
+    for (size_t i = 0; i < plain.pixels.size(); i++) {
+      const uint16_t a = plain.pixels[i], b = textured.pixels[i];
+      unlike += std::abs(red(a) - red(b)) > 1 || std::abs(green(a) - green(b)) > 3 ||
+                std::abs(blue(a) - blue(b)) > 1;
+    }
+    CHECK(unlike == 0);
+  }
+}
+
+TEST_CASE("gray light leaves a texture its colors") {
+  Below below;
+  below.scene.things[0].material.texture = &below.texture; // (a white one)
+  for (int gray = 0; gray < 256; gray++) {
+    CAPTURE(gray);
+    const auto part = static_cast<uint8_t>(gray);
+    below.scene.light.color = rgb565(part, part, part);
+    const uint16_t pixel = below.picture().at(80, 60);
+    // each of its colors is as many of 32 parts of it as the others
+    bool same = false;
+    for (int bright = 1; bright <= 32; bright++)
+      same = same || (red(pixel) == 31 * bright / 32 && green(pixel) == 63 * bright / 32 &&
+                      blue(pixel) == 31 * bright / 32);
+    CHECK(same);
+    CHECK(std::abs(green(pixel) - 63 * gray / 255) <= 3);
+  }
 }
 
 TEST_CASE("colored light on a texture runs evenly, also where it is brightest and darkest") {

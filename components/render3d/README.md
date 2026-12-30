@@ -97,7 +97,8 @@ renderer.begin(camera, {.direction = moon, .ambient = 0.3f, .color = rgb565(120,
 - **The lamps are looked at until the last `draw()`,** so they have to be there until then.
 - **A lamp shines through walls,** as there are no shadows. It cannot be seen itself: draw something there that is not
   `lit`.
-- **Nothing is brighter than white.** Where several lamps are near, colors run into it.
+- **Nothing gets brighter than its own color,** which is how it looks if it is not `lit`. So lamps are for the dark: where
+  the light is full already they add nothing. A `brightness` of more than 1 makes a lamp shine further.
 
 ## Where they are
 

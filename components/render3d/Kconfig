@@ -5,7 +5,7 @@ menu "render3d"
         default n
         help
             Light that is not white or gray gives each of red, green and blue of a texture another
-            brightness. The loops for that take about 5 KB of flash, whether there is such a light or
+            brightness. The loops for that take about 4 KB of flash, whether there is such a light or
             not.
 
             With this they are left out, and such a light only makes a texture brighter or darker.

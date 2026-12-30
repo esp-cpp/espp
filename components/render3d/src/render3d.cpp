@@ -375,10 +375,11 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
             (place - mesh.center).magnitude_squared() < far * far))
         continue;
       const float squared = reach * reach;
-      drawing.lamps[drawing.lamps_used++] = {.at = place,
-                                             .reach_squared = squared,
-                                             .per_reach_squared = 1 / squared,
-                                             .color = parts_of(lamp.color, lamp.brightness)};
+      drawing.lamps[drawing.lamps_used++] = {
+          .at = place,
+          .reach_squared = squared,
+          .per_reach_squared = 1 / squared,
+          .color = parts_of(lamp.color, std::min(lamp.brightness, 1e6f))};
       if (drawing.lamps_used == kMostLamps)
         break;
     }
@@ -440,6 +441,10 @@ Renderer::Corner Renderer::corner(const Drawing &drawing, size_t vertex) const {
       for (size_t c = 0; c < 3; c++)
         bright[c] += lamp.color[c] * falls;
     }
+    // (a texture cannot be brighter than it is, so nothing else is either)
+    if (drawing.lamps_used > 0)
+      std::replace_if(
+          bright.begin(), bright.end(), [](float part) { return part > 1; }, 1.0f);
   }
   if (drawing.textured) {
     corner.u = from.u * drawing.width;
@@ -998,12 +1003,14 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   size_t shades = 0; // how many of them there are
   Shine shine = Shine::Full;
   if (textured) {
+    // (a gray in RGB565 is not exactly one: its green has a bit more, which makes up to 5 of 255)
     const auto is_gray = [](const Point *point) {
-      return point->shade[0] == point->shade[1] && point->shade[0] == point->shade[2];
+      const auto &[red, green, blue, unused] = point->shade;
+      return std::abs(red - green) <= 5 && std::abs(blue - green) <= 5;
     };
     if (kColoredOnTextures && (!is_gray(a) || !is_gray(b) || !is_gray(c)))
       shine = Shine::Colored;
-    else if (a->shade[0] != 255 || b->shade[0] != 255 || c->shade[0] != 255)
+    else if (a->shade[1] != 255 || b->shade[1] != 255 || c->shade[1] != 255)
       shine = Shine::Gray;
     shades = shine == Shine::Colored ? 3 : shine == Shine::Gray ? 1 : 0;
     // (white light is what it always was)
@@ -1012,7 +1019,8 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
                                      : 65536 + to_steps(point->shade[i], 31);
     };
     for (size_t i = 0; i < shades; i++) {
-      shade[i] = slope(steps(a, i), steps(b, i), steps(c, i));
+      const size_t color = shades == 1 ? 1 : i; // (of a gray green is the most exact)
+      shade[i] = slope(steps(a, color), steps(b, color), steps(c, color));
       surface.shade_step[i] = static_cast<uint32_t>(to_fixed(shade[i].right));
     }
     if (shine == Shine::Colored) {

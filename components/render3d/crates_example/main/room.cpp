@@ -69,7 +69,8 @@ void add_side(render3d::Shape &shape, size_t axis, float side) {
   for (int j = 0; j <= kPieces; j++) {
     for (int i = 0; i <= kPieces; i++) {
       const float a = static_cast<float>(i) / kPieces, b = static_cast<float>(j) / kPieces;
-      render3d::Vertex vertex{.u = 3 * a, .v = 3 * (1 - b)};
+      // (on the sides along x it is y that goes across, and the bricks are to lie on each other)
+      render3d::Vertex vertex{.u = 3 * (axis == 0 ? b : a), .v = 3 * (1 - (axis == 0 ? a : b))};
       vertex.position[axis] = side * kHalf[axis];
       vertex.position[across] = (2 * a - 1) * kHalf[across];
       vertex.position[up] = (2 * b - 1) * kHalf[up];

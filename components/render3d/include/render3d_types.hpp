@@ -223,7 +223,7 @@ struct Material {
 struct Light {
   Vector direction{0.4f, 0.8f, 0.45f}; ///< toward the light, of any length
   float ambient{0.35f};                ///< how bright what it does not reach is, 0 to 1
-  uint16_t color{0xffff};              ///< its color, RGB565: 0 is none but for lamps
+  uint16_t color{0xffff};              ///< its color, RGB565: a gray is less of it, and 0 is none
   uint16_t ambient_color{0xffff};      ///< and that of the light from all round
 };
 
@@ -232,11 +232,14 @@ struct Light {
 ///
 /// What it adds is worked out at each vertex, as all light is. So what is near a lamp has to be of
 /// triangles that are not much larger than it reaches: see make_floor().
+///
+/// All light together makes a thing no brighter than it is in white light, as if it were not
+/// Material::lit. So by day a lamp is hardly seen.
 struct Lamp {
   Vector position{};      ///< where it is, in the world
   float reach{3};         ///< how far it shines: from there on there is nothing of it, > 0
   uint16_t color{0xffff}; ///< its color, RGB565
-  float brightness{1};    ///< how bright it is next to it, 1 as the light, or more
+  float brightness{1};    ///< next to it, 1 as the light, or more: then it is seen further away
 };
 
 /// @brief Where the scene is seen from.
