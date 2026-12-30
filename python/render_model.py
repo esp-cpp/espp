@@ -51,12 +51,14 @@ def main():
     parser.add_argument("--size", type=size_from, default="320x240", help="of the display (default: %(default)s)")
     parser.add_argument("--texture", type=int, default=128,
                         help="most pixels of a texture each way, a power of two (default: %(default)s)")
+    parser.add_argument("--bits", type=int, choices=(16, 8, 4), default=16,
+                        help="of each of its pixels: with 8 or 4 it has a palette (default: %(default)s)")
     parser.add_argument("--turn", type=float, default=30, help="how far to go round it, degrees (default: %(default)s)")
     parser.add_argument("--above", type=float, default=20, help="and how high to look from, degrees (default: %(default)s)")
     args = parser.parse_args()
     width, height = args.size
     try:
-        model = espp.gltf.load_file(args.model, largest_texture=args.texture, to_middle=True)
+        model = espp.gltf.load_file(args.model, largest_texture=args.texture, texture_bits=args.bits, to_middle=True)
     except (OSError, ValueError, MemoryError) as error:
         sys.exit(f"{error}")
     # (a model's texture often has the same name as the model)

@@ -250,6 +250,7 @@ trash = [render2d.Image(16, 1, bytes(16), palette=rgba(*[(i, 0, 0)] * 16)) for i
 gc.collect()
 s = Seen(r.picture())
 check(all(s[x, y][1] == 255 for x in range(12, 28) for y in range(20)), "images that are gone already")
+del trash
 
 # --- tile maps ---------------------------------------------------------------------------
 

@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import espp
 
-collision, gltf, png, render3d = espp.collision, espp.gltf, espp.png, espp.render3d
+collision, gltf, png, render2d, render3d = espp.collision, espp.gltf, espp.png, espp.render2d, espp.render3d
 COMPONENTS = pathlib.Path(__file__).resolve().parent.parent / "components"
 
 failures = 0
@@ -43,15 +43,17 @@ def raises(exception, call):
     return False
 
 
-def png_of(width, height, pixels):
-    """A PNG with four bytes for each pixel."""
+def png_of(width, height, pixels, kind=6, palette=b"", opacity=b""):
+    """A PNG with four bytes for each pixel, or of kind 3 with a byte that is the number of a color."""
 
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
 
-    rows = b"".join(b"\0" + pixels[4 * width * y : 4 * width * (y + 1)] for y in range(height))
-    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+    size = len(pixels) // height
+    rows = b"".join(b"\0" + pixels[size * y : size * (y + 1)] for y in range(height))
+    chunks = chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, kind, 0, 0, 0))
+    chunks += (chunk(b"PLTE", palette) + chunk(b"tRNS", opacity)) if palette else b""
+    return b"\x89PNG\r\n\x1a\n" + chunks + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
 RED, GREEN, BLUE = (render3d.rgb565(*c) for c in ((255, 0, 0), (0, 255, 0), (0, 0, 255)))
@@ -187,6 +189,7 @@ r.draw(square, texture=render3d.Texture(16, 16, bytes(256), palette=bytes((255, 
 others = [render3d.Texture(16, 16, bytes(256), palette=bytes((0, 255, 0, 255))) for _ in range(200)]
 gc.collect()
 check(view.at(32, 24) == (255, 0, 0), "a texture with a palette is kept until the picture is made")
+del others
 for what, wrong in {
     "too few indices": lambda: render3d.Texture(4, 2, numbers[1:], palette=eight),
     "too many": lambda: render3d.Texture(4, 2, numbers, palette=eight, bits=4),
@@ -342,6 +345,23 @@ check((info.width, info.height, info.transparent) == (2, 2, True), "png.info")
 check(png.decode(data) == (2, 2, four), "png.decode")
 check(png.decode(png_of(4, 2, eight)) == (4, 2, eight), "one that is wider than high")
 check(png.decode(bytearray(data)) == png.decode(memoryview(data)) == (2, 2, four), "from other kinds of bytes")
+# with a palette: the numbers of the colors, and what an image takes
+indexed_png = png_of(4, 2, numbers, 3, b"".join(bytes(c) for c in wide), bytes((255, 0, 128)))
+found = png.decode_indices(indexed_png)
+check(found[:3] == (4, 2, numbers), f"png.decode_indices: {found}")
+seen = [tuple(found[3][i : i + 4]) for i in range(0, len(found[3]), 4)]
+check(seen == [(*c, (255, 0, 128)[i] if i < 3 else 255) for i, c in enumerate(wide)], f"its palette: {seen}")
+check(png.decode(indexed_png)[2] == found[3], "which are the colors of its pixels")
+check(texture_seen(render3d.Texture(*found[:3], palette=found[3]))[0] == wide[0], "as a texture")
+view_2d = render2d.Renderer(4, 2, background=None)
+view_2d.begin()
+view_2d.draw(render2d.Image(*found[:3], palette=eight), collision.Frame2f((2, 1)))
+check(view_2d.picture() == b"".join(bytes(c) for c in wide), "as an image, with colors that are all opaque")
+odd = png_of(3, 1, bytes((0, 1, 2)), 3, bytes((255, 0, 0, 0, 255, 0)), bytes((255, 128, 0, 7)))  # (two colors, and how opaque four are)
+check(png.decode(odd)[2] == png.decode_indices(odd)[3][:12], "how opaque a color is that there is not")
+check(png.decode_indices(data) is None, "a picture without a palette")
+for wrong in (b"something else", data[:-20], indexed_png[:-20]):
+    check(raises(ValueError, lambda: png.decode_indices(wrong)), "no picture to decode")
 check(png.info(b"something else") is None, "no PNG")
 check(raises(ValueError, lambda: png.decode(b"something else")), "no PNG to decode")
 check(raises(ValueError, lambda: png.decode(data[:-20])), "a PNG that is cut off")
@@ -373,6 +393,14 @@ check(pictures[0] == pictures[1] and len(set(pictures[0])) > 20, "the same from 
 large = gltf.load(path.read_bytes(), scale=10)
 check(abs(large.half[1] / rocket.half[1] - 10) < 1e-3, "ten times as large")
 check(gltf.load(path.read_bytes(), largest_texture=8).counts.bytes < counts.bytes - 7000, "a small texture")
+# textures with a palette: the memory without that of the shapes
+plain = gltf.load(path.read_bytes(), largest_texture=64).counts.bytes
+eight_bits, four_bits = (plain - gltf.load(path.read_bytes(), largest_texture=64, texture_bits=b).counts.bytes for b in (8, 4))
+check(four_bits == 2 * 64 * 64 - (64 * 64 // 2 + 32), f"a texture with 16 colors: {four_bits} bytes less")
+check(eight_bits in (four_bits, 2 * 64 * 64 - (64 * 64 + 512)), f"one with up to 256: {eight_bits} bytes less")
+for bits in (0, 5, 32):
+    check(raises(ValueError, lambda: gltf.load(path.read_bytes(), texture_bits=bits)), f"textures of {bits} bits")
+check(gltf.load_file(path, texture_bits=4).counts.textures == 1, "a file by its path")
 small = gltf.load(path.read_bytes(), largest_picture=16)
 check(small.counts.pictures_left_out == 1 and not small.parts[0].textured, "a picture that is too large")
 check(gltf.load(bytearray(path.read_bytes())).half == gltf.load(path.read_bytes()).half, "from a bytearray")
