@@ -88,12 +88,15 @@ This section gives a brief overview of what the scripts in this folder do.
 - `render3d_test.py`: Self-checking test of the bindings that draw in 3D
   (`espp.render3d`, `espp.gltf`, `espp.png`): what is to be seen of simple things,
   strips against the whole picture, several threads, more vertices than a
-  microcontroller can have, textures with holes, the shapes of
+  microcontroller can have, textures with holes, sprites, shadows and fog, the shapes of
   `espp.collision`, models from files and from bytes, pictures that a python
   function decodes, and what cannot be read. Part of the wheel test command.
 - `render_model.py`: Draws a 3D model (`.glb`, `.gltf`) into a PNG file with the
   code that runs on a microcontroller, and tells what it takes:
   `python render_model.py model.glb --texture 64 --size 320x240`.
+- `render3d_camp.py`: Draws a camp in the woods into two PNG files, by day and by night:
+  sprites that face the camera (trees, smoke, sparks), shadows, fog and a lamp, with
+  `espp.render3d`.
 - `rtsp_client.py` and `rtsp_server.py`: These scripts demonstrate how to use the
   `espp` library to create an RTSP client and server. The server streams MJPEG
   video from a webcam or display capture. The camera path captures live

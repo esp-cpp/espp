@@ -17,6 +17,9 @@ and each can go to the display as soon as it is done.
   - [Things](#things)
   - [Light](#light)
   - [Glass, smoke and fire](#glass-smoke-and-fire)
+  - [Sprites](#sprites)
+  - [Shadows](#shadows)
+  - [Fog](#fog)
   - [Where they are](#where-they-are)
   - [On a display](#on-a-display)
   - [On two cores](#on-two-cores)
@@ -46,7 +49,7 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 ```
 
 - **`begin()`** takes the `Camera` (where it is, how wide it sees, how near and how far),
-  the `Light` (a direction, and how bright it is where that does not reach) and [lamps](#light).
+  the `Light` (a direction, and how bright it is where that does not reach), [lamps](#light) and [fog](#fog).
 - **`draw()`** puts a thing into the picture. The order does not matter: what is nearer
   hides what is behind it, or [can be seen through](#glass-smoke-and-fire). What is out of view is left out at once.
 - **`render()`** makes one strip, in RGB565. `Config::swap_bytes` gives the pixels the
@@ -96,8 +99,8 @@ renderer.begin(camera, {.direction = moon, .ambient = 0.3f, .color = rgb565(120,
 - **Up to 8 lamps for each thing** (`Renderer::kMostLamps`): the first ones that reach it. There can be many more in the
   scene, and those that do not reach a thing cost it next to nothing.
 - **The lamps are looked at until the last `draw()`,** so they have to be there until then.
-- **A lamp shines through walls,** as there are no shadows. It cannot be seen itself: draw something there that is not
-  `lit`.
+- **A lamp shines through walls,** as it throws no [shadows](#shadows). It cannot be seen itself: draw something there that
+  is not `lit`.
 - **Nothing gets brighter than its own color,** which is how it looks if it is not `lit`. So lamps are for the dark: where
   the light is full already they add nothing. A `brightness` of more than 1 makes a lamp shine further.
 
@@ -108,24 +111,91 @@ renderer.begin(camera, {.direction = moon, .ambient = 0.3f, .color = rgb565(120,
 ```cpp
 // a pane of glass, of which the far side is seen as well
 renderer.draw(box, frame, {.color = rgb565(150, 210, 230), .two_sided = true, .blend = Blend::Mix, .opacity = 0.35f});
-// a flame, which makes what is behind it brighter: where its texture is black there is nothing of it
-renderer.draw(square, facing, {.texture = &flame, .lit = false, .blend = Blend::Add});
+// a beam, which makes what is behind it brighter: where its texture is black there is nothing of it
+renderer.draw(beam, frame, {.texture = &rays, .lit = false, .blend = Blend::Add});
 ```
 
 - **`Blend::Mix`** is for what covers a part of what is behind it: glass, water, smoke. With an `opacity` of 1 it covers
   all, so a thing can fade in and out.
 - **`Blend::Add`** is for what shines: fire, a beam, the glow round a lamp.
 - **With a palette** each color can have an opacity of its own (`Palette::opacity`), for a soft edge. That takes the most
-  time. (Without a `blend` those that are less than half opaque are left out.)
+  time, and with 16 colors less than with 256. (Without a `blend` those that are less than half opaque are left out.)
 - **The order is worked out for you:** such things are drawn after all others, the furthest first, whenever you draw them.
   A thing counts as far away as its middle is. So where two of them go through each other, or one is inside another one,
   the wrong one may be on top. Within a thing its far side comes first, so a closed one without hollows is always right.
   Of a sheet that lies in folds and is seen from both sides, make several things.
-- **To make a thing brighter,** when it is touched or hit, draw it once more with `Blend::Add`.
+- **To make a thing brighter,** when it is touched or hit, draw it with `lit = false`. (Drawn once more with `Blend::Add` it
+  is not seen, as it is not in front of itself.)
 - **They hide nothing,** also not each other.
 
-In the picture above the glow round the balls is of four squares that face the camera, each with a texture of 16 colors, and
-one of the crates is of glass.
+In the picture above one of the crates is of glass, and the glow round the balls is of four [sprites](#sprites) with a texture
+of 16 colors.
+
+## Sprites
+
+A `Sprite` is a picture that always faces the camera: a spark, a puff of smoke, a tree. `draw_sprites()` puts any number of
+them into the picture, which all have the same texture, or none:
+
+```cpp
+std::vector<Sprite> smoke;
+for (const Puff &puff : puffs) // gets larger and thinner
+  smoke.push_back({.position = puff.position, .width = puff.size, .height = puff.size, .turn = puff.turn,
+                   .color = rgb565(160, 160, 160), .opacity = 1 - puff.age});
+renderer.draw_sprites(smoke, {.texture = &soft_disc, .blend = Blend::Mix});
+```
+
+![A camp in the woods by day](./pictures/camp.png) ![and by night](./pictures/camp_night.png)
+
+([`render3d_camp.py`](../../python/render3d_camp.py) draws these.)
+
+- **`Sprite::color`** is its own one. The colors of a texture are times that one, so a white puff can be smoke of any color.
+- **`Sprite::along`** makes it stand along a way in the world, and only turn round that to face the camera. Up is for a tree,
+  which stays upright when you look down on it, and the way that a spark flies draws it out along that.
+- **`Sprite::part`** is a part of the texture, for one that has several pictures, such as those of an explosion. With a width
+  of less than 0 left is right.
+- **They are lit from all sides,** as smoke is: all light counts, wherever it comes from.
+- **Those of a call are one thing.** With `Blend::Mix` they go over each other in the right order, the furthest first by their
+  middles, and of those that are as far away the last one is on top. But where some of them are in front of a pane of glass
+  and others behind it, draw them with two calls.
+
+## Shadows
+
+`draw_shadow()` puts the shadow of a thing on something flat, away from the `Light`:
+
+```cpp
+renderer.draw(crate_mesh, crate_frame, {.texture = &boards});
+renderer.draw_shadow(crate_mesh, crate_frame);                        // on the floor, where y is 0
+renderer.draw_shadow(crate_mesh, crate_frame, {.on = Vector(0, 0, -2), .normal = Vector(0, 0, 1)}); // on a wall
+```
+
+- **Where several of them are on each other** it is no darker than one: as dark as the first that is drawn.
+- **It ends where what it falls on does** if there is something in front of it there, as a wall is in front of what is beyond
+  it. So with a shadow on the floor and one on the wall it goes on from the one to the other. But it is also seen beyond the edge of a table, in the air.
+- **From behind** what it falls on none is seen.
+- **It is a hair in front of that,** by 1/800 of how far away it is, so where a thing stands on the floor its shadow may lie
+  over the lowest pixel of it.
+- **On other things there is none.** A crate throws no shadow on the crate beside it, and what can be seen through is drawn over
+  it.
+- **It takes as many triangles as the thing.** A simpler mesh may do for it, as for a ball a disc that faces the light.
+- **How dark it is** (`Shadow::opacity`) is up to you, as the renderer does not know how much light is left there. For a floor
+  that is `lit` it is what falls on it from the `Light`, of all that does: about 1 - `ambient`.
+
+## Fog
+
+With a `Fog` things fade into its color the further away they are, by `begin()`:
+
+```cpp
+renderer.begin(camera, light, lamps, Fog{.color = rgb565(190, 205, 220), .from = 4, .to = 26});
+```
+
+- **Nothing nearer than `from` has any,** and from `to` on there is nothing else to be seen. What is beyond that is left out
+  at once, so fog hides where a large world ends, and saves time.
+- **Where nothing was drawn it is all fog.** With `background = false` it leaves that as it is, for a sky. (Then what is beyond
+  the fog is still drawn, in its color, as it hides the sky.)
+- **It is worked out for each pixel,** and for what can be seen through as well: a glow far away gets weaker in it.
+- **Between the two** it has 32 steps, and it changes 16 times from one distance to twice as far. So with `from` and `to`
+  close together its steps can be seen, and it may begin a little before `from` if both are in the same step.
+- **At night** it is dark, and as blue as the light from all round.
 
 ## Where they are
 
@@ -228,10 +298,24 @@ all over the picture, on one core:
 | it hides the wall | 6 ms | 12 ms |
 | `Blend::Mix` | 11 ms | 18 ms |
 | `Blend::Add` | 11 ms | 14 ms (not `lit`) |
-| `Blend::Mix`, and each color with its own opacity | | 34 ms |
+| `Blend::Mix`, and each of 256 colors with its own opacity | | 33 ms |
+| and each of 16, with the same light on all of it | | 21 ms |
 
 Most such things are small: one that takes a twentieth of the picture takes a twentieth of that. With `Blend::Mix` the
 triangles of a thing are also put in order in `draw()`: 0.03 ms for 20 of them, 0.5 ms for 220 and 2.6 ms for 960.
+
+**Sprites, shadows and fog,** on one core:
+
+| | |
+|---|---|
+| a puff of smoke of 70 x 70 pixels, with 16 colors that are more or less opaque | 1.5 ms |
+| a glow as large, added | 1.1 ms |
+| a spark of 2 x 9 pixels, along its way | 0.03 ms |
+| the shadow of a box, a fifth of the picture | 3 ms |
+| fog, wherever it begins | 2.9 ms |
+
+An ESP32-S2 and a C3 do not calculate with floats themselves, so there it takes long to find out where things are: a spark
+takes about 0.5 ms.
 
 Giving the pixels to the display the other way round (`Config::swap_bytes`) takes 0.1 ms with
 the vector instructions of an ESP32-S3, and 2 ms on one core without them.
@@ -243,9 +327,10 @@ part of the picture changes it helps a lot to send [no more than that](#on-a-dis
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
 for each triangle and 38 for each thing in view. `render()` takes up to 1.3 KB of stack on an
-ESP32-S3, and 2 KB where there is something that can be seen through.
-**Flash:** 31 KB on an ESP32, 33 KB on an ESP32-S3, and 43 to 49 KB on an ESP32-S2, C3 and P4.
-`CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 7 to 10 KB of that: light has no color on textures then, but still on
+ESP32-S3, and 2.2 KB where there is something that can be seen through.
+**Flash:** 40 KB on an ESP32, 42 KB on an ESP32-S3, and 52 to 63 KB on an ESP32-S2, C3 and P4. That is with sprites, 3 to
+5 KB of it, and shadows, 1 to 2 KB, which are left out of a program that does not draw any.
+`CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 7 to 10 KB: light has no color on textures then, but still on
 everything else.
 
 What makes a difference:
@@ -285,7 +370,7 @@ would do, define `ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER` for all that is compile
 
 ## What it does not do
 
-- **No shadows, mirrors or fog.**
+- **No shadows on what is not flat,** and none of lamps. No mirrors.
 - **Light and the colors of vertices** go evenly over the picture from corner to corner, and not
   over the surface as a texture does. On a large triangle that reaches far ahead they are in the
   wrong place: make it of smaller ones.
@@ -330,8 +415,9 @@ A `Texture` takes pixels of four bytes, as `png.decode()` gives them, or with `p
 which have four bytes each (there can be fewer than its bits can say). `with_palette()` is the same texture in
 other colors.
 
-`draw()` takes `blend=render3d.Blend.Mix` and `opacity=0.35`. `begin()` takes `lamps=[render3d.Lamp((0, 1, 0), reach=3, color=render3d.rgb565(255, 60, 40))]`, and `light_color` and
-`ambient_color`.
+`draw()` takes `blend=render3d.Blend.Mix` and `opacity=0.35`. `begin()` takes `lamps=[render3d.Lamp((0, 1, 0), reach=3, color=render3d.rgb565(255, 60, 40))]`,
+`light_color`, `ambient_color` and `fog=render3d.Fog(4, 26)`. `draw_sprites([render3d.Sprite((0, 1, 0), width=0.5)], texture=puff)` and
+`draw_shadow(mesh, frame)` are as in C++. [`render3d_camp.py`](../../python/render3d_camp.py) shows all of it.
 
 `picture()` makes use of several threads by itself, and other threads of Python go on meanwhile. For a
 large scene give the renderer room: `render3d.Renderer(1920, 1080, max_vertices=2_000_000,
@@ -343,5 +429,5 @@ The [example](./example) draws the scene above, tells how long that takes on one
 two, and prints the picture as text, so that it runs on any board.
 
 The [crates example](./crates_example) is a room full of crates and balls on an ESP32-S3-BOX-3:
-tilt it, and they tumble to where down is now, and touch it to throw a ball in. Switch the light off, and the
-balls glow.
+tilt it, and they tumble to where down is now, and touch it to throw a ball in. They throw shadows, and what hits something
+hard makes dust. Switch the light off, and the balls glow, and there are sparks.

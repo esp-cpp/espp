@@ -7,7 +7,7 @@ import espp._espp.collision
 import espp._espp.gltf
 import typing
 import typing_extensions
-__all__: list[str] = ['Blend', 'Camera', 'Counts', 'Lamp', 'Mesh', 'Renderer', 'Texture', 'make_ball', 'make_box', 'make_capsule', 'make_floor', 'make_shape', 'rgb565']
+__all__: list[str] = ['Blend', 'Camera', 'Counts', 'Fog', 'Lamp', 'Mesh', 'Renderer', 'Sprite', 'Texture', 'make_ball', 'make_box', 'make_capsule', 'make_floor', 'make_shape', 'rgb565']
 class Blend:
     """
     How a thing goes over what is behind it.
@@ -79,6 +79,62 @@ class Lamp:
         ...
     @property
     def reach(self) -> float:
+        ...
+class Fog:
+    """
+    Fog, or haze, dust or deep water: the further away something is, the more it has its color.
+    """
+    def __init__(self, start: typing.SupportsFloat | typing.SupportsIndex = 5.0, end: typing.SupportsFloat | typing.SupportsIndex = 30.0, *, color: typing.SupportsInt | typing.SupportsIndex = 48730, background: bool = True) -> None:
+        """
+        start: how far ahead it begins. end: from there on there is nothing else to be seen. color: as rgb565() makes it. background: whether it is all that there is to be seen where nothing was drawn.
+        """
+    def __repr__(self) -> str:
+        ...
+    @property
+    def background(self) -> bool:
+        ...
+    @property
+    def color(self) -> int:
+        ...
+    @property
+    def end(self) -> float:
+        ...
+    @property
+    def start(self) -> float:
+        ...
+class Sprite:
+    """
+    A picture that always faces the camera, such as a spark, a puff of smoke or a tree.
+    """
+    def __init__(self, position: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, width: typing.SupportsFloat | typing.SupportsIndex = 1.0, height: typing.SupportsFloat | typing.SupportsIndex = 1.0, turn: typing.SupportsFloat | typing.SupportsIndex = 0.0, along: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), color: typing.SupportsInt | typing.SupportsIndex = 65535, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0, part: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 1.0, 1.0)) -> None:
+        """
+        position: its middle. turn: in the picture, counter-clockwise, rad. along: which way its top is, and then it only turns round that to face the camera: up for a tree, or the way that a spark flies. color: with a texture its colors are times this one. opacity: where it is drawn with a blend. part: of the texture, as (left, top, width, height), 0 to 1 each. With a width or a height of less than 0 it is the other way round.
+        """
+    def __repr__(self) -> str:
+        ...
+    @property
+    def along(self) -> tuple[float, float, float]:
+        ...
+    @property
+    def color(self) -> int:
+        ...
+    @property
+    def height(self) -> float:
+        ...
+    @property
+    def opacity(self) -> float:
+        ...
+    @property
+    def part(self) -> tuple[float, float, float, float]:
+        ...
+    @property
+    def position(self) -> tuple[float, float, float]:
+        ...
+    @property
+    def turn(self) -> float:
+        ...
+    @property
+    def width(self) -> float:
         ...
 class Texture:
     """
@@ -209,9 +265,9 @@ class Renderer:
         """
         background: the color where there is nothing, or None, which is black here. swap_bytes: whether render() gives the high byte of a pixel first, as most displays want it.
         """
-    def begin(self, camera: Camera, *, light: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.4000000059604645, 0.800000011920929, 0.44999998807907104), ambient: typing.SupportsFloat | typing.SupportsIndex = 0.3499999940395355, light_color: typing.SupportsInt | typing.SupportsIndex = 65535, ambient_color: typing.SupportsInt | typing.SupportsIndex = 65535, lamps: collections.abc.Sequence[Lamp] = []) -> None:
+    def begin(self, camera: Camera, *, light: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.4000000059604645, 0.800000011920929, 0.44999998807907104), ambient: typing.SupportsFloat | typing.SupportsIndex = 0.3499999940395355, light_color: typing.SupportsInt | typing.SupportsIndex = 65535, ambient_color: typing.SupportsInt | typing.SupportsIndex = 65535, lamps: collections.abc.Sequence[Lamp] = [], fog: Fog | None = None) -> None:
         """
-        Begin a new picture. light: toward the light. ambient: how bright what it does not reach is, 0 to 1. light_color, ambient_color: of both, as rgb565() makes them. lamps: any number of Lamp, of which the first eight that reach a mesh count for it.
+        Begin a new picture. light: toward the light. ambient: how bright what it does not reach is, 0 to 1. light_color, ambient_color: of both, as rgb565() makes them. lamps: any number of Lamp, of which the first eight that reach a mesh count for it. fog: a Fog, or None.
         """
     @typing.overload
     def draw(self, mesh: Mesh, frame: espp._espp.collision.Frame3f | None = None, *, texture: Texture | None = None, color: typing.SupportsInt | typing.SupportsIndex = 65535, lit: bool = True, two_sided: bool = False, blend: Blend = Blend.Cover, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> bool:
@@ -222,6 +278,20 @@ class Renderer:
     def draw(self, model: espp._espp.gltf.Model, frame: espp._espp.collision.Frame3f | None = None) -> bool:
         """
         Put a model into the picture.
+        """
+    @typing.overload
+    def draw_shadow(self, mesh: Mesh, frame: espp._espp.collision.Frame3f | None = None, *, on: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), normal: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 1.0, 0.0), opacity: typing.SupportsFloat | typing.SupportsIndex = 0.5, color: typing.SupportsInt | typing.SupportsIndex = 0, two_sided: bool = False) -> bool:
+        """
+        Put the shadow of a thing on something flat, away from the light. on: a place on that. normal: which way it faces. opacity: how dark the shadow is, 0 to 1. two_sided: for a thing that has only one side. Returns whether any of it is to be seen.
+        """
+    @typing.overload
+    def draw_shadow(self, model: espp._espp.gltf.Model, frame: espp._espp.collision.Frame3f | None = None, *, on: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0, 0.0), normal: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 1.0, 0.0), opacity: typing.SupportsFloat | typing.SupportsIndex = 0.5, color: typing.SupportsInt | typing.SupportsIndex = 0) -> bool:
+        """
+        Put the shadow of a model on something flat.
+        """
+    def draw_sprites(self, sprites: collections.abc.Sequence[Sprite], *, texture: Texture | None = None, lit: bool = True, blend: Blend = Blend.Cover, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> bool:
+        """
+        Put pictures that face the camera into it, any number of Sprite, with the same texture. lit: all light counts, wherever it comes from. With Blend.Mix they go over each other the furthest first, and over others by how far away they are on average. Returns whether any of them is to be seen.
         """
     def first_line(self, strip: typing.SupportsInt | typing.SupportsIndex) -> int:
         """

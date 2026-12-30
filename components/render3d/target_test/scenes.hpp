@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "render3d.hpp"
@@ -19,7 +20,8 @@ Drawn draw_in_cpp(uint32_t scene);
 
 namespace {
 /// A scene by its number: a few things with any sort of texture, color, light and place, some of
-/// them only partly in view, on a picture of any size. (espp::render3d is not the same in each of
+/// them only partly in view, on a picture of any size. Some throw shadows, some are sprites, and
+/// some scenes are in fog. (espp::render3d is not the same in each of
 /// the files that include this.)
 Drawn draw_scene(uint32_t scene) {
   using namespace espp::render3d;
@@ -74,7 +76,13 @@ Drawn draw_scene(uint32_t scene) {
                        .color = color(),
                        .brightness = number(0.2f, 3)});
   }
-  renderer.begin(camera, light, lamps);
+  std::optional<Fog> fog;
+  if (one_of(3) == 0) {
+    fog =
+        Fog{.color = color(), .from = camera.nearest * number(0, 5), .background = one_of(2) == 0};
+    fog->to = fog->from + camera.nearest * number(1, 50);
+  }
+  renderer.begin(camera, light, lamps, fog);
   for (int things = 1 + one_of(4); things > 0; things--) {
     const float ahead = camera.nearest * std::exp(number(0.2f, 4));
     const float size = ahead * number(0.1f, 2.5f), repeats = std::exp(number(-3, 4));
@@ -105,13 +113,39 @@ Drawn draw_scene(uint32_t scene) {
                  .palette = {.colors = texels}};
     if (kind == 6 || kind == 7)
       texture.palette.opacity = opacity;
-    renderer.draw(mesh, {},
-                  {.texture = kind < 8 ? &texture : nullptr,
-                   .color = color(),
-                   .lit = one_of(2) == 0,
-                   .two_sided = one_of(4) > 0,
-                   .blend = static_cast<Blend>(std::max(one_of(6) - 3, 0)),
-                   .opacity = number(0, 1)});
+    const Material material{.texture = kind < 8 ? &texture : nullptr,
+                            .color = color(),
+                            .lit = one_of(2) == 0,
+                            .two_sided = one_of(4) > 0,
+                            .blend = static_cast<Blend>(std::max(one_of(6) - 3, 0)),
+                            .opacity = number(0, 1)};
+    const int which = one_of(4);
+    if (which > 0)
+      renderer.draw(mesh, {}, material);
+    if (which == 1) {
+      const Vector3f on = vector(ahead);
+      renderer.draw_shadow(mesh, {},
+                           {.on = on,
+                            .normal = direction + vector(1),
+                            .opacity = number(0, 1),
+                            .color = one_of(2) == 0 ? uint16_t(0) : color(),
+                            .two_sided = one_of(4) > 0});
+    } else if (which == 0) {
+      std::vector<Sprite> sprites(size_t(1) + one_of(12));
+      for (auto &sprite : sprites) {
+        sprite.position = vector(ahead) + Vector3f(0, 0, ahead);
+        sprite.width = ahead * number(0.01f, 1);
+        sprite.height = ahead * number(0.01f, 1);
+        sprite.turn = one_of(2) == 0 ? 0 : number(-3, 3);
+        if (one_of(3) == 0)
+          sprite.along = vector(1);
+        sprite.color = color();
+        sprite.opacity = number(0, 1.5f);
+        sprite.part = {
+            .u = number(0, 1), .v = number(0, 1), .width = number(-1, 1), .height = number(-1, 1)};
+      }
+      renderer.draw_sprites(sprites, material);
+    }
   }
 
   // the pixels begin at any even address, and there is one more on both sides

@@ -267,6 +267,43 @@ TEST_CASE("a file with a shape looks like the shape") {
   }
 }
 
+TEST_CASE("the shadow of a model is that of its shape") {
+  const auto shape = render3d::make_capsule(V(-0.5f, 0.6f, 0), V(0.5f, 0.8f, 0), 0.4f),
+             floor = render3d::make_floor(4, 4);
+  Model model;
+  REQUIRE(model.load(file_of(shape)) == Result::Good);
+  const render3d::Shadow shadow{.on = V(0, -0.5f, 0), .opacity = 0.7f};
+  const auto on_floor = [&](const auto &draw) {
+    return picture_of([&](auto &renderer) {
+      renderer.draw(floor.mesh(), {.origin = V(0, -0.5f, 0)}, {.lit = false});
+      draw(renderer);
+    });
+  };
+  const auto expected =
+      on_floor([&](auto &renderer) { CHECK(renderer.draw_shadow(shape.mesh(), {}, shadow)); });
+  CHECK(on_floor([&](auto &renderer) { CHECK(model.draw_shadow(renderer, {}, shadow)); }) ==
+        expected);
+  CHECK(on_floor([](auto &) {}) != expected);
+  // what is below the floor has none
+  picture_of([&](auto &renderer) {
+    CHECK(!model.draw_shadow(renderer, {.origin = V(0, -5, 0)}, shadow));
+  });
+  // a sheet that faces away from the light has one if it has two sides, by the file or by the call
+  File file;
+  const int points = file.points({V(0, 1, 0), V(1, 1, 0), V(0, 1, 1)});
+  for (const bool of_file : {false, true}) {
+    for (const bool of_call : {false, true}) {
+      REQUIRE(model.load(file.glb(one_mesh(attribute("POSITION", points), ",\"material\":0") +
+                                  ",\"materials\":[{\"doubleSided\":" +
+                                  (of_file ? "true" : "false") + "}]")) == Result::Good);
+      CHECK(model.parts()[0].material.two_sided == of_file);
+      picture_of([&](auto &renderer) {
+        CHECK(model.draw_shadow(renderer, {}, {.two_sided = of_call}) == (of_file || of_call));
+      });
+    }
+  }
+}
+
 TEST_CASE("nodes put it to its place, with those above them") {
   File file;
   const int points = file.points(kTriangle);

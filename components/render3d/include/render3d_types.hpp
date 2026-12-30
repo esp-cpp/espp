@@ -33,8 +33,9 @@ inline constexpr bool kManyVertices = true;
 inline constexpr size_t kMostVertices = kManyVertices ? size_t(1) << 24 : 65536;
 
 namespace detail {
-/// The light on a texture: none that changes it, or as much of each color, or of each another.
-enum class Shine : uint8_t { Full, Gray, Colored, Later };
+/// The light on a texture: none that changes it, or as much of each color, or of each another. Or
+/// it is put on them later, or was put on the palette.
+enum class Shine : uint8_t { Full, Gray, Colored, Later, Ready };
 /// What of a texture is left out: nothing, or what is not opaque enough, or a part of each pixel.
 enum class Holes : uint8_t { None, Cut, Soft };
 
@@ -261,6 +262,52 @@ struct Lamp {
   float reach{3};         ///< how far it shines: from there on there is nothing of it, > 0
   uint16_t color{0xffff}; ///< its color, RGB565
   float brightness{1};    ///< next to it, 1 as the light, or more: then it is seen further away
+};
+
+/// @brief A picture that always faces the camera, such as a spark, a puff of smoke or a tree.
+struct Sprite {
+  /// @brief A part of a texture, for one that has several pictures. All of it is from 0 to 1 each
+  ///        way. With a width or a height of less than 0 it is the other way round.
+  struct Part {
+    float u{0};      ///< where it begins, from the left
+    float v{0};      ///< and from the top
+    float width{1};  ///< how wide it is
+    float height{1}; ///< and how high
+  };
+  Vector position{}; ///< its middle, in the world
+  float width{1};    ///< how large it is there, > 0
+  float height{1};   ///< and how high, > 0
+  float turn{0};     ///< how far it is turned in the picture, counter-clockwise, rad
+  /// Which way its top is, in the world: then it only turns round that to face the camera. That is
+  /// up for a tree, which stays upright, or the way that a spark flies. Of any length, or nothing:
+  /// then it is upright in the picture, but for `turn`.
+  Vector along{};
+  /// Its color, RGB565. With a texture this is how much there is of the color of each pixel, so the
+  /// same one of white can have any.
+  uint16_t color{0xffff};
+  float opacity{1}; ///< times Material::opacity, where there is a Material::blend
+  Part part{};      ///< of the texture
+};
+
+/// @brief The shadow of a thing on something flat, such as a floor, a wall or a table: away from
+///        the Light, and not from a Lamp.
+struct Shadow {
+  Vector on{};            ///< a place on what it falls on
+  Vector normal{0, 1, 0}; ///< which way that faces, of any length
+  float opacity{0.5f};    ///< how much of its color there is, from 0, not to be seen, to 1
+  uint16_t color{0};      ///< what is black gets darker, and nothing else
+  bool two_sided{false};  ///< for a thing that has only one side, such as a leaf
+};
+
+/// @brief Fog, or haze, dust or deep water: the further away something is, the more it has this
+///        color.
+struct Fog {
+  uint16_t color{rgb565(190, 200, 210)}; ///< RGB565
+  float from{5};                         ///< how far ahead it begins: nothing nearer has any
+  float to{30};                          ///< and from there on there is nothing else to be seen
+  /// Whether it is all that there is to be seen where nothing was drawn. Without that the
+  /// background stays as it is there, such as a sky.
+  bool background{true};
 };
 
 /// @brief Where the scene is seen from.

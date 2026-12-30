@@ -183,6 +183,168 @@ inline void find_same(const uint16_t *depths, uint16_t *copy, int eights) {
   // clang-format on
 }
 
+/// Each depth to the next even number.
+inline void make_even(uint16_t *depths, int eights) {
+  static constexpr std::array<uint16_t, 3> kNumbers{0x8000, 1, 0xfffe};
+  const uint16_t *numbers = kNumbers.data();
+  // clang-format off
+  asm volatile("ee.vldbc.16.ip q5, %[numbers], 2\n"
+               "ee.vldbc.16.ip q6, %[numbers], 2\n"
+               "ee.vldbc.16.ip q7, %[numbers], 0\n"
+               "loopnez %[eights], 1f\n"
+               "ee.vld.128.ip  q0, %[depths], 0\n"
+               "ee.xorq        q0, q0, q5\n" // (see copy_nearer())
+               "ee.vadds.s16   q0, q0, q6\n"
+               "ee.xorq        q0, q0, q5\n"
+               "ee.andq        q0, q0, q7\n"
+               "ee.vst.128.ip  q0, %[depths], 16\n"
+               "1:\n"
+               : [depths] "+&r"(depths), [numbers] "+&r"(numbers), [eights] "+&r"(eights)
+               :
+               : "memory");
+  // clang-format on
+}
+
+/// What find_same() does, and also 0xffff where a depth is odd already. The others are made odd.
+/// @param marked The depths after that.
+inline void find_same_or_marked(const uint16_t *depths, uint16_t *copy, uint16_t *marked,
+                                int eights) {
+  static constexpr std::array<uint16_t, 2> kNumbers{0x8000, 1};
+  const uint16_t *numbers = kNumbers.data();
+  uint16_t *before = copy - 8;
+  // clang-format off
+  asm volatile("ee.vldbc.16.ip q6, %[numbers], 2\n"
+               "ee.vldbc.16.ip q7, %[numbers], 0\n"
+               "ee.vcmp.eq.s16 q5, q7, q7\n"
+               "ee.vst.128.ip  q5, %[before], 0\n"
+               "loopnez %[eights], 1f\n"
+               "ee.vld.128.ip  q0, %[depths], 16\n"
+               "ee.vld.128.ip  q1, %[copy], 0\n"
+               "ee.xorq        q2, q0, q6\n"
+               "ee.vadds.s16   q2, q2, q7\n"
+               "ee.andq        q3, q0, q7\n"
+               "ee.xorq        q2, q2, q6\n"
+               "ee.vcmp.eq.s16 q3, q3, q7\n"
+               "ee.vcmp.eq.s16 q2, q2, q1\n"
+               "ee.orq         q2, q2, q3\n"
+               "ee.notq        q3, q2\n"
+               "ee.vst.128.ip  q2, %[copy], 16\n"
+               "ee.andq        q3, q3, q7\n"
+               "ee.orq         q0, q0, q3\n"
+               "ee.vst.128.ip  q0, %[marked], 16\n"
+               "1:\n"
+               "ee.vst.128.ip  q5, %[copy], 0\n"
+               : [depths] "+&r"(depths), [copy] "+&r"(copy), [before] "+&r"(before),
+                 [marked] "+&r"(marked), [numbers] "+&r"(numbers), [eights] "+&r"(eights)
+               :
+               : "memory");
+  // clang-format on
+}
+
+/// Each number eight times.
+template <size_t kCount>
+inline void fill(std::array<Lanes, kCount> &table, const std::array<uint16_t, kCount> &numbers) {
+  const uint16_t *from = numbers.data();
+  Lanes *to = table.data();
+  int count = kCount;
+  asm volatile("loopnez %[count], 1f\n"
+               "ee.vldbc.16.ip q0, %[from], 2\n"
+               "ee.vst.128.ip  q0, %[to], 16\n"
+               "1:\n"
+               : [from] "+&r"(from), [to] "+&r"(to), [count] "+&r"(count)
+               :
+               : "memory");
+}
+
+/// What put_fog() goes through for each eight.
+struct alignas(16) Fog {
+  std::array<Lanes, 14> table;
+
+  /// @param color Its color.
+  explicit Fog(uint16_t color) {
+    const auto of = [](uint32_t v) { return static_cast<uint16_t>(v); };
+    const uint32_t red = color >> 11, green = color >> 5 & 63, blue = color & 31;
+    fill(table,
+         {128, 0x07e0, 0xf800, 32, of(red << 10), of(red << 10 | 512), 0x7c00, of(green << 5),
+          of(green << 5 | 16), 0x001f, of(blue), 2048, of(blue << 5 | 16), 2});
+  }
+};
+/// How much fog there is in front of each pixel, by the upper half of its depth.
+/// @param table What to say for each of the 256 there can be.
+inline void look_up(const uint8_t *table, const uint16_t *depths, uint16_t *to, int eights) {
+  uint32_t a, b;
+  // clang-format off
+#define ESPP_RENDER3D_TWO(FROM_A, FROM_B, TO_A, TO_B)                                              \
+    "l8ui  %[a], %[depths], " #FROM_A "\n"                                                         \
+    "l8ui  %[b], %[depths], " #FROM_B "\n"                                                         \
+    "add   %[a], %[a], %[table]\n"                                                                 \
+    "add   %[b], %[b], %[table]\n"                                                                 \
+    "l8ui  %[a], %[a], 0\n"                                                                        \
+    "l8ui  %[b], %[b], 0\n"                                                                        \
+    "s16i  %[a], %[to], " #TO_A "\n"                                                               \
+    "s16i  %[b], %[to], " #TO_B "\n"
+  asm volatile("loopnez %[eights], 1f\n"
+               ESPP_RENDER3D_TWO(1, 3, 0, 2) ESPP_RENDER3D_TWO(5, 7, 4, 6)
+               ESPP_RENDER3D_TWO(9, 11, 8, 10) ESPP_RENDER3D_TWO(13, 15, 12, 14)
+               "addi  %[depths], %[depths], 16\n"
+               "addi  %[to], %[to], 16\n"
+               "1:\n"
+               : [depths] "+&r"(depths), [to] "+&r"(to), [eights] "+&r"(eights), [a] "=&r"(a),
+                 [b] "=&r"(b)
+               : [table] "r"(table)
+               : "memory");
+#undef ESPP_RENDER3D_TWO
+  // clang-format on
+}
+
+/// Fog in front of pixels: each color is what it is more than that of the fog, times how much is
+/// left of it, and that of the fog.
+/// @param left How much there is left of each pixel, 0 to 32.
+inline void put_fog(const Fog &fog, const uint16_t *left, uint16_t *to, int eights) {
+  const Lanes *table = fog.table.data();
+  // clang-format off
+  asm volatile("ssai 6\n"
+               "ee.vld.128.ip  q7, %[table], 16\n"
+               "ee.vld.128.ip  q4, %[table], 16\n"
+               "loopnez %[eights], 1f\n"
+               "ee.vld.128.ip  q1, %[left], 16\n"
+               "ee.vld.128.ip  q0, %[to], 0\n"
+               "ee.vld.128.ip  q6, %[table], 16\n"
+               "ee.vmul.u16.ld.incp  q5, %[table], q1, q1, q7\n" // times 2
+               // red, times 32 * 32
+               "ee.andq        q2, q0, q6\n"
+               "ee.vmul.u16.ld.incp  q6, %[table], q2, q2, q5\n"
+               "ee.andq        q3, q0, q4\n"
+               "ee.vsubs.s16.ld.incp q5, %[table], q2, q2, q6\n"
+               "ee.vmul.s16.ld.incp  q6, %[table], q2, q2, q1\n"
+               "ee.vadds.s16.ld.incp q5, %[table], q2, q2, q5\n"
+               "ee.andq        q2, q2, q6\n"
+               "ee.vmul.u16.ld.incp  q6, %[table], q2, q2, q7\n"
+               // green, times 32
+               "ee.vsubs.s16.ld.incp q5, %[table], q3, q3, q5\n"
+               "ee.vmul.s16    q3, q3, q1\n"
+               "ee.andq        q0, q0, q5\n"
+               "ee.vadds.s16.ld.incp q6, %[table], q3, q3, q6\n"
+               "ee.vld.128.ip  q5, %[table], 16\n"
+               "ee.andq        q3, q3, q4\n"
+               // blue, times 32 at the end
+               "ee.vsubs.s16.ld.incp q6, %[table], q0, q0, q6\n"
+               "ee.vmul.u16    q1, q1, q5\n"
+               "ee.orq         q2, q2, q3\n"
+               "ee.vmul.s16.ld.incp  q5, %[table], q0, q0, q1\n"
+               "ee.vadds.s16   q0, q0, q6\n"
+               "addi           %[table], %[table], -96\n"
+               "ee.vmul.u16    q0, q0, q5\n"
+               "addi           %[table], %[table], -96\n"
+               "ee.orq         q2, q2, q0\n"
+               "ee.vst.128.ip  q2, %[to], 16\n"
+               "1:\n"
+               : [table] "+&r"(table), [left] "+&r"(left), [to] "+&r"(to), [eights] "+&r"(eights)
+               :
+               : "memory");
+  // clang-format on
+}
+
 /// The numbers that mix() or add() goes through for each eight.
 struct alignas(16) Weights {
   std::array<Lanes, 14> table;
@@ -191,11 +353,11 @@ struct alignas(16) Weights {
   void set(bool is_mixed, uint32_t weight) {
     const auto w = static_cast<uint16_t>(weight), rest = static_cast<uint16_t>(32 - weight);
     if (is_mixed)
-      fill({0xf800, w, rest, 512, 0x7c00, 128, 0x07e0, twice(w), twice(rest), 16, 0x001f,
-            times_64(w), times_64(rest), 2});
+      fill(table, {0xf800, w, rest, 512, 0x7c00, 128, 0x07e0, twice(w), twice(rest), 16, 0x001f,
+                   times_64(w), times_64(rest), 2});
     else
-      fill({0xf800, w, 512, 32, 128, 0x07e0, static_cast<uint16_t>(w * 32), 256, 1024, 4, 0x001f,
-            times_64(w), 16, 2});
+      fill(table, {0xf800, w, 512, 32, 128, 0x07e0, static_cast<uint16_t>(w * 32), 256, 1024, 4,
+                   0x001f, times_64(w), 16, 2});
   }
   /// Eight that each have their own.
   /// @param own How opaque they are, 0 to 32. This is that, times the weight for all of them.
@@ -253,18 +415,6 @@ struct alignas(16) Weights {
 private:
   static uint16_t twice(uint16_t v) { return static_cast<uint16_t>(v * 2); }
   static uint16_t times_64(uint16_t v) { return static_cast<uint16_t>(v * 64); }
-  void fill(const std::array<uint16_t, 14> &numbers) {
-    const uint16_t *from = numbers.data();
-    Lanes *to = table.data();
-    int count = 14;
-    asm volatile("loopnez %[count], 1f\n"
-                 "ee.vldbc.16.ip q0, %[from], 2\n"
-                 "ee.vst.128.ip  q0, %[to], 16\n"
-                 "1:\n"
-                 : [from] "+&r"(from), [to] "+&r"(to), [count] "+&r"(count)
-                 :
-                 : "memory");
-  }
 };
 
 // clang-format off

@@ -342,6 +342,76 @@ void bind_render3d(py::module &m) {
                            lamp.position.x(), lamp.position.y(), lamp.position.z(), lamp.reach);
       });
 
+  using render3d::Fog;
+  py::class_<Fog>(
+      m, "Fog",
+      "Fog, or haze, dust or deep water: the further away something is, the more it has "
+      "its color.")
+      .def(py::init([](float start, float end, uint16_t color, bool background) {
+             if (!(start < end))
+               throw std::invalid_argument("fog ends further away than it begins");
+             return Fog{.color = color, .from = start, .to = end, .background = background};
+           }),
+           py::arg("start") = 5.0f, py::arg("end") = 30.0f, py::kw_only(),
+           py::arg("color") = Fog{}.color, py::arg("background") = true,
+           "start: how far ahead it begins. end: from there on there is nothing else to be seen. "
+           "color: as rgb565() makes it. background: whether it is all that there is to be seen "
+           "where nothing was drawn.")
+      .def_readonly("start", &Fog::from)
+      .def_readonly("end", &Fog::to)
+      .def_readonly("color", &Fog::color)
+      .def_readonly("background", &Fog::background)
+      .def("__repr__", [](const Fog &fog) {
+        return fmt::format("<render3d.Fog: from {:g} to {:g}>", fog.from, fog.to);
+      });
+
+  using render3d::Sprite;
+  using Part = std::tuple<float, float, float, float>;
+  py::class_<Sprite>(
+      m, "Sprite",
+      "A picture that always faces the camera, such as a spark, a puff of smoke or a "
+      "tree.")
+      .def(py::init([](const Point &position, float width, float height, float turn,
+                       const Point &along, uint16_t color, float opacity, const Part &part) {
+             if (!(width > 0) || !(height > 0))
+               throw std::invalid_argument("a sprite is larger than 0");
+             const auto &[u, v, part_width, part_height] = part;
+             return Sprite{.position = from(position),
+                           .width = width,
+                           .height = height,
+                           .turn = turn,
+                           .along = from(along),
+                           .color = color,
+                           .opacity = opacity,
+                           .part = {.u = u, .v = v, .width = part_width, .height = part_height}};
+           }),
+           py::arg("position"), py::kw_only(), py::arg("width") = 1.0f, py::arg("height") = 1.0f,
+           py::arg("turn") = 0.0f, py::arg("along") = Point{}, py::arg("color") = uint16_t(0xffff),
+           py::arg("opacity") = 1.0f, py::arg("part") = Part{0, 0, 1, 1},
+           "position: its middle. turn: in the picture, counter-clockwise, rad. along: which way "
+           "its top is, and then it only turns round that to face the camera: up for a tree, or "
+           "the way that a spark flies. color: with a texture its colors are times this one. "
+           "opacity: where it is drawn with a blend. part: of the texture, as (left, top, width, "
+           "height), 0 to 1 each. With a width or a height of less than 0 it is the other way "
+           "round.")
+      .def_property_readonly("position", [](const Sprite &sprite) { return to(sprite.position); })
+      .def_readonly("width", &Sprite::width)
+      .def_readonly("height", &Sprite::height)
+      .def_readonly("turn", &Sprite::turn)
+      .def_property_readonly("along", [](const Sprite &sprite) { return to(sprite.along); })
+      .def_readonly("color", &Sprite::color)
+      .def_readonly("opacity", &Sprite::opacity)
+      .def_property_readonly("part",
+                             [](const Sprite &sprite) {
+                               const auto &[u, v, width, height] = sprite.part;
+                               return Part{u, v, width, height};
+                             })
+      .def("__repr__", [](const Sprite &sprite) {
+        return fmt::format("<render3d.Sprite: {:g} x {:g} at ({:g}, {:g}, {:g})>", sprite.width,
+                           sprite.height, sprite.position.x(), sprite.position.y(),
+                           sprite.position.z());
+      });
+
   py::class_<Texture, std::shared_ptr<Texture>>(
       m, "Texture",
       "A picture to put on a mesh: a power of two pixels each way, up to 256, and it repeats.")
@@ -521,7 +591,8 @@ void bind_render3d(py::module &m) {
       .def(
           "begin",
           [](Renderer &r, const render3d::Camera &camera, const Point &light, float ambient,
-             uint16_t light_color, uint16_t ambient_color, std::vector<render3d::Lamp> lamps) {
+             uint16_t light_color, uint16_t ambient_color, std::vector<render3d::Lamp> lamps,
+             const std::optional<Fog> &fog) {
             const auto lock = to_change(r);
             r.lamps = std::move(lamps);
             r.renderer.begin(camera,
@@ -529,16 +600,17 @@ void bind_render3d(py::module &m) {
                               .ambient = ambient,
                               .color = light_color,
                               .ambient_color = ambient_color},
-                             r.lamps);
+                             r.lamps, fog);
             r.kept.clear();
           },
           py::arg("camera").none(false), py::kw_only(), py::arg("light") = Point{0.4f, 0.8f, 0.45f},
           py::arg("ambient") = 0.35f, py::arg("light_color") = uint16_t(0xffff),
           py::arg("ambient_color") = uint16_t(0xffff),
-          py::arg("lamps") = std::vector<render3d::Lamp>{},
+          py::arg("lamps") = std::vector<render3d::Lamp>{}, py::arg("fog") = py::none(),
           "Begin a new picture. light: toward the light. ambient: how bright what it does not "
           "reach is, 0 to 1. light_color, ambient_color: of both, as rgb565() makes them. lamps: "
-          "any number of Lamp, of which the first eight that reach a mesh count for it.")
+          "any number of Lamp, of which the first eight that reach a mesh count for it. fog: a "
+          "Fog, or None.")
       .def(
           "draw",
           [](Renderer &r, const Mesh &mesh, const std::optional<Frame> &frame,
@@ -572,6 +644,57 @@ void bind_render3d(py::module &m) {
           },
           py::arg("model").none(false), py::arg("frame") = py::none(),
           "Put a model into the picture.")
+      .def(
+          "draw_sprites",
+          [](Renderer &r, const std::vector<Sprite> &sprites,
+             const std::shared_ptr<Texture> &texture, bool lit, Blend blend, float opacity) {
+            const auto lock = to_change(r);
+            if (texture != nullptr)
+              r.kept.push_back(texture);
+            return r.renderer.draw_sprites(
+                sprites, {.texture = texture != nullptr ? &texture->look : nullptr,
+                          .lit = lit,
+                          .blend = blend,
+                          .opacity = opacity});
+          },
+          py::arg("sprites"), py::kw_only(), py::arg("texture") = py::none(), py::arg("lit") = true,
+          py::arg("blend") = Blend::Cover, py::arg("opacity") = 1.0f,
+          "Put pictures that face the camera into it, any number of Sprite, with the same texture. "
+          "lit: all light counts, wherever it comes from. With Blend.Mix they go over each other "
+          "the furthest first, and over others by how far away they are on average. Returns "
+          "whether "
+          "any of them is to be seen.")
+      .def(
+          "draw_shadow",
+          [](Renderer &r, const Mesh &mesh, const std::optional<Frame> &frame, const Point &on,
+             const Point &normal, float opacity, uint16_t color, bool two_sided) {
+            const auto lock = to_change(r);
+            return r.renderer.draw_shadow(mesh.look, frame.value_or(Frame{}),
+                                          {.on = from(on),
+                                           .normal = from(normal),
+                                           .opacity = opacity,
+                                           .color = color,
+                                           .two_sided = two_sided});
+          },
+          py::arg("mesh").none(false), py::arg("frame") = py::none(), py::kw_only(),
+          py::arg("on") = Point{}, py::arg("normal") = Point{0.0f, 1.0f, 0.0f},
+          py::arg("opacity") = 0.5f, py::arg("color") = uint16_t(0), py::arg("two_sided") = false,
+          "Put the shadow of a thing on something flat, away from the light. on: a place on that. "
+          "normal: which way it faces. opacity: how dark the shadow is, 0 to 1. two_sided: for a "
+          "thing that has only one side. Returns whether any of it is to be seen.")
+      .def(
+          "draw_shadow",
+          [](Renderer &r, const gltf::Model &model, const std::optional<Frame> &frame,
+             const Point &on, const Point &normal, float opacity, uint16_t color) {
+            const auto lock = to_change(r);
+            return model.draw_shadow(
+                r.renderer, frame.value_or(Frame{}),
+                {.on = from(on), .normal = from(normal), .opacity = opacity, .color = color});
+          },
+          py::arg("model").none(false), py::arg("frame") = py::none(), py::kw_only(),
+          py::arg("on") = Point{}, py::arg("normal") = Point{0.0f, 1.0f, 0.0f},
+          py::arg("opacity") = 0.5f, py::arg("color") = uint16_t(0),
+          "Put the shadow of a model on something flat.")
       .def_property_readonly("strips", [](const Renderer &r) { return r.renderer.strips(); })
       .def(
           "first_line",

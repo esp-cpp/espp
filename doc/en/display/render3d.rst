@@ -19,6 +19,10 @@ each can go to the display as soon as it is done.
   each with a color.
 * `Blend`: whether a thing can be seen through, as glass or smoke, or is added to what is
   behind it, as fire or a glow.
+* `Sprite`: a picture that faces the camera, for sparks, smoke or trees: any number of them with
+  `draw_sprites()`.
+* `Shadow`: what `draw_shadow()` puts on a floor or a wall.
+* `Fog`: things fade into it the further away they are.
 * `Shape`: a box, a ball, a bar with round ends or a floor, and what a shape of the
   :doc:`collision <../math/collision>` component looks like.
 * `Frame` is where a thing is. It is the one that `collision` uses, so what is drawn at
