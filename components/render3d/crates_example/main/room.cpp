@@ -65,12 +65,13 @@ constexpr std::array<uint16_t, Room::kBalls> kGlows{color(255, 60, 40), color(40
 constexpr int kHaloSize = 64;
 constexpr auto kHalo = [] {
   std::array<uint8_t, kHaloSize * kHaloSize / 2> halo{};
-  constexpr int kMiddle = kHaloSize - 1, kRim = kMiddle * kMiddle; // (in halves of a pixel)
+  // (in halves of a pixel. It goes on beyond the rim, but is less than 1 there)
+  constexpr int kMiddle = kHaloSize - 1, kNothing = kMiddle * kMiddle * 1348 / 1000;
   for (int y = 0; y < kHaloSize; y++) {
     for (int x = 0; x < kHaloSize; x++) {
       const int right = 2 * x - kMiddle, down = 2 * y - kMiddle;
-      const int left = (kRim - right * right - down * down) / 64, all = kRim / 64;
-      // nothing at the rim, and the most in the middle
+      const int left = (kNothing - right * right - down * down) / 64, all = kNothing / 64;
+      // the most in the middle
       const int bright = left > 0 ? 15 * left * left / (all * all) : 0;
       uint8_t &two = halo[static_cast<size_t>((y * kHaloSize + x) / 2)];
       two = static_cast<uint8_t>(two | bright << (x % 2 == 0 ? 4 : 0));
@@ -92,7 +93,7 @@ constexpr auto kHaloColors = [] {
 /// One side of the room, seen from inside, of small squares.
 /// @param axis Which way it is from the middle of the room, and `side` is 1 or -1.
 void add_side(render3d::Shape &shape, size_t axis, float side) {
-  constexpr int kPieces = 8;
+  constexpr int kPieces = 6;
   const size_t across = (axis + 1) % 3, up = (axis + 2) % 3;
   const auto first = static_cast<uint16_t>(shape.vertices.size());
   for (int j = 0; j <= kPieces; j++) {
@@ -193,7 +194,7 @@ Room::Room()
   for (size_t i = 0; i < 2; i++)
     fine_room_meshes_[i] = fine_room_[i].mesh();
   for (size_t i = 0; i < kBalls; i++) {
-    const float size = 2.6f * world_.bodies()[kWalls + kCrates + i].reach;
+    const float size = 2.24f * world_.bodies()[kWalls + kCrates + i].reach;
     const Vector x(size, 0, 0), y(0, size, 0), out(0, 0, 1);
     halos_[i] = {.vertices = {{y - x, out, 0, 0},
                               {(x + y) * -1.0f, out, 0, 1},

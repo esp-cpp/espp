@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <string>
 
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
@@ -14,10 +15,12 @@
 #include "task.hpp"
 
 #include "dirty_regions.hpp"
+#include "render2d.hpp"
 #include "render3d.hpp"
 #include "room.hpp"
 
 using namespace std::chrono_literals;
+namespace render2d = espp::render2d;
 namespace render3d = espp::render3d;
 
 namespace {
@@ -30,6 +33,18 @@ struct Times {
   std::array<std::atomic<uint32_t>, 2> making{}, comparing{}, sending{};
   std::atomic<uint32_t> pixels{0}; ///< how many were sent
 };
+
+/// Write in the top left corner how many pictures there are in a second.
+void write_speed(render2d::Renderer &renderer, int pictures) {
+  const std::string text = std::to_string(pictures) + " FPS";
+  constexpr int kSize = 2;
+  const render2d::Vector room = render2d::kSmallFont.size_of(text, kSize), at(8, 6);
+  renderer.begin();
+  // on a dark plate, so that it can be read whatever is behind it
+  const espp::collision::Box2<float> plate{.half = room * 0.5f, .radius = 4};
+  renderer.draw(plate, render2d::Frame{.origin = at + room * 0.5f}, {.color = 0, .opacity = 0.5f});
+  renderer.draw_text(text, at, {}, kSize);
+}
 
 uint32_t now() { return static_cast<uint32_t>(esp_timer_get_time()); }
 
@@ -77,6 +92,15 @@ extern "C" void app_main(void) {
     return;
   }
 
+  // what is written over the room, into the same strips
+  render2d::Renderer writing({.width = kWidth,
+                              .height = kHeight,
+                              .strip_height = kStripHeight,
+                              .max_things = 2,
+                              .max_corners = 4,
+                              .max_letters = 16,
+                              .background = std::nullopt});
+
   static crates::Room room;
   std::atomic<uint32_t> finger{0};  // x and y of where one is on the display, or 0
   std::atomic<uint32_t> touched{0}; // and of where it came down, until that is seen to
@@ -118,6 +142,7 @@ extern "C" void app_main(void) {
       uint16_t *to = pixels[core][buffer];
       const uint32_t start = now();
       renderer.render(strip, {to, kStripPixels}, {depths[core], kStripPixels});
+      writing.render(strip, {to, kStripPixels});
       const uint32_t made = now();
       const auto changed = dirty.take(strip, {to, kStripPixels});
       const uint32_t compared = now();
@@ -154,11 +179,20 @@ extern "C" void app_main(void) {
   espp::Vector3f gravity = room.world().gravity;
   bool has_gravity = true;
   int pictures = 0;
+  uint32_t written = last; // when the speed was, and how many pictures there were since
+  int pictures_since = 0;
   while (true) {
     // The picture is placed, and the other core begins to make it. Meanwhile this one lets time go
     // on for the next, and then helps with what is left
     const uint32_t start = now();
     room.draw(renderer);
+    if (start - written >= 500000) {
+      write_speed(writing, static_cast<int>(std::lround(1e6f * static_cast<float>(pictures_since) /
+                                                        static_cast<float>(start - written))));
+      written = start;
+      pictures_since = 0;
+    }
+    pictures_since++;
     const uint32_t placed = now();
     next_strip = 0;
     xSemaphoreGive(begin);
