@@ -65,20 +65,22 @@ constexpr std::array<uint16_t, Room::kBalls> kGlows{color(255, 60, 40), color(40
 constexpr int kHaloSize = 64;
 constexpr auto kHalo = [] {
   std::array<uint8_t, kHaloSize * kHaloSize / 2> halo{};
-  constexpr int kRim = (kHaloSize - 1) * (kHaloSize - 1);
-  for (int i = 0; i < kHaloSize * kHaloSize; i++) {
-    const int x = 2 * (i % kHaloSize) - kHaloSize + 1, y = 2 * (i / kHaloSize) - kHaloSize + 1;
-    const int left = kRim - x * x - y * y; // nothing at the rim, and the most in the middle
-    const int bright =
-        left > 0 ? (15 * (left / 64) * (left / 64)) / ((kRim / 64) * (kRim / 64)) : 0;
-    uint8_t &two = halo[static_cast<size_t>(i / 2)];
-    two = static_cast<uint8_t>(two | bright << (i % 2 == 0 ? 4 : 0));
+  constexpr int kMiddle = kHaloSize - 1, kRim = kMiddle * kMiddle; // (in halves of a pixel)
+  for (int y = 0; y < kHaloSize; y++) {
+    for (int x = 0; x < kHaloSize; x++) {
+      const int right = 2 * x - kMiddle, down = 2 * y - kMiddle;
+      const int left = (kRim - right * right - down * down) / 64, all = kRim / 64;
+      // nothing at the rim, and the most in the middle
+      const int bright = left > 0 ? 15 * left * left / (all * all) : 0;
+      uint8_t &two = halo[static_cast<size_t>((y * kHaloSize + x) / 2)];
+      two = static_cast<uint8_t>(two | bright << (x % 2 == 0 ? 4 : 0));
+    }
   }
   return halo;
 }();
 constexpr auto kHaloColors = [] {
   std::array<std::array<uint16_t, 16>, Room::kBalls> all{};
-  for (size_t ball = 0; ball < Room::kBalls; ball++) {
+  for (size_t ball = 0; ball != all.size(); ball++) {
     const int red = kGlows[ball] >> 11, green = kGlows[ball] >> 5 & 63, blue = kGlows[ball] & 31;
     for (int i = 0; i < 16; i++)
       all[ball][static_cast<size_t>(i)] =

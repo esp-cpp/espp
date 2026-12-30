@@ -113,8 +113,9 @@ constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
 /// It looks at them, so they can be in flash, and have to stay where they are.
 struct Palette {
   std::span<const uint16_t> colors{}; ///< RGB565: 256 of them, or 16 with Texture::bits of 4
-  /// How opaque the first of them are, 0 to 255: those that are less than 128 are left out. The
-  /// colors for which there is none are opaque, so those with holes are best the first ones.
+  /// How opaque the first of them are, 0 to 255: those that are less than 128 are left out, but
+  /// with Material::blend each is as opaque as it says. The colors for which there is none are
+  /// opaque, so those with holes are best the first ones.
   std::span<const uint8_t> opacity{};
 };
 

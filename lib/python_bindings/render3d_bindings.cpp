@@ -3,8 +3,8 @@
 // (std::span), which in python has to be copied or kept alive.
 //
 // Exposes
-//   espp.render3d: Renderer, Camera, Lamp, Mesh, Texture, Counts, rgb565(), and make_box(),
-//                  make_ball(), make_capsule(), make_floor(), make_shape()
+//   espp.render3d: Renderer, Blend, Camera, Lamp, Mesh, Texture, Counts, rgb565(), and
+//                  make_box(), make_ball(), make_capsule(), make_floor(), make_shape()
 //   espp.gltf:     Model, Part, Counts, load(), load_file()
 //   espp.png:      Info, info(), decode(), decode_indices()
 //
@@ -305,6 +305,16 @@ void bind_render3d(py::module &m) {
   m.def("rgb565", &render3d::rgb565, py::arg("red"), py::arg("green"), py::arg("blue"),
         "A color as displays take it: 5 bits of red, 6 of green and 5 of blue. Each is 0 to 255.");
 
+  using render3d::Blend;
+  py::enum_<Blend>(m, "Blend", "How a thing goes over what is behind it.")
+      .value("Cover", Blend::Cover, "It hides it")
+      .value(
+          "Mix", Blend::Mix,
+          "It lets some of it be seen, by its opacity: for glass, water or smoke. With a palette "
+          "each color can be more or less opaque as well")
+      .value("Add", Blend::Add,
+             "Its color is added to it, so that it gets brighter: for fire, a beam or a glow");
+
   using render3d::Lamp;
   py::class_<Lamp>(m, "Lamp",
                    "A light at a place, such as a lamp or a fire: all round it, and less the "
@@ -345,10 +355,11 @@ void bind_render3d(py::module &m) {
            py::arg("holes") = false, py::arg("palette") = py::none(), py::arg("bits") = 8,
            "pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() "
            "gives them. holes: leave out those that are less than half opaque. palette: up to 256 "
-           "colors, four such bytes for each, of which those are always left out; those that there "
-           "are not are black. Then pixels are the numbers of them, a byte each, or with bits=4 "
-           "and up to 16 colors two in a byte, the left one in its upper half, and without a gap "
-           "between the rows.")
+           "colors, four such bytes for each, of which those are always left out, but with "
+           "Blend.Mix and Blend.Add each can be more or less opaque; those that there are not are "
+           "black. Then pixels are the numbers of them, a byte each, or with bits=4 and up to 16 "
+           "colors two in a byte, the left one in its upper half, and without a gap between the "
+           "rows.")
       .def("with_palette", &with_palette, py::arg("palette"),
            "The same texture with other colors. It takes no pixels of its own.")
       .def_property_readonly("width", [](const Texture &t) { return t.look.width(); })
@@ -531,7 +542,8 @@ void bind_render3d(py::module &m) {
       .def(
           "draw",
           [](Renderer &r, const Mesh &mesh, const std::optional<Frame> &frame,
-             const std::shared_ptr<Texture> &texture, uint16_t color, bool lit, bool two_sided) {
+             const std::shared_ptr<Texture> &texture, uint16_t color, bool lit, bool two_sided,
+             Blend blend, float opacity) {
             const auto lock = to_change(r);
             if (texture != nullptr)
               r.kept.push_back(texture); // it is looked at when the strips are made
@@ -539,14 +551,17 @@ void bind_render3d(py::module &m) {
                                    {.texture = texture != nullptr ? &texture->look : nullptr,
                                     .color = color,
                                     .lit = lit,
-                                    .two_sided = two_sided});
+                                    .two_sided = two_sided,
+                                    .blend = blend,
+                                    .opacity = opacity});
           },
           py::arg("mesh").none(false), py::arg("frame") = py::none(), py::kw_only(),
           py::arg("texture") = py::none(), py::arg("color") = 0xffff, py::arg("lit") = true,
-          py::arg("two_sided") = false,
+          py::arg("two_sided") = false, py::arg("blend") = Blend::Cover, py::arg("opacity") = 1.0f,
           "Put a thing into the picture. color: of all of it, if it has no texture and no colors "
-          "of "
-          "its own. Returns whether any of it is to be seen.")
+          "of its own. blend: whether it can be seen through, and opacity how much of its color "
+          "there is then, 0 to 1. Such things are drawn after all others, the furthest first. "
+          "Returns whether any of it is to be seen.")
       .def(
           "draw",
           [](Renderer &r, const std::shared_ptr<gltf::Model> &model,
