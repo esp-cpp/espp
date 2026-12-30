@@ -24,6 +24,7 @@ constexpr float kPull = 12;             // the speed at which something is pulle
 constexpr float kFastestPull = 6;       // and at the most, m/s
 constexpr float kPullGrip = 50;         // how soon it has that speed, 1/s
 constexpr float kHardestPull = 80;      // but no sooner than this, m/s^2
+constexpr size_t kMostHits = 16;        // that are told of, in a step
 
 /// What a turning impulse does to the spin.
 Vector turned_by(const Body &body, const Vector &impulse) {
@@ -88,6 +89,7 @@ World::World(size_t bodies) {
   pairs_.reserve(bodies * 8);
   piles_.reserve(bodies);
   calm_.reserve(bodies);
+  hits_.reserve(kMostHits);
 }
 
 Body &World::add(const Body &body) {
@@ -164,6 +166,7 @@ bool World::may_touch(const Body &a, const Body &b) const {
 
 void World::find_contacts() {
   counts_ = {};
+  hits_.clear();
   for (auto &pair : pairs_)
     pair.touching = false;
   for (size_t i = 0; i < bodies_.size(); i++) {
@@ -246,6 +249,18 @@ void World::look_at(Pair &pair) {
     contact.masses = {mass_along(pair.along[0]), mass_along(pair.along[1])};
     contact.closing = pair.normal.dot(parting(a, b, from_a, from_b));
     pair.contacts[pair.count++] = contact;
+  }
+  if (had == 0 && hits_.size() < kMostHits) { // (at several places, it is the fastest that counts)
+    const auto end = pair.contacts.begin() + static_cast<std::ptrdiff_t>(pair.count);
+    const auto fastest =
+        std::min_element(pair.contacts.begin(), end, [](const Contact &one, const Contact &other) {
+          return one.closing < other.closing;
+        });
+    hits_.push_back({.a = pair.a,
+                     .b = pair.b,
+                     .place = a.position + a.frame.turn_to_world(fastest->on_a),
+                     .normal = pair.normal,
+                     .speed = -fastest->closing});
   }
 
   // something that moves wakes what lies still

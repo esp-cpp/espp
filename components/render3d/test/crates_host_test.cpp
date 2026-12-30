@@ -268,3 +268,53 @@ TEST_CASE("nothing leaves the room, whatever a finger does") {
   }
   CHECK(held > 200);
 }
+
+TEST_CASE("what comes together is told once, with how fast and where") {
+  crates::World world(3);
+  world.add(crates::Body::box(Vector(2, 0.5f, 2), Vector(0, -0.5f, 0), 0));
+  crates::Body &ball = world.add(crates::Body::ball(0.2f, Vector(0.3f, 1.2f, -0.4f), 150));
+  ball.bounce = 0;
+  int hits = 0;
+  for (int i = 0; i < 180; i++) {
+    world.step(kStep);
+    for (const auto &hit : world.hits()) {
+      hits++;
+      CHECK(hit.a == 0);
+      CHECK(hit.b == 1);
+      CHECK(hit.normal.y() > 0.999f);
+      CHECK((hit.place - Vector(0.3f, 0, -0.4f)).magnitude() < 0.05f);
+      CHECK(std::abs(hit.speed - std::sqrt(2 * 9.81f)) < 0.25f); // after it fell 1 m
+    }
+  }
+  CHECK(hits == 1);
+}
+
+TEST_CASE("a ball that hits a wall makes sparks in the dark, and dust in the light") {
+  for (const bool is_light : {false, true}) {
+    CAPTURE(is_light);
+    Room room;
+    room.set_light(is_light);
+    go_on(room, 4);
+    // (what flies about is gone when the light is switched, and nothing else changes)
+    const auto flying = [&] {
+      const auto with = picture_of(room);
+      Room &same = room;
+      same.set_light(!is_light);
+      same.set_light(is_light);
+      const auto without = picture_of(same);
+      size_t count = 0;
+      for (size_t i = 0; i < with.size(); i++)
+        count += with[i] != without[i];
+      return count;
+    };
+    CHECK(flying() == 0);
+    const auto after_a_throw = [&](float seconds) {
+      room.throw_ball(0.6f, -0.6f); // to the wall behind, above all of them
+      go_on(room, seconds);
+      return flying();
+    };
+    CHECK(after_a_throw(0.1f) == 0); // it is still on its way
+    CHECK(after_a_throw(0.4f) > 20);
+    CHECK(after_a_throw(6) == 0);
+  }
+}

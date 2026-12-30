@@ -70,9 +70,9 @@ extern "C" void app_main(void) {
   const render3d::Renderer::Config config{.width = kWidth,
                                           .height = kHeight,
                                           .strip_height = kStripHeight,
-                                          .max_vertices = 1400,
+                                          .max_vertices = 2000,
                                           .max_triangles = 1100,
-                                          .max_meshes = 24,
+                                          .max_meshes = 56,
                                           .background = std::nullopt}; // there is a wall everywhere
   const size_t needed = render3d::Renderer::memory_needed(config);
   render3d::Renderer renderer(config, {internal<std::byte>(needed), needed});

@@ -70,6 +70,14 @@ public:
     Vector to{}; ///< where its middle is to be
   };
 
+  /// Two things that came together.
+  struct Hit {
+    size_t a{0}, b{0};
+    Vector place{};
+    Vector normal{}; ///< from a to b
+    float speed{0};  ///< how fast they did, m/s; less than 0 if they do not any more
+  };
+
   Vector gravity{0, -9.81f, 0}; ///< m/s^2
   /// What is held while time goes on. It pushes away what is in its way, but only so hard.
   std::optional<Pull> pull{};
@@ -90,6 +98,9 @@ public:
   std::optional<Met> first_met(const Vector &from, const Vector &way, float furthest,
                                float beside = 0) const;
   const Counts &counts() const { return counts_; }
+  /// What came together in the last step that was apart before it, but not all of it if that is a
+  /// lot.
+  const std::vector<Hit> &hits() const { return hits_; }
 
 private:
   /// A place where two things touch.
@@ -130,6 +141,7 @@ private:
   std::vector<Pair> pairs_;
   std::vector<uint16_t> piles_; ///< which things touch each other, for falling asleep
   std::vector<float> calm_;
+  std::vector<Hit> hits_;
   Counts counts_{};
 };
 } // namespace crates
