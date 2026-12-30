@@ -253,30 +253,39 @@ void FlatLab::take_colors(Picture &to, std::span<const uint8_t> bytes, bool soft
     of_step[step_at(i)].push_back(color_at(i));
     opacities[step_at(i)] += bytes[4 * i + 3];
   }
-  std::array<espp::gltf::detail::FewerColors, kMostSteps + 1> fewer;
-  std::vector<size_t> half_transparent; // those steps that there are
-  size_t needed = of_step[0].empty() ? 0 : 1;
+  // how many different ones there are of each
+  std::array<size_t, kMostSteps + 1> different{};
+  std::vector<size_t> half_transparent;
+  size_t left = most - (of_step[0].empty() ? 0 : 1), reserved = 0;
   for (size_t step = 1; step <= steps; step++) {
     if (of_step[step].empty())
       continue;
     opacities[step] /= of_step[step].size();
     of_step[step] = thinned(std::move(of_step[step]));
-    fewer[step].make(of_step[step], std::nullopt, step < steps ? for_each : most - needed);
-    needed += fewer[step].size();
-    if (step < steps)
-      half_transparent.push_back(step);
+    std::vector<bool> there(65536);
+    for (const uint16_t color : of_step[step]) {
+      different[step] += there[color] ? 0 : 1;
+      there[color] = true;
+    }
+    if (step == steps)
+      continue;
+    half_transparent.push_back(step);
+    reserved += std::min(different[step], for_each);
   }
+  std::array<espp::gltf::detail::FewerColors, kMostSteps + 1> fewer;
+  const auto make = [&](size_t step, size_t colors) {
+    fewer[step].make(of_step[step], std::nullopt, colors);
+    left -= fewer[step].size();
+  };
+  if (!of_step[steps].empty())
+    make(steps, left - reserved);
   // What the opaque ones have no use for goes to the others, such as in a pane of glass, which has
   // none that are opaque: first to those with the fewest colors, which may have no use for it
   // either
   std::sort(half_transparent.begin(), half_transparent.end(),
-            [&](size_t a, size_t b) { return fewer[a].size() < fewer[b].size(); });
-  size_t left = most - (of_step[0].empty() ? 0 : 1) - fewer[steps].size(),
-         others = half_transparent.size();
-  for (const size_t step : half_transparent) {
-    fewer[step].make(of_step[step], std::nullopt, left / others--);
-    left -= fewer[step].size();
-  }
+            [&](size_t a, size_t b) { return different[a] < different[b]; });
+  for (size_t i = 0; i < half_transparent.size(); i++)
+    make(half_transparent[i], left / (half_transparent.size() - i));
   std::array<size_t, kMostSteps + 1> first{};
   if (!of_step[0].empty()) {
     to.colors.push_back(0);
@@ -519,6 +528,8 @@ void FlatLab::set_view(const View &view) {
 }
 
 render2d::Camera FlatLab::camera() const {
+  if (!is_moved())
+    return {}; // (as the program has it: one round the middle may be off by a rounding)
   const Vector on(static_cast<float>(width_) / 2, static_cast<float>(height_) / 2);
   return {.at = view_.middle.value_or(on), .on = on, .zoom = view_.zoom, .angle = view_.angle};
 }
@@ -684,7 +695,7 @@ std::string FlatLab::program() const {
                      config("max_corners", number(needed.corners)) +
                      config("max_letters", number(needed.letters)) +
                      config("background", written(kBackground)) + "});\n";
-  if (view_.middle || view_.zoom != 1 || view_.angle != 0) {
+  if (is_moved()) {
     const auto seen = camera();
     text += "renderer.begin({.at = " + vector(seen.at) + ", .on = " + vector(seen.on) +
             ",\n                .zoom = " + written(seen.zoom, kZoomDigits) +

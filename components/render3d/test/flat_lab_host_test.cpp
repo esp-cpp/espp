@@ -302,6 +302,18 @@ TEST_CASE("an image that is half transparent all over has all colors for that") 
     sl_flat_draw();
     CHECK(colors().size() >= 1 + 14);
   }
+  // also where one has a few more than its share at first, and the other one a lot
+  for (const int first : {85, 170}) {
+    const auto two = painted(64, 64, [&](int x, int y) {
+      return y < 32 ? std::array{0, 255 - x / 22 * 80, 0, first}
+                    : std::array{x * 4, 0, 255 - x * 4, 255 - first};
+    });
+    begin();
+    REQUIRE(sl_flat_image("two.png", 64, 64, two.data(), kSoft + 16) == 1);
+    REQUIRE(change(sl_flat_add(kImage, 100, 100), {.x = 100, .y = 100, .size = {1}}));
+    sl_flat_draw();
+    CHECK(colors().size() >= 1 + 15);
+  }
 }
 
 TEST_CASE("the image that is there gets other colors, and another one does not touch it") {
@@ -443,6 +455,11 @@ TEST_CASE("the program draws the same picture") {
   sl_flat_draw();
   CHECK(std::string(sl_flat_program()) == program_in("flat_lab_program_of_a_view.inc"));
   CHECK((as_the_program_of_a_view_draws() == picture()));
+  // it has room for all that there is: ten boxes have forty corners
+  begin();
+  for (int i = 0; i < 10; i++)
+    sl_flat_add(kBox, float(20 * i), 50);
+  CHECK(std::string(sl_flat_program()).find(".max_corners = 48,") != std::string::npos);
   // one that is only moved is told as well
   sl_flat_view(1, 5, -10, 1, 0);
   CHECK(std::string(sl_flat_program()).find(".at = Vector(5.0f, -10.0f)") != std::string::npos);

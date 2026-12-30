@@ -132,6 +132,7 @@
     </header>
 
     <div id="stopped" class="panel notice" role="alert" hidden></div>
+    <!-- (autocomplete="off": else a browser that goes back to the page fills in what was there, at any time, and the module begins anew) -->
     <div id="missing" class="panel notice" hidden>
       This page needs its WebAssembly module, <span class="mono">scene_lab_wasm.js</span>, next to it.
       Build it with <span class="mono">components/render3d/console/build_wasm.sh</span> (Emscripten 4.0.10),
@@ -145,14 +146,14 @@
           <div class="row">
             <button id="openBtn" class="primary" title="Open a .glb file, or a .gltf along with the files that belong to it">Open…</button>
             <button id="sampleBtn" title="The model of the gltf component's example">Rocket</button>
-            <input id="fileInput" type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden>
+            <input autocomplete="off" id="fileInput" type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden>
           </div>
           <div id="fileName" class="muted" style="margin-top:8px; overflow-wrap:anywhere;"></div>
           <div id="problem" class="problem" role="alert" hidden></div>
           <div id="note" class="note" role="status" hidden></div>
           <div class="field" style="margin-top:10px;">
             <label class="lbl" for="texture">Textures</label>
-            <select id="texture"><option value="16">16 × 16 at the most</option><option value="32">32 × 32</option><option value="64">64 × 64</option><option value="128">128 × 128</option><option value="256">256 × 256</option></select>
+            <select autocomplete="off" id="texture"><option value="16">16 × 16 at the most</option><option value="32">32 × 32</option><option value="64">64 × 64</option><option value="128">128 × 128</option><option value="256">256 × 256</option></select>
           </div>
           <div class="muted" style="margin-top:8px;" data-for="model">Drop a file anywhere on the page. It stays on this computer.</div>
         </div>
@@ -165,7 +166,7 @@
           </div>
           <div class="field" style="margin-top:8px;">
             <label class="lbl" for="collider">It collides as</label>
-            <select id="collider" title="What the simulation takes the model for"><option value="3">the box round it</option><option value="4">a ball round it</option></select>
+            <select autocomplete="off" id="collider" title="What the simulation takes the model for"><option value="3">the box round it</option><option value="4">a ball round it</option></select>
           </div>
           <div id="putNote" class="note" role="status" hidden></div>
           <div class="row" style="margin-top:10px;">
@@ -176,21 +177,21 @@
 
         <div class="panel" data-for="scene">
           <h2>Gravity</h2>
-          <label class="check"><input id="gravity" type="checkbox" checked> on</label>
-          <div class="field" style="margin-top:8px;"><label class="lbl" for="tiltX">Tilt to the side</label><input id="tiltX" type="range" min="-90" max="90" step="1" value="0"></div>
-          <div class="field"><label class="lbl" for="tiltZ">To the front</label><input id="tiltZ" type="range" min="-90" max="90" step="1" value="0"></div>
+          <label class="check"><input autocomplete="off" id="gravity" type="checkbox" checked> on</label>
+          <div class="field" style="margin-top:8px;"><label class="lbl" for="tiltX">Tilt to the side</label><input autocomplete="off" id="tiltX" type="range" min="-90" max="90" step="1" value="0"></div>
+          <div class="field"><label class="lbl" for="tiltZ">To the front</label><input autocomplete="off" id="tiltZ" type="range" min="-90" max="90" step="1" value="0"></div>
           <div class="row" style="margin-top:8px;"><button id="levelBtn">Level</button></div>
         </div>
 
         <div class="panel" data-for="scene">
           <h2>Light and air</h2>
           <div class="checks">
-            <label class="check" title="A Lamp for each ball, and a Sprite for the glow round it"><input id="dark" type="checkbox"> In the dark, where the balls are lamps</label>
-            <label class="check" title="draw_shadow(): on the floor and on the walls that the light gets to. There are none in the dark"><input id="shadows" type="checkbox" checked> Shadows</label>
-            <label class="check" title="draw_sprites(): puffs of dust in the light, and sparks in the dark"><input id="bits" type="checkbox" checked> Dust and sparks from what is hit</label>
-            <label class="check" title="The Fog of begin()"><input id="fog" type="checkbox"> Fog</label>
+            <label class="check" title="A Lamp for each ball, and a Sprite for the glow round it"><input autocomplete="off" id="dark" type="checkbox"> In the dark, where the balls are lamps</label>
+            <label class="check" title="draw_shadow(): on the floor and on the walls that the light gets to. There are none in the dark"><input autocomplete="off" id="shadows" type="checkbox" checked> Shadows</label>
+            <label class="check" title="draw_sprites(): puffs of dust in the light, and sparks in the dark"><input autocomplete="off" id="bits" type="checkbox" checked> Dust and sparks from what is hit</label>
+            <label class="check" title="The Fog of begin()"><input autocomplete="off" id="fog" type="checkbox"> Fog</label>
           </div>
-          <div id="sightField" class="field" style="margin-top:8px;" hidden><label class="lbl" for="sight">One sees</label><input id="sight" type="range" min="3" max="16" step="0.5" value="8" title="How far one can see in the fog"></div>
+          <div id="sightField" class="field" style="margin-top:8px;" hidden><label class="lbl" for="sight">One sees</label><input autocomplete="off" id="sight" type="range" min="3" max="16" step="0.5" value="8" title="How far one can see in the fog"></div>
         </div>
 
         <div class="panel" data-for="flat">
@@ -209,14 +210,14 @@
           <div class="row">
             <button id="openImageBtn" class="primary" title="Open a picture: PNG, JPEG, WebP, GIF">Open…</button>
             <button id="sampleImageBtn" title="The image of render2d's example">Rocket</button>
-            <input id="imageInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.avif" hidden>
+            <input autocomplete="off" id="imageInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.avif" hidden>
           </div>
           <div id="imageName" class="muted" style="margin-top:8px; overflow-wrap:anywhere;"></div>
           <div id="imageProblem" class="problem" role="alert" hidden></div>
-          <div class="field" style="margin-top:10px;"><label class="lbl" for="imageWidth">Width (pixels)</label><input id="imageWidth" type="number" min="1" max="1024" value="15"></div>
+          <div class="field" style="margin-top:10px;"><label class="lbl" for="imageWidth">Width (pixels)</label><input autocomplete="off" id="imageWidth" type="number" min="1" max="1024" value="15"></div>
           <div class="field"><label class="lbl" for="imageColors">Colors</label>
-            <select id="imageColors"><option value="0">65,536</option><option value="256">256, in a palette</option><option value="16">16, in a palette</option></select></div>
-          <div class="checks" style="margin-top:8px;"><label class="check" title="Pixels at the edge can be half transparent. That takes a palette"><input id="imageSoft" type="checkbox"> Soft edges</label></div>
+            <select autocomplete="off" id="imageColors"><option value="0">65,536</option><option value="256">256, in a palette</option><option value="16">16, in a palette</option></select></div>
+          <div class="checks" style="margin-top:8px;"><label class="check" title="Pixels at the edge can be half transparent. That takes a palette"><input autocomplete="off" id="imageSoft" type="checkbox"> Soft edges</label></div>
           <div class="row" style="margin-top:10px;"><button id="saveImageBtn" title="A header file with this image, for your program">Save as C++</button></div>
           <div class="muted" style="margin-top:8px;">Drop a picture anywhere on the page. It stays on this computer.</div>
         </div>
@@ -229,14 +230,14 @@
             <button id="flatTextBtn">Text</button>
           </div>
           <div id="flatNote" class="note" role="status" hidden></div>
-          <div class="checks" style="margin-top:10px;"><label class="check" title="A TileMap that repeats itself"><input id="ground" type="checkbox" checked> A ground of tiles</label></div>
+          <div class="checks" style="margin-top:10px;"><label class="check" title="A TileMap that repeats itself"><input autocomplete="off" id="ground" type="checkbox" checked> A ground of tiles</label></div>
           <div class="row" style="margin-top:10px;"><button id="againBtn" title="Begin again with a few things">Begin again</button><button id="clearBtn">Take all out</button></div>
         </div>
 
         <div class="panel">
           <h2>Display</h2>
           <div class="field"><label class="lbl" for="display">Size</label>
-            <select id="display">
+            <select autocomplete="off" id="display">
               <option value="320x240">320 × 240 (ESP32-S3-BOX)</option>
               <option value="240x240">240 × 240</option>
               <option value="240x135">240 × 135</option>
@@ -247,7 +248,7 @@
               <option value="1280x720">1280 × 720 (Tab5)</option>
               <option value="custom">Another…</option>
             </select></div>
-          <div id="customSize" class="field" hidden><span class="lbl">Pixels</span><span class="grid2"><input id="customW" type="number" min="16" max="2048" value="320" aria-label="Width in pixels"><input id="customH" type="number" min="16" max="2048" value="240" aria-label="Height in pixels"></span></div>
+          <div id="customSize" class="field" hidden><span class="lbl">Pixels</span><span class="grid2"><input autocomplete="off" id="customW" type="number" min="16" max="2048" value="320" aria-label="Width in pixels"><input autocomplete="off" id="customH" type="number" min="16" max="2048" value="240" aria-label="Height in pixels"></span></div>
           <div class="muted" style="margin-top:8px;" data-for="flat" data-of="table">The table is made for 320 × 240.</div>
         </div>
       </div>
@@ -262,7 +263,7 @@
             <button id="playBtn" class="primary" data-for="scene flat" data-of="table">Stop the time</button>
             <button id="resetView" data-of="own">Reset the view</button>
             <button id="saveBtn" title="Save the picture as a PNG, pixel by pixel">Save picture</button>
-            <label class="check" data-for="scene"><input id="showMarks" type="checkbox" checked> Show where things touch</label>
+            <label class="check" data-for="scene"><input autocomplete="off" id="showMarks" type="checkbox" checked> Show where things touch</label>
             <span class="grow"></span>
             <span id="drawn" class="muted"></span>
           </div>
@@ -275,7 +276,7 @@
           <h2>On a microcontroller</h2>
           <table><tbody id="costTable"></tbody></table>
           <div class="field" style="margin-top:10px;"><label class="lbl" for="memory">There is</label>
-            <select id="memory">
+            <select autocomplete="off" id="memory">
               <option value="200">about 200 KB: no PSRAM</option>
               <option value="2000">2 MB of PSRAM</option>
               <option value="8000" selected>8 MB of PSRAM</option>
@@ -299,14 +300,14 @@
           <div id="pickedNone" class="muted">Click a thing in the picture to pick it.</div>
           <div id="picked" hidden>
             <div class="fields">
-              <span class="lbl">At (mm)</span><input id="px" type="number" step="10" aria-label="To the right (mm)"><input id="py" type="number" step="10" aria-label="Up (mm)"><input id="pz" type="number" step="10" aria-label="To the front (mm)">
-              <span id="sizeLabel" class="lbl">Size (mm)</span><input id="sx" type="number" step="10" min="60" max="1200"><input id="sy" type="number" step="10" min="60" max="1200"><input id="sz" type="number" step="10" min="60" max="1200">
+              <span class="lbl">At (mm)</span><input autocomplete="off" id="px" type="number" step="10" aria-label="To the right (mm)"><input autocomplete="off" id="py" type="number" step="10" aria-label="Up (mm)"><input autocomplete="off" id="pz" type="number" step="10" aria-label="To the front (mm)">
+              <span id="sizeLabel" class="lbl">Size (mm)</span><input autocomplete="off" id="sx" type="number" step="10" min="60" max="1200"><input autocomplete="off" id="sy" type="number" step="10" min="60" max="1200"><input autocomplete="off" id="sz" type="number" step="10" min="60" max="1200">
             </div>
             <div class="row" style="margin-top:8px;"><span class="muted" style="width:68px;">Turn 15°</span><button data-turn="0" title="About the axis to the right">⟳ x</button><button data-turn="1" title="About the axis upward">⟳ y</button><button data-turn="2" title="About the axis to the front">⟳ z</button><button id="removeBtn" title="Delete">Take out</button></div>
             <div id="looks">
               <h3>What it looks like</h3>
-              <div class="row"><input id="paintColor" type="color" aria-label="Color"><select id="paintBlend" aria-label="What it is made of"><option value="3">Wood</option><option value="0">Solid</option><option value="1">Glass: see-through</option><option value="2">Light: adds to what is behind</option></select></div>
-              <div id="opacityField" class="field" style="margin-top:8px;"><label class="lbl" for="paintOpacity">Opacity</label><input id="paintOpacity" type="range" min="0" max="1" step="0.05"></div>
+              <div class="row"><input autocomplete="off" id="paintColor" type="color" aria-label="Color"><select autocomplete="off" id="paintBlend" aria-label="What it is made of"><option value="3">Wood</option><option value="0">Solid</option><option value="1">Glass: see-through</option><option value="2">Light: adds to what is behind</option></select></div>
+              <div id="opacityField" class="field" style="margin-top:8px;"><label class="lbl" for="paintOpacity">Opacity</label><input autocomplete="off" id="paintOpacity" type="range" min="0" max="1" step="0.05"></div>
             </div>
             <h3>How far from the others</h3>
             <div class="scroll"><table><tbody id="nearTable"></tbody></table></div>
@@ -323,13 +324,13 @@
           <div id="flatNone" class="muted">Click a thing in the picture to pick it.</div>
           <div id="flatPicked" hidden>
             <div class="fields">
-              <span class="lbl">At, turned</span><input id="fx" type="number" step="1" aria-label="From the left (pixels)" title="From the left (pixels)"><input id="fy" type="number" step="1" aria-label="From the top (pixels)" title="From the top (pixels)"><input id="fa" type="number" step="5" aria-label="Turned clockwise (degrees)" title="Turned clockwise (degrees)">
-              <span id="flatSizeLabel" class="lbl">Size</span><input id="f0" type="number"><input id="f1" type="number"><input id="f2" type="number">
+              <span class="lbl">At, turned</span><input autocomplete="off" id="fx" type="number" step="1" aria-label="From the left (pixels)" title="From the left (pixels)"><input autocomplete="off" id="fy" type="number" step="1" aria-label="From the top (pixels)" title="From the top (pixels)"><input autocomplete="off" id="fa" type="number" step="5" aria-label="Turned clockwise (degrees)" title="Turned clockwise (degrees)">
+              <span id="flatSizeLabel" class="lbl">Size</span><input autocomplete="off" id="f0" type="number"><input autocomplete="off" id="f1" type="number"><input autocomplete="off" id="f2" type="number">
             </div>
-            <div id="textField" class="field" style="margin-top:8px;"><label class="lbl" for="flatText">Text</label><input id="flatText" type="text" maxlength="64"></div>
+            <div id="textField" class="field" style="margin-top:8px;"><label class="lbl" for="flatText">Text</label><input autocomplete="off" id="flatText" type="text" maxlength="64"></div>
             <div id="textNote" class="note" role="status" hidden>The font has only the letters, digits and signs of ASCII.</div>
-            <div class="field" style="margin-top:8px;"><label class="lbl" for="flatOpacity">Opacity</label><input id="flatOpacity" type="range" min="0" max="1" step="0.05"></div>
-            <div class="row" style="margin-top:8px;"><input id="flatColor" type="color" aria-label="Color"><span id="flips" class="row"><label class="check"><input id="flipX" type="checkbox"> Mirrored</label><label class="check"><input id="flipY" type="checkbox"> Upside down</label></span></div>
+            <div class="field" style="margin-top:8px;"><label class="lbl" for="flatOpacity">Opacity</label><input autocomplete="off" id="flatOpacity" type="range" min="0" max="1" step="0.05"></div>
+            <div class="row" style="margin-top:8px;"><input autocomplete="off" id="flatColor" type="color" aria-label="Color"><span id="flips" class="row"><label class="check"><input autocomplete="off" id="flipX" type="checkbox"> Mirrored</label><label class="check"><input autocomplete="off" id="flipY" type="checkbox"> Upside down</label></span></div>
             <div class="row" style="margin-top:8px;"><button id="frontBtn">To the front</button><button id="backBtn">To the back</button><button id="flatRemoveBtn" title="Delete">Take out</button></div>
           </div>
         </div>
@@ -337,10 +338,10 @@
         <div class="panel" data-for="scene flat">
           <h2>What goes to the display</h2>
           <div class="muted">Only what has changed, as dirty_regions finds it.</div>
-          <div class="checks" style="margin:8px 0;"><label class="check"><input id="showSent" type="checkbox"> Mark it in the picture</label></div>
+          <div class="checks" style="margin:8px 0;"><label class="check"><input autocomplete="off" id="showSent" type="checkbox"> Mark it in the picture</label></div>
           <table><tbody id="sentTable"></tbody></table>
           <div class="field" style="margin-top:10px;"><label class="lbl" for="bus">The bus</label>
-            <select id="bus"><option value="40">SPI at 40 MHz</option><option value="80">SPI at 80 MHz</option><option value="320">Quad SPI at 80 MHz</option></select></div>
+            <select autocomplete="off" id="bus"><option value="40">SPI at 40 MHz</option><option value="80">SPI at 80 MHz</option><option value="320">Quad SPI at 80 MHz</option></select></div>
         </div>
 
         <div class="panel" data-for="flat" data-of="own">
@@ -708,7 +709,7 @@
       els.pickedTitle.textContent = t ? nameOf(t.id) : "Nothing picked";
       els.pickedNone.hidden = !!t; els.picked.hidden = !t;
       if (!t) return;
-      [els.px, els.py, els.pz].forEach((el, i) => { if (document.activeElement !== el) el.value = mm(t.position[i]); });
+      [els.px, els.py, els.pz].forEach((el, i) => { if (all || document.activeElement !== el) el.value = mm(t.position[i]); });
       if (!all) return;
       const sizes = shownSize(t);
       [els.sx, els.sy, els.sz].forEach((el, i) => {
@@ -747,18 +748,20 @@
       els.sceneCode.textContent = "// mesh, frame, texture, model: those of a thing in the scene\n" + M.UTF8ToString(M._sl_scene_program(picked));
       dirty = true;
     }
-    function put() {
-      const fields = [els.px, els.py, els.pz];
-      M._sl_place(picked, ...fields.map((el) => Number(el.value) / 1000));
-      readThings(); dirty = true;
-      // (it stays in the room, whatever was asked for)
-      const t = pickedThing();
-      if (t) fields.forEach((el, i) => { el.value = mm(t.position[i]); });
-    }
-    function resize() {
+    // As in 2D: only the field that was changed counts, and not if it is empty.
+    const typed = (el, field, now) => el === field && el.value !== "" ? Number(el.value) / 1000 : now;
+    function put(field) {
+      readThings();
       const t = pickedThing();
       if (!t) return;
-      const v = [els.sx, els.sy, els.sz].map((el) => Number(el.value) / 1000);
+      M._sl_place(picked, ...[els.px, els.py, els.pz].map((el, i) => typed(el, field, t.position[i])));
+      // (it stays in the room, whatever was asked for)
+      readThings(); pickedFields(true); dirty = true;
+    }
+    function resize(field) {
+      const t = pickedThing();
+      if (!t) return;
+      const now = shownSize(t), v = [els.sx, els.sy, els.sz].map((el, i) => typed(el, field, now[i] || 0));
       const size = t.kind === "box" ? v.map((x) => x / 2) : t.kind === "ball" || t.kind === "capsule" ? v : [v[0] / 2, 0, 0];
       M._sl_resize(picked, ...size);
       readThings(); pickedFields(true); dirty = true;
@@ -931,11 +934,11 @@
         size: t.size.map((v, i) => value([els.f0, els.f1, els.f2][i], v, 1 / FLAT_TIMES[t.kind][i])),
         opacity: value(els.flatOpacity, t.opacity), color: field === els.flatColor ? els.flatColor.value : t.color, flip_x: els.flipX.checked, flip_y: els.flipY.checked });
     }
-    function flatPick(id) { flatPicked = id; els.textNote.hidden = true; flatChanged(); }
+    function flatPick(id) { flatPicked = id; els.textNote.hidden = true; flatChanged(); flatFields(true); }
     function flatAdd(kind) {
       // in the middle of what is seen, and not all of them in the same place
       const n = flatThings.length % 5 - 2, v = views.flat;
-      const id = M._sl_flat_add(FLAT[kind], (v.moved ? v.x : width / 2) + 12 * n, (v.moved ? v.y : height / 2) + 12 * n);
+      const id = M._sl_flat_add(FLAT[kind], (v.moved ? v.x : width / 2) + 12 * n / v.zoom, (v.moved ? v.y : height / 2) + 12 * n / v.zoom);
       els.flatNote.hidden = id >= 0;
       els.flatNote.textContent = id >= 0 ? "" : "That does not go in: there can be 48 things.";
       if (id >= 0) flatPick(id);
@@ -1263,8 +1266,8 @@
       els.frontBtn.onclick = () => { M._sl_flat_move(flatPicked, 1); flatChanged(); };
       els.backBtn.onclick = () => { M._sl_flat_move(flatPicked, 0); flatChanged(); };
       els.flatRemoveBtn.onclick = flatOut;
-      els.px.onchange = els.py.onchange = els.pz.onchange = put;
-      els.sx.onchange = els.sy.onchange = els.sz.onchange = resize;
+      for (const el of [els.px, els.py, els.pz]) el.onchange = () => put(el);
+      for (const el of [els.sx, els.sy, els.sz]) el.onchange = () => resize(el);
       els.removeBtn.onclick = takeOut;
       for (const el of document.querySelectorAll("[data-turn]")) el.onclick = () => { const axis = [0, 0, 0]; axis[Number(el.dataset.turn)] = 1; M._sl_turn(picked, ...axis, 15 * DEG); dirty = true; };
       let inside = 0;
@@ -1282,8 +1285,6 @@
       restore(); wire();
       views.scene = firstView("scene"); views.flat = firstView("flat");
       displayPicked();
-      // (a browser that goes back to the page has the boxes as they were left)
-      M._sl_flat_ground(els.ground.checked ? 1 : 0);
       sampleImage(); flatReset(true);
       await openSample();
       reset(true); gravity(); play(true); setTab("model");

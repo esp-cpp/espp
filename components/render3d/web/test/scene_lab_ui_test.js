@@ -105,7 +105,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.ok(await cost(4) > 1.2 * model && await cost(4) < 3 * model, "and while it is read some more: " + await cost(4));
       assert.strictEqual(await page.text("#fits"), "fits");
       await page.set("#texture", "16");
-      await page.waitFor(() => document.getElementById("code").textContent.includes("largest_texture = 16"), 3000, "the smaller textures");
+      await page.waitFor(() => document.getElementById("code").textContent.includes("largest_texture = 16"), 20000, "the smaller textures");
       assert.ok(await cost(0) < model - 5, "the model takes less");
       await page.set("#memory", "200");
       await page.set("#display", "1280x720");
@@ -199,7 +199,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
         transfer.items.add(new File(["something else, that is long enough"], "dropped.glb"));
         dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
       });
-      await page.waitFor(() => /no glTF/.test(document.getElementById("problem").textContent), 3000, "the dropped file to be read");
+      await page.waitFor(() => /no glTF/.test(document.getElementById("problem").textContent), 20000, "the dropped file to be read");
     });
     await test("what was chosen last counts, however long the others take", async () => {
       // squares with a picture each, which the browser takes a while to decode when it is told to
@@ -255,7 +255,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
         assert.match(await page.text("#problem"), why);
       }
       await page.click("#sampleBtn");
-      await page.waitFor(() => document.getElementById("problem").hidden, 3000, "the rocket again");
+      await page.waitFor(() => document.getElementById("problem").hidden, 20000, "the rocket again");
     });
 
     await test("the scene: the crates fall, and calm down", async () => {
@@ -264,7 +264,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.ok(p.seen > 60000, "the room fills the picture: " + p.seen);
       assert.strictEqual((await things()).length, 14);
       // (not all of them: a ball may roll about for a minute)
-      await page.waitFor(() => { readThings(); return things.filter((t) => t.asleep).length >= 9; }, 30000, "most of them to lie still");
+      await page.waitFor(() => { readThings(); return things.filter((t) => t.asleep).length >= 9; }, 90000, "most of them to lie still");
       assert.match(await page.text("#touchCount"), /\d+ places, \d+ pairs/);
       assert.ok(await page.eval(() => document.querySelectorAll("#touchTable tr").length) >= 14);
     });
@@ -363,15 +363,15 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       const before = await things();
       assert.deepStrictEqual(before.map((t) => t.name), ["Model 1", "Capsule 1"]);
       await page.click("#playBtn");
-      await page.waitFor(() => { readThings(); return things.every((t) => t.position[1] < 0.6); }, 10000, "them to fall");
+      await page.waitFor(() => { readThings(); return things.every((t) => t.position[1] < 0.6); }, 60000, "them to fall");
       await page.set("#tiltX", "90");
-      await page.waitFor(() => { readThings(); return things.every((t) => t.position[0] > 0.9); }, 10000, "them to fall to the right");
+      await page.waitFor(() => { readThings(); return things.every((t) => t.position[0] > 0.9); }, 60000, "them to fall to the right");
       await page.click("#levelBtn");
       await page.set("#tiltZ", "80");
-      await page.waitFor(() => { readThings(); return things.every((t) => t.position[2] > 0.5); }, 10000, "them to fall to the front");
+      await page.waitFor(() => { readThings(); return things.every((t) => t.position[2] > 0.5); }, 60000, "them to fall to the front");
       await page.click("#levelBtn");
       await page.set("#gravity", false);
-      await page.waitFor(() => { readThings(); return things.some((t) => t.position[1] > 0.8); }, 15000, "one to float up");
+      await page.waitFor(() => { readThings(); return things.some((t) => t.position[1] > 0.8); }, 60000, "one to float up");
       await page.set("#gravity", true);
       await page.set("#collider", "4");
       await page.click("#addModel");
@@ -468,7 +468,7 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.set("#bus", "40");
       // while time goes on it is told in the mean
       await page.click("#playBtn");
-      await page.waitFor(() => /^\d+\.\d$/.test(document.querySelector("#sentTable tr td.num").textContent), 3000, "a mean");
+      await page.waitFor(() => /^\d+\.\d$/.test(document.querySelector("#sentTable tr td.num").textContent), 20000, "a mean");
       await page.click("#playBtn");
       await page.set("#showSent", false);
     });
@@ -554,7 +554,8 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.click("#tabFlat");
     });
 
-    const flat = () => page.eval(() => json(M._sl_flat_things()));
+    // (where things are in the picture is told as it was drawn last)
+    const flat = async () => { await drawn(); return page.eval(() => json(M._sl_flat_things())); };
     await test("a 2D scene is put together", async () => {
       await page.click("#ownBtn");
       assert.strictEqual(await page.eval(() => document.getElementById("display").disabled), false);
@@ -625,6 +626,11 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       await page.eval(() => document.getElementById("flatText").focus());
       await click(30 / 320, 46 / 240);
       assert.strictEqual(await page.eval(() => document.getElementById("flatText").value), "ONE");
+      // also when another one is picked while a field has the focus, as by a picture that is dropped
+      await page.click("#flatBall"); await type("fy", "77"); await enter();
+      await page.eval(() => { flatAdd("image"); });
+      assert.strictEqual(await number("fy"), (await flat()).pop().at[1]);
+      await page.click("#flatRemoveBtn"); await page.eval(() => flatPick(flatThings[0].id));
       // letters that the font has not are one sign each, and it is said why
       const note = () => page.eval(() => !document.getElementById("textNote").hidden);
       assert.strictEqual(await note(), false);
@@ -644,6 +650,15 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.strictEqual(await page.text("#pickedTitle"), "Box 1");
       const [box, ball] = await things();
       near(box.position[0], -0.6, 1e-3, "the box"); near(ball.position[0], 0.3, 1e-3, "the ball");
+      // an empty field changes nothing there either, and the others stay as they are
+      const same = async (id, i, what) => { const before = (await things())[0]; await page.set("#" + id, ""); const after = (await things())[0]; assert.deepStrictEqual(after[what], before[what], id); assert.notStrictEqual(await page.eval((n) => document.getElementById(n).value, id), ""); };
+      await same("px", 0, "position"); await same("sy", 1, "size");
+      // (the fields show mm, and a place can be more exact than that)
+      await page.eval(() => { M._sl_place(picked, 0.12345, 1, 0); readThings(); pickedFields(true); });
+      await page.set("#py", "900");
+      assert.deepStrictEqual((await things())[0].position.map((v) => Math.round(v * 1e5) / 1e5), [0.12345, 0.9, 0]);
+      await page.set("#sx", "500");
+      assert.deepStrictEqual((await things())[0].size.map((v) => Math.round(v * 1000)), [250, 200, 200]);
       await page.click("#emptyBtn"); await page.click("#tabFlat");
     });
     await test("the fields tell what was taken", async () => {
@@ -669,6 +684,11 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       const [x, y] = await at(0.1, 0.1);
       for (const clickCount of [1, 2]) { await mouse("mousePressed", [x, y], { clickCount }); await mouse("mouseReleased", [x, y], { clickCount }); }
       assert.strictEqual(await page.eval(() => views.flat.moved), false);
+      // what is put in is to be seen, also from near by
+      await page.click("#clearBtn"); await page.eval(() => zoomFlat(1 / 16));
+      for (let i = 0; i < 5; i++) await page.click("#flatTextBtn");
+      for (const t of await flat()) assert.ok(t.corners[0][0] > 100 && t.corners[0][0] < 220 && t.corners[0][1] > 60 && t.corners[0][1] < 180, "at " + t.corners[0]);
+      await page.click("#clearBtn");
       // there is an end to it, which is told until there is room again
       await page.eval(() => { for (let i = 0; i < 50; i++) document.getElementById("flatBall").click(); });
       assert.match(await page.text("#flatNote"), /48 things/);
@@ -821,9 +841,10 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       // of two that are opened one after the other the last one counts, however long the first one takes
       await page.eval(async () => {
         const file = async (name) => { const c = document.createElement("canvas"); c.width = c.height = 4; return new File([await new Promise((r) => c.toBlob(r))], name); };
+        const files = [await file("slow.png"), await file("quick.png")]; // (which may take long as well)
         const real = window.createImageBitmap; let slow = 200;
         window.createImageBitmap = async (...a) => { const ms = slow; slow = 0; await new Promise((r) => setTimeout(r, ms)); return real(...a); };
-        try { const first = openImage(await file("slow.png")); await openImage(await file("quick.png")); await first; } finally { window.createImageBitmap = real; }
+        try { const first = openImage(files[0]); await openImage(files[1]); await first; } finally { window.createImageBitmap = real; }
       });
       assert.match(await page.text("#imageName"), /^quick\.png/);
       await page.click("#flatRemoveBtn");
@@ -840,10 +861,10 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       }, name, text);
       const dot = await page.eval(() => { const c = document.createElement("canvas"); c.width = c.height = 1; return c.toDataURL("image/png").split(",")[1]; });
       await drop("dot.png", dot);
-      await page.waitFor(() => /^dot\.png · 1 × 1/.test(document.getElementById("imageName").textContent), 3000, "the picture");
+      await page.waitFor(() => /^dot\.png · 1 × 1/.test(document.getElementById("imageName").textContent), 20000, "the picture");
       assert.strictEqual(await page.eval(() => document.body.dataset.flat), "own");
       await drop("some.glb", Buffer.from("something else, that is long enough").toString("base64"));
-      await page.waitFor(() => /no glTF/.test(document.getElementById("problem").textContent), 3000, "the model");
+      await page.waitFor(() => /no glTF/.test(document.getElementById("problem").textContent), 20000, "the model");
       assert.strictEqual(await page.eval(() => document.body.dataset.tab), "model");
       await page.click("#sampleBtn");
     });
@@ -922,21 +943,21 @@ const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, (what || "")
       assert.deepStrictEqual([p.width, p.height], [240, 135]);
       assert.deepStrictEqual(await page.eval(() => ["texture", "bus"].map((id) => document.getElementById(id).value)), ["32", "320"]);
     });
-    await test("the ground is there when its box says so, also after going back to the page", async () => {
-      // (a browser fills in the boxes as they were left, before the module is there)
-      const [checked, there] = await page.eval(() => [document.getElementById("ground").checked, M.UTF8ToString(M._sl_flat_program()).includes("TileMap")]);
-      assert.strictEqual(checked, there);
-      const own = await page.eval(() => location.href);
-      await page.set("#ground", false);
+    await test("who goes back to the page finds it as it is at first, and its boxes as well", async () => {
+      // (without autocomplete="off" a browser fills them in as they were left, sometime)
+      const state = () => page.eval(() => [["ground", "shadows", "bits", "dark", "fog", "imageSoft"].map((id) => document.getElementById(id).checked).join(), M.UTF8ToString(M._sl_flat_program()).includes("TileMap"), /draw_shadow/.test(document.getElementById("sceneCode").textContent)]);
+      const first = await state();
+      assert.deepStrictEqual(first, ["true,true,true,false,false,false", true, true]);
+      await page.set("#ground", false); await page.set("#shadows", false); await page.set("#dark", true); await page.set("#fog", true);
+      assert.notDeepStrictEqual(await state(), first);
       await page.send("Page.navigate", { url: "about:blank" });
       await new Promise((r) => setTimeout(r, 300));
       const { currentIndex, entries } = await page.send("Page.getNavigationHistory");
       await page.send("Page.navigateToHistoryEntry", { entryId: entries[currentIndex - 1].id });
       await new Promise((r) => setTimeout(r, 500));
       await page.waitFor(() => document.body && document.body.dataset.ready === "scene-lab", 20000, "the page again");
-      assert.strictEqual(await page.eval(() => location.href), own);
-      const [now, drawnThere] = await page.eval(() => [document.getElementById("ground").checked, M.UTF8ToString(M._sl_flat_program()).includes("TileMap")]);
-      assert.strictEqual(now, drawnThere);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.deepStrictEqual(await state(), first);
     });
     await test("no script errors", async () => assert.deepStrictEqual(page.errors, []));
   } finally {

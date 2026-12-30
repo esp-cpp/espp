@@ -138,9 +138,9 @@ device may serve a protocol on any dispatcher module id.
   things of glass, or turn the light off, so that the balls are lamps. In 2D play
   on the table of the :doc:`pinball example <display/render2d_pinball_example>`,
   or put a scene together of images, shapes and texts, which :doc:`render2d
-  <display/render2d>` draws, and take along the C++ for it and your images, in as
-  many or few colors as you like. It marks which parts of a picture really have to
-  be sent to a display, and how long that takes. All of that is espp's C++
+  <display/render2d>` draws, and take along the C++ for it and your images, with
+  65,536 colors or with a palette of 256 or 16. It marks which parts of a picture
+  really have to be sent to a display, and how long that takes. All of that is espp's C++
   compiled to WebAssembly; it works offline, with no device, and what is opened
   stays on the computer.
 

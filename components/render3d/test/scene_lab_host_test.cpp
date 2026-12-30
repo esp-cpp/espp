@@ -628,6 +628,9 @@ TEST_CASE("shadows stay in the room, from wherever one looks") {
   sl_place(sl_add(kBall, 0.2f, 0, 0), 0.3f, 1.6f, -0.9f);
   sl_place(sl_add(kCapsule, 0.1f, 0.3f, 0), -1.4f, 2.0f, 1.0f);
   sl_place(sl_add(kModel, 0.3f, 0, 0), -1.2f, 1.7f, -0.8f);
+  // and as far to the right and to the front as they can be put, which is half in the wall
+  sl_place(sl_add(kBox, 0.25f, 0.25f, 0.25f), 1.6f, 0.5f, 0);
+  sl_place(sl_add(kBall, 0.25f, 0, 0), 0, 0.5f, 1.2f);
   int shaded = 0;
   for (const float turn : {0.0f, 0.6f, 1.6f, 2.5f, 3.0f, 4.2f, -1.2f}) {
     for (const float above : {-1.2f, -0.3f, 0.2f, 0.5f, 1.3f}) {
@@ -692,6 +695,22 @@ TEST_CASE("what a shadow is made of") {
   // a model has one too, also where a part of it is cut off as it would be beyond an edge
   REQUIRE(open(rocket()).text("why").empty());
   CHECK(shade_of(kModel, 0.4f, -1, 1).pixels > 300);
+  // a sheet that is seen from both sides throws one from below as well
+  std::string points(48 + 12, 0);
+  const std::array<float, 12> corners{-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1};
+  const std::array<uint16_t, 6> triangles{0, 1, 2, 0, 2, 3}; // (it faces down)
+  std::memcpy(points.data(), corners.data(), 48);
+  std::memcpy(points.data() + 48, triangles.data(), 12);
+  for (const bool both : {false, true}) {
+    const std::string sheet =
+        R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],)"
+        R"("materials":[{"doubleSided":)" +
+        std::string(both ? "true" : "false") +
+        R"(}],"accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":4},{"bufferView":1,"componentType":5123,"type":"SCALAR","count":6}],)"
+        R"("bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12}],"buffers":[{"byteLength":60}]})";
+    REQUIRE(open(glb(sheet, points)).text("why").empty());
+    CHECK((shade_of(kModel, 0.4f, -1, 1).pixels > 300) == both);
+  }
   // that of a ball is as large as the ball: a little smaller than that of the box round it
   const Shade ball = shade_of(kBall, 0.2f, 0, 1);
   CHECK(ball.pixels > 0.45 * solid.pixels);

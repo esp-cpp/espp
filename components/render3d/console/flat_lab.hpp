@@ -159,6 +159,7 @@ private:
   void put_in(const Thing &thing);
   /// Make the strips in which anything has changed, and send that.
   void make_strips();
+  bool is_moved() const { return view_.middle || view_.zoom != 1 || view_.angle != 0; }
   render2d::Camera camera() const;
 
   int width_{0}, height_{0};

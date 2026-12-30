@@ -925,7 +925,8 @@ std::string Lab::draw_scene(const View &view) {
 /// edge, but here one can go round the room, and look over its walls and through them from behind.
 /// So of a thing at an edge only that part throws its shadow there whose shadow is in the room.
 void Lab::draw_shadows(render3d::Renderer &renderer) const {
-  const Vector to_light = kLight.normalized(), low(-half_.x(), 0, -half_.z());
+  const Vector to_light = kLight.normalized(), low(-half_.x(), 0, -half_.z()),
+               high(half_.x(), 2 * half_.y(), half_.z());
   for (size_t i = 0; i < things_.size(); i++) {
     const Thing &thing = *things_[i];
     const auto &one = body(i);
@@ -933,30 +934,36 @@ void Lab::draw_shadows(render3d::Renderer &renderer) const {
       continue; // it is only light
     const Frame frame = thing.kind == Kind::Ball ? Frame{.origin = one.position} : one.frame;
     const auto draw = [&](render3d::Shadow shadow) {
-      // The light comes from more x, y and z than there is of the room. So a shadow leaves it only
-      // toward less of the two that are along the plane
-      const size_t axis = shadow.normal.x() > 0 ? 0 : shadow.normal.y() > 0 ? 1 : 2;
-      // how far inside the shadow of a place is
-      const auto inside = [&](const Vector &place, size_t along) {
-        return place[along] - low[along] -
-               (place[axis] - low[axis]) * to_light[along] / to_light[axis];
+      const size_t axis = shadow.normal.x() > 0   ? 0
+                          : shadow.normal.y() > 0 ? 1
+                                                  : 2,
+                   across = (axis + 1) % 3, up = (axis + 2) % 3;
+      struct Edge {
+        size_t along{0};
+        bool upper{false};
       };
-      const std::array<size_t, 2> both{(axis + 1) % 3, (axis + 2) % 3};
-      const bool is_inside = std::all_of(both.begin(), both.end(), [&](size_t along) {
-        return inside(one.position, along) >
-               one.reach * std::hypot(1.0f, to_light[along] / to_light[axis]);
-      });
+      // how far inside of an edge the shadow of a place is
+      const auto inside = [&](const Vector &place, const Edge &edge) {
+        const float at =
+            place[edge.along] - (place[axis] - low[axis]) * to_light[edge.along] / to_light[axis];
+        return edge.upper ? high[edge.along] - at : at - low[edge.along];
+      };
+      std::vector<Edge> crossed;
+      for (const Edge &edge :
+           {Edge{across, false}, Edge{across, true}, Edge{up, false}, Edge{up, true}}) {
+        if (!(inside(one.position, edge) >
+              one.reach * std::hypot(1.0f, to_light[edge.along] / to_light[axis])))
+          crossed.push_back(edge);
+      }
       const auto throw_it = [&](const render3d::Mesh &mesh) {
-        if (is_inside) {
+        Part part;
+        for (size_t k = 0; k < crossed.size(); k++)
+          part = cut(k == 0 ? mesh : part.mesh(),
+                     [&](const Vector &v) { return inside(frame.to_world(v), crossed[k]); });
+        if (crossed.empty())
           renderer.draw_shadow(mesh, frame, shadow);
-          return;
-        }
-        const auto part =
-            cut(mesh, [&](const Vector &v) { return inside(frame.to_world(v), both[0]); });
-        const auto rest =
-            cut(part.mesh(), [&](const Vector &v) { return inside(frame.to_world(v), both[1]); });
-        if (!rest.triangles.empty())
-          renderer.draw_shadow(rest.mesh(), frame, shadow);
+        else if (!part.triangles.empty())
+          renderer.draw_shadow(part.mesh(), frame, shadow);
       };
       if (thing.model != nullptr) {
         for (const auto &part : thing.model->parts()) {
