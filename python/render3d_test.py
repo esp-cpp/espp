@@ -189,6 +189,7 @@ r.draw(square, texture=render3d.Texture(16, 16, bytes(256), palette=bytes((255, 
 others = [render3d.Texture(16, 16, bytes(256), palette=bytes((0, 255, 0, 255))) for _ in range(200)]
 gc.collect()
 check(view.at(32, 24) == (255, 0, 0), "a texture with a palette is kept until the picture is made")
+del others
 for what, wrong in {
     "too few indices": lambda: render3d.Texture(4, 2, numbers[1:], palette=eight),
     "too many": lambda: render3d.Texture(4, 2, numbers, palette=eight, bits=4),
