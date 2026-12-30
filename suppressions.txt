@@ -34,3 +34,8 @@ containerOutOfBounds:components/switch_pro/test/switch_pro_host_test.cpp
 // comparison against it as always false.
 knownConditionTrueFalse:components/led_strip/hardware_test/led_strip_hardware_test.cpp
 knownEmptyContainer:components/led_strip/hardware_test/led_strip_hardware_test.cpp
+
+// The vector routines of render3d write to memory in assembly, which cppcheck
+// skips, so it takes the pointers to it for ones that are only read.
+constParameterPointer:components/render3d/src/eight_pixels.hpp
+constVariablePointer:components/render3d/src/eight_pixels.hpp
