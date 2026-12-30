@@ -12,12 +12,16 @@ class Texture:
     """
     A picture to put on a mesh: a power of two pixels each way, up to 256, and it repeats.
     """
-    def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, pixels: typing_extensions.Buffer, *, holes: bool = False) -> None:
+    def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, pixels: typing_extensions.Buffer, *, holes: bool = False, palette: typing_extensions.Buffer | None = None, bits: typing.SupportsInt | typing.SupportsIndex = 8) -> None:
         """
-        pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() gives them. holes: leave out those that are less than half opaque.
+        pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() gives them. holes: leave out those that are less than half opaque. palette: up to 256 colors, four such bytes for each, of which those are always left out; those that there are not are black. Then pixels are the numbers of them, a byte each, or with bits=4 and up to 16 colors two in a byte, the left one in its upper half, and without a gap between the rows.
         """
     def __repr__(self) -> str:
         ...
+    def with_palette(self, palette: typing_extensions.Buffer) -> Texture:
+        """
+        The same texture with other colors. It takes no pixels of its own.
+        """
     @property
     def height(self) -> int:
         ...

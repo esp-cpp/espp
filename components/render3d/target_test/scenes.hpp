@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -77,15 +78,24 @@ Drawn draw_scene(uint32_t scene) {
       indices.push_back(static_cast<uint16_t>(indices.size()));
     }
     Mesh mesh = Mesh::of(vertices, indices);
-    const int kind = one_of(6);
-    if (kind == 5)
+    const int kind = one_of(10);
+    if (kind == 9)
       mesh.colors = colors;
     const int width = one_of(9), height = std::min(one_of(9), kLog2 - width);
     Texture texture{texels.data(), static_cast<uint8_t>(width), static_cast<uint8_t>(height)};
     if (kind == 3)
       texture.transparent = texels[one_of(256)];
+    static constexpr std::array<uint8_t, 5> opacity{0, 255, 127, 128, 0};
+    if (kind >= 4 && kind < 8) // indices of 8 bits or of 4, at any address, some with holes
+      texture = {.log2_width = texture.log2_width,
+                 .log2_height = texture.log2_height,
+                 .indices = reinterpret_cast<const uint8_t *>(texels.data()) + one_of(4),
+                 .bits = static_cast<uint8_t>(kind % 2 == 0 ? 8 : 4),
+                 .palette = {.colors = texels}};
+    if (kind == 6 || kind == 7)
+      texture.palette.opacity = opacity;
     renderer.draw(mesh, {},
-                  {.texture = kind < 4 ? &texture : nullptr,
+                  {.texture = kind < 8 ? &texture : nullptr,
                    .color = color(),
                    .lit = one_of(2) == 0,
                    .two_sided = one_of(4) > 0});

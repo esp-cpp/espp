@@ -11,15 +11,19 @@ class Image:
     """
     A picture of any size.
     """
-    def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, pixels: typing_extensions.Buffer, *, holes: bool = False) -> None:
+    def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, pixels: typing_extensions.Buffer, *, holes: bool = False, palette: typing_extensions.Buffer | None = None, bits: typing.SupportsInt | typing.SupportsIndex = 8) -> None:
         """
-        pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() gives them. holes: leave out those that are less than half opaque.
+        pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() gives them. holes: leave out those that are less than half opaque. palette: up to 256 colors, four such bytes for each, which can be more or less transparent; those that there are not are black. Then pixels are the numbers of them, a byte each, or with bits=4 and up to 16 colors two in a byte, the left one in its upper half, and without a gap between the rows.
         """
     def __repr__(self) -> str:
         ...
     def part(self, x: typing.SupportsInt | typing.SupportsIndex, y: typing.SupportsInt | typing.SupportsIndex, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex) -> Image:
         """
         A part of it, such as one of the many pictures on a sheet. x, y: its top left pixel.
+        """
+    def with_palette(self, palette: typing_extensions.Buffer) -> Image:
+        """
+        The same image with other colors. It takes no pixels of its own.
         """
     @property
     def height(self) -> int:

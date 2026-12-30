@@ -57,9 +57,10 @@ namespace render3d = espp::render3d;
 // Not in an anonymous namespace: to pybind11 those of all modules are the same one, so another
 // module with a Mesh of its own could not be imported along with this.
 namespace espp::python {
-/// A texture with its own pixels.
+/// A texture with its own pixels, or with indices and a palette.
 struct Texture {
   std::vector<uint16_t> texels{};
+  py_detail::Indexed indexed{};
   render3d::Texture look{};
 };
 /// A mesh with its own vertices.
@@ -107,7 +108,22 @@ using Place = std::pair<float, float>;
 Vector from(const Point &p) { return Vector(std::get<0>(p), std::get<1>(p), std::get<2>(p)); }
 Point to(const Vector &v) { return {v.x(), v.y(), v.z()}; }
 
-std::shared_ptr<Texture> make_texture(int width, int height, Bytes pixels, bool holes) {
+render3d::Palette look_of(const espp::py_detail::Indexed::Colors &palette) {
+  return {.colors = palette.colors, .opacity = palette.opacity};
+}
+/// The same with other colors.
+std::shared_ptr<Texture> with_palette(const std::shared_ptr<Texture> &texture,
+                                      const py::buffer &palette) {
+  if (texture->indexed.palette == nullptr)
+    throw std::invalid_argument("it is a texture without a palette");
+  const Data data(palette);
+  auto other = std::make_shared<Texture>(*texture);
+  other->indexed.palette = espp::py_detail::palette_from(data.view(), other->look.bits);
+  other->look.palette = look_of(*other->indexed.palette);
+  return other;
+}
+std::shared_ptr<Texture> make_texture(int width, int height, Bytes pixels, bool holes,
+                                      const std::optional<Data> &palette, int bits) {
   const auto log2_of = [](int size) {
     int log2 = 0;
     while (log2 <= 8 && 1 << log2 != size)
@@ -120,6 +136,15 @@ std::shared_ptr<Texture> make_texture(int width, int height, Bytes pixels, bool 
   auto texture = std::make_shared<Texture>();
   texture->look.log2_width = log2_of(width);
   texture->look.log2_height = log2_of(height);
+  if (palette) {
+    texture->indexed =
+        espp::py_detail::indexed_from(width, height, pixels, palette->view(), bits, holes);
+    texture->look.indices = texture->indexed.indices->data();
+    texture->look.bits = static_cast<uint8_t>(bits);
+    texture->look.palette = look_of(*texture->indexed.palette);
+    return texture;
+  }
+  espp::py_detail::check_no_indices(bits);
   const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
   if (pixels.size() != 4 * count)
     throw std::invalid_argument(
@@ -282,13 +307,22 @@ void bind_render3d(py::module &m) {
   py::class_<Texture, std::shared_ptr<Texture>>(
       m, "Texture",
       "A picture to put on a mesh: a power of two pixels each way, up to 256, and it repeats.")
-      .def(py::init([](int width, int height, const py::buffer &pixels, bool holes) {
-             return make_texture(width, height, Data(pixels).view(), holes);
+      .def(py::init([](int width, int height, const py::buffer &pixels, bool holes,
+                       const std::optional<py::buffer> &palette, int bits) {
+             const Data data(pixels);
+             const auto colors = palette ? std::optional<Data>(*palette) : std::nullopt;
+             return make_texture(width, height, data.view(), holes, colors, bits);
            }),
            py::arg("width"), py::arg("height"), py::arg("pixels"), py::kw_only(),
-           py::arg("holes") = false,
+           py::arg("holes") = false, py::arg("palette") = py::none(), py::arg("bits") = 8,
            "pixels: red, green, blue and how opaque, a byte each, row by row, as png.decode() "
-           "gives them. holes: leave out those that are less than half opaque.")
+           "gives them. holes: leave out those that are less than half opaque. palette: up to 256 "
+           "colors, four such bytes for each, of which those are always left out; those that there "
+           "are not are black. Then pixels are the numbers of them, a byte each, or with bits=4 "
+           "and up to 16 colors two in a byte, the left one in its upper half, and without a gap "
+           "between the rows.")
+      .def("with_palette", &with_palette, py::arg("palette"),
+           "The same texture with other colors. It takes no pixels of its own.")
       .def_property_readonly("width", [](const Texture &t) { return t.look.width(); })
       .def_property_readonly("height", [](const Texture &t) { return t.look.height(); })
       .def("__repr__", [](const Texture &t) {

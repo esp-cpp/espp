@@ -795,6 +795,29 @@ TEST_CASE("tile maps show the tile that is there") {
   CHECK(seen > static_cast<size_t>(20 * kTimes));
 }
 
+TEST_CASE("a sheet with more tiles than a number can say") {
+  std::vector<uint16_t> pixels(256 * 256);
+  for (size_t i = 0; i < pixels.size(); i++)
+    pixels[i] = static_cast<uint16_t>(i + 1);
+  std::vector<uint8_t> tiles(256);
+  for (size_t i = 0; i < tiles.size(); i++)
+    tiles[i] = static_cast<uint8_t>(i);
+  Renderer renderer({.width = 256, .height = 1, .strip_height = 1});
+  for (const int width : {256, 128, 100}) {
+    CAPTURE(width);
+    renderer.begin();
+    CHECK(renderer.draw({.tiles = tiles,
+                         .columns = 256,
+                         .rows = 1,
+                         .sheet = {.pixels = pixels.data(), .width = width, .height = 256},
+                         .tile_width = 1,
+                         .tile_height = 1}));
+    const Picture picture = picture_of(renderer);
+    for (int x = 0; x < 256; x++)
+      CHECK(picture.at(x, 0) == x + 1);
+  }
+}
+
 TEST_CASE("a color that is left out, and what is half transparent") {
   // an image of all colors that there are in 64 x 64, over a gray background
   std::vector<uint16_t> pixels(64 * 64);
@@ -849,6 +872,286 @@ TEST_CASE("a color that is left out, and what is half transparent") {
   CHECK_FALSE(renderer.draw(image, frame_at(32, 32), {.opacity = 0}));
   CHECK_FALSE(renderer.draw(image, frame_at(32, 32), {.opacity = -1}));
   CHECK(renderer.draw(image, frame_at(32, 32), {.opacity = 7}));
+}
+
+namespace {
+/// An image with a palette, in memory of just the right size, and the colors of its pixels.
+struct Indexed {
+  std::vector<uint8_t> indices{};
+  std::vector<uint16_t> colors{};
+  std::vector<uint8_t> opacity{};
+  std::vector<uint8_t> index_of{}; ///< of each pixel
+  Image image{};
+
+  Indexed(Random &random, int width, int height, int bits)
+      : colors(size_t{1} << bits)
+      , index_of(static_cast<size_t>(width) * static_cast<size_t>(height)) {
+    std::generate(colors.begin(), colors.end(),
+                  [&] { return static_cast<uint16_t>(random.source()); });
+    std::generate(index_of.begin(), index_of.end(),
+                  [&] { return static_cast<uint8_t>(random.up_to((1 << bits) - 1)); });
+    const int stride = width + (random.one_in(2) ? random.up_to(5) : 0);
+    const auto first = static_cast<size_t>(random.one_in(2) ? random.up_to(5) : 0);
+    const size_t end =
+        first + static_cast<size_t>(stride) * static_cast<size_t>(height - 1) + size_t(width);
+    indices.resize(bits == 8 ? end : (end + 1) / 2);
+    std::generate(indices.begin(), indices.end(),
+                  [&] { return static_cast<uint8_t>(random.source()); });
+    for (int y = 0; y < height; y++)
+      for (int x = 0; x < width; x++) {
+        const size_t place = first + static_cast<size_t>(y * stride + x);
+        const uint8_t index = index_of[static_cast<size_t>(y * width + x)];
+        uint8_t &byte = indices[bits == 8 ? place : place / 2];
+        byte = static_cast<uint8_t>(bits == 8        ? index
+                                    : place % 2 == 0 ? (byte & 0x0f) | index << 4
+                                                     : (byte & 0xf0) | index);
+      }
+    image = {.width = width,
+             .height = height,
+             .stride = stride == width ? 0 : stride,
+             .indices = indices.data(),
+             .first = first,
+             .bits = bits,
+             .palette = {.colors = colors}};
+  }
+  /// The same picture without a palette.
+  std::vector<uint16_t> pixels() const {
+    std::vector<uint16_t> all(index_of.size());
+    std::transform(index_of.begin(), index_of.end(), all.begin(),
+                   [&](uint8_t index) { return colors[index]; });
+    return all;
+  }
+};
+/// Something with an image in it, anywhere and in any way: the same for the same seed.
+void draw_any(Renderer &renderer, const Image &image, uint32_t seed, float opacity) {
+  Random random(seed);
+  static constexpr std::array<uint8_t, 9> tiles{0, 1, 2, 3, 1, 0, 9, 1, 2};
+  const bool upright = random.one_in(2);
+  renderer.begin(upright ? Camera{}
+                         : Camera{.at = Vector(random.from(-9, 9), 3),
+                                  .on = Vector(random.from(-9, 40), random.from(-9, 40)),
+                                  .zoom = random.from(0.3f, 4),
+                                  .angle = random.from(-4, 4)});
+  if (random.one_in(2)) {
+    const Vector at(random.from(-9, 50), random.from(-9, 50));
+    renderer.draw(image, render2d::frame_at(at, upright ? 0 : random.from(-4, 4)),
+                  {.scale = random.one_in(4) ? random.from(0.5f, 3) : 1,
+                   .flip_x = random.one_in(2),
+                   .flip_y = random.one_in(2),
+                   .opacity = opacity});
+  } else {
+    renderer.draw({.tiles = tiles,
+                   .columns = 3,
+                   .rows = 3,
+                   .sheet = image,
+                   .tile_width = 1 + random.up_to(image.width - 1),
+                   .tile_height = 1 + random.up_to(image.height - 1),
+                   .repeat = random.one_in(2)},
+                  Vector(random.from(-20, 30), random.from(-20, 30)),
+                  {.scale = random.one_in(4) ? random.from(0.5f, 3) : 1, .opacity = opacity});
+  }
+}
+} // namespace
+
+TEST_CASE("an image with a palette is the same as one with those colors") {
+  Random random(21);
+  size_t seen = 0;
+  for (uint32_t run = 0; run < 400 * kTimes; run++) {
+    CAPTURE(run);
+    const int width = 1 + random.up_to(30), height = 1 + random.up_to(20),
+              bits = random.one_in(2) ? 4 : 8;
+    Indexed indexed(random, width, height, bits);
+    const float opacity = random.one_in(3) ? random.from(0.05f, 1) : 1;
+    // some colors are holes, which is one color for the image without a palette
+    constexpr uint16_t kHole = 0xf81f, kBackground = 0x8410;
+    std::replace(indexed.colors.begin(), indexed.colors.end(), kHole, uint16_t{0});
+    auto pixels = indexed.pixels();
+    Image other{.pixels = pixels.data(), .width = width, .height = height};
+    if (random.one_in(2)) {
+      const int most = 1 << bits;
+      indexed.opacity.resize(
+          static_cast<size_t>(random.one_in(3) ? most : 1 + random.up_to(most - 1)));
+      // (3 of 255 are too few to be seen, and 252 are as good as all)
+      std::generate(indexed.opacity.begin(), indexed.opacity.end(), [&] {
+        const int little = random.up_to(3);
+        return static_cast<uint8_t>(random.one_in(2) ? little : 255 - little);
+      });
+      indexed.image.palette.opacity = indexed.opacity;
+      for (size_t i = 0; i < pixels.size(); i++) {
+        const uint8_t index = indexed.index_of[i];
+        if (index < indexed.opacity.size() && indexed.opacity[index] < 128)
+          pixels[i] = kHole;
+      }
+      other.transparent = kHole;
+    }
+    Image image = indexed.image;
+    if (random.one_in(3)) { // a part of it
+      const int x = random.up_to(width - 1), y = random.up_to(height - 1);
+      const int part_width = 1 + random.up_to(width - x - 1),
+                part_height = 1 + random.up_to(height - y - 1);
+      image = image.part(x, y, part_width, part_height);
+      other = other.part(x, y, part_width, part_height);
+    }
+    REQUIRE(image.is_valid());
+    const Renderer::Config config{
+        .width = 50, .height = 40, .strip_height = 1 + random.up_to(40), .background = kBackground};
+    Renderer with(config), without(config);
+    draw_any(with, image, run, opacity);
+    draw_any(without, other, run, opacity);
+    CHECK(with.counts().drawn == without.counts().drawn);
+    const Picture picture = picture_of(with);
+    REQUIRE(picture == picture_of(without));
+    seen += picture == Picture(50, 40, kBackground) ? 0 : 1;
+  }
+  CHECK(seen > static_cast<size_t>(200 * kTimes));
+}
+
+TEST_CASE("each color of a palette can be more or less transparent") {
+  // The same picture as one image for each of the colors, with an opacity of its own
+  Random random(22);
+  for (uint32_t run = 0; run < 20 * kTimes; run++) {
+    CAPTURE(run);
+    const int width = 1 + random.up_to(20), height = 1 + random.up_to(20), bits = run % 2 ? 4 : 8;
+    Indexed indexed(random, width, height, bits);
+    // (few of them, as each takes a picture)
+    std::generate(indexed.index_of.begin(), indexed.index_of.end(),
+                  [&] { return static_cast<uint8_t>(random.up_to(15)); });
+    std::replace(indexed.colors.begin(), indexed.colors.end(), uint16_t{0xf81f}, uint16_t{0});
+    const size_t opacities = static_cast<size_t>(random.up_to(16));
+    for (size_t i = 0; i < opacities; i++)
+      indexed.opacity.push_back(static_cast<uint8_t>(random.up_to(255)));
+    std::vector<uint8_t> bytes((indexed.index_of.size() + (bits == 4 ? 1 : 0)) /
+                               (bits == 4 ? 2 : 1));
+    for (size_t i = 0; i < indexed.index_of.size(); i++) {
+      if (bits == 8)
+        bytes[i] = indexed.index_of[i];
+      else
+        bytes[i / 2] |= static_cast<uint8_t>(indexed.index_of[i] << (i % 2 == 0 ? 4 : 0));
+    }
+    const Image image{.width = width,
+                      .height = height,
+                      .indices = bytes.data(),
+                      .bits = bits,
+                      .palette = {.colors = indexed.colors, .opacity = indexed.opacity}};
+    const int of_all = random.one_in(2) ? 32 : 1 + random.up_to(31); // of 32
+    const Renderer::Config config{
+        .width = 40, .height = 40, .strip_height = 40, .background = std::nullopt};
+    Renderer with(config), without(config);
+    Picture picture(40, 40), expected(40, 40);
+    for (size_t i = 0; i < picture.pixels.size(); i++)
+      picture.pixels[i] = expected.pixels[i] = static_cast<uint16_t>(i * 40503);
+    draw_any(with, image, run, static_cast<float>(of_all) / 32);
+    CHECK(with.render(0, picture.pixels));
+    for (size_t color = 0; color < 16; color++) {
+      constexpr uint16_t kOther = 0xf81f; // (none of them is that: see above)
+      std::vector<uint16_t> pixels(indexed.index_of.size());
+      std::transform(
+          indexed.index_of.begin(), indexed.index_of.end(), pixels.begin(),
+          [&](uint8_t index) { return index == color ? indexed.colors[color] : kOther; });
+      const double of_this =
+          color < opacities ? std::round(indexed.opacity[color] * 32 / 255.0) : 32;
+      const double part = std::floor(of_this * of_all / 32 + 0.5);
+      draw_any(without,
+               {.pixels = pixels.data(), .width = width, .height = height, .transparent = kOther},
+               run, static_cast<float>(part / 32));
+      CHECK(without.render(0, expected.pixels));
+    }
+    CHECK(picture == expected);
+  }
+}
+
+TEST_CASE("a palette with other colors counts as a change") {
+  std::array<uint16_t, 256> colors{};
+  std::array<uint8_t, 256> opacity{};
+  opacity.fill(255);
+  const std::array<uint8_t, 64> indices{};
+  Image image{.width = 8, .height = 8, .indices = indices.data(), .palette = {.colors = colors}};
+  Renderer renderer({.width = 40, .height = 40, .strip_height = 40});
+  std::vector<uint16_t> buffer(renderer.strip_pixels());
+  const std::vector<uint8_t> tiles(4);
+  const auto changed = [&] {
+    renderer.begin();
+    REQUIRE(renderer.draw(image, frame_at(20, 20)));
+    REQUIRE(renderer.draw({.tiles = tiles,
+                           .columns = 2,
+                           .rows = 2,
+                           .sheet = image,
+                           .tile_width = 8,
+                           .tile_height = 8},
+                          Vector(20, 0)));
+    const bool has = renderer.has_changed(0);
+    CHECK(renderer.render(0, buffer));
+    return has;
+  };
+  for (const int bits : {8, 4}) {
+    CAPTURE(bits);
+    image.bits = bits;
+    CHECK(changed());
+    CHECK_FALSE(changed());
+    const size_t count = size_t{1} << bits;
+    for (const size_t which : {size_t{0}, size_t{1}, count / 2, count - 1}) {
+      CAPTURE(which);
+      colors[which]++;
+      CHECK(changed());
+      CHECK_FALSE(changed());
+    }
+    image.palette.opacity = std::span(opacity).first(3);
+    CHECK(changed());
+    CHECK_FALSE(changed());
+    for (const size_t which : {0, 1, 2}) {
+      CAPTURE(which);
+      opacity[which]--;
+      CHECK(changed());
+      CHECK_FALSE(changed());
+    }
+    opacity[3]--; // of which it does not know
+    CHECK_FALSE(changed());
+    image.palette.opacity = std::span(opacity).first(4);
+    CHECK(changed());
+    image.palette = {.colors = colors};
+    CHECK(changed());
+  }
+  colors[16]++; // which 4 bits cannot say
+  CHECK_FALSE(changed());
+  image.palette.opacity = opacity;
+  CHECK(changed());
+  opacity[16]--;
+  CHECK_FALSE(changed());
+  // the same colors twice in a picture, and only for one of them they are more transparent
+  const auto draw_both = [&](std::span<const uint8_t> other) {
+    renderer.begin();
+    image.palette.opacity = {};
+    REQUIRE(renderer.draw(image, frame_at(10, 10)));
+    image.palette.opacity = other;
+    REQUIRE(renderer.draw(image, frame_at(20, 20)));
+    const bool has = renderer.has_changed(0);
+    CHECK(renderer.render(0, buffer));
+    return has;
+  };
+  CHECK(draw_both(opacity));
+  CHECK_FALSE(draw_both(opacity));
+  opacity[2]--;
+  CHECK(draw_both(opacity));
+  CHECK(draw_both({}));
+  // more palettes than it remembers, of which one becomes another
+  std::vector<std::array<uint16_t, 16>> many(17);
+  const auto draw_many = [&] {
+    renderer.begin();
+    for (size_t i = 0; i < 2 * many.size(); i++) {
+      image.palette.colors = many[i % many.size()];
+      REQUIRE(renderer.draw(image, frame_at(static_cast<float>(i), 20)));
+    }
+    const bool has = renderer.has_changed(0);
+    CHECK(renderer.render(0, buffer));
+    return has;
+  };
+  CHECK(draw_many());
+  CHECK_FALSE(draw_many());
+  for (auto &palette : many) {
+    palette[5]++;
+    CHECK(draw_many());
+    CHECK_FALSE(draw_many());
+  }
 }
 
 TEST_CASE("text") {
@@ -1060,6 +1363,15 @@ TEST_CASE("each thing that is changed counts") {
   const std::vector<uint8_t> tiles(16), others(16);
   const Image image{.pixels = pixels.data(), .width = 32, .height = 32, .stride = 64};
   const TileMap map{.tiles = tiles, .columns = 4, .rows = 4, .sheet = image};
+  const std::vector<uint8_t> indices(64 * 64);
+  const std::vector<uint16_t> colors(256, 0x1234), other_colors(256, 0x1235);
+  const std::array<uint8_t, 3> some{255, 255, 255};
+  const std::span<const uint8_t> opacity(some);
+  const Image indexed{.width = 32,
+                      .height = 32,
+                      .stride = 64,
+                      .indices = indices.data(),
+                      .palette = {.colors = colors}};
   const Frame frame = frame_at(20, 20), turned = frame_at(20, 20, 0.5f);
   using collision::Ball2, collision::Box2;
   using Draw = std::function<void(Renderer &)>;
@@ -1112,6 +1424,19 @@ TEST_CASE("each thing that is changed counts") {
        tile(with(map, [](auto &v) { v.sheet.height = 40; }), {}, 1),
        tile(with(map, [](auto &v) { v.sheet.stride = 63; }), {}, 1),
        tile(with(map, [](auto &v) { v.sheet.transparent = 0; }), {}, 1)},
+      {draw(indexed, frame, render2d::Sprite{}), draw(indexed, turned, render2d::Sprite{}),
+       draw(with(indexed, [](auto &v) { v.indices++; }), frame, render2d::Sprite{}),
+       draw(with(indexed, [](auto &v) { v.first++; }), frame, render2d::Sprite{}),
+       draw(with(indexed, [](auto &v) { v.bits = 4; }), frame, render2d::Sprite{}),
+       draw(with(indexed, [](auto &v) { v.width = 30; }), frame, render2d::Sprite{}),
+       draw(with(indexed, [](auto &v) { v.stride = 63; }), frame, render2d::Sprite{}),
+       draw(with(indexed, [&](auto &v) { v.palette.colors = other_colors; }), frame,
+            render2d::Sprite{}),
+       draw(with(indexed, [&](auto &v) { v.palette.opacity = opacity; }), frame,
+            render2d::Sprite{}),
+       draw(with(indexed, [&](auto &v) { v.palette.opacity = opacity.first(2); }), frame,
+            render2d::Sprite{}),
+       draw(image, frame, render2d::Sprite{})},
       {draw(box, frame, paint), draw(box, frame_at(20.1f, 20), paint), draw(box, turned, paint),
        draw(with(box, [](auto &v) { v.half = Vector(5, 5.1f); }), frame, paint),
        draw(with(box, [](auto &v) { v.center = Vector(0, 0.1f); }), frame, paint),
@@ -1332,6 +1657,36 @@ TEST_CASE("sizes that make no sense") {
   CHECK_FALSE(image.part(-1, 0, 1, 1).is_valid());
   CHECK_FALSE(image.part(0, 0, 0, 1).is_valid());
   CHECK_FALSE(Image{.width = 64, .height = 64}.part(16, 0, 16, 16).is_valid());
+  // indices, and as many colors as they can say
+  const std::vector<uint8_t> indices(200);
+  const Image indexed{
+      .width = 20, .height = 10, .indices = indices.data(), .palette = {.colors = pixels}};
+  const auto with = [&](int bits, size_t colors) {
+    Image image = indexed;
+    image.bits = bits;
+    image.palette.colors = std::span(pixels).first(colors);
+    return image;
+  };
+  CHECK(with(8, 256).is_valid());
+  CHECK(with(8, 400).is_valid());
+  CHECK_FALSE(with(8, 255).is_valid());
+  CHECK_FALSE(renderer.draw(with(8, 255), frame_at(5, 5)));
+  CHECK(with(4, 16).is_valid());
+  CHECK_FALSE(with(4, 15).is_valid());
+  for (const int bits : {-1, 0, 1, 2, 3, 5, 7, 9, 16, 32})
+    CHECK_FALSE(with(bits, 400).is_valid());
+  CHECK(indexed.part(5, 5, 15, 5).first == 105);
+  CHECK(indexed.part(5, 5, 15, 5).indices == indices.data());
+  CHECK(indexed.part(5, 5, 10, 5).part(1, 1, 2, 2).first == 126);
+  CHECK_FALSE(indexed.part(5, 5, 16, 5).is_valid());
+  Image both = indexed; // its own pixels count
+  both.pixels = pixels.data();
+  both.palette = {};
+  CHECK(both.is_valid());
+  std::fill(pixels.begin(), pixels.end(), uint16_t{0x1234});
+  renderer.begin();
+  CHECK(renderer.draw(both, frame_at(10, 5)));
+  CHECK(picture_of(renderer).at(10, 5) == 0x1234);
 }
 
 TEST_CASE("odd numbers do no harm") {

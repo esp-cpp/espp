@@ -142,7 +142,9 @@ struct Renderer::Surface {
   float inverse_step{0};
   std::array<uint32_t, 3> shade_step{};
   uint16_t color{0}; ///< if it is not shaded; or the one of its texture that is left out
-  const uint16_t *texels{nullptr};
+  const uint16_t *colors{nullptr};
+  const uint8_t *indices{nullptr}, *opacity{nullptr};
+  uint32_t opacities{0};
   uint32_t u_mask{0}, v_mask{0};
   int log2_width{0};
   float u_step{0}, v_step{0};    ///< (where on the texture, times the inverse)
@@ -253,8 +255,24 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
   batch = {.look = textured ? Look::Textured : Look::Colored,
            .nearest = center.z() - r,
            .triangles = static_cast<uint32_t>(triangles_used_)};
-  if (textured)
-    batch.texture = *material.texture;
+  if (textured) {
+    const Texture &texture = *material.texture;
+    batch.log2_width = texture.log2_width;
+    batch.log2_height = texture.log2_height;
+    if (texture.texels != nullptr) {
+      batch.colors = texture.texels;
+      batch.transparent = texture.transparent.has_value();
+      batch.left_out = texture.transparent.value_or(0);
+    } else {
+      const auto &[colors, opacity] = texture.palette;
+      batch.bits = texture.bits;
+      batch.colors = colors.data();
+      batch.indices = texture.indices;
+      batch.opacity = opacity.data();
+      batch.opacities = static_cast<uint16_t>(std::min<size_t>(opacity.size(), 256));
+      batch.transparent = !opacity.empty();
+    }
+  }
   const Drawing drawing{.mesh = mesh,
                         .material = material,
                         .batch = &batch,
@@ -262,8 +280,8 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
                         .light = frame.turn_to_body(light_),
                         .textured = textured,
                         .colored = colored,
-                        .width = static_cast<float>(batch.texture.width()),
-                        .height = static_cast<float>(batch.texture.height()),
+                        .width = static_cast<float>(1 << batch.log2_width),
+                        .height = static_cast<float>(1 << batch.log2_height),
                         .first_point = points_used_};
   for (size_t i = 0; i < vertices; i++)
     points_[points_used_ + i] = project(corner(drawing, i), kFarBeside);
@@ -503,7 +521,8 @@ struct TexturedRun {
 
 /// Draw one, and go on to the pixel after it. (It is inlined, because at a call all the floats that
 /// are in registers go to memory and back, which takes longer than a short run does.)
-template <bool kShaded, bool kTransparent, typename Surface>
+/// @tparam kBits How many bits a pixel of the texture has: its color, or an index of 8 or 4.
+template <int kBits, bool kShaded, bool kTransparent, typename Surface>
 ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int count) {
 #if ESPP_RENDER3D_XTENSA
   if constexpr (!kTransparent) {
@@ -512,9 +531,10 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
     const int up = 32 - kFraction - surface.log2_width;
     uint32_t u = run.u << up;
     uint32_t a = static_cast<uint32_t>(count), b = static_cast<uint32_t>(surface.log2_width), c;
-    // (GCC counts on nothing in the shift amount register, and has no such loop round this one)
+    // (GCC counts on nothing in the shift amount register, and has no such loop round this one.
+    // What is loaded is there one instruction later, so where there is one it goes in between.)
     // clang-format off
-#define ESPP_RENDER3D_TEXEL                                                                        \
+#define ESPP_RENDER3D_PLACE                                                                        \
     "ssl    %[b]\n"                                                                                \
     "loopnez %[a], 2f\n"                                                                           \
     "l16ui  %[a], %[depth], 0\n"      /* is it nearer than what is there? */                       \
@@ -524,13 +544,43 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
     "bgeu   %[a], %[b], 1f\n"                                                                      \
     "srli   %[a], %[v], 10\n"                                                                      \
     "and    %[a], %[a], %[v_mask]\n"                                                               \
-    "add    %[c], %[c], %[a]\n"                                                                    \
-    "addx2  %[c], %[c], %[texels]\n"                                                               \
+    "add    %[c], %[c], %[a]\n"
+#define ESPP_RENDER3D_COLOR_16                                                                     \
+    "addx2  %[c], %[c], %[colors]\n"                                                               \
     "l16ui  %[c], %[c], 0\n"                                                                       \
     "s16i   %[b], %[depth], 0\n"
-#define ESPP_RENDER3D_NEXT                                                                         \
+#define ESPP_RENDER3D_COLOR_8                                                                      \
+    "add    %[c], %[c], %[indices]\n"                                                              \
+    "l8ui   %[c], %[c], 0\n"                                                                       \
+    "s16i   %[b], %[depth], 0\n"                                                                   \
+    "addx2  %[c], %[c], %[colors]\n"                                                               \
+    "l16ui  %[c], %[c], 0\n"
+#define ESPP_RENDER3D_COLOR_4         /* the left one of two is the upper half */                  \
+    "srli   %[a], %[c], 1\n"                                                                       \
+    "add    %[a], %[a], %[indices]\n"                                                              \
+    "l8ui   %[a], %[a], 0\n"                                                                       \
+    "s16i   %[b], %[depth], 0\n"                                                                   \
+    "extui  %[b], %[c], 0, 1\n"                                                                    \
+    "extui  %[c], %[a], 0, 4\n"                                                                    \
+    "extui  %[a], %[a], 4, 4\n"                                                                    \
+    "moveqz %[c], %[a], %[b]\n"                                                                    \
+    "addx2  %[c], %[c], %[colors]\n"                                                               \
+    "l16ui  %[c], %[c], 0\n"
+#define ESPP_RENDER3D_LIGHT           /* each channel times how bright, 1 to 32 */                 \
+    "slli   %[a], %[c], 16\n"                                                                      \
+    "add    %[c], %[c], %[a]\n"                                                                    \
+    "movi   %[a], 0x07e0f81f\n"                                                                    \
+    "extui  %[b], %[shade], 16, 16\n"                                                              \
+    "and    %[c], %[c], %[a]\n"                                                                    \
+    "mull   %[c], %[c], %[b]\n"                                                                    \
+    "srli   %[c], %[c], 5\n"                                                                       \
+    "and    %[c], %[c], %[a]\n"                                                                    \
+    "extui  %[a], %[c], 16, 16\n"                                                                  \
+    "add    %[c], %[c], %[a]\n"
+#define ESPP_RENDER3D_STORE                                                                        \
     "s16i   %[c], %[pixel], 0\n"                                                                   \
-    "1:\n"                                                                                         \
+    "1:\n"
+#define ESPP_RENDER3D_NEXT                                                                         \
     "add.s  %[inverse], %[inverse], %[inverse_step]\n"                                             \
     "add    %[u], %[u], %[u_step]\n"                                                               \
     "add    %[v], %[v], %[v_step]\n"                                                               \
@@ -541,53 +591,84 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
     [u] "+&r"(u), [v] "+&r"(run.v), [a] "+&r"(a), [b] "+&r"(b), [c] "=&r"(c)
 #define ESPP_RENDER3D_IN                                                                           \
     [inverse_step] "f"(surface.inverse_step), [u_step] "r"(run.u_step << up),                      \
-    [v_step] "r"(run.v_step), [v_mask] "r"(surface.v_mask), [texels] "r"(surface.texels)
-    if constexpr (kShaded) {
-      // each channel times how bright, 1 to 32
-      asm volatile(ESPP_RENDER3D_TEXEL
-                   "slli   %[a], %[c], 16\n"
-                   "add    %[c], %[c], %[a]\n"
-                   "movi   %[a], 0x07e0f81f\n"
-                   "extui  %[b], %[shade], 16, 16\n"
-                   "and    %[c], %[c], %[a]\n"
-                   "mull   %[c], %[c], %[b]\n"
-                   "srli   %[c], %[c], 5\n"
-                   "and    %[c], %[c], %[a]\n"
-                   "extui  %[a], %[c], 16, 16\n"
-                   "add    %[c], %[c], %[a]\n"
-                   ESPP_RENDER3D_NEXT
+    [v_step] "r"(run.v_step), [v_mask] "r"(surface.v_mask), [colors] "r"(surface.colors)
+#define ESPP_RENDER3D_INDEXED(COLOR)                                                               \
+    if constexpr (kShaded)                                                                         \
+      asm volatile(ESPP_RENDER3D_PLACE COLOR ESPP_RENDER3D_LIGHT ESPP_RENDER3D_STORE               \
+                   "rfr    %[a], %[shade_step]\n"                                                  \
+                   ESPP_RENDER3D_NEXT                                                              \
+                   "add    %[shade], %[shade], %[a]\n"                                             \
+                   "2:\n"                                                                          \
+                   : ESPP_RENDER3D_OUT, [shade] "+&r"(run.shade)                                   \
+                   : ESPP_RENDER3D_IN, [indices] "r"(surface.indices), [shade_step] "f"(shade_step)\
+                   : "memory");                                                                    \
+    else                                                                                           \
+      asm volatile(ESPP_RENDER3D_PLACE COLOR ESPP_RENDER3D_STORE ESPP_RENDER3D_NEXT                \
+                   "2:\n"                                                                          \
+                   : ESPP_RENDER3D_OUT                                                             \
+                   : ESPP_RENDER3D_IN, [indices] "r"(surface.indices)                              \
+                   : "memory")
+    if constexpr (kBits == 16 && kShaded) {
+      asm volatile(ESPP_RENDER3D_PLACE ESPP_RENDER3D_COLOR_16 ESPP_RENDER3D_LIGHT
+                   ESPP_RENDER3D_STORE ESPP_RENDER3D_NEXT
                    "add    %[shade], %[shade], %[shade_step]\n"
                    "2:\n"
                    : ESPP_RENDER3D_OUT, [shade] "+&r"(run.shade)
                    : ESPP_RENDER3D_IN, [shade_step] "r"(surface.shade_step[0])
                    : "memory");
-    } else {
-      asm volatile(ESPP_RENDER3D_TEXEL
-                   ESPP_RENDER3D_NEXT
+    } else if constexpr (kBits == 16) {
+      asm volatile(ESPP_RENDER3D_PLACE ESPP_RENDER3D_COLOR_16 ESPP_RENDER3D_STORE ESPP_RENDER3D_NEXT
                    "2:\n"
                    : ESPP_RENDER3D_OUT
                    : ESPP_RENDER3D_IN
                    : "memory");
+    } else {
+      // (The step of the light waits in a register for floats: there are 14 others, of which these
+      // loops would need all, and with a frame pointer there are only 13.)
+      const float shade_step = std::bit_cast<float>(surface.shade_step[0]);
+      if constexpr (kBits == 8) {
+        ESPP_RENDER3D_INDEXED(ESPP_RENDER3D_COLOR_8);
+      } else {
+        ESPP_RENDER3D_INDEXED(ESPP_RENDER3D_COLOR_4);
+      }
     }
-#undef ESPP_RENDER3D_TEXEL
+#undef ESPP_RENDER3D_PLACE
+#undef ESPP_RENDER3D_COLOR_16
+#undef ESPP_RENDER3D_COLOR_8
+#undef ESPP_RENDER3D_COLOR_4
+#undef ESPP_RENDER3D_LIGHT
+#undef ESPP_RENDER3D_STORE
 #undef ESPP_RENDER3D_NEXT
 #undef ESPP_RENDER3D_OUT
 #undef ESPP_RENDER3D_IN
+#undef ESPP_RENDER3D_INDEXED
     // clang-format on
     return;
   }
 #endif
   auto [pixel, depth, inverse, shade, u, v, u_step, v_step] = run;
-  const uint16_t *const texels = surface.texels;
+  const uint16_t *const colors = surface.colors;
+  const uint8_t *const indices = surface.indices, *const opacity = surface.opacity;
   const uint32_t u_mask = surface.u_mask, v_mask = surface.v_mask;
-  const uint32_t left_out = surface.color;
+  const uint32_t left_out = surface.color, opacities = surface.opacities;
   const uint16_t *const end = depth + count;
   do {
     const auto far_off = static_cast<uint16_t>(bits(inverse) >> kDepthShift);
     if (far_off > *depth) {
       only_now(u);
-      const uint32_t texel = texels[((v >> kFraction) & v_mask) | ((u >> kFraction) & u_mask)];
-      if (!kTransparent || texel != left_out) {
+      uint32_t place = ((v >> kFraction) & v_mask) | ((u >> kFraction) & u_mask);
+      bool is_there = true;
+      if constexpr (kBits < 16) {
+        if constexpr (kBits == 8)
+          place = indices[place];
+        else // the left one of two is the upper half
+          place = place % 2 == 0 ? indices[place / 2] >> 4 : indices[place / 2] & 15;
+        is_there = !kTransparent || place >= opacities || opacity[place] >= 128;
+      }
+      const uint32_t texel = colors[place];
+      if constexpr (kBits == 16)
+        is_there = !kTransparent || texel != left_out;
+      if (is_there) {
         *depth = far_off;
         if constexpr (kShaded) { // each channel times how bright, 1 to 32
           const uint32_t apart = (texel | texel << 16) & 0x07e0f81fU;
@@ -612,7 +693,7 @@ ESPP_RENDER3D_INLINE void draw_run(const Surface &surface, TexturedRun &run, int
 }
 } // namespace
 
-template <bool kShaded, bool kTransparent>
+template <int kBits, bool kShaded, bool kTransparent>
 void Renderer::draw_textured(const Surface &surface, const Start &start, int left) {
   TexturedRun run{.pixel = start.pixel, .depth = start.depth, .shade = start.shade[0]};
   float inverse = start.inverse, u_over = start.u, v_over = start.v;
@@ -644,7 +725,7 @@ void Renderer::draw_textured(const Surface &surface, const Start &start, int lef
     run.v = static_cast<uint32_t>(v_here);
     run.u_step = step(u_here, u_there);
     run.v_step = step(v_here, v_there);
-    draw_run<kShaded, kTransparent>(surface, run, count);
+    draw_run<kBits, kShaded, kTransparent>(surface, run, count);
     inverse = next;
     u_here = u_there;
     v_here = v_there;
@@ -700,13 +781,14 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   Surface surface{.inverse_step = inverse.right, .furthest = furthest, .nearest = nearest};
   Slope u{}, v{};
   if (textured) {
-    const Texture &texture = batch.texture;
-    surface.texels = texture.texels;
-    surface.log2_width = texture.log2_width;
-    surface.u_mask = (1U << texture.log2_width) - 1;
-    surface.v_mask = ((1U << texture.log2_height) - 1) << texture.log2_width;
-    if (texture.transparent)
-      surface.color = *texture.transparent;
+    surface.colors = batch.colors;
+    surface.indices = batch.indices;
+    surface.opacity = batch.opacity;
+    surface.opacities = batch.opacities;
+    surface.color = batch.left_out;
+    surface.log2_width = batch.log2_width;
+    surface.u_mask = (1U << batch.log2_width) - 1;
+    surface.v_mask = ((1U << batch.log2_height) - 1) << batch.log2_width;
     // whole textures further on it is the same, so begin near 0
     const auto from = [](float low, int log2) {
       const auto size = static_cast<float>(1 << log2);
@@ -716,10 +798,10 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
       const auto whole = static_cast<float>(static_cast<int>(sizes)); // toward 0
       return size * (whole > sizes ? whole - 1 : whole);
     };
-    const float u0 = from(std::min({a->u, b->u, c->u}), texture.log2_width);
-    const float v0 = from(std::min({a->v, b->v, c->v}), texture.log2_height);
+    const float u0 = from(std::min({a->u, b->u, c->u}), batch.log2_width);
+    const float v0 = from(std::min({a->v, b->v, c->v}), batch.log2_height);
     constexpr auto kU = static_cast<float>(1 << kFraction);
-    const float kV = static_cast<float>(1 << (kFraction + texture.log2_width));
+    const float kV = static_cast<float>(1 << (kFraction + batch.log2_width));
     const auto part = [](float value, float first, float fixed) {
       return std::min((value - first) * fixed, kMostFixed);
     };
@@ -751,13 +833,19 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     }
   }
 
-  const bool transparent = textured && batch.texture.transparent.has_value();
-  void (*const draw_line)(const Surface &, const Start &, int) =
-      textured ? (transparent ? (shaded ? &Renderer::draw_textured<true, true>
-                                        : &Renderer::draw_textured<false, true>)
-                              : (shaded ? &Renderer::draw_textured<true, false>
-                                        : &Renderer::draw_textured<false, false>))
-               : (shaded ? &Renderer::draw_colored<true> : &Renderer::draw_colored<false>);
+  using DrawLine = void (*)(const Surface &, const Start &, int);
+  const auto textured_line = [&]<int kBits>(std::integral_constant<int, kBits>) -> DrawLine {
+    if (batch.transparent)
+      return shaded ? &Renderer::draw_textured<kBits, true, true>
+                    : &Renderer::draw_textured<kBits, false, true>;
+    return shaded ? &Renderer::draw_textured<kBits, true, false>
+                  : &Renderer::draw_textured<kBits, false, false>;
+  };
+  DrawLine draw_line = shaded ? &Renderer::draw_colored<true> : &Renderer::draw_colored<false>;
+  if (textured)
+    draw_line = batch.bits == 16  ? textured_line(std::integral_constant<int, 16>{})
+                : batch.bits == 8 ? textured_line(std::integral_constant<int, 8>{})
+                                  : textured_line(std::integral_constant<int, 4>{});
 
   // The edges: where each is on a line comes from its upper end alone, so two triangles that
   // share one leave no gap and do not overlap.

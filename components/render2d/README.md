@@ -15,6 +15,7 @@ which of them nothing has changed, so that those need neither be made nor sent.
 - [Render2D Component](#render2d-component)
   - [A picture](#a-picture)
   - [What there is to draw](#what-there-is-to-draw)
+  - [Images with a palette](#images-with-a-palette)
   - [Where it is](#where-it-is)
   - [On a display](#on-a-display)
   - [Over a 3D picture](#over-a-3d-picture)
@@ -56,9 +57,9 @@ What does not fit is left out, and `counts()` tells.
 
 ## What there is to draw
 
-- **`Image`**: a picture of any size, RGB565, such as a `constexpr` array in flash. One color can be left
-  out. `part()` is one of many on a sheet. A `Sprite` says how it is drawn: scaled, flipped, half
-  transparent.
+- **`Image`**: a picture of any size, RGB565 or with [a palette](#images-with-a-palette), such as a
+  `constexpr` array in flash. One color can be left out. `part()` is one of many on a sheet. A `Sprite` says
+  how it is drawn: scaled, flipped, half transparent.
 - **`TileMap`**: a large picture made of small ones, for the ground of a game. The map has one byte for
   each tile. It can go on for ever each way, and several of them can lie over each other.
 - **Shapes** of the [`collision`](../collision) component: `Ball2`, `Capsule2`, `Box2` and `Hull2`, a polygon
@@ -67,6 +68,47 @@ What does not fit is left out, and `counts()` tells.
   that is 1 wide is sharp along y = 10.5, and half in each of two rows along y = 10.)
 - **Text** in a small font of 6 x 8 pixels with all of ASCII, 1, 2, 3 or more times as large. A `Font` of your
   own can be up to 8 pixels wide.
+
+## Images with a palette
+
+The pixels of an image can be the numbers of colors in a `Palette`. They take a half of the memory with 8 bits
+for each, which can say 256 colors, and a quarter with 4 bits and 16 colors:
+
+```cpp
+// A bottle of 8 x 8 pixels, two in a byte, the left one in its upper half: 32 bytes, and not 128
+constexpr std::array<uint8_t, 32> kBottle{0x00, 0x03, 0x30, 0x00,  //
+                                          0x00, 0x02, 0x20, 0x00,  //
+                                          0x00, 0x20, 0x02, 0x00,  //
+                                          0x02, 0x00, 0x00, 0x20,  //
+                                          0x21, 0x14, 0x11, 0x12,  //
+                                          0x21, 0x41, 0x11, 0x12,  //
+                                          0x21, 0x11, 0x11, 0x12,  //
+                                          0x02, 0x22, 0x22, 0x20};
+// nothing, what is in it, glass, cork and a shine
+constexpr uint16_t kGlass = rgb565(170, 200, 210), kCork = rgb565(170, 110, 60);
+constexpr std::array<uint16_t, 16> kRed{0, rgb565(220, 50, 60), kGlass, kCork, 0xffff},
+    kGreen{0, rgb565(60, 180, 80), kGlass, kCork, 0xffff};
+constexpr std::array<uint8_t, 1> kFirstIsClear{0};
+
+Image bottle{.width = 8,
+             .height = 8,
+             .indices = kBottle.data(),
+             .bits = 4,
+             .palette = {.colors = kRed, .opacity = kFirstIsClear}};
+renderer.draw(bottle, frame_at(Vector(60, 100)), {.scale = 8});
+bottle.palette.colors = kGreen; // the same one with something else in it
+renderer.draw(bottle, frame_at(Vector(140, 100)), {.scale = 8});
+```
+
+- **As many colors as the bits can say:** 256, or 16 with 4 bits. With fewer the image is not drawn, as an
+  index could be of one that there is not. Those that no pixel has can be anything.
+- **Each color can be more or less transparent,** for glass, smoke or a soft edge. `opacity` says it for the
+  first of them, from 0 to 255, and those after them are opaque. An image takes less time without it.
+- **Other colors** need no other pixels. They can be in another palette, or be written into the same one:
+  `has_changed()` looks at them. So all that has one flashes, or it gets dark, or water flows. Write them
+  before `begin()`, and not between `draw()` and the last `render()` of a picture.
+- **Up to 8 palettes** in a picture take next to no time to look at. With more than that by turns it may look
+  at all of the colors for each image, which takes some 10 μs for 256 of them.
 
 ## Where it is
 
@@ -118,8 +160,8 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 - **Two buffers**, as `write_lcd_lines()` returns while the last region is still being sent. With one, the next
   strip would be drawn over it.
 - **In internal memory.** A `std::vector` of more than 16 KB may be in external memory, which is slower.
-- **`forget()`** when the pixels of an image have changed, or the numbers of a tile map: `has_changed()` compares
-  what `draw()` was told. When something else has drawn on the display, or it was off, call that of the
+- **`forget()`** when the pixels of an image have changed, or its indices, or the numbers of a tile map:
+  `has_changed()` compares what `draw()` was told, and the colors of palettes. When something else has drawn on the display, or it was off, call that of the
   renderer **and** that of the `DirtyRegions`.
 
 (`dirty_regions` is a component of its own: add `espp/dirty_regions` to your project for it.)
@@ -144,20 +186,30 @@ the next begins.
 | What there is to see | time |
 |---|---|
 | a tile map all over the picture, tiles of 16 x 16 | 3.6 ms |
-| the same, turned or zoomed | 9.0 ms |
-| 100 images of 32 x 32 | 3.4 ms |
+| the same, turned or zoomed | 9.3 ms |
+| 100 images of 32 x 32, of which one color is left out | 3.3 ms |
 | the same, turned | 11.2 ms |
 | 100 balls of 16 x 16 | 5.9 ms |
 | 100 boxes of 30 x 20, turned | 16.4 ms |
 | a text of 100 letters | 0.9 ms |
 | the picture above | 4.8 ms |
 
+And what a palette adds to that:
+
+| What there is to see | RGB565 | 8 bits | 4 bits |
+|---|---|---|---|
+| a tile map all over the picture, tiles of 16 x 16 | 3.6 ms | 4.7 ms | 5.6 ms |
+| the same, turned or zoomed | 9.3 ms | 9.6 ms | 11.2 ms |
+| 100 images of 32 x 32 | 2.2 ms | 3.8 ms | 4.7 ms |
+| the same, and one color is left out | 3.3 ms | 6.2 ms | 6.6 ms |
+| and turned as well | 11.2 ms | 15.6 ms | 18.1 ms |
+
 A tile map that covers everything needs no background: `std::nullopt` saves 0.3 ms. Images and tile maps that
 are upright take only whole numbers for each pixel. Turned ones and the edges of shapes take some floating
 point for each line, so they are slower on a chip without a unit for that, such as an ESP32-C3.
 
 **Memory:** the buffer of a strip, 15 KB with 24 lines, a second one to have one on its way to the display,
-and 112 bytes for each thing there is room for (`Config::max_things`). `render()` takes less than 2 KB of stack. **Flash:** 16 KB, with the font.
+and 112 bytes for each thing there is room for (`Config::max_things`). `render()` takes less than 2 KB of stack. **Flash:** 20 KB, with the font.
 
 ## What it does not do
 
@@ -165,8 +217,7 @@ and 112 bytes for each thing there is room for (`Config::max_things`). `render()
   steps. Shapes have smooth edges. For a ground take a tile map and not many images side by side: when they are
   turned or zoomed a pixel or a line of them may be missing between two now and then.
 - **Text is always upright,** and in one size of the font or a multiple of it.
-- **No outlines** of balls and boxes: draw a smaller one on top. No clipping to a part of the picture, and no
-  other colors for an image.
+- **No outlines** of balls and boxes: draw a smaller one on top. No clipping to a part of the picture.
 - **It loads no files.** The [`png`](../png) component reads pictures.
 - **Only RGB565,** and what is half transparent has 32 steps.
 
@@ -192,7 +243,8 @@ with open("picture.ppm", "wb") as file:
 ```
 
 - **`Image`** takes pixels of four bytes, as `png.decode()` gives them. With `holes=True` those that are less
-  than half opaque are left out.
+  than half opaque are left out. With `palette=` they are the numbers of its colors, which have four bytes each
+  (there can be fewer than its bits can say), and `with_palette()` is the same image in other colors.
 - **`picture()`** gives all of it with a byte for each color, and `render()` one strip as a microcontroller has it.
 - **Over a 3D picture:** make the renderer with `background=None`, and give `picture()` or `render()` that of a
   `render3d.Renderer`.

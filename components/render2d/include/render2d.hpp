@@ -168,10 +168,11 @@ public:
 
   /// @brief Whether anything in a strip is not as it was when that was rendered the last time.
   ///
-  /// It compares what draw() was told, and does not know of anything else. So call forget() when
-  /// the pixels of an image have changed, or the numbers of a tile map, and when a strip that was
-  /// rendered did not get to the display, or that was off. And without a background it says nothing
-  /// of what is below: when that changes too, render every strip.
+  /// It compares what draw() was told, and the colors of palettes, and does not know of anything
+  /// else. So call forget() when the pixels of an image have changed, or its indices, or the
+  /// numbers of a tile map, and when a strip that was rendered did not get to the display, or that
+  /// was off. And without a background it says nothing of what is below: when that changes too,
+  /// render every strip.
   /// @param strip Which one, from 0 at the top.
   /// @return Whether it has to be rendered. Not if there is no such strip.
   bool has_changed(size_t strip) const { return strip < strips() && now_[strip] != shown_[strip]; }
@@ -201,16 +202,15 @@ private:
   struct Hash;
 
   Thing *put(const Around &around, float opacity);
+  void add_to(Hash &hash, const Image &image);
   void done(const Thing &thing, const Hash &hash);
   static bool place(const Vector &middle, const Vector &along, float width, float height,
                     float scale_x, float scale_y, float reach, Placed &placed, Around &around);
   bool draw_corners(std::span<const Vector> corners, float radius, const Frame &frame,
                     const Paint &paint);
 
-  static void draw_image(const Thing &thing, const Image &image, const Placed &placed,
-                         const Strip &strip);
-  static void draw_tiles(const Thing &thing, const TileMap &map, const Placed &placed,
-                         const Strip &strip);
+  static void draw_image(const Thing &thing, const Picture &picture, const Strip &strip);
+  static void draw_tiles(const Thing &thing, const Tiles &map, const Strip &strip);
   void draw_shape(const Thing &thing, const Strip &strip) const;
   template <typename Shape>
   static void draw_outline(const Shape &outline, const Thing &thing, uint16_t color,
@@ -224,6 +224,13 @@ private:
   std::unique_ptr<char[]> letters_;
   std::unique_ptr<uint64_t[]> now_;   ///< what is in each strip, as a number
   std::unique_ptr<uint64_t[]> shown_; ///< and what was in it when it was rendered
+  /// The palettes that were drawn last in this picture, and what is in them, as a number.
+  struct Known {
+    Palette palette{};
+    uint64_t sum{0};
+  };
+  std::array<Known, 8> known_{};
+  size_t next_known_{0};
   size_t things_used_{0}, corners_used_{0}, letters_used_{0};
   Counts counts_{};
 

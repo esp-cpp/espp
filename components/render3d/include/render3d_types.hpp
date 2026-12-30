@@ -103,24 +103,48 @@ constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
   return static_cast<uint16_t>((red >> 3) << 11 | (green >> 2) << 5 | blue >> 3);
 }
 
+/// @brief The colors of a texture whose pixels are only the numbers of them.
+///
+/// It looks at them, so they can be in flash, and have to stay where they are.
+struct Palette {
+  std::span<const uint16_t> colors{}; ///< RGB565: 256 of them, or 16 with Texture::bits of 4
+  /// How opaque the first of them are, 0 to 255: those that are less than 128 are left out. The
+  /// colors for which there is none are opaque, so those with holes are best the first ones.
+  std::span<const uint8_t> opacity{};
+};
+
 /// @brief A picture to put on a mesh. Its width and height are powers of two, up to 256 each, and
 ///        it repeats beyond its edges.
 ///
 /// The pixels stay where they are, such as in flash. In one triangle a texture of 256 x 256 may
 /// repeat up to 15 times, and a smaller one more often: beyond that it is wrong.
+///
+/// They are either `texels`, or `indices` with a `palette`, which take a half or a quarter of the
+/// memory.
 struct Texture {
   const uint16_t *texels{nullptr}; ///< RGB565, row by row from the top
   uint8_t log2_width{0};           ///< 6 for 64 pixels
   uint8_t log2_height{0};          ///< 6 for 64 pixels
-  /// Pixels of this color are left out: for a leaf, a fence, or a sprite.
+  /// Those of `texels` that have this color are left out: for a leaf, a fence, or a sprite.
   std::optional<uint16_t> transparent{};
+  /// Which color of the palette each pixel has, row by row from the top. It counts where there are
+  /// no `texels`.
+  const uint8_t *indices{nullptr};
+  /// How many bits each of `indices` has: 8, or 4. With 4 there are two pixels in a byte, the left
+  /// one in its upper half.
+  uint8_t bits{8};
+  Palette palette{}; ///< the colors of `indices`, all that such a number can say
 
   /// @brief How wide it is, pixels.
   int width() const { return 1 << log2_width; }
   /// @brief How high it is, pixels.
   int height() const { return 1 << log2_height; }
-  /// @brief Whether there are pixels, and not too many each way.
-  bool is_valid() const { return texels != nullptr && log2_width <= 8 && log2_height <= 8; }
+  /// @brief Whether there are pixels, and not too many each way, and a color for each number.
+  bool is_valid() const {
+    const bool indexed = indices != nullptr && (bits == 4 || bits == 8) &&
+                         palette.colors.size() >= size_t(1) << bits;
+    return (texels != nullptr || indexed) && log2_width <= 8 && log2_height <= 8;
+  }
 };
 
 /// @brief A corner of a mesh.

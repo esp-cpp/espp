@@ -36,21 +36,46 @@ constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
   return static_cast<uint16_t>((red >> 3) << 11 | (green >> 2) << 5 | blue >> 3);
 }
 
+/// @brief The colors of an image whose pixels are only the numbers of them.
+///
+/// It looks at them, so they can be in flash, and have to stay where they are. They may be others
+/// in the next picture, also in the same place, as Renderer::has_changed() looks at them. But from
+/// draw() until the last strip of a picture is rendered they have to stay as they are.
+struct Palette {
+  std::span<const uint16_t> colors{}; ///< RGB565: 256 of them, or 16 with Image::bits of 4
+  /// How opaque the first of them are, from 0, not to be seen, to 255. The colors for which there
+  /// is none are opaque, so those that are not are best the first ones.
+  std::span<const uint8_t> opacity{};
+};
+
 /// @brief A picture of any size. The pixels stay where they are, such as in flash.
+///
+/// They are either `pixels`, or `indices` with a `palette`, which take a half or a quarter of the
+/// memory, and can be more or less transparent.
 struct Image {
   const uint16_t *pixels{nullptr}; ///< RGB565, line by line from the top
   int width{0};                    ///< pixels, up to 32767
   int height{0};                   ///< pixels, up to 32767
   int stride{0}; ///< pixels from one line to the next, or 0 if there are none between
-  /// Pixels of this color are left out.
+  /// Those of `pixels` that have this color are left out.
   std::optional<uint16_t> transparent{};
+  /// Which color of the palette each pixel has, line by line from the top. It counts where there
+  /// are no `pixels`.
+  const uint8_t *indices{nullptr};
+  size_t first{0}; ///< how many others there are in `indices` before the first one
+  /// How many bits each of `indices` has: 8, or 4. With 4 there are two pixels in a byte, the left
+  /// one in its upper half, and a line can begin with either.
+  int bits{8};
+  Palette palette{}; ///< the colors of `indices`, all that such a number can say
 
   /// @brief How many pixels it is from one line to the next.
   constexpr int line() const { return stride != 0 ? stride : width; }
-  /// @brief Whether there are pixels, and not too many.
+  /// @brief Whether there are pixels, and not too many, and a color for each number.
   constexpr bool is_valid() const {
-    return pixels != nullptr && width > 0 && height > 0 && width < 32768 && height < 32768 &&
-           line() >= width;
+    const bool indexed = indices != nullptr && (bits == 4 || bits == 8) &&
+                         palette.colors.size() >= size_t{1} << bits;
+    return (pixels != nullptr || indexed) && width > 0 && height > 0 && width < 32768 &&
+           height < 32768 && line() >= width;
   }
   /// @brief A part of it, such as one of the many pictures on a sheet.
   /// @param x Its first column.
@@ -62,11 +87,16 @@ struct Image {
     if (!is_valid() || x < 0 || y < 0 || part_width < 1 || part_height < 1 ||
         part_width > width - x || part_height > height - y)
       return {};
-    return {.pixels = pixels + static_cast<ptrdiff_t>(y) * line() + x,
-            .width = part_width,
-            .height = part_height,
-            .stride = line(),
-            .transparent = transparent};
+    const ptrdiff_t place = static_cast<ptrdiff_t>(y) * line() + x;
+    Image image = *this;
+    if (pixels != nullptr)
+      image.pixels += place;
+    else
+      image.first += static_cast<size_t>(place);
+    image.width = part_width;
+    image.height = part_height;
+    image.stride = line();
+    return image;
   }
 };
 
