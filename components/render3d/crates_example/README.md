@@ -6,10 +6,11 @@ A room full of crates and balls on an ESP32-S3-BOX-3 or an ESP32-S3-BOX.
 - **Drag a crate or a ball**, and it goes with your finger and pushes away what is in its way. Let
   go of it, and it falls, or flies on if you swing it. While you hold it, it is bright all over.
 - **Touch beside them**, and a ball flies in.
-- **The round button** below the display switches gravity off, and on again, and so does the boot
-  button.
+- **The round button** below the display switches gravity off, and on again.
+- **The boot button** switches the light off, and on again. In the dark the balls glow, each in its color, and
+  shine on what they roll past.
 
-![The room, tilted to the right](./picture.png)
+![The room, tilted to the right](./picture.png) ![In the dark, tilted to the left](./dark.png)
 
 What makes it:
 
@@ -23,6 +24,8 @@ What makes it:
   as well.
 - `room.hpp` is what there is in the room, what it looks like, and what a finger does. What you hold
   stays as far away as it was, or comes nearer where it would be in the floor or in a wall.
+- In the dark each ball is a `render3d::Lamp`. The walls are of 8 x 8 squares then, as light is worked out at the
+  corners of triangles.
 - [dirty_regions](../../dirty_regions/README.md) finds out which parts of a strip are not as they were, and
   only those are sent.
 - The [ESP-BOX](../../esp-box/README.md)'s motion sensor says where down is.
@@ -65,6 +68,9 @@ there would be no more than 30 a second. From one picture to the next only a par
 changes though: 20 % while everything tumbles, and nothing once it lies still. So
 [dirty_regions](../../dirty_regions/README.md) compares each strip with checksums of what was
 there before, and only the parts that changed are sent. Then it is 60 to 85 pictures a second.
+
+In the dark it is 27 to 30 while a ball rolls: its light goes over most of the room, so most of the picture has to be
+sent, and the walls are of more triangles, on which the light has a color.
 
 While one picture is made the simulation already works on the next one. It takes about 5 ms
 when nothing lies still, with 14 things and 70 contacts. To find out what a finger points at takes

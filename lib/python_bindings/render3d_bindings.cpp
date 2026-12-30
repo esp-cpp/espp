@@ -3,8 +3,8 @@
 // (std::span), which in python has to be copied or kept alive.
 //
 // Exposes
-//   espp.render3d: Renderer, Camera, Mesh, Texture, Counts, rgb565(), and make_box(), make_ball(),
-//                  make_capsule(), make_floor(), make_shape()
+//   espp.render3d: Renderer, Camera, Lamp, Mesh, Texture, Counts, rgb565(), and make_box(),
+//                  make_ball(), make_capsule(), make_floor(), make_shape()
 //   espp.gltf:     Model, Part, Counts, load(), load_file()
 //   espp.png:      Info, info(), decode(), decode_indices()
 //
@@ -83,6 +83,7 @@ struct Mesh {
 struct Renderer {
   render3d::Renderer renderer;
   std::vector<std::shared_ptr<const void>> kept{};
+  std::vector<render3d::Lamp> lamps{};
   /// Strips are made without python's lock, so another thread could begin the next picture
   /// meanwhile: begin() and draw() have to wait for this one. Who has this one must never wait for
   /// python's, or two threads would wait for each other: see to_change().
@@ -304,6 +305,33 @@ void bind_render3d(py::module &m) {
   m.def("rgb565", &render3d::rgb565, py::arg("red"), py::arg("green"), py::arg("blue"),
         "A color as displays take it: 5 bits of red, 6 of green and 5 of blue. Each is 0 to 255.");
 
+  using render3d::Lamp;
+  py::class_<Lamp>(m, "Lamp",
+                   "A light at a place, such as a lamp or a fire: all round it, and less the "
+                   "further away something is.")
+      .def(py::init([](const Point &position, float reach, uint16_t color, float brightness) {
+             if (!(reach > 0) || !(brightness >= 0))
+               throw std::invalid_argument(
+                   "a lamp reaches further than 0, and is no less bright than that");
+             return Lamp{.position = from(position),
+                         .reach = reach,
+                         .color = color,
+                         .brightness = brightness};
+           }),
+           py::arg("position"), py::kw_only(), py::arg("reach") = 3.0f,
+           py::arg("color") = uint16_t(0xffff), py::arg("brightness") = 1.0f,
+           "reach: from there on there is nothing of it. color: as rgb565() makes it. brightness: "
+           "next to it, 1 as the light, or more. What is near one has to be of triangles that are "
+           "not much larger than it reaches, as it is worked out at their corners.")
+      .def_property_readonly("position", [](const Lamp &lamp) { return to(lamp.position); })
+      .def_readonly("reach", &Lamp::reach)
+      .def_readonly("color", &Lamp::color)
+      .def_readonly("brightness", &Lamp::brightness)
+      .def("__repr__", [](const Lamp &lamp) {
+        return fmt::format("<render3d.Lamp: at ({:g}, {:g}, {:g}), reaches {:g}>",
+                           lamp.position.x(), lamp.position.y(), lamp.position.z(), lamp.reach);
+      });
+
   py::class_<Texture, std::shared_ptr<Texture>>(
       m, "Texture",
       "A picture to put on a mesh: a power of two pixels each way, up to 256, and it repeats.")
@@ -481,16 +509,25 @@ void bind_render3d(py::module &m) {
            "gives the high byte of a pixel first, as most displays want it.")
       .def(
           "begin",
-          [](Renderer &r, const render3d::Camera &camera, const Point &light, float ambient) {
+          [](Renderer &r, const render3d::Camera &camera, const Point &light, float ambient,
+             uint16_t light_color, uint16_t ambient_color, std::vector<render3d::Lamp> lamps) {
             const auto lock = to_change(r);
-            r.renderer.begin(camera, {.direction = from(light), .ambient = ambient});
+            r.lamps = std::move(lamps);
+            r.renderer.begin(camera,
+                             {.direction = from(light),
+                              .ambient = ambient,
+                              .color = light_color,
+                              .ambient_color = ambient_color},
+                             r.lamps);
             r.kept.clear();
           },
           py::arg("camera").none(false), py::kw_only(), py::arg("light") = Point{0.4f, 0.8f, 0.45f},
-          py::arg("ambient") = 0.35f,
+          py::arg("ambient") = 0.35f, py::arg("light_color") = uint16_t(0xffff),
+          py::arg("ambient_color") = uint16_t(0xffff),
+          py::arg("lamps") = std::vector<render3d::Lamp>{},
           "Begin a new picture. light: toward the light. ambient: how bright what it does not "
-          "reach "
-          "is, 0 to 1.")
+          "reach is, 0 to 1. light_color, ambient_color: of both, as rgb565() makes them. lamps: "
+          "any number of Lamp, of which the first eight that reach a mesh count for it.")
       .def(
           "draw",
           [](Renderer &r, const Mesh &mesh, const std::optional<Frame> &frame,

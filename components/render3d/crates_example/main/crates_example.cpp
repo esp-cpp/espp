@@ -55,8 +55,8 @@ extern "C" void app_main(void) {
   const render3d::Renderer::Config config{.width = kWidth,
                                           .height = kHeight,
                                           .strip_height = kStripHeight,
-                                          .max_vertices = 1200,
-                                          .max_triangles = 1000,
+                                          .max_vertices = 1400,
+                                          .max_triangles = 1100,
                                           .max_meshes = 24,
                                           .background = std::nullopt}; // there is a wall everywhere
   const size_t needed = render3d::Renderer::memory_needed(config);
@@ -80,7 +80,8 @@ extern "C" void app_main(void) {
   static crates::Room room;
   std::atomic<uint32_t> finger{0};  // x and y of where one is on the display, or 0
   std::atomic<uint32_t> touched{0}; // and of where it came down, until that is seen to
-  std::atomic<bool> pressed{false}; // the button below the display, or the boot button
+  std::atomic<bool> pressed{false}; // the button below the display
+  std::atomic<bool> boot_pressed{false};
   if (!box.initialize_touch([&](const auto &touch) {
         static bool was_down = false, was_pressed = false;
         const auto at = box.touchpad_convert(touch);
@@ -98,7 +99,7 @@ extern "C" void app_main(void) {
     logger.warn("No touchscreen");
   box.initialize_boot_button([&](const auto &event) {
     if (event.active)
-      pressed = true;
+      boot_pressed = true;
   });
 
   // Each core makes strips and sends them, whichever is next, until there are none left. It has two
@@ -149,7 +150,7 @@ extern "C" void app_main(void) {
        .task_config = {.name = "strips", .stack_size_bytes = 4096, .priority = 5, .core_id = 1}});
   other_core.start();
 
-  uint32_t last = now(), since = last, switched = last;
+  uint32_t last = now(), since = last, switched = last, light_switched = last;
   espp::Vector3f gravity = room.world().gravity;
   bool has_gravity = true;
   int pictures = 0;
@@ -176,6 +177,11 @@ extern "C" void app_main(void) {
       if (!has_gravity)
         room.stir(gravity * (-1 / 9.81f));
       logger.info("Gravity is {}", has_gravity ? "on" : "off");
+    }
+    if (boot_pressed.exchange(false) && start - light_switched > 250000) {
+      light_switched = start;
+      room.set_light(!room.is_light());
+      logger.info("The light is {}", room.is_light() ? "on" : "off");
     }
     room.world().gravity = has_gravity ? gravity : espp::Vector3f();
     // A finger on something takes hold of it, and moves it. One beside them throws a ball

@@ -124,6 +124,56 @@ check(struct.unpack(f">{64 * 48}H", b"".join(s.render(i) for i in range(s.strips
 check(s.picture() == whole, "and the picture is the same")
 check(raises(IndexError, lambda: r.render(5)), "a strip that there is not")
 
+# --- light -------------------------------------------------------------------------------
+
+floor = render3d.make_floor(4, 4, pieces=32)
+above = render3d.Camera((0, 10, 0), (0, 0, 0), up=(0, 0, -1), field_of_view=0.6)
+
+
+def lit(x, z, texture=None, **light):
+    """The color of the floor at a place, seen from above."""
+    renderer = render3d.Renderer(100, 100, max_vertices=4000, max_triangles=4000)
+    renderer.begin(above, **{"light": (0, 1, 0), "ambient": 0, "light_color": 0, **light})
+    renderer.draw(floor, texture=texture)
+    scale = 50 / (10 * math.tan(0.3))
+    i = 3 * (100 * int(50 + z * scale) + int(50 + x * scale))
+    return tuple(renderer.picture()[i : i + 3])
+
+
+white = render3d.Texture(1, 1, bytes((255, 255, 255, 255)))
+lamps = [render3d.Lamp((-2, 1, 0), color=RED, reach=2), render3d.Lamp((2, 1, 0), color=BLUE, reach=2, brightness=1.5)]
+for texture, least in ((None, 0), (white, 9)):  # (a texture is never all dark)
+    seen = lit(-2, 0, texture, lamps=lamps)
+    check(100 < seen[0] < 180 and max(seen[1:]) <= least, f"a red lamp: {seen}")
+    seen = lit(2, 0, texture, lamps=lamps)
+    check(180 < seen[2] < 255 and max(seen[:2]) <= least, f"a blue one that is brighter: {seen}")
+    check(max(lit(0, 3, texture, lamps=lamps)) <= least, "where none of them reaches")
+    check(max(lit(-2, 0, texture)) <= least, "without lamps")
+    seen = lit(1, 1, texture, light_color=render3d.rgb565(255, 128, 0))
+    check(seen[0] > 240 and 115 < seen[1] < 140 and seen[2] <= least, f"light with a color: {seen}")
+    seen = lit(1, 1, texture, ambient=0.5, ambient_color=GREEN, light_color=RED)
+    check(110 < seen[0] < 140 and 110 < seen[1] < 140 and seen[2] <= least, f"and from all round: {seen}")
+check(lit(1, 1, light_color=0xFFFF) == (255, 255, 255), "white light")
+check(lit(-2, 0, lamps=tuple(lamps)) == lit(-2, 0, lamps=lamps), "lamps in a tuple")
+one = lamps[0]
+check((one.position, one.reach, one.color, one.brightness) == ((-2, 1, 0), 2, RED, 1), f"a lamp: {one}")
+# the renderer has its own ones until the next picture begins
+r = render3d.Renderer(100, 100, max_vertices=4000, max_triangles=4000)
+passing = [render3d.Lamp((0, 1, 0), color=GREEN)]
+r.begin(above, ambient=0, light_color=0, lamps=passing)
+passing[0] = None
+del passing
+gc.collect()
+trash = [[render3d.Lamp((0, 1, 0), color=RED)] for _ in range(100)]
+r.draw(floor)
+seen = tuple(r.picture()[3 * 5050 : 3 * 5050 + 3])
+check(seen[1] > 100 and seen[0] == 0, f"lamps that are gone already: {seen}")
+del trash
+for wrong in ({"reach": 0}, {"reach": -1}, {"reach": math.nan}, {"brightness": -1}, {"brightness": math.nan}):
+    check(raises(ValueError, lambda: render3d.Lamp((0, 0, 0), **wrong)), f"no lamp: {wrong}")
+check(raises(TypeError, lambda: r.begin(above, lamps=[None])), "nothing as a lamp")
+check(raises(TypeError, lambda: r.begin(above, lamps=one)), "a lamp that is not in a list")
+
 # --- textures ----------------------------------------------------------------------------
 
 four = bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255, 255, 255])  # red, green, hole, white
