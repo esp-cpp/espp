@@ -83,6 +83,32 @@ TEST_CASE("mixing and adding eight pixels at a time") {
   CHECK(wrong == 0);
 }
 
+TEST_CASE("fog in front of eight pixels at a time") {
+  Buffer<kPixels> left, to, before;
+  Buffer<kPixels + 24> depths;
+  std::array<uint8_t, 256> table;
+  size_t wrong = 0;
+  for (int run = 0; run < 4000; run++) {
+    const uint16_t color = any_color();
+    const size_t eights = 1 + static_cast<size_t>(below(9)), count = eights * 8;
+    std::generate(table.begin(), table.end(), [] { return static_cast<uint8_t>(below(33)); });
+    std::generate(depths.begin(), depths.end(), [] { return static_cast<uint16_t>(any()); });
+    std::generate(to.begin(), to.end(), any_color);
+    before = to;
+    left.fill(kUntouched);
+    const uint16_t *const far_off = depths.data() + below(8); // these may begin anywhere
+    eight::look_up(table.data(), far_off, left.data(), static_cast<int>(eights));
+    for (size_t i = 0; i < kPixels; i++)
+      wrong += left[i] != (i < count ? table[far_off[i] >> 8] : kUntouched) ? 1 : 0;
+    eight::put_fog(eight::Fog(color), left.data(), to.data(), static_cast<int>(eights));
+    for (size_t i = 0; i < kPixels; i++)
+      wrong += to[i] != (i < count ? mixed(before[i], color, left[i]) : before[i]) ? 1 : 0;
+    if (run % 256 == 0)
+      vTaskDelay(1);
+  }
+  CHECK(wrong == 0);
+}
+
 TEST_CASE("copying depths and finding out where they are the same, eight at a time") {
   Buffer<kPixels> depths;
   Buffer<kPixels + 24> buffer, changed;

@@ -124,7 +124,9 @@ public:
   /// @param lamps And others that are at a place, as many as you like. They have to stay where they
   ///        are, and as they are, until the last draw(). If more than kMostLamps of them reach a
   ///        thing the first ones count for it.
-  void begin(const Camera &camera, const Light &light = {}, std::span<const Lamp> lamps = {});
+  /// @param fog What is in the air, or nothing.
+  void begin(const Camera &camera, const Light &light = {}, std::span<const Lamp> lamps = {},
+             const std::optional<Fog> &fog = {});
 
   /// @brief Put a thing into the picture.
   /// @param mesh Its surface.
@@ -134,6 +136,30 @@ public:
   ///        of that have to stay where they are until the last render().
   /// @return Whether any of it is to be seen: it is in view, and there was room for it.
   bool draw(const Mesh &mesh, const Frame &frame, const Material &material = {});
+
+  /// @brief Put pictures that face the camera into it: sparks, puffs of smoke or trees. Each takes
+  /// 4
+  ///        vertices and 2 triangles.
+  ///
+  /// They have no side that is away from the light, so with Material::lit all of it counts wherever
+  /// it comes from. All of a call are one thing: with a Material::blend they go over each other
+  /// the right way round, and over others by how far away they are on average.
+  /// @param sprites Where they are, how large, and of which color. They are only looked at now.
+  /// @param material What they look like: its color does not count, as each has its own.
+  /// @return Whether any of them is to be seen.
+  bool draw_sprites(std::span<const Sprite> sprites, const Material &material = {});
+
+  /// @brief Put the shadow of a thing on something flat, such as a floor. It is drawn over all that
+  ///        cannot be seen through, and where several of them are on each other it is no darker.
+  ///
+  /// What it falls on has to be drawn as well, and hides it where it ends if there is something in
+  /// front. It takes as many vertices and triangles as the thing does, so a simpler mesh may do.
+  /// @param mesh The surface of the thing. It is best closed: see Shadow::two_sided.
+  /// @param frame Where it is.
+  /// @param shadow What it falls on, and how dark it is.
+  /// @return Whether any of it is to be seen. There is none if the Light comes from behind what it
+  ///         would fall on, or from right beside it.
+  bool draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &shadow = {});
 
   /// @brief Make one strip of the picture.
   /// @param strip Which one, from 0 at the top.
@@ -152,7 +178,8 @@ private:
   struct Point {
     float x{0}, y{0}, inverse{0};
     float u{0}, v{0}; ///< in pixels of the texture
-    /// Red, green and blue: the color, or with a texture how much of each falls on it.
+    /// Red, green and blue: the color, or with a texture how much of each falls on it. And how much
+    /// of it there is, if it does not cover what is behind it.
     std::array<uint8_t, 4> shade{};
   };
   /// The same in the camera's frame, for what has to be cut.
@@ -177,7 +204,7 @@ private:
     uint8_t bits{0};
     uint8_t log2_width{0}, log2_height{0};
     Blend blend{Blend::Cover};
-    uint8_t weight{0}; ///< how much of its color there is, if it does not cover what is behind it
+    bool is_shadow{false};
     uint8_t first{255}, last{0}; ///< the strips it is in
     float nearest{0};            ///< how far away it is at the least, or its middle
     uint32_t triangles{0}, count{0};
@@ -188,10 +215,17 @@ private:
   struct Line;
 
   void set_up(std::span<std::byte> memory);
+  void set_fog(const Fog &fog);
+  bool is_in_view(const Vector &center, float radius) const;
+  std::array<float, 3> light_round(const Vector &place) const;
+  Batch *new_batch(const Material &material, Blend blend);
+  void add(const Drawing &drawing);
+  bool finish(const Batch &batch, size_t first_point, bool two_sided);
   Corner corner(const Drawing &drawing, size_t vertex) const;
-  Point project(const Corner &from, float most_beside) const;
+  Point project(const Drawing &drawing, const Corner &from, float most_beside) const;
+  void locate(Point &point, const Vector &at, float most_beside) const;
   void cut(const Drawing &drawing, const std::array<detail::Number, 3> &triangle);
-  void put(const Drawing &drawing, const std::array<detail::Number, 3> &points);
+  bool put(const Drawing &drawing, const std::array<detail::Number, 3> &points);
   void sort_triangles(Triangle *first, Triangle *last, bool two_sided) const;
   void fill(const Batch &batch, const Triangle &triangle, const Strip &strip) const;
   /// What draws some lines of a triangle.
@@ -204,6 +238,7 @@ private:
   static void call_light_up(const Surface &surface, const Line &line, const uint16_t *colors);
   template <int kBits, detail::Shine kShine, detail::Holes kHoles>
   static void draw_textured(const Surface &surface, const Line *line, const Line *last);
+  static void draw_even(const Surface &surface, const Line &line);
   static void draw_over(const Surface &surface, const Line *line, const Line *last);
 
   Config config_;
@@ -229,6 +264,11 @@ private:
   Vector light_{};
   std::array<float, 3> sun_{}, ambient_{}; ///< how much there is of red, green and blue
   std::span<const Lamp> lamps_{};
+  bool foggy_{false};
+  float seen_to_{0}; ///< what is further away than that is not to be seen
+  Fog fog_{};
+  float fog_nearest_{0};               ///< the camera's when that was set
+  std::array<uint8_t, 256> clearer_{}; ///< what is left in it, of 32, by the upper half of a depth
 };
 } // namespace render3d
 } // namespace espp
