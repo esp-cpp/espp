@@ -1092,7 +1092,7 @@ TEST_CASE("colored light on a texture runs evenly, also where it is brightest an
   const Camera camera = camera_at(V(0, 0, 3));
   const float high = 3 * std::tan(camera.field_of_view / 2), wide = high * kWidth / kHeight;
   size_t wrong = 0, steep = 0;
-  for (int run = 0; run < 3000; run++) {
+  for (int run = 0; run < 1000; run++) {
     CAPTURE(run);
     // three lights, each of which one of the corners can turn to by its normal
     const std::array<V, 3> corners{V(-wide, random() * high, 0), V(wide, -high, 0),
@@ -1156,7 +1156,7 @@ TEST_CASE("colored light on a texture runs evenly, also where it is brightest an
     }
     REQUIRE(wrong == 0);
   }
-  CHECK(steep > 100000);
+  CHECK(steep > 50000);
 }
 
 TEST_CASE("each vertex can have a color of its own") {

@@ -181,8 +181,8 @@ void Room::draw(render3d::Renderer &renderer) const {
   for (size_t i = 0; i < looks_.size(); i++) {
     const Look &look = looks_[i];
     auto material = look.material;
-    const bool is_held = held_ && held_->body == look.body, glows = !is_light_ && i >= kCrates;
-    material.lit = !is_held && !glows; // these are bright all over
+    const bool is_held = held_ && held_->body == look.body, is_lamp = !is_light_ && i >= kCrates;
+    material.lit = !is_held && !is_lamp; // these are bright all over
     renderer.draw(look.mesh, world_.bodies()[look.body].frame, material);
   }
   const auto &walls = is_light_ ? room_meshes_ : fine_room_meshes_;
