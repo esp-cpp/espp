@@ -78,12 +78,17 @@ struct Target {
   /// @param canvas Drawing surface for this strip.
   /// @param color Bracket color.
   void draw(const Canvas auto &canvas, uint16_t color) const {
+    const int length = std::max(arm, width), across = std::min(arm, width);
     for (int i : {-1, 1})
       for (int j : {-1, 1}) {
         // The outer edge of each arm is `radius` pixels from the center.
         const int x = center.x + i * radius, y = center.y + j * radius;
-        canvas.fill({i > 0 ? x - arm + 1 : x, j > 0 ? y - width + 1 : y, arm, width}, color);
-        canvas.fill({i > 0 ? x - width + 1 : x, j > 0 ? y - arm + 1 : y, width, arm}, color);
+        canvas.fill({i > 0 ? x - length + 1 : x, j > 0 ? y - across + 1 : y, length, across},
+                    color);
+        // and the other one begins after it, as with an opacity nothing should be drawn twice
+        canvas.fill({i > 0 ? x - across + 1 : x, j > 0 ? y - length + 1 : y + across, across,
+                     length - across},
+                    color);
       }
   }
 };
@@ -115,8 +120,8 @@ struct Horizon {
 
   /// @brief Draw the line at a perpendicular distance set by pitch.
   /// @param canvas Drawing surface for this strip.
-  /// @param pitch Offset in half-heights, clamped to [-1,1]. At zero roll positive moves down, and
-  /// at 1 the line is on the last row.
+  /// @param pitch Offset in half-heights, clamped to [-1,1]. At zero roll positive moves down: the
+  /// line is on the first row at -1 and on the last row at 1.
   /// @param roll Clockwise angle from horizontal in radians.
   /// @param theme Display colors.
   void draw(const Canvas auto &canvas, float pitch, float roll, const Theme &theme) const {
@@ -124,11 +129,13 @@ struct Horizon {
       return;
     const auto view = canvas.clipped(bounds);
     const PixelPoint center{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2};
-    // At full pitch the line is on the first or last row, and still visible.
-    const float offset = std::clamp(pitch, -1.f, 1.f) * ((bounds.height - 1) / 2);
+    // The middle of an even number of rows is between two of them. From there it is equally far to
+    // the first and the last row.
+    const float middle_x = (bounds.width - 1) * .5f, middle_y = (bounds.height - 1) * .5f;
+    const float offset = std::clamp(pitch, -1.f, 1.f) * middle_y;
     const float sine = std::sin(roll), cosine = std::cos(roll);
-    const int x = center.x - static_cast<int>(std::lround(offset * sine));
-    const int y = center.y + static_cast<int>(std::lround(offset * cosine));
+    const int x = bounds.x + static_cast<int>(std::lround(middle_x - offset * sine));
+    const int y = bounds.y + static_cast<int>(std::lround(middle_y + offset * cosine));
     const int reach = bounds.width + bounds.height;
     const int dx = static_cast<int>(std::lround(reach * cosine));
     const int dy = static_cast<int>(std::lround(reach * sine));

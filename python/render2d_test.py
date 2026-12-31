@@ -1,7 +1,7 @@
 """Test of the bindings that draw in 2D: espp.render2d.
 
-Checks through python: images and their parts, tile maps, the shapes of espp.collision, lines and
-texts, where they are and in which colors, the camera, the same picture from strips and as a whole,
+Checks through python: images and their parts, tile maps, the shapes of espp.collision, lines,
+texts, rings, outlines, polylines and gradients, clipping, where they are and in which colors, the camera, the same picture from strips and as a whole,
 what has changed (also when an image is gone and another one has its place), drawing over a picture
 of espp.render3d, what is kept alive, and what cannot be made.
 
@@ -615,13 +615,67 @@ check(r.draw(collision.Box2f((3, 3)), Frame((9, 9))) and not r.draw(one(R), Fram
 c = r.counts
 check((c.things, c.drawn, c.left_out) == (4, 2, 2), f"counts: {(c.things, c.drawn, c.left_out)}")
 r.begin()
-check(r.draw_line((1, 1), (9, 9)) and not r.draw(collision.Box2f((3, 3)), Frame((9, 9))), "too many corners")
+check(r.draw_line((1, 1), (9, 9)) and not r.draw(collision.Box2f((3, 3)), Frame((9.5, 9))), "too many corners")
 check(c.things == 4 and r.counts.things == 2, "counts are of when they were asked for")
 for wrong in ((0, 10), (10, 0), (2049, 10), (10, 2049), (-1, 10)):
     check(raises(ValueError, lambda: render2d.Renderer(*wrong)), f"no renderer: {wrong}")
 check(raises(ValueError, lambda: render2d.Renderer(10, 10, strip_height=0)), "strips without a line")
 for much in ("max_things", "max_corners", "max_letters"):
     check(raises(ValueError, lambda: render2d.Renderer(10, 10, **{much: 2**24 + 1})), f"too much of {much}")
+
+# --- rings, outlines, polylines, gradients and clipping ------------------------------------
+
+r = new()
+ring = render2d.Arc(inner=5, outer=10, sweep=math.pi / 2)
+check(r.draw(ring, Frame((20, 15)), color=RED), "a quarter of a ring")
+seen = Seen(r.picture())
+check((seen[26, 17], seen[20, 15], seen[13, 17], seen[26, 12]) == (R, B, B, B), "it is right below")
+r = new()
+check(r.draw(ring, Frame((20, 15), yaw=math.pi / 2), color=RED), "and turned")
+seen = Seen(r.picture())
+check((seen[17, 21], seen[26, 17]) == (R, B), "it is on the other side")
+r = new()
+r.draw(render2d.Arc(outer=10, sweep=-7, center=(20, 15)), color=RED)
+seen = Seen(r.picture())
+check(seen[20, 15] == R and seen.box(R) == (10, 5, 29, 24), "a disk")
+arc = render2d.Arc(inner=1, outer=2, start=3, sweep=4, center=(5, 6))
+check((arc.inner, arc.outer, arc.start, arc.sweep, arc.center) == (1, 2, 3, 4, (5, 6)), "an arc")
+check(render2d.Arc().sweep > 6.28 and not r.draw(render2d.Arc(inner=2)), "all the way, and nothing")
+
+r = new()
+check(r.draw(collision.Box2f((8, 6)), Frame((20, 15)), color=RED, outline=2), "an outline")
+seen = Seen(r.picture())
+check((seen[12, 9], seen[13, 10], seen[14, 11], seen[27, 20]) == (R, R, B, R), "it is 2 wide")
+
+r = new(max_things=1, max_corners=4)
+corners = [(5.5, 5.5), (30.5, 5.5), (30.5, 20.5), (5.5, 5.5)]
+check(r.draw_polyline(corners, color=RED), "a polyline is one thing")
+seen = Seen(r.picture())
+check((seen[5, 5], seen[17, 5], seen[30, 12], seen[17, 15]) == (R, R, R, B), "lines")
+r = new()
+check(r.draw_polyline([(0, 0), (10, 0)], 3, Frame((10.5, 5.5), yaw=math.pi / 2), color=RED), "turned")
+check(Seen(r.picture())[10, 12] == R, "it goes down")
+check(not r.draw_polyline([]), "no points")
+
+r = new()
+check(r.draw_gradient((2, 3, 10, 5), RED, GREEN), "a gradient")
+seen = Seen(r.picture())
+check((seen[2, 3], seen[11, 7], seen[2, 2], seen[12, 3], seen[2, 8]) == (R, G, B, B, B), "from top to bottom")
+check(R != seen[5, 5] != G and seen[2, 5] == seen[11, 5], "and between them")
+
+r = new()
+check(r.clip_area == (0, 0, WIDTH, HEIGHT), "all of it")
+r.clip((10, 5, 8, 100))
+check(r.clip_area == (10, 5, 8, 25), "what is in the picture")
+r.draw(collision.Box2f((50, 50)), color=RED)
+r.clip()
+r.draw(collision.Box2f((1, 1)), Frame((30, 20)), color=RED)
+seen = Seen(r.picture())
+check((seen[10, 5], seen[17, 29], seen[9, 5], seen[18, 5], seen[30, 20]) == (R, R, B, B, R), "clipped")
+r.clip((1, 1, 1, 1))
+r.begin()
+check(r.clip_area == (0, 0, WIDTH, HEIGHT), "until the next picture")
+check(raises(TypeError, lambda: r.clip((1, 2, 3))), "four numbers")
 
 # --- texts about them --------------------------------------------------------------------
 
@@ -630,6 +684,7 @@ for thing, text in (
     (tile_map, "<render2d.TileMap: 3 x 2 tiles of 2 x 2>"),
     (font, "<render2d.Font: 6 x 8>"),
     (camera, "render2d.Camera((1, 2), (3, 4), zoom=0.5, angle=0.25)"),
+    (arc, "render2d.Arc(inner=1, outer=2, start=3, sweep=4, center=(5, 6))"),
 ):
     check(repr(thing).replace(".0", "") == text, f"{thing!r}")
 

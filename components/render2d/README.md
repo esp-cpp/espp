@@ -19,6 +19,7 @@ which of them nothing has changed, so that those need neither be made nor sent.
   - [Where it is](#where-it-is)
   - [On a display](#on-a-display)
   - [Drawing directly into a strip](#drawing-directly-into-a-strip)
+  - [Widgets with smooth edges](#widgets-with-smooth-edges)
   - [Over a 3D picture](#over-a-3d-picture)
   - [On two cores](#on-two-cores)
   - [What it costs](#what-it-costs)
@@ -67,7 +68,12 @@ What does not fit is left out, and `counts()` tells.
 - **Shapes** of the [`collision`](../collision) component: `Ball2`, `Capsule2`, `Box2` and `Hull2`, a polygon
   of up to 16 points without hollows, each with a radius that makes its corners round and is added to its size. Their edges are smooth, also when they move by less than a
   pixel. `draw_line()` draws a line of any width. (Whole numbers are between two pixels: a line
-  that is 1 wide is sharp along y = 10.5, and half in each of two rows along y = 10.)
+  that is 1 wide is sharp along y = 10.5, and half in each of two rows along y = 10.) With `Paint::outline` it is
+  only a line along the edge of a shape, on its inner side.
+- **Rings and polylines**, whose edges are smooth as well. An `Arc` is a ring or a disk, or the part of one between two
+  angles, such as for a gauge. `draw_polyline()` draws lines through any number of points as one thing: a signal, or
+  the outline of something with hollows.
+- **`draw_gradient()`** for a sky or a panel: from one color at its top to another one at its bottom.
 - **Text** in a small font of 6 x 8 pixels with all of ASCII, 1, 2, 3 or more times as large. A `Font` of your
   own can be up to 8 pixels wide.
 
@@ -130,6 +136,16 @@ renderer.draw_text("SCORE 100", Vector(8, 8), {.color = 0xffff}, 2);
 
 `to_world()` tells which place in the world is at one in the picture, such as where it is touched, and
 `to_picture()` the other way round.
+
+`clip()` leaves out all that is not in a rectangle of the picture, such as for a list that scrolls. It is for what is
+drawn after it, until the next `begin()`:
+
+```cpp
+const Rect before = renderer.clip();
+renderer.clip({20, 40, 120, 160});
+// ... draw the list
+renderer.clip(before);
+```
 
 ## On a display
 
@@ -206,6 +222,41 @@ empty plot or a missing data set. A valid plot outside the strip returns true.
 Direct writes bypass `Renderer::has_changed()`. To skip unchanged pixels, pass the
 completed strip to [dirty_regions](../dirty_regions).
 
+## Widgets with smooth edges
+
+A [RendererCanvas](include/render2d_canvas.hpp) is a `Canvas` too, and draws with a `Renderer`. The same widgets get
+smooth edges, and they are things of the picture like all others: what is drawn before them is behind them, and
+`has_changed()` knows of them.
+
+![Charge and signal, with smooth edges](./widgets_example/smooth.png)
+
+```cpp
+#include "render2d_canvas.hpp"
+#include "render2d_widgets.hpp"
+
+renderer.begin();
+renderer.draw(meadow);
+const RendererCanvas canvas(renderer);
+widgets::Ring{.center = {64, 100}, .radius = 34, .width = 6}.draw(canvas, charge / 100.f, theme);
+widgets::Label{.at = {64, 92}, .align = widgets::Align::Center, .scale = 2}.readout(canvas, charge, "%");
+// ... and then render() the strips that have changed, as "On a display" shows
+```
+
+- **Once for a picture,** and not once for each strip as with a `Raster`.
+- **In the same place:** all that is upright, and text, has the same pixels as with a `Raster`. Only the edges of what
+  is round or slanted are others.
+- **Room for more things:** each rectangle, line, ring and text is one. The picture above has 38 of them, and that of
+  the [instruments example](./instruments_example) 132. `counts().left_out` tells when `Config::max_things` is too small.
+- **Colors are RGB565.** Give it an opacity to have all of it half transparent: `RendererCanvas(renderer, 0.5f)`.
+  Where two of its things lie over each other, such as the lines of a cross, there is more of the color.
+- **With a camera** it draws in the world, such as a gauge that goes with a player. Text stays upright and as large as
+  it is, and centered on its place if it is so aligned. Keep the camera on whole pixels, or cells that are side by side,
+  such as those of a heat map, have a fine line between them: each has a smooth edge of its own.
+
+Which one to take? A `Raster` needs no memory, and is quicker when all of the picture is made anew. It is also the one
+for a chip without a unit for floating point, such as an ESP32-C3. With a `Renderer` it looks better, and only strips
+in which something changes are made.
+
 ## Over a 3D picture
 
 With `Config::background` set to `std::nullopt` a strip is drawn over what is in it: such as one that
@@ -229,10 +280,14 @@ the next begins.
 | the same, turned or zoomed | 9.3 ms |
 | 100 images of 32 x 32, of which one color is left out | 3.3 ms |
 | the same, turned | 11.2 ms |
-| 100 balls of 16 x 16 | 5.9 ms |
-| 100 boxes of 30 x 20, turned | 16.4 ms |
-| a text of 100 letters | 0.9 ms |
-| the picture above | 4.8 ms |
+| 100 balls of 16 x 16 | 4.9 ms |
+| 100 boxes of 30 x 20, turned | 18.2 ms |
+| a text of 100 letters | 0.5 ms |
+| 10 rings that are 80 wide, with a line of 6 | 3.4 ms |
+| 10 polylines of 160 points, up and down by 70 | 18.3 ms |
+| 10 panels of 100 x 60 with round corners | 1.7 ms |
+| 100 upright rectangles of 30 x 20, on whole pixels | 1.6 ms |
+| the picture above | 4.3 ms |
 
 And what a palette adds to that:
 
@@ -244,12 +299,20 @@ And what a palette adds to that:
 | the same, and one color is left out | 3.3 ms | 6.2 ms | 6.6 ms |
 | and turned as well | 11.2 ms | 15.6 ms | 18.1 ms |
 
-A tile map that covers everything needs no background: `std::nullopt` saves 0.3 ms. Images and tile maps that
+And the same widgets on both canvases, 320 x 176 pixels in strips of 24 lines:
+
+| What there is to see | `Raster` | `RendererCanvas` | when only the ring changes | when nothing does |
+|---|---|---|---|---|
+| the [widgets example](./widgets_example) | 3.2 ms | 4.5 ms | 3.8 ms | 1.2 ms |
+| the [instruments example](./instruments_example) | 3.5 ms | 5.7 ms | | 1.5 ms |
+
+A tile map that covers everything needs no background: `std::nullopt` saves 0.2 ms. Images and tile maps that
 are upright take only whole numbers for each pixel. Turned ones and the edges of shapes take some floating
 point for each line, so they are slower on a chip without a unit for that, such as an ESP32-C3.
 
 **Memory:** the buffer of a strip, 15 KB with 24 lines, a second one to have one on its way to the display,
-and 112 bytes for each thing there is room for (`Config::max_things`). `render()` takes less than 2 KB of stack. **Flash:** 20 KB, with the font.
+and 112 bytes for each thing there is room for (`Config::max_things`). `render()` takes 2 KB of stack.
+**Flash:** 30 KB, with the font, and 2 KB more for each of `Arc` and `draw_polyline()` in a program that has them.
 
 ## What it does not do
 
@@ -257,7 +320,6 @@ and 112 bytes for each thing there is room for (`Config::max_things`). `render()
   steps. Shapes have smooth edges. For a ground take a tile map and not many images side by side: when they are
   turned or zoomed a pixel or a line of them may be missing between two now and then.
 - **Text is always upright,** and in one size of the font or a multiple of it.
-- **Renderer has no outlines or rectangular clipping.** For both, use [Raster](#drawing-directly-into-a-strip).
 - **It loads no files.** The [`png`](../png) component reads pictures.
 - **Only RGB565,** and what is half transparent has 32 steps.
 
@@ -298,6 +360,8 @@ with open("picture.ppm", "wb") as file:
 - **`picture()`** gives all of it with a byte for each color, and `render()` one strip as a microcontroller has it.
 - **Over a 3D picture:** make the renderer with `background=None`, and give `picture()` or `render()` that of a
   `render3d.Renderer`.
+- **`Arc`**, `draw_polyline()`, `draw_gradient()`, `clip()` and `outline=` are there as well. The widgets and
+  instruments are only in C++.
 - **`has_changed()`** works as above. Keep the images, maps and fonts that you draw again and do not make
   them anew for each picture, or all strips count as changed.
 
@@ -310,7 +374,8 @@ The [pinball example](./pinball_example) is a game on an ESP32-S3-BOX, at 250 pi
 
 ![A game of pinball](./pinball_example/pinball.webp)
 
-The [widgets example](./widgets_example) draws a meter, an aligned readout and a sparkline.
+The [widgets example](./widgets_example) draws a meter, an aligned readout and a sparkline, with a `Raster` and with
+a `Renderer`.
 
 ![Charge and signal](./widgets_example/picture.png)
 

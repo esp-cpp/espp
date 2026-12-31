@@ -2,9 +2,14 @@
 
 `main/widgets_example.cpp` draws a 320 × 176 picture in eight-row strips.
 The ring, sparkline and segmented meter show a simulated battery and signal.
-Text and shapes draw directly on the same raster in call order.
+It draws the same widgets twice. With a Raster, text and shapes draw directly into
+each strip in call order.
 
 ![Charge meter, signal trace and segmented level indicator](./picture.png)
+
+With a RendererCanvas they get smooth edges, and only strips that have changed are rendered.
+
+![The same with smooth edges](./smooth.png)
 
 ## How to use example
 
@@ -18,7 +23,8 @@ idf.py build
 idf.py -p PORT flash monitor
 ```
 
-Replace PORT with the serial port. The application logs a checksum of one frame.
+Replace PORT with the serial port. The application logs a checksum of one frame, and
+how many strips have changed when the charge goes from 75 to 76 percent.
 To connect a display, replace the checksum callback with a synchronous write of
 320 columns for rows y through y + 7. The next strip reuses the same storage.
 Convert RGB565 to the panel's byte order only once.
@@ -35,4 +41,4 @@ c++ -std=c++20 -O2 -Icomponents/{render2d,dirty_regions,collision,math,format}/i
 ffplay -f rawvideo -pixel_format rgb565le -video_size 320x176 -autoexit -framerate 1 widgets.rgb565
 ```
 
-The output contains one frame in host byte order. Use rgb565be for a big-endian host.
+The output contains two frames in host byte order, the second one with smooth edges. Use rgb565be for a big-endian host.

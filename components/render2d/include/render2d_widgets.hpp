@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -32,10 +33,12 @@ enum class Align { Left, Center, Right };
 
 /// @brief A label or a changing numeric readout with a fixed anchor.
 struct Label {
-  PixelPoint at{};           ///< Top of the text, at its left edge, center or right edge.
+  PixelPoint at{};           ///< Top of the text, at its left edge, center or right edge. (With a
+                             ///< camera this is the place in the world. The text is not zoomed.)
   Align align = Align::Left; ///< Horizontal alignment of the text block.
   int scale = 1;             ///< Integer magnification.
-  Font font = kSmallFont;    ///< Bitmap font, whose data must outlive the label.
+  Font font = kSmallFont;    ///< Bitmap font, whose data must outlive the label, and with a
+                             ///< RendererCanvas also Renderer::render().
 
   /// @brief Draw the text over whatever is already on the canvas.
   /// @param canvas Drawing surface for this strip.
@@ -44,17 +47,16 @@ struct Label {
   /// @return False for invalid metrics or an aligned block wider than 32767 pixels.
   bool draw(const Canvas auto &canvas, std::string_view value,
             uint16_t color = Theme{}.text) const {
-    if (scale < 1 || scale > 512 || font.width < 1 || font.width > 64 || font.height < 1 ||
-        font.height > 64)
+    if (scale < 1 || scale > 512 || !font.is_valid())
       return false;
-    int x = at.x;
+    int before = 0;
     if (align != Align::Left) {
       const float width = font.size_of(value, scale).x();
       if (width > std::numeric_limits<int16_t>::max())
         return false;
-      x -= static_cast<int>(width) / (align == Align::Center ? 2 : 1);
+      before = static_cast<int>(width) / (align == Align::Center ? 2 : 1);
     }
-    return canvas.text(x, at.y, value, color, scale, font);
+    return canvas.text(at.x, at.y, value, color, scale, font, before);
   }
 
   /// @brief Draw a signed integer with optional units, aligned as one label.
@@ -177,25 +179,34 @@ inline void sparkline(const Canvas auto &canvas, const Rect &bounds, std::span<c
                       uint16_t color) {
   if (!canvas.visible(bounds))
     return;
-  PixelPoint previous{};
-  bool valid = false;
+  // Some at a time, each beginning where the last one ended.
+  std::array<PixelPoint, 32> points;
+  size_t count = 0;
+  const auto draw = [&] {
+    if (count == 1)
+      canvas.dot(points[0].x, points[0].y, color);
+    else
+      canvas.polyline(std::span<const PixelPoint>(points).first(count), color);
+  };
   for (size_t i = 0; i < samples.size(); ++i) {
     if (!std::isfinite(samples[i])) {
-      valid = false;
+      draw();
+      count = 0;
       continue;
+    }
+    if (count == points.size()) {
+      draw();
+      points[0] = points[count - 1];
+      count = 1;
     }
     const int x = bounds.x + static_cast<int>(i * (bounds.width - 1) /
                                               std::max<size_t>(1, samples.size() - 1));
     const int y =
         bounds.y +
         static_cast<int>(std::lround((1 - std::clamp(samples[i], 0.f, 1.f)) * (bounds.height - 1)));
-    if (valid)
-      canvas.line(previous.x, previous.y, x, y, color);
-    else
-      canvas.dot(x, y, color);
-    previous = {x, y};
-    valid = true;
+    points[count++] = {x, y};
   }
+  draw();
 }
 } // namespace widgets
 } // namespace render2d

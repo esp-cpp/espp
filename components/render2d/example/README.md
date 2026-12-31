@@ -34,8 +34,8 @@ See the Getting Started Guide for full steps to configure and use ESP-IDF to bui
 On an ESP32-S3-BOX at 240 MHz:
 
 ```
-[Render2D Example/I][0.782]: all of the picture: 4.8 ms for each of 100 pictures, with 10.0 of 10 strips
-[Render2D Example/I][1.154]: only what changes : 3.7 ms for each of 100 pictures, with 6.9 of 10 strips
+[Render2D Example/I][0.733]: all of the picture: 4.3 ms for each of 100 pictures, with 10.0 of 10 strips
+[Render2D Example/I][1.056]: only what changes : 3.2 ms for each of 100 pictures, with 6.8 of 10 strips
 [Render2D Example/I][1.160]: ===========-==@============-===============-====+==+==+======+==
 [Render2D Example/I][1.162]: ==========-===============================-==========+==+==+==+=
 [Render2D Example/I][1.171]: ==-====--=@@@=====-====--=========-====--=-=======-+==+======+==

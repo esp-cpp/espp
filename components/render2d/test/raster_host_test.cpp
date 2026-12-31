@@ -159,16 +159,18 @@ TEST_CASE_FIXTURE(RasterFixture, "Sectors match a test of every pixel's angle") 
 TEST_CASE("Rounding at a pixel on a ray changes no other pixel of its row") {
   // Whether a pixel on a ray belongs to the sector may depend on how a compiler rounds, and that
   // may differ between two places that compute the same: such as with fused multiply-adds on an
-  // ESP32-S3. Look for rows where a ray crosses so close to a pixel that this decides, and test
-  // only those.
+  // ESP32-S3. (CMakeLists.txt asks for those here too.) Look for rows where a ray crosses so close
+  // to a pixel that this decides, and test only those.
   constexpr int kRadius = 160;
   std::mt19937 rng(33);
   int tested = 0, wrong = 0;
-  for (int i = 0; i < 3000; ++i) {
+  for (int i = 0; i < 100000; ++i) {
     const float start = static_cast<float>(rng() >> 8) * (kTau / 16777216);
     const float sweep = i % 2 ? .238f : 4.5f;
     const float a = std::cos(start), b = std::sin(start);
     const float u = std::cos(start + sweep), v = std::sin(start + sweep);
+    if (std::abs(b) < 1e-3f || std::abs(v) < 1e-3f)
+      continue; // The tolerance is a part of a pixel across a ray, and many along a row.
     const auto is_close = [](float column, float slope) {
       return std::abs(column) < kRadius &&
              std::abs(column - std::round(column)) * std::abs(slope) < 2e-5f;
@@ -178,20 +180,23 @@ TEST_CASE("Rounding at a pixel on a ray changes no other pixel of its row") {
       if (!is_close((a * dy + .0001f) / b, b) && !is_close((u * dy - .0001f) / v, v))
         continue;
       ++tested;
-      int count = 0;
+      std::array<uint8_t, 2 * kRadius + 1> drawn{};
       espp::render2d::Raster row(espp::render2d::Rect{-kRadius, dy, 2 * kRadius + 1, 1},
-                                 [&count](int, int, int run, uint16_t) { count += run; });
+                                 [&drawn](int x, int, int count, uint16_t) {
+                                   std::fill_n(drawn.data() + x + kRadius, count, uint8_t{1});
+                                 });
       row.arc(0, 0, 0, start, sweep, 9, kRadius + 1);
-      int expected = 0;
+      int differ = 0;
       for (int dx = -kRadius; dx <= kRadius; ++dx) {
         const float after = a * dy - b * dx, before = v * dx - u * dy;
-        expected += dx * dx + dy * dy <= kRadius * (kRadius + 1) &&
-                    (i % 2 ? after > 0 && before > 0 : after > 0 || before > 0);
+        const bool expected = dx * dx + dy * dy <= kRadius * (kRadius + 1) &&
+                              (i % 2 ? after > 0 && before > 0 : after > 0 || before > 0);
+        differ += expected != (drawn[dx + kRadius] != 0);
       }
-      wrong += std::abs(count - expected) > 2;
+      wrong += differ > 2; // The pixels on the two rays.
     }
   }
-  CHECK(tested > 50);
+  CHECK(tested > 2000);
   CHECK(wrong == 0);
 }
 
@@ -232,6 +237,19 @@ TEST_CASE_FIXTURE(RasterFixture, "Rounded fills and borders match a test of ever
       }
     REQUIRE(wrong == 0);
   }
+}
+
+TEST_CASE_FIXTURE(RasterFixture, "Only the visible part of a very large corner is searched") {
+  // Most of these rows would take thousands of steps from the edge of the rectangle.
+  constexpr int kLarge = 16000;
+  auto c = surface(image);
+  for (int i = 0; i < 2000; ++i)
+    c.rounded({-kLarge + 32, 0, 2 * kLarge, 2 * kLarge}, {kLarge, kLarge, kLarge, kLarge}, 9,
+              i % 3);
+  CHECK(image[32] == 9);
+  image.fill(0);
+  c.rounded({-kLarge, -kLarge, 2 * kLarge, 2 * kLarge}, {0, 0, kLarge, 0}, 9);
+  CHECK(std::count(image.begin(), image.end(), 9) == 64 * 64);
 }
 
 TEST_CASE_FIXTURE(RasterFixture, "Distant endpoints are clipped before walking the line") {

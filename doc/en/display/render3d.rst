@@ -51,3 +51,57 @@ API Reference
 .. include-build-file:: inc/render3d.inc
 .. include-build-file:: inc/render3d_shapes.inc
 .. include-build-file:: inc/render3d_types.inc
+
+.. doxygenstruct:: espp::render3d::Mesh
+   :members:
+
+.. doxygenstruct:: espp::render3d::Vertex
+   :members:
+
+.. doxygenstruct:: espp::render3d::Material
+   :members:
+
+.. doxygenstruct:: espp::render3d::Texture
+   :members:
+
+.. doxygenstruct:: espp::render3d::Palette
+   :members:
+
+.. doxygenstruct:: espp::render3d::Light
+   :members:
+
+.. doxygenstruct:: espp::render3d::Lamp
+   :members:
+
+.. doxygenstruct:: espp::render3d::Fog
+   :members:
+
+.. doxygenstruct:: espp::render3d::Sprite
+   :members:
+
+.. doxygenstruct:: espp::render3d::Shadow
+   :members:
+
+.. doxygenstruct:: espp::render3d::Camera
+   :members:
+
+.. doxygenstruct:: espp::render3d::Shape
+   :members:
+
+.. doxygenenum:: espp::render3d::Blend
+
+.. doxygenfunction:: espp::render3d::make_box
+
+.. doxygenfunction:: espp::render3d::make_ball
+
+.. doxygenfunction:: espp::render3d::make_capsule
+
+.. doxygenfunction:: espp::render3d::make_floor
+
+.. doxygenfunction:: espp::render3d::make_shape(const collision::Box3<float>&, float)
+
+.. doxygenfunction:: espp::render3d::make_shape(const collision::Ball3<float>&, int)
+
+.. doxygenfunction:: espp::render3d::make_shape(const collision::Capsule3<float>&, int)
+
+.. doxygenfunction:: espp::render3d::rgb565

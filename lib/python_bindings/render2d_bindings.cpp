@@ -3,7 +3,7 @@
 // which in python has to be copied or kept alive.
 //
 // Exposes
-//   espp.render2d: Renderer, Camera, Image, TileMap, Font, Counts, small_font, rgb565()
+//   espp.render2d: Renderer, Camera, Image, TileMap, Font, Arc, Counts, small_font, rgb565()
 //
 // Points are (x, y) tuples, and frames and shapes are those of espp.collision, such as Frame2f and
 // Box2f: what is drawn at a frame collides there as well. Pictures are bytes.
@@ -15,6 +15,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -96,9 +97,13 @@ using espp::python_2d::TileMap;
 using Vector = render2d::Vector;
 using Frame = render2d::Frame;
 using Point = std::pair<float, float>;
+using Area = std::tuple<int, int, int, int>; ///< x, y, width, height
 
 Vector from(const Point &p) { return Vector(p.first, p.second); }
 Point to(const Vector &v) { return {v.x(), v.y()}; }
+render2d::Rect from(const Area &a) {
+  return {std::get<0>(a), std::get<1>(a), std::get<2>(a), std::get<3>(a)};
+}
 
 constexpr int kMostPixels = 32767; ///< of an image, each way
 
@@ -358,6 +363,34 @@ void bind_what_is_drawn(py::module &m) {
       .def("__repr__", [](const Font &font) {
         return fmt::format("<render2d.Font: {} x {}>", font.look.width, font.look.height);
       });
+  using Arc = render2d::Arc;
+  py::class_<Arc>(m, "Arc",
+                  "A ring or a disk, or the part of one that is between two angles, such as for a "
+                  "gauge.")
+      .def(py::init([](float inner, float outer, float start, float sweep, const Point &center) {
+             return Arc{.center = from(center),
+                        .inner = inner,
+                        .outer = outer,
+                        .start = start,
+                        .sweep = sweep};
+           }),
+           py::kw_only(), py::arg("inner") = 0.0f, py::arg("outer") = 1.0f, py::arg("start") = 0.0f,
+           py::arg("sweep") = render2d::kTau, py::arg("center") = Point{},
+           "inner: the radius of the hole in the middle, 0 if there is none. outer: the radius of "
+           "all of it. start: where it begins, clockwise from the right, rad. sweep: how far it "
+           "goes on clockwise, or the other way if it is less than 0, rad; a full turn or more is "
+           "all the way round. center: where its middle is in the body that has it.")
+      .def_readonly("inner", &Arc::inner)
+      .def_readonly("outer", &Arc::outer)
+      .def_readonly("start", &Arc::start)
+      .def_readonly("sweep", &Arc::sweep)
+      .def_property_readonly("center", [](const Arc &arc) { return to(arc.center); })
+      .def("__repr__", [](const Arc &arc) {
+        return fmt::format("render2d.Arc(inner={}, outer={}, start={}, sweep={}, center=({}, {}))",
+                           arc.inner, arc.outer, arc.start, arc.sweep, arc.center.x(),
+                           arc.center.y());
+      });
+
   m.attr("small_font") = std::make_shared<Font>(Font{.look = render2d::kSmallFont});
 }
 
@@ -393,13 +426,14 @@ void bind_renderer(py::module &m) {
   using Counts = render2d::Renderer::Counts;
   py::class_<Counts>(m, "Counts", "What there was to do for a picture.")
       .def_readonly("things", &Counts::things,
-                    "The calls of draw() and draw_line() and draw_text()")
+                    "The calls of draw() and those that begin with draw_")
       .def_readonly("drawn", &Counts::drawn, "Those of things that are in the picture")
       .def_readonly("left_out", &Counts::left_out,
                     "Those for which there was no room, or that have too many corners");
 
   using Shape = std::variant<const collision::Ball2<float> *, const collision::Capsule2<float> *,
-                             const collision::Box2<float> *, const collision::Hull2<float> *>;
+                             const collision::Box2<float> *, const collision::Hull2<float> *,
+                             const render2d::Arc *>;
   py::class_<Renderer>(
       m, "Renderer",
       "Draws with the code that runs on a microcontroller: begin() a picture, draw() what is in "
@@ -430,8 +464,9 @@ void bind_renderer(py::module &m) {
            py::arg("max_letters") = 256,
            py::arg("background") = std::optional<uint16_t>(uint16_t(0)),
            "max_things, max_corners, max_letters: how much there is room for in a picture, up to "
-           "16777216 of each. A box has 4 corners, and a line 2. background: the color where there "
-           "is nothing, or None to draw over something else.")
+           "16777216 of each. A box has 4 corners, a line 2, a part of a ring 3, and a polyline as "
+           "many as it has points. background: the color where there is nothing, or None to draw "
+           "over something else.")
       .def(
           "begin",
           [](Renderer &r, const std::optional<Camera> &camera) {
@@ -446,6 +481,22 @@ void bind_renderer(py::module &m) {
           py::arg("camera") = py::none(),
           "Go on with another camera, for what is drawn from now on: such as none for a score that "
           "stays where it is while the scene moves.")
+      .def(
+          "clip",
+          [](Renderer &r, const std::optional<Area> &area) {
+            const auto &config = r.renderer.config();
+            r.renderer.clip(from(area.value_or(Area{0, 0, config.width, config.height})));
+          },
+          py::arg("area") = py::none(),
+          "Draw only in a part of the picture from now on, until the next begin(): x, y, width and "
+          "height in pixels of the picture, whatever the camera, or None for all of it.")
+      .def_property_readonly(
+          "clip_area",
+          [](const Renderer &r) {
+            const render2d::Rect &area = r.renderer.clip();
+            return Area{area.x, area.y, area.width, area.height};
+          },
+          "The part of the picture that is drawn in. Keep it to go back to it with clip().")
       .def(
           "to_picture",
           [](const Renderer &r, const Point &place) {
@@ -488,8 +539,8 @@ void bind_renderer(py::module &m) {
       .def(
           "draw",
           [](Renderer &r, const Shape &shape, const std::optional<Frame> &frame, uint16_t color,
-             float opacity) {
-            const render2d::Paint paint{.color = color, .opacity = opacity};
+             float opacity, float outline) {
+            const render2d::Paint paint{.color = color, .opacity = opacity, .outline = outline};
             return std::visit(
                 [&](const auto *one) {
                   return r.renderer.draw(*one, frame.value_or(Frame{}), paint);
@@ -497,9 +548,12 @@ void bind_renderer(py::module &m) {
                 shape);
           },
           py::arg("shape").none(false), py::arg("frame") = py::none(), py::kw_only(),
-          py::arg("color") = 0xffff, py::arg("opacity") = 1.0f,
+          py::arg("color") = 0xffff, py::arg("opacity") = 1.0f, py::arg("outline") = 0.0f,
           "Draw a shape of espp.collision, with smooth edges: a ball, a capsule, a box, or a hull "
-          "of up to 16 points. frame: where the body is that has it.")
+          "of up to 16 points; or an Arc. frame: where the body is that has it. outline: how wide "
+          "a "
+          "line along its edge is drawn, on its inner side, or 0 for all of it. (It does not count "
+          "for an Arc.)")
       .def(
           "draw_line",
           [](Renderer &r, const Point &start, const Point &end, float width, uint16_t color,
@@ -511,6 +565,31 @@ void bind_renderer(py::module &m) {
           py::arg("color") = 0xffff, py::arg("opacity") = 1.0f,
           "Draw a line with round ends. Whole numbers are between two pixels: one along y = 10.5 "
           "that is 1 wide is one row.")
+      .def(
+          "draw_polyline",
+          [](Renderer &r, const std::vector<Point> &points, float width,
+             const std::optional<Frame> &frame, uint16_t color, float opacity) {
+            std::vector<Vector> places;
+            places.reserve(points.size());
+            for (const Point &point : points)
+              places.push_back(from(point));
+            return r.renderer.draw_polyline(places, width, {.color = color, .opacity = opacity},
+                                            frame.value_or(Frame{}));
+          },
+          py::arg("points"), py::arg("width") = 1.0f, py::arg("frame") = py::none(), py::kw_only(),
+          py::arg("color") = 0xffff, py::arg("opacity") = 1.0f,
+          "Draw lines from each point to the next, with round ends and corners, as one thing. For "
+          "one that is closed the last point is the first one. frame: where the body is that has "
+          "the points.")
+      .def(
+          "draw_gradient",
+          [](Renderer &r, const Area &area, uint16_t top, uint16_t bottom, float opacity) {
+            return r.renderer.draw_gradient(from(area), top, bottom, opacity);
+          },
+          py::arg("area"), py::arg("top"), py::arg("bottom"), py::kw_only(),
+          py::arg("opacity") = 1.0f,
+          "Fill a rectangle with colors from one at its top to one at its bottom, such as a sky. "
+          "area: x, y, width and height in pixels of the picture, whatever the camera.")
       .def(
           "draw_text",
           [](Renderer &r, const std::string &text, const Point &at, uint16_t color, float opacity,

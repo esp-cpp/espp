@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -18,6 +19,32 @@ using Vector = Vector2d<float>; ///< a point or a direction: x to the right, y d
 /// Where a thing is, and how it is turned: clockwise, as y is down. It is the type that collision
 /// uses, so what is drawn at a frame collides there as well.
 using Frame = collision::Frame2<float>;
+
+inline constexpr float kTau = 2 * std::numbers::pi_v<float>; ///< One turn in radians.
+
+/// @brief A point in screen coordinates.
+struct PixelPoint {
+  int x = 0; ///< Column, increasing to the right.
+  int y = 0; ///< Row, increasing downwards.
+};
+
+/// @brief A rectangle that includes its top and left edges and excludes its bottom and right edges.
+struct Rect {
+  int x = 0;      ///< First column.
+  int y = 0;      ///< First row.
+  int width = 0;  ///< Width in pixels.
+  int height = 0; ///< Height in pixels.
+};
+
+/// @brief What two rectangles have in common.
+/// @param a One of them.
+/// @param b The other one.
+/// @return That part, whose width or height is 0 if there is none.
+constexpr Rect intersection(const Rect &a, const Rect &b) {
+  const int x = std::max(a.x, b.x), y = std::max(a.y, b.y);
+  return {x, y, std::max(0, std::min(a.x + a.width, b.x + b.width) - x),
+          std::max(0, std::min(a.y + a.height, b.y + b.height) - y)};
+}
 
 /// @brief The frame of a thing at a place.
 /// @param place Where it is.
@@ -34,6 +61,20 @@ inline Frame frame_at(const Vector &place, float angle = 0) {
 /// @return The color, RGB565.
 constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
   return static_cast<uint16_t>((red >> 3) << 11 | (green >> 2) << 5 | blue >> 3);
+}
+
+/// @brief A color between two others.
+/// @param from The one at 0.
+/// @param to The one at `all`.
+/// @param part How far it is from the first to the second, 0 to `all`.
+/// @param all How far that is in all, 1 to a million.
+/// @return The nearest one that there is, RGB565.
+constexpr uint16_t mix(uint16_t from, uint16_t to, int part, int all) {
+  const auto between = [&](int shift, int most) {
+    return ((from >> shift & most) * (all - part) + (to >> shift & most) * part + all / 2) / all
+           << shift;
+  };
+  return static_cast<uint16_t>(between(11, 31) | between(5, 63) | between(0, 31));
 }
 
 /// @brief The colors of an image whose pixels are only the numbers of them.
@@ -118,6 +159,19 @@ struct Layer {
 struct Paint {
   uint16_t color{0xffff}; ///< RGB565
   float opacity{1.0f};    ///< from 0, not to be seen, to 1
+  /// How wide a line along the edge of a shape is drawn, on its inner side, in the world's units.
+  /// With 0 all of the shape is. (It does not count for an Arc, a polyline and a text.)
+  float outline{0.0f};
+};
+
+/// @brief A ring or a disk, or the part of one that is between two angles, such as for a gauge.
+struct Arc {
+  Vector center{};   ///< where its middle is in the body that has it
+  float inner{0.0f}; ///< the radius of the hole in the middle, or 0 if there is none
+  float outer{1.0f}; ///< the radius of all of it
+  float start{0.0f}; ///< where it begins, clockwise from the right, rad
+  float sweep{kTau}; ///< how far it goes on clockwise, or the other way if it is less than 0, rad:
+                     ///< a full turn or more is all the way round
 };
 
 /// @brief A large picture that is made of small ones: each number in the map is one of the tiles on
@@ -158,6 +212,11 @@ struct Font {
   int height{0};   ///< from one line of text to the next, pixels, and bytes for each letter
   char first{' '}; ///< the first letter that it has. For one that it has not it takes this one
 
+  /// @brief Whether its sizes make sense, and it has a letter.
+  constexpr bool is_valid() const {
+    return width > 0 && width <= 64 && height > 0 && height <= 64 &&
+           lines.size() >= static_cast<size_t>(height);
+  }
   /// @brief How much room a text takes.
   /// @param text The text, which can have several lines.
   /// @param size How large it is written: 2 is twice as wide and high.

@@ -6,7 +6,7 @@ import collections.abc
 import espp._espp.collision
 import typing
 import typing_extensions
-__all__: list[str] = ['Camera', 'Counts', 'Font', 'Image', 'Renderer', 'TileMap', 'rgb565', 'small_font']
+__all__: list[str] = ['Arc', 'Camera', 'Counts', 'Font', 'Image', 'Renderer', 'TileMap', 'rgb565', 'small_font']
 class Image:
     """
     A picture of any size.
@@ -81,6 +81,31 @@ class Font:
     @property
     def width(self) -> int:
         ...
+class Arc:
+    """
+    A ring or a disk, or the part of one that is between two angles, such as for a gauge.
+    """
+    def __init__(self, *, inner: typing.SupportsFloat | typing.SupportsIndex = 0.0, outer: typing.SupportsFloat | typing.SupportsIndex = 1.0, start: typing.SupportsFloat | typing.SupportsIndex = 0.0, sweep: typing.SupportsFloat | typing.SupportsIndex = 6.2831854820251465, center: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex] = (0.0, 0.0)) -> None:
+        """
+        inner: the radius of the hole in the middle, 0 if there is none. outer: the radius of all of it. start: where it begins, clockwise from the right, rad. sweep: how far it goes on clockwise, or the other way if it is less than 0, rad; a full turn or more is all the way round. center: where its middle is in the body that has it.
+        """
+    def __repr__(self) -> str:
+        ...
+    @property
+    def center(self) -> tuple[float, float]:
+        ...
+    @property
+    def inner(self) -> float:
+        ...
+    @property
+    def outer(self) -> float:
+        ...
+    @property
+    def start(self) -> float:
+        ...
+    @property
+    def sweep(self) -> float:
+        ...
 class Camera:
     """
     Where the scene is seen from. As it is at first, one unit of the world is one pixel, and its (0, 0) is the top left corner of the picture.
@@ -120,7 +145,7 @@ class Counts:
     @property
     def things(self) -> int:
         """
-        The calls of draw() and draw_line() and draw_text()
+        The calls of draw() and those that begin with draw_
         """
 class Renderer:
     """
@@ -128,11 +153,15 @@ class Renderer:
     """
     def __init__(self, width: typing.SupportsInt | typing.SupportsIndex = 320, height: typing.SupportsInt | typing.SupportsIndex = 240, *, strip_height: typing.SupportsInt | typing.SupportsIndex = 40, max_things: typing.SupportsInt | typing.SupportsIndex = 128, max_corners: typing.SupportsInt | typing.SupportsIndex = 256, max_letters: typing.SupportsInt | typing.SupportsIndex = 256, background: typing.SupportsInt | typing.SupportsIndex | None = 0) -> None:
         """
-        max_things, max_corners, max_letters: how much there is room for in a picture, up to 16777216 of each. A box has 4 corners, and a line 2. background: the color where there is nothing, or None to draw over something else.
+        max_things, max_corners, max_letters: how much there is room for in a picture, up to 16777216 of each. A box has 4 corners, a line 2, a part of a ring 3, and a polyline as many as it has points. background: the color where there is nothing, or None to draw over something else.
         """
     def begin(self, camera: Camera | None = None) -> None:
         """
         Begin a new picture: nothing is in it.
+        """
+    def clip(self, area: tuple[typing.SupportsInt | typing.SupportsIndex, typing.SupportsInt | typing.SupportsIndex, typing.SupportsInt | typing.SupportsIndex, typing.SupportsInt | typing.SupportsIndex] | None = None) -> None:
+        """
+        Draw only in a part of the picture from now on, until the next begin(): x, y, width and height in pixels of the picture, whatever the camera, or None for all of it.
         """
     @typing.overload
     def draw(self, image: Image, frame: espp._espp.collision.Frame2f | None = None, *, scale: typing.SupportsFloat | typing.SupportsIndex = 1.0, flip_x: bool = False, flip_y: bool = False, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> bool:
@@ -145,13 +174,21 @@ class Renderer:
         Draw a tile map. at: where its top left corner is.
         """
     @typing.overload
-    def draw(self, shape: espp._espp.collision.Ball2f | espp._espp.collision.Capsule2f | espp._espp.collision.Box2f | espp._espp.collision.Hull2f, frame: espp._espp.collision.Frame2f | None = None, *, color: typing.SupportsInt | typing.SupportsIndex = 65535, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> bool:
+    def draw(self, shape: espp._espp.collision.Ball2f | espp._espp.collision.Capsule2f | espp._espp.collision.Box2f | espp._espp.collision.Hull2f | Arc, frame: espp._espp.collision.Frame2f | None = None, *, color: typing.SupportsInt | typing.SupportsIndex = 65535, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0, outline: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> bool:
         """
-        Draw a shape of espp.collision, with smooth edges: a ball, a capsule, a box, or a hull of up to 16 points. frame: where the body is that has it.
+        Draw a shape of espp.collision, with smooth edges: a ball, a capsule, a box, or a hull of up to 16 points; or an Arc. frame: where the body is that has it. outline: how wide a line along its edge is drawn, on its inner side, or 0 for all of it. (It does not count for an Arc.)
+        """
+    def draw_gradient(self, area: tuple[typing.SupportsInt | typing.SupportsIndex, typing.SupportsInt | typing.SupportsIndex, typing.SupportsInt | typing.SupportsIndex, typing.SupportsInt | typing.SupportsIndex], top: typing.SupportsInt | typing.SupportsIndex, bottom: typing.SupportsInt | typing.SupportsIndex, *, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> bool:
+        """
+        Fill a rectangle with colors from one at its top to one at its bottom, such as a sky. area: x, y, width and height in pixels of the picture, whatever the camera.
         """
     def draw_line(self, start: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], end: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], width: typing.SupportsFloat | typing.SupportsIndex = 1.0, *, color: typing.SupportsInt | typing.SupportsIndex = 65535, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> bool:
         """
         Draw a line with round ends. Whole numbers are between two pixels: one along y = 10.5 that is 1 wide is one row.
+        """
+    def draw_polyline(self, points: collections.abc.Sequence[tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]], width: typing.SupportsFloat | typing.SupportsIndex = 1.0, frame: espp._espp.collision.Frame2f | None = None, *, color: typing.SupportsInt | typing.SupportsIndex = 65535, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0) -> bool:
+        """
+        Draw lines from each point to the next, with round ends and corners, as one thing. For one that is closed the last point is the first one. frame: where the body is that has the points.
         """
     def draw_text(self, text: str, at: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, color: typing.SupportsInt | typing.SupportsIndex = 65535, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0, size: typing.SupportsInt | typing.SupportsIndex = 1, font: Font | None = None) -> bool:
         """
@@ -192,6 +229,11 @@ class Renderer:
     def to_world(self, place: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex]) -> tuple[float, float]:
         """
         Which place in the world is seen at one in the picture, such as where it is touched.
+        """
+    @property
+    def clip_area(self) -> tuple[int, int, int, int]:
+        """
+        The part of the picture that is drawn in. Keep it to go back to it with clip().
         """
     @property
     def counts(self) -> Counts:
