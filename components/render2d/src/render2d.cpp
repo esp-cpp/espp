@@ -1982,9 +1982,18 @@ private:
   ESPP_RENDER2D_NOINLINE int same(uint16_t *line, int x, int count, int step, float middle,
                                   bool in_hole, uint32_t weight) const {
     count = std::min(count, 256);
-    const int last = x + (count - 1) * step;
+    const int last = x + (count - 1) * step, between = x + count / 2 * step;
     if (weight_of(part_at(last, middle, in_hole)) != weight ||
-        weight_of(part_at(x + count / 2 * step, middle, in_hole)) != weight)
+        weight_of(part_at(between, middle, in_hole)) != weight)
+      return 0;
+    // What there is of a line that is thinner than a pixel may have a hump all the same: it is what
+    // there is of the shape less that of the hole. But neither of these has one
+    const auto is_even = [&](const Outline &outline, float most) {
+      const float part = part_of(outline, x, middle, most);
+      return std::abs(part_of(outline, last, middle, most) - part) < 1.0f / 128 &&
+             std::abs(part_of(outline, between, middle, most) - part) < 1.0f / 128;
+    };
+    if (in_hole && !is_thick_ && !(is_even(all_, 1) && is_even(*hole_, most_)))
       return 0;
     fill(line + std::min(x, last), weight > 0 ? count : 0, color_, weight);
     return count;
@@ -2017,18 +2026,19 @@ private:
 
   /// Pixels that may be in the hole.
   void in_hole(uint16_t *line, int x, int end, float middle) const {
-    while (x < end) {
+    uint32_t before = kFull + 1;
+    for (int ask = 0; x < end; x++, ask--) { // (as for an edge)
       const uint32_t weight = weight_of(part_at(x, middle, true));
-      // (Not where the line is so thin that there is a hump in between)
-      if (end - x >= 16 && is_thick_) {
+      if (weight == before && ask <= 0 && end - x >= 16) {
         if (const int count = same(line, x, end - x, 1, middle, true, weight); count > 0) {
-          x += count;
+          x += count - 1;
           continue;
         }
+        ask = 16;
       }
+      before = weight;
       if (weight > 0)
         line[x] = blend(over_, line[x], weight);
-      x++;
     }
   }
 
@@ -2184,10 +2194,11 @@ public:
 
   /// Find those that go through some lines of the picture, as many as there is room for.
   /// @param first, end These lines.
+  /// @param left, right And which of their pixels.
   /// @return Whether that is all of them.
-  bool find(int first, int end) {
+  bool find(int first, int end, int left, int right) {
     next_ = 0;
-    find_more(first, end);
+    find_more(first, end, left, right);
     return next_ == all_;
   }
   /// Whether there are so few that they could as well be those of more lines.
@@ -2203,10 +2214,10 @@ public:
       const int end = std::min(first + kAtOnce, right);
       Span there{end, first}; // where there is something
       if (is_split)
-        find(row, row + 1);
+        find(row, row + 1, first, end);
       add(there, row, first, end);
       while (next_ != all_) {
-        find_more(row, row + 1);
+        find_more(row, row + 1, first, end);
         add(there, row, first, end);
       }
       const uint8_t *weight = weights_ + (there.from - first);
@@ -2220,21 +2231,29 @@ public:
   }
 
 private:
-  void find_more(int first, int end) {
-    const float reach = radius_ + kSeen, above = static_cast<float>(first) + 0.5f - reach,
-                below = static_cast<float>(end) - 0.5f + reach;
+  void find_more(int first, int end, int left, int right) {
+    // (a little further than they reach: so it is add() that tells for each line of the picture,
+    // and not how many of them there are at once)
+    const float reach = radius_ + kSeen + 0.01f, above = static_cast<float>(first) + 0.5f - reach,
+                below = static_cast<float>(end) - 0.5f + reach,
+                before_all = static_cast<float>(left) - reach,
+                after_all = static_cast<float>(right) + reach;
     // Whether a corner is above all of that, -1, or below it, 1
     const auto side = [above, below](const Vector &corner) {
       return corner.y() < above ? -1 : corner.y() > below ? 1 : 0;
     };
+    const auto is_beside = [before_all, after_all](float a, float b) {
+      return std::max(a, b) < before_all || std::min(a, b) > after_all;
+    };
     count_ = 0;
     size_t next = next_;
     for (int before = side(corners_[next]); next < all_; next++) {
-      const int after = side(corners_[next + 1]);
-      if (before * after <= 0) { // (most are above or below)
+      const Vector &from = corners_[next], &to = corners_[next + 1];
+      const int after = side(to);
+      if (before * after <= 0 && !is_beside(from.x(), to.x())) { // (most are above or below)
         if (count_ == kMost)
           break;
-        strokes_[count_++].set(corners_[next], corners_[next + 1], reach);
+        strokes_[count_++].set(from, to, radius_ + kSeen);
       }
       before = after;
     }
@@ -2299,10 +2318,10 @@ void Renderer::draw_path(const Thing &thing, const Strip &strip) const {
   int lines = strip.end - strip.first; // at once, as many as there is room for all that is in them
   for (int y = std::max(thing.top, strip.first), end = y; y < last; y = end) {
     lines = std::min(lines, last - y);
-    bool is_all = path.find(y, y + lines);
+    bool is_all = path.find(y, y + lines, thing.left, thing.right);
     while (!is_all && lines > 1) {
       lines /= 2;
-      is_all = path.find(y, y + lines);
+      is_all = path.find(y, y + lines, thing.left, thing.right);
     }
     end = y + lines;
     if (path.has_room())

@@ -1309,6 +1309,40 @@ TEST_CASE("a polyline with very many lines through a row of pixels has all of th
   CHECK(most <= 1);
 }
 
+TEST_CASE("a polyline is the same however many lines a strip has" *
+          doctest::test_suite("render2d")) {
+  // Level ones that reach just as far as the middle of a row, or not quite
+  constexpr int kWidth = 40, kHeight = 16;
+  std::vector<uint16_t> whole(kWidth * kHeight), part(kWidth);
+  Renderer high({.width = kWidth, .height = kHeight, .strip_height = kHeight}),
+      low({.width = kWidth, .height = kHeight, .strip_height = 1});
+  bool is_same = true;
+  for (const float width : {0.3f, 1.0f, 1.4f, 2.7f}) {
+    const float reach = 0.5f * width + 0.5f - 0.5f / 32;
+    for (int row = 3; row < 11; row++) {
+      for (int way = -1; way < 2; way += 2) {
+        float level = static_cast<float>(row) + 0.5f + static_cast<float>(way) * reach;
+        for (int step = 0; step < 4; step++)
+          level = std::nextafter(level, 0.0f);
+        for (int step = 0; step < 8; step++, level = std::nextafter(level, 99.0f)) {
+          const std::array<Vector, 3> points{Vector(10, level), Vector(30, level),
+                                             Vector(20, level + static_cast<float>(way) * 3)};
+          for (Renderer *renderer : {&high, &low}) {
+            renderer->begin();
+            CHECK(renderer->draw_polyline(points, width, {.color = 0xffff}));
+          }
+          REQUIRE(high.render(0, whole));
+          for (int y = 0; y < kHeight; y++) {
+            REQUIRE(low.render(static_cast<size_t>(y), part));
+            is_same &= std::equal(part.begin(), part.end(), whole.begin() + y * kWidth);
+          }
+        }
+      }
+    }
+  }
+  CHECK(is_same);
+}
+
 TEST_CASE("the outline of a speck is still a ring" * doctest::test_suite("render2d")) {
   // (none of its sides is longer than a tenth of a pixel, and some go nearly the same way)
   const std::array<Vector, 4> points{
