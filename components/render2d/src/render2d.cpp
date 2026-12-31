@@ -8,6 +8,7 @@
 #include <variant>
 
 using namespace espp::render2d;
+using espp::detail::Checksum;
 
 namespace {
 constexpr int kMostPixels = 2048;   // each way
@@ -19,8 +20,8 @@ constexpr uint32_t kFull = 32;
 constexpr float kFarBeside = 1e6f;
 
 #if defined(__GNUC__)
-using TwoPixels = uint32_t __attribute__((may_alias));
-#define ESPP_RENDER2D_NOINLINE __attribute__((noinline)) // a loop needs the registers for itself
+typedef uint32_t __attribute__((__may_alias__)) TwoPixels; // (clang takes it only like that)
+#define ESPP_RENDER2D_NOINLINE __attribute__((noinline))   // a loop needs the registers for itself
 // (A call stores all floats that are still needed, on an ESP32)
 #define ESPP_RENDER2D_INLINE __attribute__((always_inline)) inline
 #else
@@ -340,23 +341,6 @@ ESPP_RENDER2D_NOINLINE void walk_palette(uint16_t *to, int count, const Source &
 }
 } // namespace
 
-/// Numbers one after another, as one. What is not the same makes another one, but for 1 of 4
-/// billion times.
-struct Renderer::Hash {
-  uint64_t sum{0x6573707020647274};
-  void add(uint32_t v) {
-    sum = (sum ^ v) * 0xd6e8feb86659fd93;
-    sum ^= sum >> 32;
-  }
-  void add(int v) { add(static_cast<uint32_t>(v)); }
-  void add(float v) { add(std::bit_cast<uint32_t>(v)); }
-  void add(const void *v) {
-    const auto place = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(v));
-    add(static_cast<uint32_t>(place));
-    add(static_cast<uint32_t>(place >> 32));
-  }
-};
-
 /// From the picture back to an image or a tile map.
 struct Renderer::Placed {
   bool upright{false}; ///< as large as it is, and not turned
@@ -365,7 +349,7 @@ struct Renderer::Placed {
   /// Else its pixels: u = u0 + x * u_x + y * u_y, and v
   float u0{0}, u_x{0}, u_y{0}, v0{0}, v_x{0}, v_y{0};
 
-  void add_to(Hash &hash) const {
+  void add_to(Checksum &hash) const {
     hash.add(upright ? 1 : 0);
     if (upright) {
       hash.add(x);
@@ -517,9 +501,9 @@ Renderer::~Renderer() = default;
 
 void Renderer::begin(const Camera &camera) {
   things_used_ = corners_used_ = letters_used_ = 0;
-  known_ = {};
+  palettes_.begin();
   counts_ = {};
-  std::fill_n(now_.get(), strips(), Hash{}.sum);
+  std::fill_n(now_.get(), strips(), Checksum{}.sum());
   look(camera);
 }
 
@@ -567,21 +551,20 @@ Renderer::Thing *Renderer::put(const Around &around, float opacity) {
 }
 
 /// It is in the picture now, and the strips that it is in are not what they were.
-void Renderer::done(const Thing &thing, const Hash &hash) {
+void Renderer::done(const Thing &thing, const Checksum &hash) {
   things_used_++;
   counts_.drawn++;
   const auto last = static_cast<size_t>((thing.bottom - 1) / config_.strip_height);
   for (auto strip = static_cast<size_t>(thing.top / config_.strip_height); strip <= last; strip++) {
-    Hash all{now_[strip]};
-    all.add(static_cast<uint32_t>(hash.sum));
-    all.add(static_cast<uint32_t>(hash.sum >> 32));
-    now_[strip] = std::max<uint64_t>(all.sum, 1);
+    Checksum all{now_[strip]};
+    all.add(hash);
+    now_[strip] = std::max<uint64_t>(all.sum(), 1);
   }
 }
 
 /// What an image is, and what is in its palette: there may be other colors now than in the last
 /// picture.
-void Renderer::add_to(Hash &hash, const Image &image) {
+void Renderer::add_to(Checksum &hash, const Image &image) {
   hash.add(image.width);
   hash.add(image.height);
   hash.add(image.line());
@@ -593,27 +576,8 @@ void Renderer::add_to(Hash &hash, const Image &image) {
   hash.add(image.indices);
   hash.add(static_cast<uint32_t>(image.first));
   const size_t most = size_t{1} << image.bits;
-  const auto colors = image.palette.colors.first(most);
   const auto opacity = image.palette.opacity.first(std::min(image.palette.opacity.size(), most));
-  const auto same = [](const auto &a, const auto &b) {
-    return a.data() == b.data() && a.size() == b.size();
-  };
-  auto known = std::find_if(known_.begin(), known_.end(), [&](const Known &one) {
-    return same(one.palette.colors, colors) && same(one.palette.opacity, opacity);
-  });
-  if (known == known_.end()) {
-    Hash all;
-    for (size_t i = 0; i < colors.size(); i += 2)
-      all.add(colors[i] | static_cast<uint32_t>(colors[i + 1]) << 16);
-    all.add(static_cast<uint32_t>(opacity.size()));
-    for (const uint8_t part : opacity)
-      all.add(uint32_t{part});
-    known = known_.begin() + static_cast<ptrdiff_t>(next_known_);
-    *known = {.palette = {.colors = colors, .opacity = opacity}, .sum = all.sum};
-    next_known_ = (next_known_ + 1) % known_.size();
-  }
-  hash.add(static_cast<uint32_t>(known->sum));
-  hash.add(static_cast<uint32_t>(known->sum >> 32));
+  hash.add(palettes_.of(image.palette.colors.first(most), opacity));
 }
 
 /// Where an image is in the picture.
@@ -683,7 +647,7 @@ bool Renderer::draw(const Image &image, const Frame &frame, const Sprite &how) {
     return false;
   thing->what = Picture{
       .source = Source(image), .width = image.width, .height = image.height, .placed = placed};
-  Hash hash;
+  Checksum hash;
   hash.add(0);
   add_to(hash, image);
   hash.add(thing->weight);
@@ -736,7 +700,7 @@ bool Renderer::draw(const TileMap &map, const Vector &at, const Layer &how) {
                       .empty = small(map.empty ? int{*map.empty} : -1),
                       .repeat = map.repeat,
                       .placed = placed};
-  Hash hash;
+  Checksum hash;
   hash.add(1);
   hash.add(map.tiles.data());
   hash.add(map.columns);
@@ -788,7 +752,7 @@ bool Renderer::draw_corners(std::span<const Vector> corners, float radius, const
       Outlined{.color = paint.color, .radius = round, .first = corners_used_, .count = count};
   std::copy_n(places.data(), count, corners_.get() + corners_used_);
   corners_used_ += count;
-  Hash hash;
+  Checksum hash;
   hash.add(2);
   hash.add(int{paint.color});
   hash.add(thing->weight);
@@ -910,7 +874,7 @@ bool Renderer::draw_text(std::string_view text, const Vector &at, const Paint &p
                         .count = text.size()};
   std::copy(text.begin(), text.end(), letters_.get() + letters_used_);
   letters_used_ += text.size();
-  Hash hash;
+  Checksum hash;
   hash.add(3);
   hash.add(int{paint.color});
   hash.add(thing->weight);
