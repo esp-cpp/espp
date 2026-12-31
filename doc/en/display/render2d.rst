@@ -29,10 +29,25 @@ it along. It also makes images with a `Palette` out of pictures, as a header fil
 From Python (the `espp` package) all of this is in `espp.render2d`, and `picture()` gives
 all of the picture at once.
 
+Drawing directly into a strip
+-----------------------------
+
+In C++, ``render2d_raster.hpp`` supplies a Raster that writes horizontal runs of pixels
+to a callback. Clip it to the current strip and draw text and shapes in call order.
+Every callback receives the absolute column, row, run length and color. Compare
+the finished strip with :doc:`dirty_regions` because direct writes bypass
+``Renderer::has_changed()``.
+
+The widgets and instruments in ``render2d_widgets.hpp`` and ``render2d_instruments.hpp``
+take a Canvas. Labels use bitmap fonts and can be aligned relative to an anchor.
+Use the same theme for a meter, its value and the grid of an instrument.
+
 .. toctree::
 
    render2d_example
    render2d_pinball_example
+   render2d_widgets_example
+   render2d_instruments_example
 
 .. ---------------------------- API Reference ----------------------------------
 
@@ -42,3 +57,70 @@ API Reference
 .. include-build-file:: inc/render2d.inc
 .. include-build-file:: inc/render2d_types.inc
 .. include-build-file:: inc/render2d_font.inc
+
+.. include-build-file:: inc/render2d_raster.inc
+
+.. doxygenstruct:: espp::render2d::PixelPoint
+   :members:
+
+.. doxygenstruct:: espp::render2d::Rect
+   :members:
+
+.. doxygenstruct:: espp::render2d::Radii
+   :members:
+
+.. doxygenconcept:: espp::render2d::Canvas
+
+.. doxygenvariable:: espp::render2d::kTau
+
+.. include-build-file:: inc/render2d_widgets.inc
+
+.. doxygenenum:: espp::render2d::widgets::Align
+
+.. doxygenstruct:: espp::render2d::widgets::Theme
+   :members:
+
+.. doxygenstruct:: espp::render2d::widgets::Label
+   :members:
+
+.. doxygenstruct:: espp::render2d::widgets::Panel
+   :members:
+
+.. doxygenstruct:: espp::render2d::widgets::Segments
+   :members:
+
+.. doxygenstruct:: espp::render2d::widgets::Ring
+   :members:
+
+.. doxygenfunction:: espp::render2d::widgets::pill
+
+.. doxygenfunction:: espp::render2d::widgets::indicator
+
+.. doxygenfunction:: espp::render2d::widgets::crosshair
+
+.. doxygenfunction:: espp::render2d::widgets::sparkline
+
+
+.. include-build-file:: inc/render2d_instruments.inc
+
+.. doxygenstruct:: espp::render2d::instruments::Needle
+   :members:
+
+.. doxygenstruct:: espp::render2d::instruments::Radar
+   :members:
+
+.. doxygenstruct:: espp::render2d::instruments::Target
+   :members:
+
+.. doxygenstruct:: espp::render2d::instruments::Compass
+   :members:
+
+.. doxygenstruct:: espp::render2d::instruments::Horizon
+   :members:
+
+.. doxygenstruct:: espp::render2d::instruments::Heatmap
+   :members:
+
+.. doxygenfunction:: espp::render2d::instruments::scope
+
+.. doxygenfunction:: espp::render2d::instruments::spectrum
