@@ -332,12 +332,6 @@ void add_all(espp::detail::Checksum &sum, const Vector &v) { add_all(sum, &v[0],
 void add_all(espp::detail::Checksum &sum, std::initializer_list<float> numbers) {
   add_all(sum, numbers.begin(), numbers.size());
 }
-/// Where something is, and how many there are of it.
-ESPP_RENDER3D_NOINLINE void add_place(espp::detail::Checksum &sum, const void *first,
-                                      size_t count) {
-  sum.add(first);
-  sum.add(static_cast<uint32_t>(count));
-}
 } // namespace
 
 /// What draw() works with.
@@ -352,6 +346,7 @@ struct Renderer::Drawing {
   float width{0}, height{0}; ///< of the texture
   uint8_t weight{0};         ///< how much of its color there is
   size_t first_point{0};
+  size_t left_out{0};                   ///< how much there was no room for before it
   std::array<float, 3> bright{1, 1, 1}; ///< of red, green and blue, where it is not lit
   /// Of a shadow: what is above the surface it falls on goes `away` from the light for each unit of
   /// that. That is seen from the camera, and how far above it something is comes from the mesh. A
@@ -536,7 +531,7 @@ void Renderer::begin(const Camera &camera, const Light &light, std::span<const L
 
 void Renderer::forget() {
   for (size_t strip = 0; strip < strips(); strip++)
-    sums_[strip].shown = 0;
+    sums_[strip].set_shown(0);
 }
 
 /// All that a strip depends on. It is never 0.
@@ -548,21 +543,26 @@ uint64_t Renderer::sum_of(size_t strip) const {
 }
 
 /// What a thing looks like, but for the light on it. (What other numbers tell as well is not in
-/// here: a palette of 16 colors has 4 bits, what is seen from both sides has more triangles, and
-/// what is lit has its light)
-void Renderer::add_look(Checksum &sum, const Batch &batch, const Material &material) {
-  sum.add(uint32_t{material.color} | static_cast<uint32_t>(batch.blend) << 16 |
+/// here: a palette of 16 colors has 4 bits, and what is lit has its light. And what is seen from
+/// both sides has more triangles, or as many and then they are the same, but for want of room: see
+/// finish())
+void Renderer::add_look(Checksum &sum, const Drawing &drawing) {
+  const Batch &batch = *drawing.batch;
+  const Material &material = drawing.material;
+  const bool is_seen = !drawing.textured && !drawing.colored; // the color
+  sum.add((is_seen ? uint32_t{material.color} : 0U) | static_cast<uint32_t>(batch.blend) << 16 |
           (batch.transparent ? 1U << 18 : 0U) | uint32_t{batch.log2_width} << 19 |
           uint32_t{batch.log2_height} << 23);
   if (batch.bits == 0)
     return;
   if (batch.indices == nullptr) {
-    add_place(sum, batch.colors, batch.left_out);
+    sum.add(batch.colors);
+    sum.add(uint32_t{batch.left_out});
     return;
   }
   const auto &[colors, opacity] = material.texture->palette;
   const size_t most = size_t{1} << batch.bits;
-  add_place(sum, batch.indices, 0);
+  sum.add(batch.indices);
   sum.add(palettes_.of(colors.first(most), opacity.first(std::min(opacity.size(), most))));
 }
 
@@ -570,14 +570,14 @@ void Renderer::add_look(Checksum &sum, const Batch &batch, const Material &mater
 Renderer::Checksum Renderer::sum_of(const Drawing &drawing) {
   Checksum sum = view_;
   const Mesh &mesh = drawing.mesh;
-  add_place(sum, mesh.vertices.data(), mesh.vertices.size());
-  add_place(sum, mesh.triangles.data(), mesh.triangles.size());
+  sum.add(mesh.vertices.data());
+  sum.add(mesh.triangles.data());
   if (drawing.colored)
-    add_place(sum, mesh.colors.data(), 0);
+    sum.add(mesh.colors.data());
   add_all(sum, drawing.at.origin);
   for (const Vector &axis : drawing.at.axes)
     add_all(sum, axis);
-  add_look(sum, *drawing.batch, drawing.material);
+  add_look(sum, drawing);
   sum.add(uint32_t{drawing.weight});
   if (drawing.is_shadow) {
     add_all(sum, drawing.away);
@@ -659,7 +659,8 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
                   .width = static_cast<float>(1 << batch->log2_width),
                   .height = static_cast<float>(1 << batch->log2_height),
                   .weight = weight,
-                  .first_point = points_used_};
+                  .first_point = points_used_,
+                  .left_out = counts_.left_out};
   if (material.lit) {
     for (const Lamp &lamp : lamps_) {
       const Vector place = frame.to_body(lamp.position);
@@ -716,6 +717,7 @@ bool Renderer::draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &s
                         .at = at,
                         .weight = weight,
                         .first_point = points_used_,
+                        .left_out = counts_.left_out,
                         .is_shadow = true,
                         .away = away,
                         .up = up_in_mesh,
@@ -748,7 +750,8 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
   look.color = 0xffff; // each has its own
   look.lit = false;    // and its light as well
   look.two_sided = false;
-  Drawing drawing{.mesh = mesh, .material = look, .first_point = points_used_};
+  Drawing drawing{
+      .mesh = mesh, .material = look, .first_point = points_used_, .left_out = counts_.left_out};
   Checksum sum = view_;
   Batch *batch = nullptr;
   float nearest = furthest_, ahead = 0, count = 0;
@@ -789,7 +792,7 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
       drawing.textured = batch->bits > 0;
       drawing.width = static_cast<float>(1 << batch->log2_width);
       drawing.height = static_cast<float>(1 << batch->log2_height);
-      add_look(sum, *batch, look);
+      add_look(sum, drawing);
     }
     // (those that go over each other are put in order by a point before their corners, which only
     // says how far ahead the middle is: see sort_sprites())
@@ -947,6 +950,14 @@ bool Renderer::finish(const Drawing &drawing, const Checksum &sum) {
   Checksum of_it = sum;
   of_it.add(batch.nearest);
   of_it.add(batch.count);
+  if (counts_.left_out != drawing.left_out) {
+    // Of a thing that there was no room for all of, which triangles are there, and not only how
+    // many, is also up to how many there are of all, and how much room there was for more corners
+    of_it.add(uint32_t{drawing.material.two_sided});
+    for (const size_t count :
+         {drawing.first_point, drawing.mesh.vertices.size(), drawing.mesh.triangles.size()})
+      of_it.add(static_cast<uint32_t>(count));
+  }
   for (size_t strip = batch.first; strip <= batch.last; strip++) {
     Checksum all{sums_[strip].now};
     all.add(of_it);
@@ -1304,7 +1315,7 @@ bool Renderer::render(size_t strip, std::span<uint16_t> pixels, std::span<uint16
   draw_all(covering_, batches_used_);
   if (config_.swap_bytes)
     espp::swap_bytes(pixels.first(count));
-  sums_[strip].shown = sum_of(strip);
+  sums_[strip].set_shown(sum_of(strip));
   return true;
 }
 

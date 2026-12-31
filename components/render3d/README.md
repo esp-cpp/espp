@@ -254,9 +254,11 @@ are sent.
 - **It takes next to no time,** as it goes by what `draw()` was given, and not by pixels: where each thing is as the camera
   sees it, the light and the lamps that reach it, its material, and the colors of palettes. When the camera moves all strips
   have changed in which there is anything.
-- **`forget()`** when anything else has changed: the vertices or triangles of a mesh that stays at the same place in memory,
-  or the pixels of a texture. When something else has drawn on the display, or it was off, call that of the renderer
+- **`forget()`** when anything else has changed: the vertices, triangles or colors of a mesh that stays at the same place in
+  memory, or the pixels of a texture. When something else has drawn on the display, or it was off, call that of the renderer
   **and** that of the `DirtyRegions`.
+- **Not with two frame buffers that take turns:** it goes by what was rendered last, and each of them has only every other
+  picture.
 - **With [`render2d`](../render2d) over it** ask both: a strip has to be made when either has changed.
 
 ## On two cores
@@ -339,7 +341,7 @@ once all lies still.
 
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
-for each triangle, 38 for each thing in view and 24 for each strip. `render()` takes up to 1.3 KB of stack on an
+for each triangle, 38 for each thing in view and 24 for each strip. The `Renderer` itself has 0.7 KB. `render()` takes up to 1.3 KB of stack on an
 ESP32-S3, and 2.2 KB where there is something that can be seen through.
 **Flash:** 42 KB on an ESP32, 44 KB on an ESP32-S3, and 55 to 65 KB on an ESP32-S2, C3 and P4. That is with sprites, 3 to
 5 KB of it, and shadows, 1 to 2 KB, which are left out of a program that does not draw any.

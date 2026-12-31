@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -23,9 +24,10 @@ namespace render3d {
  *
  * For each picture call begin(), then draw() for each thing in it, and then render() for each of
  * the strips, into the same buffers again and again or into two by turns, one of which is on its
- * way to the display meanwhile. render() changes nothing of the renderer: two tasks, one on
- * each core, can each do some of the strips, with buffers of their own, which takes little more
- * than half the time. Both have to be done before the next begin() or draw(), which do change it.
+ * way to the display meanwhile. render() changes nothing of the renderer, but for which strip was
+ * made: two tasks, one on each core, can each do some of the strips, with buffers of their own,
+ * which takes little more than half the time. Both have to be done before the next begin() or
+ * draw(), which do change it.
  *
  * Light can have a color, and there can be lamps. That costs something for each vertex, and with a
  * texture also for each pixel on which a light falls that is not white or gray.
@@ -171,16 +173,18 @@ public:
   ///
   /// It tells that from what draw() was given, and the colors of palettes, which takes next to no
   /// time, and does not look at any pixels. So call forget() when anything else has changed: the
-  /// vertices or the triangles of a mesh that stays at the same place in memory, or the pixels of a
-  /// texture. Also when a strip that was rendered did not get to the display, or that was off. And
-  /// without a background it says nothing of what is below: when that changes too, render every
-  /// strip.
+  /// vertices, the triangles or the colors of a mesh that stays at the same place in memory, or the
+  /// pixels of a texture. Also when a strip that was rendered did not get to the display, or that
+  /// was off. And without a background it says nothing of what is below: when that changes too,
+  /// render every strip.
   ///
-  /// Two tasks can call it at a time, as render().
+  /// It goes by what was rendered last, so with two frame buffers that take turns it is of no use:
+  /// each of them has only every other picture. Two tasks can call it at a time, as render(), each
+  /// for the strips that it makes.
   /// @param strip Which one, from 0 at the top.
   /// @return Whether it has to be rendered. Not if there is no such strip.
   bool has_changed(size_t strip) const {
-    return strip < strips() && sum_of(strip) != sums_[strip].shown;
+    return strip < strips() && sum_of(strip) != sums_[strip].shown();
   }
   /// @brief Take all strips as changed until they are rendered again.
   void forget();
@@ -235,8 +239,20 @@ private:
   };
   /// What is in a strip, as a number.
   struct Sum {
-    uint64_t now{0}, shown{0}; ///< and what was in it when it was rendered, or 0
-    bool over{false};          ///< whether there is anything but shadows that can be seen through
+    uint64_t now{0};
+    /// And what was in it when it was rendered, or 0. (Two tasks may render the same strip, and set
+    /// this to the same number. In halves, as a microcontroller has 32 bits)
+    std::array<std::atomic<uint32_t>, 2> halves{};
+    bool over{false}; ///< whether there is anything but shadows that can be seen through
+
+    uint64_t shown() const {
+      return halves[0].load(std::memory_order_relaxed) |
+             uint64_t{halves[1].load(std::memory_order_relaxed)} << 32;
+    }
+    void set_shown(uint64_t sum) {
+      halves[0].store(static_cast<uint32_t>(sum), std::memory_order_relaxed);
+      halves[1].store(static_cast<uint32_t>(sum >> 32), std::memory_order_relaxed);
+    }
   };
   struct Drawing; ///< what draw() works with
   struct Strip;   ///< and render()
@@ -247,7 +263,7 @@ private:
 
   void set_up(std::span<std::byte> memory);
   uint64_t sum_of(size_t strip) const;
-  void add_look(Checksum &sum, const Batch &batch, const Material &material);
+  void add_look(Checksum &sum, const Drawing &drawing);
   Checksum sum_of(const Drawing &drawing);
   void set_fog(const Fog &fog);
   bool is_in_view(const Vector &center, float radius) const;

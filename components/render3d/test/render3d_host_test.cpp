@@ -3006,9 +3006,11 @@ TEST_CASE("a strip that has not changed need not be rendered") {
                   .color = color(),
                   .opacity = any(0.3f, 1)};
   };
-  // the second one has too little room for all of it
-  for (const size_t triangles : {size_t(4000), size_t(150)}) {
+  // the other ones have too little room for all of it, for triangles or for corners
+  for (const auto &[triangles, vertices] :
+       {std::pair<size_t, size_t>{4000, 4000}, {150, 4000}, {4000, 260}, {60, 200}}) {
     CAPTURE(triangles);
+    CAPTURE(vertices);
     Scene scene{.camera = Camera::looking(V(0, 1, 6), V(0, 0, 0))};
     for (int i = 0; i < 6; i++)
       scene.things.push_back(thing());
@@ -3018,7 +3020,7 @@ TEST_CASE("a strip that has not changed need not be rendered") {
     const Renderer::Config config{.width = 96,
                                   .height = 90,
                                   .strip_height = 8,
-                                  .max_vertices = 4000,
+                                  .max_vertices = vertices,
                                   .max_triangles = triangles,
                                   .max_meshes = 64,
                                   .background = kNothing};
@@ -3400,6 +3402,34 @@ TEST_CASE("whatever is another one is a change, also if it is the only one") {
   of_sprite("its green", [](Sprite &sprite) { sprite.color = 0xfbff; });
   of_sprite("its blue", [](Sprite &sprite) { sprite.color = 0xfff0; });
 
+  // each color of the light and of a lamp, and where that is
+  const auto in_light = [&](Scene &scene) {
+    scene.things[0].material = {};
+    scene.things[0].frame = turned(0.6f);
+    scene.light = {
+        .direction = V(1, 1, 1), .ambient = 0.4f, .color = 0x8410, .ambient_color = 0x8410};
+    scene.lamps = {{.position = V(1, 0.5f, 1.5f), .reach = 3, .color = 0x8410}};
+  };
+  for (const uint16_t other_color : {uint16_t(0xfc10), uint16_t(0x87f0), uint16_t(0x841f)}) {
+    CAPTURE(other_color);
+    pair("the color of the light", in_light,
+         [&](Scene &scene) { scene.light.color = other_color; });
+    pair("the color of what comes from all round", in_light,
+         [&](Scene &scene) { scene.light.ambient_color = other_color; });
+    pair("the color of a lamp", in_light,
+         [&](Scene &scene) { scene.lamps[0].color = other_color; });
+  }
+  for (size_t axis = 0; axis < 3; axis++) {
+    CAPTURE(axis);
+    pair(
+        "where a lamp is",
+        [&](Scene &scene) {
+          in_light(scene);
+          scene.things[0].frame = {}; // (as it goes by where it is seen from the thing)
+        },
+        [&](Scene &scene) { scene.lamps[0].position[axis] -= 0.3f; });
+  }
+
   // Two sheets at the same place: the one that is taken for nearer is seen
   pair(
       "which one is nearer",
@@ -3459,6 +3489,8 @@ TEST_CASE("whatever is another one is a change, also if it is the only one") {
   is_same("light on what is not lit", nothing, [](Scene &scene) {
     scene.light = {.direction = V(1, 0, 0), .ambient = 0.9f, .color = 0x1234};
   });
+  is_same("a color that a texture covers", to_picture,
+          [](Scene &scene) { scene.things[0].material.color = 0x1234; });
   is_same(
       "a lamp that is too far away",
       [](Scene &scene) {
@@ -3484,6 +3516,73 @@ TEST_CASE("whatever is another one is a change, also if it is the only one") {
   const size_t of_the_shadow = lazy.show(scene);
   CHECK(of_the_shadow > 0);
   CHECK(of_the_shadow <= 4);
+}
+
+TEST_CASE("where room runs out it is a change if another part of a thing is left out") {
+  // as many triangles are drawn of it before and after, but not the same ones
+  const auto is_seen = [&](const char *what, const Scene &one, const Scene &other,
+                           const Renderer::Config &config) {
+    CAPTURE(what);
+    const Picture a = draw(one, config), b = draw(other, config);
+    CHECK(differing(a, b) > 0);
+    CHECK(b.counts.left_out > 0);
+    Renderer renderer(config);
+    Lazy lazy(renderer);
+    lazy.show(one);
+    CHECK(lazy.show(one) == 0);
+    for (const auto &[scene, wanted] : {std::pair{&other, &b}, {&one, &a}}) {
+      lazy.show(*scene);
+      CHECK(differing(lazy.shown, wanted->pixels) == 0);
+    }
+  };
+  const Camera camera = Camera::looking(V(0, 0, 5), V(0, 0, 0));
+  Renderer::Config config{.width = 64, .height = 64, .strip_height = 16, .background = kNothing};
+
+  // The first triangle of this sheet is seen from behind. There is only room for one
+  const std::array<Vertex, 4> corners{{{.position = V(-1, -1, 0)},
+                                       {.position = V(1, -1, 0)},
+                                       {.position = V(1, 1, 0)},
+                                       {.position = V(-1, 1, 0)}}};
+  const std::array<uint16_t, 6> triangles{0, 2, 1, 0, 2, 3};
+  const Mesh sheet = Mesh::of(corners, triangles);
+  config.max_triangles = 1;
+  Scene scene{.camera = camera, .things = {{.mesh = sheet, .material = {.lit = false}}}},
+      other = scene;
+  other.things[0].material.two_sided = true;
+  is_seen("from both sides", scene, other, config);
+  // the shadow of it, on a wall behind
+  scene.things[0].material = {.blend = Blend::Mix, .opacity = 0}; // (only that is to be seen)
+  scene.things[0].throws = true;
+  scene.light.direction = V(0.1f, 0.1f, 1);
+  scene.shadows = {{.on = V(0, 0, -0.5f), .normal = V(0, 0, 1), .opacity = 1}};
+  other = scene;
+  other.shadows[0].two_sided = true;
+  is_seen("a shadow from both sides", scene, other, config);
+
+  // Of a thing that goes beyond the nearest that is seen what is cut off needs other corners. There
+  // is room for those of one of its two triangles, and which one that is depends on how many are
+  // left by another thing, which is elsewhere in the picture
+  config.max_triangles = 100;
+  config.max_vertices = 13;
+  const std::array<Vertex, 4> small{{{.position = V(-0.2f, 1.8f, 0)},
+                                     {.position = V(0.2f, 1.8f, 0)},
+                                     {.position = V(0, 2.1f, 0)},
+                                     {.position = V(0, 2, 0)}}};
+  const std::array<uint16_t, 3> one_triangle{0, 1, 2};
+  const std::array<Vertex, 6> near_by{{{.position = V(1, -0.6f, 4.7f)},
+                                       {.position = V(0.8f, 0.6f, 5.9f)},
+                                       {.position = V(-0.2f, 0, 4)},
+                                       {.position = V(0.1f, 0.4f, 6)},
+                                       {.position = V(-1, 0.7f, 6.4f)},
+                                       {.position = V(0.8f, -0.4f, 3.2f)}}};
+  const std::array<uint16_t, 6> two_triangles{0, 1, 2, 3, 4, 5};
+  scene = {.camera = camera,
+           .things = {{.mesh = Mesh::of(std::span(small).first(3), one_triangle),
+                       .material = {.color = 0x07e0, .lit = false}},
+                      {.mesh = Mesh::of(near_by, two_triangles), .material = {.lit = false}}}};
+  other = scene;
+  other.things[0].mesh = Mesh::of(small, one_triangle);
+  is_seen("less room for corners", scene, other, config);
 }
 
 TEST_CASE("what is only told apart when it is asked") {
