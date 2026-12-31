@@ -78,6 +78,9 @@ public:
       renderer.forget();
   }
 
+  /// Some of it is rendered now.
+  void shown() { kept_.shown(); }
+
 private:
   py_detail::Kept kept_{};
 };
@@ -221,6 +224,7 @@ std::optional<Data> below(const render2d::Renderer &renderer, const std::optiona
 
 /// A strip as a microcontroller has it in its memory: the low byte first.
 py::bytes render(Renderer &r, size_t strip, const std::optional<py::buffer> &over) {
+  r.shown();
   render2d::Renderer &renderer = r.renderer;
   if (strip >= renderer.strips())
     throw py::index_error(fmt::format("there are {} strips", renderer.strips()));
@@ -242,6 +246,7 @@ py::bytes render(Renderer &r, size_t strip, const std::optional<py::buffer> &ove
 
 /// All of it, with a byte for each color.
 py::bytes picture_of(Renderer &r, const std::optional<py::buffer> &over) {
+  r.shown();
   render2d::Renderer &renderer = r.renderer;
   const size_t size = 3 * static_cast<size_t>(renderer.config().width) *
                       static_cast<size_t>(renderer.config().height);

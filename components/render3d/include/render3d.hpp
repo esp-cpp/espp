@@ -9,8 +9,8 @@
 #include <optional>
 #include <span>
 
-#include "checksum.hpp"
 #include "render3d_types.hpp"
+#include "strip_checksum.hpp"
 
 namespace espp {
 namespace render3d {
@@ -173,10 +173,10 @@ public:
   ///
   /// It tells that from what draw() was given, and the colors of palettes, which takes next to no
   /// time, and does not look at any pixels. So call forget() when anything else has changed: the
-  /// vertices, the triangles or the colors of a mesh that stays at the same place in memory, or the
-  /// pixels of a texture. Also when a strip that was rendered did not get to the display, or that
-  /// was off. And without a background it says nothing of what is below: when that changes too,
-  /// render every strip.
+  /// vertices, the triangles or the colors of a mesh that stays at the same place in memory, or of
+  /// another one that is where a former one was, and the pixels of a texture likewise. Also when a
+  /// strip that was rendered did not get to the display, or that was off. And without a background
+  /// it says nothing of what is below: when that changes too, render every strip.
   ///
   /// It goes by what was rendered last, so with two frame buffers that take turns it is of no use:
   /// each of them has only every other picture. Two tasks can call it at a time, as render(), each
@@ -186,7 +186,8 @@ public:
   bool has_changed(size_t strip) const {
     return strip < strips() && sum_of(strip) != sums_[strip].shown();
   }
-  /// @brief Take all strips as changed until they are rendered again.
+  /// @brief Take all strips as changed until they are rendered again. Not while another task is in
+  ///        render().
   void forget();
 
   /// @brief Make one strip of the picture.

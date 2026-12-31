@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <set>
 #include <vector>
@@ -20,15 +21,20 @@ public:
     if (owner == nullptr)
       return false;
     hold(owner);
-    if (seen_.contains(owner))
-      return false;
+    if (!seen_.insert(owner).second || forgotten_.load(std::memory_order_relaxed))
+      return false; // (there is nothing yet that could be taken for what was shown)
     const bool any_gone = std::erase_if(seen_, [](const auto &one) { return one.expired(); }) > 0;
-    seen_.insert(owner);
+    forgotten_.store(any_gone, std::memory_order_relaxed);
     return any_gone;
   }
+  /// Some of the picture is rendered, by any thread.
+  void shown() { forgotten_.store(false, std::memory_order_relaxed); }
 
 private:
   std::vector<std::shared_ptr<const void>> now_{};
   std::set<std::weak_ptr<const void>, std::owner_less<>> seen_{}; ///< in all pictures
+  /// Whether nothing was rendered since the renderer forgot what it has shown, or at all. (To look
+  /// for what is gone takes a while, so it is not done for each of many new things)
+  std::atomic<bool> forgotten_{true};
 };
 } // namespace espp::py_detail

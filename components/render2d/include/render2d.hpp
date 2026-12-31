@@ -8,9 +8,9 @@
 #include <span>
 #include <string_view>
 
-#include "checksum.hpp"
 #include "render2d_font.hpp"
 #include "render2d_types.hpp"
+#include "strip_checksum.hpp"
 
 namespace espp {
 namespace render2d {

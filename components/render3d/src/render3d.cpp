@@ -323,6 +323,12 @@ struct Shades {
 
 namespace {
 /// (These are added at many places, and it takes a lot of instructions to add one.)
+/// Where something is, and how many there are of it.
+ESPP_RENDER3D_NOINLINE void add_place(espp::detail::Checksum &sum, const void *first,
+                                      size_t count) {
+  sum.add(first);
+  sum.add(static_cast<uint32_t>(count));
+}
 ESPP_RENDER3D_NOINLINE void add_all(espp::detail::Checksum &sum, const float *numbers,
                                     size_t count) {
   for (size_t i = 0; i < count; i++)
@@ -519,7 +525,7 @@ void Renderer::begin(const Camera &camera, const Light &light, std::span<const L
     return;
   set_fog(*fog);
   add_all(view_, {fog_.from, fog_.to});
-  view_.add(uint32_t{fog_.color});
+  view_.add(uint32_t{fog_.color} | (fog_.background ? 1U << 16 : 0U));
   // (it is seen as well where there is nothing, or it is not)
   if (fog_.background) {
     Checksum nothing;
@@ -542,17 +548,19 @@ uint64_t Renderer::sum_of(size_t strip) const {
   return std::max<uint64_t>(sum.over && shadows_ ? ~sum.now : sum.now, 1);
 }
 
-/// What a thing looks like, but for the light on it. (What other numbers tell as well is not in
-/// here: a palette of 16 colors has 4 bits, and what is lit has its light. And what is seen from
-/// both sides has more triangles, or as many and then they are the same, but for want of room: see
-/// finish())
+// All that a picture depends on has to be in the checksums, also what other numbers seem to tell as
+// well: as soon as two of them are others at a time they may make up for each other.
+
+/// What a thing looks like, but for the light on it.
 void Renderer::add_look(Checksum &sum, const Drawing &drawing) {
   const Batch &batch = *drawing.batch;
   const Material &material = drawing.material;
   const bool is_seen = !drawing.textured && !drawing.colored; // the color
   sum.add((is_seen ? uint32_t{material.color} : 0U) | static_cast<uint32_t>(batch.blend) << 16 |
           (batch.transparent ? 1U << 18 : 0U) | uint32_t{batch.log2_width} << 19 |
-          uint32_t{batch.log2_height} << 23);
+          uint32_t{batch.log2_height} << 23 | uint32_t{batch.bits} << 27);
+  sum.add(static_cast<uint32_t>(batch.kind) | (material.lit ? 4U : 0U) |
+          (material.two_sided ? 8U : 0U) | (drawing.colored ? 16U : 0U));
   if (batch.bits == 0)
     return;
   if (batch.indices == nullptr) {
@@ -570,8 +578,8 @@ void Renderer::add_look(Checksum &sum, const Drawing &drawing) {
 Renderer::Checksum Renderer::sum_of(const Drawing &drawing) {
   Checksum sum = view_;
   const Mesh &mesh = drawing.mesh;
-  sum.add(mesh.vertices.data());
-  sum.add(mesh.triangles.data());
+  add_place(sum, mesh.vertices.data(), mesh.vertices.size());
+  add_place(sum, mesh.triangles.data(), mesh.triangles.size());
   if (drawing.colored)
     sum.add(mesh.colors.data());
   add_all(sum, drawing.at.origin);
@@ -950,14 +958,10 @@ bool Renderer::finish(const Drawing &drawing, const Checksum &sum) {
   Checksum of_it = sum;
   of_it.add(batch.nearest);
   of_it.add(batch.count);
-  if (counts_.left_out != drawing.left_out) {
-    // Of a thing that there was no room for all of, which triangles are there, and not only how
-    // many, is also up to how many there are of all, and how much room there was for more corners
-    of_it.add(uint32_t{drawing.material.two_sided});
-    for (const size_t count :
-         {drawing.first_point, drawing.mesh.vertices.size(), drawing.mesh.triangles.size()})
-      of_it.add(static_cast<uint32_t>(count));
-  }
+  // Where some of its triangles were left out for want of room, which ones those are is also up to
+  // how much room there was
+  if (counts_.left_out != drawing.left_out)
+    of_it.add(static_cast<uint32_t>(drawing.first_point));
   for (size_t strip = batch.first; strip <= batch.last; strip++) {
     Checksum all{sums_[strip].now};
     all.add(of_it);

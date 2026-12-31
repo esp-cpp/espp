@@ -226,6 +226,16 @@ std::unique_lock<std::shared_mutex> to_change(Renderer &r) {
   return lock;
 }
 
+/// The same for only looking at it, for which nobody has to wait who makes a strip.
+std::shared_lock<std::shared_mutex> to_look(Renderer &r) {
+  std::shared_lock lock(r.in_use, std::defer_lock);
+  while (!lock.try_lock()) {
+    const py::gil_scoped_release release;
+    std::this_thread::yield();
+  }
+  return lock;
+}
+
 /// A strip as a microcontroller has it in its memory: the low byte first.
 py::bytes render(Renderer &r, size_t strip) {
   const render3d::Renderer &renderer = r.renderer;
@@ -240,6 +250,7 @@ py::bytes render(Renderer &r, size_t strip) {
     std::vector<uint16_t> pixels(count), depths(count);
     {
       const std::shared_lock lock(r.in_use);
+      r.kept.shown();
       renderer.render(strip, pixels, depths);
     }
     for (size_t i = 0; i < count; i++) {
@@ -295,6 +306,7 @@ py::bytes picture_of(Renderer &r, int wanted_threads) {
     std::vector<std::thread> others;
     others.reserve(threads - 1);
     const std::shared_lock lock(r.in_use);
+    r.kept.shown();
     try {
       while (others.size() + 1 < threads)
         others.emplace_back(work, others.size() + 1);
@@ -707,7 +719,7 @@ void bind_render3d(py::module &m) {
       .def(
           "has_changed",
           [](Renderer &r, size_t strip) {
-            const auto lock = to_change(r); // (another thread may be making it)
+            const auto lock = to_look(r);
             return r.renderer.has_changed(strip);
           },
           py::arg("strip"),

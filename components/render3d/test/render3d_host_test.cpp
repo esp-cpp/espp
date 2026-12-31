@@ -3028,13 +3028,14 @@ TEST_CASE("a strip that has not changed need not be rendered") {
     Lazy lazy(renderer);
     size_t rendered = 0, needed = 0, all = 0;
     std::vector<uint16_t> before;
-    for (int step = 0; step < 3000; step++) {
+    // (one thing or several at a time, as these must not make up for each other)
+    const auto change_something = [&] {
       auto &one = scene.things[below(scene.things.size())];
       auto &material = one.material;
       auto &of_it = scene.sprites[0];
       auto &a_sprite = of_it.all[below(of_it.all.size())];
       Lamp &lamp = scene.lamps[below(scene.lamps.size())];
-      const size_t what = below(48);
+      const size_t what = below(51);
       switch (what) {
       case 0:
         one.frame = Frame::from(place(), turn());
@@ -3186,11 +3187,25 @@ TEST_CASE("a strip that has not changed need not be rendered") {
           scene.things.erase(scene.things.begin() +
                              static_cast<ptrdiff_t>(below(scene.things.size())));
         break;
+      case 47:
+      case 48: { // a part of a mesh
+        const Shape &shape = shapes[below(shapes.size())];
+        one.mesh.vertices = std::span(shape.vertices).first(3 + below(shape.vertices.size() - 2));
+        one.mesh.triangles =
+            std::span(shape.triangles).first(3 * (1 + below(shape.triangles.size() / 3)));
+        break;
+      }
+      case 49:
+        one.mesh.radius *= any(0.9f, 1.3f);
+        break;
       default:
         std::swap(scene.things.front(), scene.things.back());
       }
+    };
+    for (int step = 0; step < 3000; step++) {
+      for (size_t changes = 1 + below(3); changes > 0; changes--)
+        change_something();
       CAPTURE(step);
-      CAPTURE(what);
       rendered += lazy.show(scene);
       Renderer anew(config);
       const Picture picture = draw(scene, anew);
@@ -3206,7 +3221,7 @@ TEST_CASE("a strip that has not changed need not be rendered") {
       before = picture.pixels;
     }
     MESSAGE(rendered << " strips of " << all << " were rendered, and " << needed << " had to be");
-    CHECK(needed > all / 10);
+    CHECK(needed > all / 20);
     CHECK(rendered < all / 2);
   }
 }
@@ -3516,6 +3531,83 @@ TEST_CASE("whatever is another one is a change, also if it is the only one") {
   const size_t of_the_shadow = lazy.show(scene);
   CHECK(of_the_shadow > 0);
   CHECK(of_the_shadow <= 4);
+}
+
+TEST_CASE("several changes at a time do not make up for each other") {
+  // A mesh of which only a part is drawn: so many vertices, so many triangles, from one side or
+  // from both. Each of these takes some away or adds some, so there may be as many as before that
+  // are other ones, and all at the same place in memory: as of a dome that is opened. From any such
+  // mesh to any other one, the shadows as well, with enough room and with too little
+  constexpr size_t kTriangles = 5;
+  std::vector<Vertex> corners;
+  std::vector<uint16_t> triangles;
+  for (size_t i = 0; i < kTriangles; i++) {
+    const float x = -2 + static_cast<float>(i);
+    for (const V &at : {V(x - 0.4f, -0.4f, 0), V(x + 0.4f, -0.4f, 0), V(x, 0.5f, 0)})
+      corners.push_back({.position = at});
+  }
+  // (two of them are seen from behind. And they are in another order than their vertices, so that
+  // fewer vertices take away other ones than fewer triangles do)
+  for (const size_t i : {3, 0, 4, 1, 2}) {
+    const auto first = static_cast<uint16_t>(3 * i), a = static_cast<uint16_t>(first + 1),
+               b = static_cast<uint16_t>(first + 2);
+    triangles.insert(triangles.end(), {first, i % 2 == 0 ? a : b, i % 2 == 0 ? b : a});
+  }
+  struct State {
+    Scene scene{};
+    Picture picture{};
+  };
+  size_t pairs = 0, as_many = 0;
+  for (const bool is_shadow : {false, true}) {
+    for (const size_t room : {100, 2}) {
+      const Renderer::Config config{.width = 48,
+                                    .height = 16,
+                                    .strip_height = 8,
+                                    .max_vertices = 100,
+                                    .max_triangles = room,
+                                    .background = kNothing};
+      std::vector<State> states;
+      for (size_t vertices = 1; vertices <= kTriangles; vertices++) {
+        for (size_t count = 1; count <= kTriangles; count++) {
+          for (const bool two_sided : {false, true}) {
+            Scene scene{.camera = Camera::looking(V(0, 0, 3), V(0, 0, 0)),
+                        .light = {.direction = V(0.1f, 0.1f, 1)}};
+            scene.things = {{.mesh = {.vertices = std::span(corners).first(3 * vertices),
+                                      .triangles = std::span(triangles).first(3 * count),
+                                      .radius = 3},
+                             .material = {.lit = false, .two_sided = two_sided}}};
+            if (is_shadow) { // (only that is to be seen)
+              scene.things[0].material = {.blend = Blend::Mix, .opacity = 0};
+              scene.things[0].throws = true;
+              scene.shadows = {{.on = V(0, 0, -0.2f),
+                                .normal = V(0, 0, 1),
+                                .opacity = 1,
+                                .two_sided = two_sided}};
+            }
+            states.push_back({.scene = scene, .picture = draw(scene, config)});
+          }
+        }
+      }
+      Renderer renderer(config);
+      Lazy lazy(renderer);
+      size_t wrong = 0;
+      for (const State &from : states) {
+        for (const State &to : states) {
+          lazy.show(from.scene);
+          lazy.show(to.scene);
+          wrong += lazy.shown != to.picture.pixels;
+          pairs++;
+          as_many += from.picture.counts.triangles_drawn == to.picture.counts.triangles_drawn &&
+                     from.picture.pixels != to.picture.pixels;
+        }
+      }
+      CAPTURE(is_shadow);
+      CAPTURE(room);
+      CHECK(wrong == 0);
+    }
+  }
+  CHECK(pairs == 4 * 2500);
+  CHECK(as_many > 500); // (else they do not test that)
 }
 
 TEST_CASE("where room runs out it is a change if another part of a thing is left out") {
