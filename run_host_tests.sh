@@ -80,7 +80,10 @@ else
     done < "$BUILD/ctest.log"
     if [[ ${#failed[@]} -gt 0 ]]; then
       echo "    (ctest output, with each failing test's log: $BUILD/ctest.log)"
-      grep -vE "^ *[0-9]+/[0-9]+ Test" "$BUILD/ctest.log" | sed 's/^/    /' | tail -60
+      # (without the lines of those that passed, and the table of times, which is longer than most
+      # of what a failing test says)
+      grep -vE "^ *([0-9]+/[0-9]+ Test .* Passed |Start +[0-9]+:)" "$BUILD/ctest.log" |
+        sed -e '/^Label Time Summary/,/^Total Test time/d' -e 's/^/    /' | tail -100
     fi
   fi
 fi

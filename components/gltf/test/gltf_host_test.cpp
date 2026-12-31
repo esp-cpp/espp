@@ -1118,7 +1118,10 @@ TEST_CASE("names and addresses with more than plain letters") {
 }
 
 TEST_CASE("files beside it, and data in the text") {
-  const auto directory = std::filesystem::temp_directory_path() / "espp gltf host test";
+  // (one of its own: this test is built twice, and both may run at the same time)
+  std::random_device any;
+  const auto directory = std::filesystem::temp_directory_path() /
+                         ("espp gltf host test " + to_string(any()) + to_string(any()));
   std::filesystem::create_directories(directory);
   const auto write = [&](const std::string &name, const Bytes &bytes) {
     std::ofstream(directory / name, std::ios::binary)
