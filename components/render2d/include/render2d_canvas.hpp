@@ -78,7 +78,8 @@ public:
   /// @param color RGB565 color.
   /// @param scale Integer magnification, from 1 through 512.
   /// @param font Bitmap font. Unknown letters use the first glyph. The text is copied, but what the
-  ///        font looks at has to stay where it is until the picture is rendered.
+  ///        font looks at has to stay where it is until the picture is rendered. If the first or
+  ///        the last letter reaches beyond its place, that part is not drawn: see Glyph.
   /// @param before How many pixels of the text are before `x`, for one that is centered or ends
   ///        there. They are pixels of the picture, whatever the camera, as those of the text are.
   /// @return False for invalid font metrics, missing glyph data or an invalid scale.

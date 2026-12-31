@@ -7,8 +7,9 @@ but Python itself.
     python make_font.py --height 20 --name kFont20 --output font20.hpp
     python make_font.py --height 64 --letters 0123456789: --name kClock --png clock.png -o clock.hpp
 
-It has all of ASCII, the letters with accents that most languages of Europe have, and some signs:
-see STROKES and MARKS. What it writes is the same on every computer.
+It has all of ASCII, some signs, and the letters with accents of many languages, such as German,
+French (but for the ligatures), Spanish, Italian, Portuguese and Swedish: see STROKES and MARKS. What
+it writes is the same on every computer.
 """
 
 import argparse
@@ -30,7 +31,7 @@ LOW = 0.86  # how high a capital is with an accent over it
 
 STROKES = {
     "!": "0,14 0,4.6; *0,0",
-    '"': "0,14 0,10.4; 3.4,14 3.4,10.4",
+    '"': "0,14 0,10.4; 4,14 4,10.4",
     "#": "3.4,13 2,1; 7.8,13 6.4,1; 0.4,9.2 9.6,9.2; 0,4.8 9.2,4.8",
     "$": "8,10.8 8,13,3 0,13,3.2 0,7,3 8.3,7,3.2 8.3,1,3.2 0,1,3 0,3.2; 4.1,15.6 4.1,-1.6",
     "%": "0,14,2.1 4.2,14,2.1 4.2,7.8,2.1 0,7.8,2.1 z; 8,6.2,2.1 12.2,6.2,2.1 12.2,0,2.1 8,0,2.1 z;"
@@ -48,13 +49,13 @@ STROKES = {
     "0": "0,14,4.2 8.4,14,4.2 8.4,0,4.2 0,0,4.2 z",
     "1": "0.8,11.2 4.8,14 4.8,0",
     "2": "0.2,10.6 0.2,14,3.7 8.1,14,3.8 8.1,8.4,3 0,0 8.6,0",
-    "3": "0.2,10.9 0.2,14,3.4 8,14,3.4 8,7.4,3.2 3.2,7.4; 3.2,7.4 8.4,7.4,3.6 8.4,0,3.7 0,0,3.6 0,3.2",
+    "3": "0.2,11.4 0.2,14,3.4 8,14,3.4 8,7.4,3.2 3.6,7.4; 3.6,7.4 8.4,7.4,3.6 8.4,0,3.7 0,0,3.6 0,2.8",
     "4": "6.4,0 6.4,14 0,3.8 9,3.8",
     "5": "7.8,14 0.8,14 0.8,8.6 8.4,8.6,4.1 8.4,0,4.2 0,0,3.8 0,3.2",
-    "6": "7.8,11.2 7.8,14,3.6 0,14,4.2 0,0,4.2 8.4,0,4.2 8.4,8.4,4 0,8.4,3.8 0,4.5",
+    "6": "7.8,11.7 7.8,14,3.6 0,14,4.2 0,0,4.2 8.4,0,4.2 8.4,8.4,4 0,8.4,3.8 0,4.5",
     "7": "0,14 8.4,14 3,0",
     "8": "0.4,14,3.3 8,14,3.3 8,7.4,3.2 0.4,7.4,3.2 z; 0,7.4,3.6 8.4,7.4,3.6 8.4,0,3.7 0,0,3.7 z",
-    "9": "0.6,2.8 0.6,0,3.6 8.4,0,4.2 8.4,14,4.2 0,14,4.2 0,5.6,4 8.4,5.6,3.8 8.4,9.5",
+    "9": "0.6,2.3 0.6,0,3.6 8.4,0,4.2 8.4,14,4.2 0,14,4.2 0,5.6,4 8.4,5.6,3.8 8.4,9.5",
     ":": "*0,8; *0,0",
     ";": "*0.9,8; 0.9,0.9 0,-2.6",
     "<": "7.6,11 0,6 7.6,1",
@@ -95,11 +96,11 @@ STROKES = {
     "^": "0,8.8 3.6,14 7.2,8.8",
     "_": "0,-2.6 8,-2.6",
     "`": "0,14.4 2.4,12",
-    "a": "0.5,8 0.5,10,2 7,10,3.1 7,0; 7,5.8 0,5.8,2.8 0,0,2.8 7,0,2.6 7,3.4",
+    "a": "0.5,8.6 0.5,10,2 7,10,3.1 7,0; 7,5.8 0,5.8,2.8 0,0,2.8 7,0,2.6 7,3.4",
     "b": "0,14 0,0; 0,10,3.7 7.6,10,3.7 7.6,0,3.7 0,0,3.7 z",
     "c": "7,7.2 7,10,3.4 0,10,3.7 0,0,3.7 7,0,3.4 7,2.8",
     "d": "7.6,14 7.6,0; 0,10,3.7 7.6,10,3.7 7.6,0,3.7 0,0,3.7 z",
-    "e": "0,5 7.6,5 7.6,10,3.7 0,10,3.7 0,0,3.7 7.3,0,3.4 7.3,2.4",
+    "e": "0,5 7.6,5 7.6,10,3.7 0,10,3.7 0,0,3.7 7.3,0,3.4 7.3,1.7",
     "f": "4.8,14 1.7,14,2.8 1.7,0; 0,10 4.6,10",
     "g": "7.6,10 7.6,-4,3.5 0.6,-4,3; 0,10,3.7 7.6,10,3.7 7.6,0,3.7 0,0,3.7 z",
     "h": "0,14 0,0; 0,6 0,10,3.6 7.2,10,3.5 7.2,0",
@@ -113,7 +114,7 @@ STROKES = {
     "p": "0,10 0,-4; 0,10,3.7 7.6,10,3.7 7.6,0,3.7 0,0,3.7 z",
     "q": "7.6,10 7.6,-4; 0,10,3.7 7.6,10,3.7 7.6,0,3.7 0,0,3.7 z",
     "r": "0,10 0,0; 0,5.8 0,10,3.6 4.4,10",
-    "s": "6.6,7.8 6.6,10,2.4 0,10,2.5 0,5.2,2.3 6.8,5.2,2.4 6.8,0,2.6 0,0,2.5 0,2.2",
+    "s": "6.6,8.4 6.6,10,2.4 0,10,2.5 0,5.2,2.3 6.8,5.2,2.4 6.8,0,2.6 0,0,2.5 0,1.7",
     "t": "1.7,13.4 1.7,0,2.7 4.8,0; 0,10 4.6,10",
     "u": "0,10 0,0,3.5 7.2,0,3.6 7.2,4; 7.2,10 7.2,0",
     "v": "0,10 3.9,0 7.8,10",
@@ -126,7 +127,7 @@ STROKES = {
     "}": "0,16 2.2,16,2.2 2.2,6,2.2 4,6; 4,6 2.2,6,2.2 2.2,-4,2.2 0,-4",
     "~": "0,4.6 0,7.4,2.1 4.2,7.4,2.1 4.2,4.6,2.1 8.4,4.6,2.1 8.4,7.4",
     "°": "0,14,2.2 4.4,14,2.2 4.4,9.6,2.2 0,9.6,2.2 z",
-    "±": "0,8 8,8; 4,12 4,4; 0,0.6 8,0.6",
+    "±": "0,8.4 8,8.4; 4,12.2 4,4.6; 0,0 8,0",
     "²": "0.2,12.4 0.2,14,1.9 4.2,14,2 4.2,11.2,1.4 0,7.4 4.6,7.4",
     "³": "0.2,14 4.4,14 2.2,11.4; 2.2,11.4 4.6,11.4,2 4.6,7.4,2 0,7.4",
     "µ": "0,10 0,-4; 0,4 0,0,3.5 7.2,0,3.6 7.2,4; 7.2,10 7.2,0",
@@ -144,21 +145,22 @@ STROKES = {
 }
 # What stands over or under a letter, from its middle and from the height of small letters
 MARKS = {
-    "̀": "-1.6,4.6 0.6,2.2",  # grave
-    "́": "1.6,4.6 -0.6,2.2",  # acute
-    "̂": "-2.4,2.2 0,4.4 2.4,2.2",  # circumflex
-    "̃": "-3,2.4 -3,4.2,1.4 0,4.2,1.4 0,2.6,1.4 3,2.6,1.4 3,4.4",  # tilde
-    "̈": "*-2,3; *2,3",  # two dots
-    "̊": "-1.5,5,1.5 1.5,5,1.5 1.5,2.2,1.5 -1.5,2.2,1.5 z",  # ring
-    "̌": "-2.4,4.4 0,2.2 2.4,4.4",  # caron
-    "̧": "0.4,-10 0.4,-13.4,1.2 -1.4,-13.4",  # cedilla
+    "\u0300": "-1.6,4.6 0.6,2.2",  # grave
+    "\u0301": "1.6,4.6 -0.6,2.2",  # acute
+    "\u0302": "-2.4,2.2 0,4.4 2.4,2.2",  # circumflex
+    "\u0303": "-3,2.4 -3,4.2,1.4 0,4.2,1.4 0,2.6,1.4 3,2.6,1.4 3,4.4",  # tilde
+    "\u0308": "*-2.3,3; *2.3,3",  # two dots
+    "\u030a": "-1.5,5,1.5 1.5,5,1.5 1.5,2.2,1.5 -1.5,2.2,1.5 z",  # ring
+    "\u030c": "-2.4,4.4 0,2.2 2.4,4.4",  # caron
+    "\u0327": "0.4,-10 0.4,-13.4,1.2 -1.4,-13.4",  # cedilla
 }
 ASCII = "".join(chr(code) for code in range(32, 127))
 MORE = "°±²³µ·×÷Ω–←↑→↓"
 
 
 def strokes_of(letter):
-    """The strokes of a letter: (points, whether it is closed, or None for a dot)."""
+    """The strokes of a letter, and of what stands over it: (points, whether it is closed, or None
+    for a dot)."""
 
     def read(text, right=0.0, up=0.0, tall=1.0):
         found = []
@@ -177,11 +179,14 @@ def strokes_of(letter):
         return found
 
     if letter in "  ":
-        return []
+        return [], []
     if letter in STROKES:
-        return read(STROKES[letter])
+        return read(STROKES[letter]), []
     base, *marks = unicodedata.normalize("NFD", letter)
-    if base not in STROKES or not marks or any(mark not in MARKS for mark in marks):
+    # (there is no room for two marks, nor for one over what is as high as a capital already)
+    above = [mark for mark in marks if mark != "\u0327"]
+    is_known = base in STROKES and marks and all(mark in MARKS for mark in marks)
+    if not is_known or len(above) > 1 or (above and base in "bdfhklt"):
         raise SystemExit(f"make_font: there are no strokes for {letter!r} (U+{ord(letter):04X})")
     # a capital is less high then, so that what is over it is still in its line of text
     is_low = base.isupper() and any(mark != "\u0327" for mark in marks)
@@ -189,10 +194,14 @@ def strokes_of(letter):
     if base in "ij":
         found = [stroke for stroke in found if stroke[1] is not None]  # without its own dot
     middle = 0.5 * sum(f(p[0] for points, _ in found for p in points) for f in (min, max))
+    over = []
     for mark in marks:
-        up, tall = (LOW * CAPITAL + 0.4, 0.8) if is_low and mark != "\u0327" else (SMALL, 1.0)
-        found += read(MARKS[mark], middle, up, tall)
-    return found
+        if mark in above:
+            up, tall = (LOW * CAPITAL + 0.4, 0.8) if is_low else (SMALL, 1.0)
+            over = read(MARKS[mark], middle, up, tall)
+        else:
+            found += read(MARKS[mark], middle, SMALL)
+    return found, over
 
 
 # --------------------------------------------------------------------------------------------------
@@ -286,26 +295,33 @@ def lines_of(points, is_closed):
     return found
 
 
-def covered(x, y, lines, half):
-    """How much of a pixel the lines cover, 0 to 1."""
-    most = 0.0
+def cover(rows, low_x, high_y, lines, half):
+    """Note how much of each pixel the lines cover, 0 to 1. The first pixel is at low_x, and the first
+    row is below high_y."""
+    width, height, reach = len(rows[0]), len(rows), 1.42 * (half + 2)
     for (ax, ay), (bx, by), end_a, end_b in lines:
         dx, dy = bx - ax, by - ay
         size = math.hypot(dx, dy)
         ux, uy = dx / size, dy / size
-        along, across = (x - ax) * ux + (y - ay) * uy, abs((y - ay) * ux - (x - ax) * uy)
-        if across > half + 0.5 or along < -half - 2 or along > size + half + 2:
-            continue
-        part = half - across + 0.5
-        for beyond, end, end_y in ((-along, end_a, ay), (along - size, end_b, by)):
-            if end == "round" and beyond > 0:
-                part = min(part, half - math.hypot(beyond, across) + 0.5)
-            elif end == "square":
-                part = min(part, half - beyond + 0.5)
-            elif end in ("up", "down"):
-                part = min(part, half - (y - end_y if end == "up" else end_y - y) + 0.5)
-        most = max(most, min(1.0, part))
-    return most
+        columns = range(max(0, math.floor(min(ax, bx) - reach) - low_x),
+                        min(width, math.ceil(max(ax, bx) + reach) - low_x))
+        for number in range(max(0, high_y - math.ceil(max(ay, by) + reach)),
+                            min(height, high_y - math.floor(min(ay, by) - reach))):
+            row, y = rows[number], high_y - number - 0.5
+            for column in columns:
+                x = low_x + column + 0.5
+                along, across = (x - ax) * ux + (y - ay) * uy, abs((y - ay) * ux - (x - ax) * uy)
+                if across > half + 0.5 or along < -half - 2 or along > size + half + 2:
+                    continue
+                part = half - across + 0.5
+                for beyond, end, end_y in ((-along, end_a, ay), (along - size, end_b, by)):
+                    if end == "round" and beyond > 0:
+                        part = min(part, half - math.hypot(beyond, across) + 0.5)
+                    elif end == "square":
+                        part = min(part, half - beyond + 0.5)
+                    elif end in ("up", "down"):
+                        part = min(part, half - (y - end_y if end == "up" else end_y - y) + 0.5)
+                row[column] = max(row[column], min(1.0, part))
 
 
 class Glyph:
@@ -313,29 +329,39 @@ class Glyph:
 
     def __init__(self, letter, height, weight, most):
         scale = height / (ABOVE + BELOW)
-        strokes = strokes_of(letter)
+        strokes, over = strokes_of(letter)
         self.letter, self.rows, self.left, self.top, self.advance = letter, [], 0, 0, 0
         if not strokes:
             self.advance = nearest(5.2 * scale)
             return
-        lines, dots = self._placed(strokes, scale, weight)
         half, r = 0.5 * weight, 0.2 * weight
+        lines, dots = self._placed(strokes, scale, weight)
+        if over:  # there is a pixel at least between it and the letter
+            top = max(max(a[1], b[1]) for a, b, *_ in lines) + half
+            more, points = self._placed(over, scale, weight)
+            low = min([min(a[1], b[1]) - half for a, b, *_ in more] + [d[1] for d in points])
+            up = max(0.0, nearest(top) + 1 - low)
+            lines += [((ax, ay + up), (bx, by + up), *ends) for (ax, ay), (bx, by), *ends in more]
+            dots += [(left, low + up, right, high + up) for left, low, right, high in points]
         places = [p for line in lines for p in line[:2]] + [p for d in dots for p in (d[:2], d[2:])]
-        low_x, low_y = (math.floor(min(p[i] for p in places) - half - 1) for i in (0, 1))
-        high_x, high_y = (math.ceil(max(p[i] for p in places) + half + 1) for i in (0, 1))
+        low_x = math.floor(min(p[0] for p in places) - half - 1)
+        high_x = math.ceil(max(p[0] for p in places) + half + 1)
         base = nearest(ABOVE * scale)
-        rows = []
-        for row in range(base - height, base):  # (what is not in its line of text is left out)
-            y, pixels = row + 0.5, []
-            for x in range(low_x, high_x):
-                part = covered(x + 0.5, y, lines, half) if low_y <= row < high_y else 0.0
-                for left, bottom, right, top in dots:  # squares whose corners are a little round
-                    across = max(left - x - 0.5, x + 0.5 - right) + r
-                    up = max(bottom - y, y - top) + r
+        # (what is not in its line of text is left out)
+        rows = [[0.0] * (high_x - low_x) for _ in range(height)]
+        cover(rows, low_x, base, lines, half)
+        for left, bottom, right, top in dots:  # squares whose corners are a little round
+            for number, row in enumerate(rows):
+                y = base - number - 0.5
+                up = max(bottom - y, y - top) + r
+                if up > r + 1:
+                    continue
+                for column, part in enumerate(row):
+                    x = low_x + column + 0.5
+                    across = max(left - x, x - right) + r
                     out = math.hypot(max(across, 0), max(up, 0)) + min(max(across, up), 0) - r
-                    part = max(part, min(1.0, 0.5 - out))
-                pixels.append(nearest(part * most))
-            rows.insert(0, pixels)
+                    row[column] = max(part, min(1.0, 0.5 - out))
+        rows = [[nearest(part * most) for part in row] for row in rows]
         # without the empty pixels round it
         kept = [i for i, row in enumerate(rows) if any(row)]
         columns = [i for i in range(len(rows[0])) if any(row[i] for row in rows)]
@@ -362,12 +388,20 @@ class Glyph:
             # small letters are as high as each other, whether or not they have a level line there
             level.update(p[1] for p in points if p[1] in (0.0, SMALL, CAPITAL, LOW * CAPITAL))
         fit_x, fit_y = fitted(upright, scale, weight), fitted(level, scale, weight)
-        lines, dots = [], []
+        lines, dots, before = [], [], None
         for points, is_closed in strokes:
             if is_closed is None:
                 side = max(1.25 * weight, nearest(1.25 * weight))
                 left = nearest(fit_x(points[0][0]) - 0.5 * side)
+                if dots and points[0][1] == before:  # two that are next to each other
+                    left = max(left, nearest(dots[-1][2]) + 1)
+                before = points[0][1]
                 bottom = nearest(points[0][1] * scale - 0.5 * weight)
+                # there is a pixel at least between it and what is below it
+                below = [fit_y(p[1]) for others, how in strokes if how is not None
+                         for p in others if p[1] < points[0][1]]
+                if below:
+                    bottom = max(bottom, nearest(max(below) + 0.5 * weight) + 1)
                 dots.append((left, bottom, left + side, bottom + side))
             else:
                 path = [[fit_x(x), fit_y(y), r * scale] for x, y, r in points]
@@ -478,8 +512,20 @@ def written(glyphs, height, lines, bits, edge=4):
 
 
 def weight_for(height):
-    """How wide the strokes are, in halves of a pixel."""
-    return max(1.0, nearest(height / 6) / 2)
+    """How wide the strokes are, in halves of a pixel. (What is between two goes down.)"""
+    return max(1.0, math.ceil(height / 6 - 0.5 - 1e-6) / 2)
+
+
+# What cannot be the name of a variable in C++, or would be in the way of something
+NOT_A_NAME = set("""
+alignas alignof and and_eq asm auto bitand bitor bool break case catch char char16_t char32_t
+char8_t class co_await co_return co_yield compl concept const const_cast consteval constexpr constinit
+continue decltype default delete do double dynamic_cast else enum explicit export extern false float for
+friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq
+private protected public register reinterpret_cast requires return short signed sizeof static
+static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename
+union unsigned using virtual void volatile wchar_t while xor xor_eq espp main std
+""".split())
 
 
 def main():
@@ -488,8 +534,10 @@ def main():
                         "have about 0.65 of it")
     parser.add_argument("--name", default="kFont", help="what the font is called in C++")
     parser.add_argument("--letters", default=ASCII + MORE, help="which ones it has, besides the "
-                        "space: all of ASCII and some signs if it is not said")
-    parser.add_argument("--add", default="", help="letters that it has as well, such as äöüß")
+                        "space: all of ASCII and some signs if it is not said. (Write --letters=-+0 "
+                        "if the first one is a -)")
+    parser.add_argument("--add", default="", help="letters that it has as well, such as those "
+                        "with accents")
     parser.add_argument("--weight", type=float, help="how wide the strokes are, pixels")
     parser.add_argument("--bits", type=int, choices=(1, 2, 4), default=2, help="for each pixel. "
                         "With 1 there are no smooth edges")
@@ -503,10 +551,10 @@ def main():
     if args.height is None or not 10 <= args.height <= 200:
         parser.error("--height has to be 10 to 200")
     weight = weight_for(args.height) if args.weight is None else args.weight
-    if not 0.5 <= weight <= args.height / 5:
-        parser.error(f"--weight has to be 0.5 to {args.height / 5:g}")
-    if not args.name.isidentifier():
-        parser.error("--name has to be one for a variable")
+    if not 0.75 <= weight <= args.height / 8:
+        parser.error(f"--weight has to be 0.75 to {args.height / 8:g}")
+    if not (args.name.isidentifier() and args.name.isascii()) or args.name in NOT_A_NAME:
+        parser.error("--name has to be one for a variable in C++")
     letters = unicodedata.normalize("NFC", args.letters + args.add)
     glyphs = make(letters, args.height, weight, args.bits)
     if args.png:

@@ -29,6 +29,29 @@ def numbers(text, name):
     return [int(word, 0) for word in re.findall(r"0x[0-9a-f]+|-?\d+", re.sub(r"//.*", "", body))]
 
 
+def areas(ink, of_ink, least=1):
+    """How many areas of ink there are, or of what is not ink with what is round it. Those that have
+    less pixels than `least` do not count."""
+    width = len(ink[0]) + 2
+    grid = [[False] * width] + [[False, *row, False] for row in ink] + [[False] * width]
+    left = {(x, y) for y, row in enumerate(grid) for x, value in enumerate(row) if value == of_ink}
+    around = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+    if of_ink:  # (pixels of ink that touch at a corner belong together)
+        around += [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+    count = 0
+    while left:
+        todo, size = [left.pop()], 1
+        while todo:
+            x, y = todo.pop()
+            for dx, dy in around:
+                if (x + dx, y + dy) in left:
+                    left.remove((x + dx, y + dy))
+                    todo.append((x + dx, y + dy))
+                    size += 1
+        count += size >= least
+    return count
+
+
 class MakeFont(unittest.TestCase):
     def test_the_header_is_what_the_tool_writes(self):
         header = (HERE.parents[1] / "include" / "render2d_fonts.hpp").read_text(encoding="utf-8")
@@ -86,6 +109,43 @@ class MakeFont(unittest.TestCase):
                     self.assertGreaterEqual(max(map(max, glyph.rows)), 2)
                     self.assertEqual(len({len(row) for row in glyph.rows}), 1)
 
+    def test_letters_keep_their_shape_at_any_size(self):
+        """A dot does not touch what it stands over, and openings do not close."""
+        two, three = 'ij!?:;="\u00b1\u00e9\u00e8\u00ea\u00f1\u00e5\u00c5\u0161\u0160', "\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00f7"
+        parts = {**dict.fromkeys(two, 2), **dict.fromkeys(three, 3)}
+        holes = {**dict.fromkeys("ADOPQRabdegopq0469", 1), **dict.fromkeys("B8", 2)}
+        letters = set(make_font.ASCII) - set(" %") | set("\u00b0\u03a9" + two + three)
+        for height in (*range(10, 26), 27, 28, 32, 33, 39, 40, 48, 63, 64, 100):
+            for bits in (1, 2):
+                seen = {}
+                for glyph in make_font.make(letters, height, make_font.weight_for(height), bits)[1:]:
+                    ink = [[2 * part >= 1 << bits for part in row] for row in glyph.rows]
+                    with self.subTest(height=height, bits=bits, letter=glyph.letter):
+                        self.assertEqual(areas(ink, True), parts.get(glyph.letter, 1), "parts")
+                        if height >= 18 and glyph.letter in make_font.ASCII and glyph.letter not in "#$&@":
+                            # (three pixels can be at the tip of a wedge, as in a K)
+                            self.assertEqual(areas(ink, False, 4) - 1, holes.get(glyph.letter, 0), "holes")
+                        alike = seen.setdefault((glyph.top, str(glyph.rows)), glyph.letter)
+                        self.assertIn(alike, (glyph.letter, "0"))  # (an O can be like a 0)
+
+    def test_a_header_has_only_numbers_that_fit(self):
+        most = {"start": 2**32, "advance": 256, "left": 128, "top": 2**15, "width": 256, "height": 256}
+        for weight in ("0.75", "25"):
+            done = run("--height", "200", "--weight", weight, "--bits", "4", "--add", "\u00c4\u00e7")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            table = numbers(done.stdout, "kFontGlyphs")
+            self.assertEqual(len(table) % 6, 0)
+            for i, (name, limit) in enumerate(most.items()):
+                self.assertGreaterEqual(min(table[i::6]), 0, name)
+                self.assertLess(max(table[i::6]), limit, name)
+
+    def test_the_thinnest_and_the_widest_strokes(self):
+        for height in range(10, 201, 7):
+            for bits in (1, 2):
+                for weight in (0.75, height / 8):
+                    glyphs = make_font.make("i=`~,.", height, weight, bits)
+                    self.assertTrue(all(glyph.rows for glyph in glyphs[1:]))
+
     def test_upright_and_level_lines_are_sharp(self):
         for height, weight in ((16, 2), (24, 2), (32, 3), (48, 4)):
             glyphs = {glyph.letter: glyph for glyph in make_font.make("HLETi", height, weight, 4)}
@@ -117,9 +177,15 @@ class MakeFont(unittest.TestCase):
             (("--name", "kMine"), "--height"),
             (("--height", "201"), "--height"),
             (("--height", "20", "--weight", "0.1"), "--weight"),
-            (("--height", "20", "--weight", "5"), "--weight"),
+            (("--height", "20", "--weight", "0.7"), "--weight"),
+            (("--height", "20", "--weight", "2.6"), "--weight"),
             (("--height", "20", "--bits", "3"), "--bits"),
             (("--height", "20", "--name", "my font"), "--name"),
+            (("--height", "20", "--name", "class"), "--name"),
+            (("--height", "20", "--name", "std"), "--name"),
+            (("--height", "20", "--name", "gr\u00f6\u00dfe"), "--name"),
+            (("--height", "20", "--add", "\u0165"), "U+0165"),  # (a mark over a t)
+            (("--height", "20", "--add", "\u1ea5"), "U+1EA5"),  # (two marks)
             (("--height", "20", "--letters", "a一"), "U+4E00"),
             (("--height", "20", "--letters", "a\n"), "U+000A"),
         ):

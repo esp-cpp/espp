@@ -147,6 +147,7 @@ const Vector room = kFont24.size_of("12.5 V"); // how wide and high it is, pixel
   it leaves some room. (`Config::max_letters` counts bytes, and those take 2 or 3.)
 - **Digits are as wide as each other,** so a number does not move when it changes.
 - **A `Raster` has only hard edges,** also with these fonts: it draws the pixels that are covered by a half or more.
+  `text()` takes 2 KB of flash in a program for each kind of callback that it has a `Raster` with, whatever the font.
 
 [`make_font.py`](./python/make_font.py) makes one of any size from 10 to 200 pixels, with the letters that you want. It needs only Python, and
 its letters are drawn for espp, so they have its license:
@@ -157,6 +158,9 @@ python make_font.py --height 64 --letters 0123456789: --name kClock --output clo
 python make_font.py --height 24 --add äöüÄÖÜß --name kGerman --output german.hpp
 python make_font.py --height 24 --bits 1 --name kHard24 --output hard24.hpp
 ```
+
+Besides ASCII and the signs above it has the letters with accents of languages such as German, French (but not œ),
+Spanish, Italian, Portuguese and Swedish. It says so if there is one that it has not.
 
 With `--bits 1` the edges are hard, as those of the small font. It takes about a third less flash, and 100 letters 0.1 to 0.4 ms
 less. `--weight` says how wide the strokes are, and `--png` writes a picture of all letters.

@@ -358,3 +358,35 @@ TEST_CASE("the fonts that are built in") {
   }
   CHECK(render2d::kDigits48.size_of(" 7") == render2d::kDigits48.size_of("17"));
 }
+
+TEST_CASE("a raster that nothing is seen of is not drawn on") {
+  int calls = 0;
+  for (const render2d::Font *font : {&render2d::kSmallFont, &render2d::kFont16})
+    for (const int width : {-60, -1, 0, 1})
+      for (const int height : {-1, 0, 9})
+        for (const int scale : {1, 2, 3})
+          for (int x = -80; x < 5; x++) {
+            const render2d::Raster raster(render2d::Rect{-20, 0, width, height},
+                                          [&](int px, int, int run, uint16_t) {
+                                            calls++;
+                                            CHECK(px == -20);
+                                            CHECK(run == 1);
+                                            CHECK(width == 1);
+                                            CHECK(height == 9);
+                                          });
+            CHECK(raster.text(x, 0, "Temperature", 1, scale, *font));
+          }
+  CHECK(calls > 100);
+}
+
+TEST_CASE("a letter that begins far down") {
+  const std::vector<uint8_t> lines{0xf0};
+  const std::array<Glyph, 1> glyphs{{{.advance = 5, .top = 199, .width = 4, .height = 1}}};
+  const Font font{.lines = lines, .height = 200, .glyphs = glyphs};
+  Renderer renderer({.width = 10, .height = 210, .strip_height = 30});
+  renderer.begin();
+  CHECK(renderer.draw_text("a", Vector(2, 5), {.color = 1}, 1, font));
+  const Picture picture = picture_of(renderer);
+  CHECK(std::count(picture.pixels.begin(), picture.pixels.end(), 1) == 4);
+  CHECK(picture.at(2, 204) == 1);
+}

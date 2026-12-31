@@ -203,11 +203,15 @@ struct TileMap {
 };
 
 /// @brief A letter of a font whose letters are not all as wide.
+///
+/// Its pixels can reach beyond its place, over those of the letters beside it. But what is above or
+/// below its line of text is not drawn, and a Renderer leaves out what is left or right of the room
+/// that the whole text takes: see Font::size_of().
 struct Glyph {
   uint32_t start{0};  ///< where its pixels begin in Font::lines
   uint8_t advance{0}; ///< from this letter to the next one, pixels
   int8_t left{0};     ///< from the letter's left edge to its first pixels
-  int8_t top{0};      ///< from the top of the line of text to its first pixels
+  int16_t top{0};     ///< from the top of the line of text to its first pixels
   uint8_t width{0};   ///< of its pixels. Each line of them begins with a byte of its own
   uint8_t height{0};  ///< of its pixels
 };
@@ -295,8 +299,9 @@ struct Font {
   }
   /// @brief Take the first letter from a text.
   /// @param text The text, which is not empty. It begins with the next letter then.
-  /// @return The letter: a byte, or with `glyphs` what it is in Unicode. What is not UTF-8 is a
-  ///         letter for each byte.
+  /// @return The letter: a byte, or with `glyphs` what it is in Unicode. A byte that does not
+  /// belong
+  ///         to one in UTF-8 is a letter of its own.
   constexpr char32_t take(std::string_view &text) const {
     char32_t code = static_cast<uint8_t>(text.front());
     size_t bytes = 1;
@@ -355,13 +360,15 @@ struct Font {
   /// @param x Where it begins, in pixels of the picture.
   /// @param y Its top.
   /// @param size How large it is written: 2 is twice as wide and high.
-  /// @param view What is to be seen of the picture.
+  /// @param view What is to be seen of the picture. Nothing is, if it is empty.
   /// @param draw Called with each letter(), as from take(), and where it is: x and y. It returns
   /// how
   ///        far it is from there to the next one, pixels of the picture.
   template <typename Draw>
   constexpr void each_letter(std::string_view text, int x, int y, int size, const Rect &view,
                              const Draw &draw) const {
+    if (view.width < 1)
+      return;
     const int line_height = height * size;
     // a letter that begins right of what is seen can still reach back into it
     const int right = view.x + view.width + (glyphs.empty() ? 0 : 128 * size);
