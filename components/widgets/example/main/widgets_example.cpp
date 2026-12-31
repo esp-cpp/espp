@@ -1,6 +1,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <optional>
 
 #if defined(ESP_PLATFORM)
@@ -70,8 +71,8 @@ extern "C" void app_main(void) {
   // Replace this checksum sink with a synchronous LCD write on your board.
   uint32_t sum = 0;
   draw([&](int, const auto &strip) {
-    for (auto p : strip)
-      sum = sum * 31 + p;
+    sum = std::accumulate(strip.begin(), strip.end(), sum,
+                          [](uint32_t hash, uint16_t pixel) { return hash * 31 + pixel; });
   });
   logger.info("Frame checksum {:#010x}", sum);
 }

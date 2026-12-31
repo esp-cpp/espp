@@ -50,7 +50,7 @@ public:
   /// @brief Limit subsequent drawing to part of this surface.
   /// @param r Destination rectangle in absolute pixels.
   /// @return A copy with the intersection of the two clip rectangles.
-  Raster clipped(Rect r) const {
+  Raster clipped(const Rect &r) const {
     int x = std::max(bounds_.x, r.x), y = std::max(bounds_.y, r.y);
     return {{x, y, std::max(0, std::min(bounds_.x + bounds_.w, r.x + r.w) - x),
              std::max(0, std::min(bounds_.y + bounds_.h, r.y + r.h) - y)},
@@ -69,7 +69,7 @@ public:
   /// @brief Fill a rectangle.
   /// @param r Destination rectangle in absolute pixels.
   /// @param color RGB565 color or palette index.
-  void fill(Rect r, uint16_t color) const {
+  void fill(const Rect &r, uint16_t color) const {
     auto b = clipped(r).bounds_;
     for (int y = b.y; y < b.y + b.h; ++y)
       for (int x = b.x; x < b.x + b.w; ++x)
@@ -175,7 +175,7 @@ public:
   /// @param corners Radii clamped to half the shorter side.
   /// @param color RGB565 color or palette index.
   /// @param stroke Width of the inside border in pixels. Zero fills the rectangle.
-  void rounded(Rect r, Radii corners, uint16_t color, int stroke = 0) const {
+  void rounded(const Rect &r, const Radii &corners, uint16_t color, int stroke = 0) const {
     if (r.w <= 0 || r.h <= 0 || stroke < 0)
       return;
     auto inside = [&](int x, int y, int inset) {
@@ -203,7 +203,7 @@ public:
   /// @param r Destination rectangle in absolute pixels.
   /// @param top Color of the first row, also used for a single row.
   /// @param bottom Color of the last row.
-  void gradient(Rect r, uint16_t top, uint16_t bottom) const {
+  void gradient(const Rect &r, uint16_t top, uint16_t bottom) const {
     if (r.w <= 0 || r.h <= 0)
       return;
     const int n = std::max(1, r.h - 1);
