@@ -630,7 +630,7 @@ TEST_CASE("shadows stay in the room, from wherever one looks") {
   sl_place(sl_add(kModel, 0.3f, 0, 0), -1.2f, 1.7f, -0.8f);
   // and as far to the right and to the front as they can be put, which is half in the wall
   sl_place(sl_add(kBox, 0.25f, 0.25f, 0.25f), 1.6f, 0.5f, 0);
-  sl_place(sl_add(kBall, 0.25f, 0, 0), 0, 0.5f, 1.2f);
+  sl_place(sl_add(kBall, 0.25f, 0, 0), 0, 0.3f, 1.2f);
   int shaded = 0;
   for (const float turn : {0.0f, 0.6f, 1.6f, 2.5f, 3.0f, 4.2f, -1.2f}) {
     for (const float above : {-1.2f, -0.3f, 0.2f, 0.5f, 1.3f}) {
@@ -744,6 +744,28 @@ TEST_CASE("a shadow that goes over an edge is whole up to there") {
       CAPTURE(i);
       CHECK(on_floor[i] <= on_floor[i - 1] + 0.01 * whole);
       CHECK(on_floor[i] >= on_floor[i - 1] - 0.12 * whole);
+    }
+  }
+}
+
+TEST_CASE("a shadow can be on all of a wall") {
+  REQUIRE(sl_display(320, 240) == 1);
+  // a crate beside the wall at the left or before the one behind, whose shadow is on that, and goes
+  // down with it from below the ceiling to the floor
+  for (const bool left : {true, false}) {
+    CAPTURE(left);
+    sl_reset(0);
+    const int box = sl_add(kBox, 0.15f, 0.15f, 0.15f);
+    for (const float high : {2.2f, 1.9f, 1.6f, 1.3f, 1.0f}) {
+      CAPTURE(high);
+      sl_place(box, left ? -1.4f : 0.5f, high, left ? 0.3f : -1.0f);
+      std::array<std::vector<uint8_t>, 2> pictures;
+      for (const int which : {0, kShadows}) {
+        sl_effects(which, 8);
+        sl_draw_scene(left ? 1.2f : 0.3f, 0, 1, 0, 0);
+        pictures[which == 0 ? 0 : 1] = picture();
+      }
+      CHECK(others_in(pictures[0], pictures[1]) > 250);
     }
   }
 }
