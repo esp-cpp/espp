@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -108,6 +109,65 @@ TEST_CASE("indexed strips agree with the full picture, even with long labels and
     CHECK(full[110 * width + 131] == (action == Visibility::Hidden     ? 0
                                       : action == Visibility::Disabled ? 4
                                                                        : 5));
+  }
+}
+
+TEST_CASE("the header and footer share edges and text baselines on both example panels") {
+  for (const int width : {240, 320}) {
+    const int height = width == 240 ? 240 : 176;
+    const Screen screen({.width = width, .height = height, .pages = kPages});
+    const Status status{.badge = "LIVE", .message = "READY", .tag = "LOG"};
+    const auto area = screen.layout(status);
+    const auto &theme = screen.config().theme;
+    CHECK(area.title.height == area.badge.height);
+    CHECK(area.action.x == area.badge.x);
+    for (const bool smooth : {false, true}) {
+      CAPTURE(width);
+      CAPTURE(smooth);
+      std::vector<uint16_t> pixels(width * height);
+      if (!smooth) {
+        screen.draw_frame(Raster(Rect{0, 0, width, height},
+                                 [&](int x, int y, int n, uint16_t ink) {
+                                   std::fill_n(pixels.begin() + y * width + x, n, ink);
+                                 }),
+                          status);
+      } else {
+        Renderer renderer({.width = width, .height = height, .strip_height = 8});
+        renderer.begin();
+        screen.draw_frame(RendererCanvas(renderer), status);
+        REQUIRE(renderer.counts().left_out == 0);
+        for (size_t i = 0; i < renderer.strips(); ++i)
+          REQUIRE(renderer.render(i, std::span(pixels).subspan(i * width * 8, width * 8)));
+      }
+      const auto pixel = [&](int x, int y) { return pixels[y * width + x]; };
+      const int top = area.message.y;
+      // Test the straight edge of each cap, away from the antialiased corners.
+      CHECK(pixel(area.badge.x + 1, area.title.height - 1) == theme.accent);
+      CHECK(pixel(area.badge.x + 1, area.title.height) == theme.background);
+      CHECK(pixel(area.previous.width - 1, top) == theme.header);
+      CHECK(pixel(area.next.x, top) == theme.footer);
+      CHECK(pixel(area.action.x, top) == theme.accent);
+      if (width == 320) {
+        // On the wider panel the optional top segment fits even with the LOG tag.
+        for (int x = 24; x < area.message.x; ++x)
+          CHECK(pixel(x, 12) == pixel(x, top));
+      }
+      const auto first_ink = [&](int x, int y, int w, uint16_t color) {
+        for (int row = y; row < height; ++row)
+          for (int col = x; col < x + w; ++col)
+            if (pixel(col, row) == color)
+              return row;
+        return height;
+      };
+      const int title = first_ink(area.title.width - 88, 0, 48, theme.footer);
+      CHECK(title == first_ink(area.badge.x + 10, 0, 40, theme.background));
+      CHECK(title == first_ink(area.title.width - 33, 0, 28, theme.background));
+      const int message = first_ink(area.message.x, top, 48, theme.footer);
+      CHECK(message == first_ink(8, top, 12, theme.background));
+      CHECK(message == first_ink(area.next.x + 8, top, 12, theme.background));
+      CHECK(message == first_ink(area.action.x + 10, top, 40, theme.background));
+      CHECK(message + 14 < height);
+    }
   }
 }
 

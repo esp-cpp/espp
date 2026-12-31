@@ -153,8 +153,9 @@ public:
       return {};
     const int width = config_.width, height = config_.height;
     const int top = height - 35;
-    Layout result{.title = {0, 0, width - 57, 20},
-                  .badge = {width - 54, 0, 54, 20},
+    constexpr int cap_width = 65;
+    Layout result{.title = {0, 0, width - cap_width - 3, 18},
+                  .badge = {width - cap_width, 0, cap_width, 18},
                   .body = {28, 28, width - 32, height - 68}};
     int left = 42, right = width;
     if (config_.navigation && config_.pages.size() > 1) {
@@ -163,8 +164,8 @@ public:
       left = 64;
     }
     if (has_action(state)) {
-      right -= 68;
-      result.action = {right + 3, top, 65, 35};
+      right -= cap_width + 3;
+      result.action = {right + 3, top, cap_width, 35};
     }
     result.message = {left, top, right - left, 35};
     return result;
@@ -283,7 +284,8 @@ private:
     if (!canvas.visible({0, 0, config_.width, 48}))
       return;
     const auto &colors = config_.theme;
-    const int tag = state.tag.empty() ? 0 : 34;
+    const int height = area.title.height;
+    const int tag = state.tag.empty() ? 0 : 35;
     const int end = area.title.width - tag;
     const int max_letters = (end - 44) / kPanelFont.width;
     const int width =
@@ -293,26 +295,33 @@ private:
     const int start = end - width;
     const auto band = canvas.clipped({0, 0, 44, area.body.y});
     band.rounded({0, 0, 44, 48}, {22, 0, 0, 0}, colors.header);
-    band.rounded({24, 18, 20, 30}, {10, 0, 0, 0}, colors.background);
+    const int divider = area.next.width ? area.next.x + area.next.width : 70;
+    const int split = start - 13;
+    const bool segment = split >= divider + 3 + height;
+    const int radius = segment && area.next.width ? area.previous.width - 24 : 10;
+    band.rounded({24, height, 20, 48 - height}, {radius, 0, 0, 0}, colors.background);
     canvas.fill({0, area.body.y, 24, 48 - area.body.y}, colors.header);
     if (start > 44)
-      canvas.fill({44, 0, start - 44, 18}, colors.header);
-    const int split = start - 13;
-    if (split >= 91) {
-      canvas.fill({49, 0, 3, 18}, colors.background);
-      canvas.fill({52, 0, 18, 18}, colors.footer);
-      canvas.fill({70, 0, 3, 18}, colors.background);
+      canvas.fill({44, 0, start - 44, height}, colors.header);
+    // Keep the gaps between segments directly above those between navigation keys.
+    if (segment) {
+      const int left = area.next.width ? area.next.x : divider - height;
+      canvas.fill({left - 3, 0, 3, height}, colors.background);
+      canvas.fill({left, 0, divider - left, height}, colors.footer);
+      canvas.fill({divider, 0, 3, height}, colors.background);
     }
     if (split >= 44) {
-      canvas.fill({split, 0, 3, 18}, colors.background);
-      canvas.fill({split + 3, 0, 10, 18}, colors.muted);
+      canvas.fill({split, 0, 3, height}, colors.background);
+      canvas.fill({split + 3, 0, 10, height}, colors.muted);
     }
-    label(canvas, {start, 0, width, 20}, page.title, colors.footer);
+    label(canvas, {start, 0, width, height}, page.title, colors.footer);
     if (tag) {
-      canvas.fill({end, 0, tag - 2, 18}, colors.footer);
-      label(canvas, {end, 0, tag - 2, 18}, state.tag, colors.background);
+      const render2d::Rect bounds{end, 0, tag - 3, height};
+      canvas.fill(bounds, colors.footer);
+      label(canvas, bounds, state.tag, colors.background);
     }
-    canvas.rounded(area.badge, {0, 10, 10, 0}, state.badge_color.value_or(colors.accent));
+    const int cap = area.badge.height / 2;
+    canvas.rounded(area.badge, {0, cap, cap, 0}, state.badge_color.value_or(colors.accent));
     label(canvas, area.badge, state.badge, colors.background);
     number(canvas, 36, index_ + 1, colors.background);
   }
@@ -357,23 +366,31 @@ private:
     const bool arrows = area.previous.width != 0;
     const auto elbow = arrows && state.pressed == Key::Previous ? colors.text : colors.header;
     // The previous key is the end of the lower elbow. Keep its hit area in the footer.
-    const int end = arrows ? area.previous.width : 42;
-    canvas.fill({0, top - 18, 24, 18}, elbow);
-    canvas.rounded({0, top, end, 35}, {0, 0, 0, 17}, elbow);
+    const int end = arrows ? area.previous.width : area.message.x;
+    constexpr int rail_height = 6;
+    const int bottom = top + area.message.height;
+    const int rail_y = bottom - rail_height;
+    // Finish the inside curve above the keys. With physical navigation it turns into
+    // the rule below the message instead. Clip the cutout to the space below the plot.
+    const int bend = area.body.y + area.body.height;
+    const int inside = arrows ? top : rail_y;
+    const int radius = arrows ? top - bend : 9;
+    canvas.fill({0, top - 18, 24, bend - (top - 18)}, elbow);
+    canvas.rounded({0, bend, end, bottom - bend}, {0, 0, 0, 17}, elbow);
+    const int cutout = std::min(bend, inside - 2 * radius);
+    canvas.clipped({24, bend, end - 24, inside - bend})
+        .rounded({24, cutout, 2 * radius, inside - cutout}, {0, 0, 0, radius}, colors.background);
     if (arrows) {
-      canvas.rounded({24, top - 5, 10, 10}, {0, 0, 0, 5}, colors.background);
       label(canvas, area.previous, "<", colors.background);
       canvas.fill(area.next, state.pressed == Key::Next ? colors.text : colors.footer);
       label(canvas, area.next, ">", colors.background);
-    } else {
-      canvas.rounded({24, top - 5, 18, 31}, {0, 0, 0, 9}, colors.background);
     }
     const auto &message = area.message;
     const int right = message.x + message.width;
-    const int cap = area.action.width ? 0 : 4;
-    canvas.fill({message.x, top + 26, message.width - 17, 9}, colors.footer);
-    canvas.rounded({right - 14, top + 26, 14, 9}, {0, cap, cap, 0}, colors.header);
-    label(canvas, {message.x, top, message.width, 23}, state.message, colors.footer, false);
+    const int cap = area.action.width ? 0 : rail_height / 2;
+    canvas.fill({message.x, rail_y, message.width - 17, rail_height}, colors.footer);
+    canvas.rounded({right - 14, rail_y, 14, rail_height}, {0, cap, cap, 0}, colors.header);
+    label(canvas, message, state.message, colors.footer, false);
   }
 
   static void label(const render2d::Canvas auto &canvas, const render2d::Rect &area,

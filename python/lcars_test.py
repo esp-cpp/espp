@@ -53,7 +53,12 @@ class TestDisplay(unittest.TestCase):
         gc.collect()
         picture = renderer.picture()
         self.assertEqual(len(picture), 240 * 240 * 3)
-        self.assertEqual(picture[3 * 32:3 * 33], bytes([255, 0, 0]))
+        # Sample the left band before the first divider and compare both key gaps.
+        self.assertEqual(picture[3 * 25:3 * 26], bytes([255, 0, 0]))
+        for x in (29, 61):
+            for y in (0, 205):
+                start = 3 * (y * renderer.width + x)
+                self.assertEqual(picture[start:start + 9], bytes(9))
         self.assertIn(bytes([255, 255, 255]), picture[80 * 720:96 * 720])
         self.assertFalse(draw())
         self.assertEqual(renderer.picture(), picture)
