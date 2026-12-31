@@ -14,7 +14,7 @@ tags:
   - Component
   - Display
   - Graphics
-  - UI
+  - User-Interface
 dependencies:
   idf:
     version: '>=5.0'
