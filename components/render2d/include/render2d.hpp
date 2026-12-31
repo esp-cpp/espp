@@ -49,8 +49,9 @@ public:
     int height{240};        ///< of the picture, pixels, up to 2048
     int strip_height{40};   ///< lines in a strip; the last one may have fewer
     size_t max_things{128}; ///< how many things there are in view, 112 bytes each
-    /// Of all shapes in view, 8 bytes each: a box has 4, or none if it is upright and has whole
-    /// pixels only, a line 2, a ring 1, a part of one 3, and a polyline as many as it has points.
+    /// Of all shapes in view, 8 bytes each: a box has 4, a line 2, a ring 1, a part of one 3, and
+    /// a polyline as many as it has points. An upright box that has whole pixels only, and neither
+    /// round corners nor an outline, takes none.
     size_t max_corners{256};
     size_t max_letters{256}; ///< of all texts in view, 1 byte each
     /// The color where there is nothing. Without one the strip is drawn over what is in it, such as

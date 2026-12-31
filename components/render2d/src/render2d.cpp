@@ -13,7 +13,7 @@ using espp::detail::Checksum;
 
 namespace {
 constexpr int kMostPixels = 2048;   // each way
-constexpr size_t kMostCorners = 16; // (each takes 72 bytes of stack in render())
+constexpr size_t kMostCorners = 16; // (each takes 76 bytes of stack in render())
 /// How many steps there are from nothing to a color that covers what is behind it.
 constexpr uint32_t kFull = 32;
 /// How far from the edge of a shape the middle of a pixel is that has just so much of it that it is
@@ -965,12 +965,11 @@ bool Renderer::draw(const collision::HullView2<float> &shape, const Frame &frame
 
 bool Renderer::draw(const Arc &arc, const Frame &frame, const Paint &paint) {
   counts_.things++;
-  if (!seeing_ || !(arc.inner < arc.outer) || !(arc.outer > 0) || !std::isfinite(arc.start) ||
-      !std::isfinite(arc.sweep) || arc.sweep == 0)
+  if (!seeing_ || !std::isfinite(arc.start) || !std::isfinite(arc.sweep) || arc.sweep == 0)
     return false;
   const Vector center = to_picture(frame.to_world(arc.center));
   const float outer = arc.outer * zoom_, inner = std::max(arc.inner, 0.0f) * zoom_;
-  if (!std::isfinite(center.x() + center.y() + outer))
+  if (!std::isfinite(center.x() + center.y() + outer) || !(inner < outer))
     return false;
   const bool is_all = std::abs(arc.sweep) >= kTau;
   // The rays where it begins and ends, and where it goes furthest: at those, and wherever it is
@@ -1354,7 +1353,7 @@ public:
     ESPP_RENDER2D_INLINE float at(float line, float slope) const { return x + (line - y) * slope; }
   };
   struct Edge {
-    float from_x, from_y, along_x, along_y, out_x, out_y, length;
+    float from_x, from_y, to_y, along_x, along_y, out_x, out_y, length;
     float place; ///< how far out it is from (0, 0)
     float slope; ///< to the right from one line to the next
     bool level;  ///< there are no sides then
@@ -1381,6 +1380,7 @@ public:
       Edge &edge = edges_[count_++];
       edge.from_x = from.x();
       edge.from_y = from.y();
+      edge.to_y = to.y();
       edge.along_x = way.x() * inverse;
       edge.along_y = way.y() * inverse;
       edge.out_x = edge.along_y; // (the corners follow one another clockwise, as y is down)
@@ -1519,8 +1519,9 @@ public:
     right = -kMost;
     add_corners(y, reach, left, right);
     for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
-      const float from = edge->from_y + edge->out_y * reach,
-                  to = from + edge->along_y * edge->length;
+      // (it ends right at the corner, and not where its direction and length say, which are
+      // rounded: else a line of the picture could go between the two)
+      const float from = edge->from_y + edge->out_y * reach, to = edge->to_y + edge->out_y * reach;
       if (edge->level || y < std::min(from, to) || y > std::max(from, to))
         continue;
       const float x = edge->from_x + edge->out_x * reach + (y - from) * edge->slope;
@@ -1688,7 +1689,8 @@ void Renderer::draw_plain(const Thing &thing, const Outlined &shape, const Lines
     const Vector *const corners = corners_.get() + shape.first; // (any two that are not neighbors)
     const auto pixel = [](float place) { return whole(place + 0.5f); };
     const float reach = shape.radius - shape.line;
-    const auto [low, high] = std::minmax(corners[0].x(), corners[2].x());
+    const float low = std::min(corners[0].x(), corners[2].x()),
+                high = std::max(corners[0].x(), corners[2].x());
     left_end = std::min(pixel(low - reach), thing.right);
     right = std::max({pixel(high + reach), thing.left, left_end});
   }
@@ -1851,10 +1853,11 @@ void Renderer::draw_path(const Thing &thing, const Strip &strip) const {
         if (!(left < right))
           continue;
         const Vector way = b - a;
-        const float squared = way.magnitude_squared(),
-                    inverse = squared > 1e-6f ? one_over_root(squared) : 0,
-                    length = squared * inverse, along_x = way.x() * inverse,
-                    along_y = way.y() * inverse;
+        // (one between two points that are the same goes to the right, and ends there)
+        const float squared = way.magnitude_squared();
+        const bool is_point = squared < 1e-6f;
+        const float inverse = is_point ? 0 : one_over_root(squared), length = squared * inverse,
+                    along_x = is_point ? 1 : way.x() * inverse, along_y = way.y() * inverse;
         if (std::abs(along_y) > 1e-3f) { // the part of the line of pixels that it goes through
           const float wide = reach / std::abs(along_y),
                       at = a.x() + (middle - a.y()) * along_x / along_y;
@@ -1876,10 +1879,12 @@ void Renderer::draw_path(const Thing &thing, const Strip &strip) const {
           weights[static_cast<size_t>(to - first)] = 0;
         const float down = middle - a.y();
         for (int x = begin; x < stop; x++) {
+          // How far it is from the line, and how far beyond its ends
           const float across = static_cast<float>(x) + 0.5f - a.x(),
-                      along = std::clamp(across * along_x + down * along_y, 0.0f, length),
-                      beside_x = across - along * along_x, beside_y = down - along * along_y;
-          const float covered = 0.5f + radius - root(beside_x * beside_x + beside_y * beside_y);
+                      along = across * along_x + down * along_y,
+                      beside = across * along_y - down * along_x,
+                      beyond = std::max({-along, along - length, 0.0f});
+          const float covered = 0.5f + radius - root(beside * beside + beyond * beyond);
           if (covered <= 0)
             continue;
           uint8_t &weight = weights[static_cast<size_t>(x - first)];

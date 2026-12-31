@@ -25,6 +25,8 @@ namespace render2d {
  * Each call but polyline() and rounded() is one thing of Renderer::Config::max_things. What there
  * is no room for is left out: see Renderer::counts().
  *
+ * Use screen-sized coordinates (signed 16-bit positions and extents), except for line().
+ *
  * With another camera than that of Renderer::begin() the coordinates are those of the world, such
  * as for a gauge that goes with what it belongs to. Text is always upright and as large as it is,
  * and so is the rectangle of clipped() and gradient(): the one round what it is in the picture.
@@ -102,7 +104,8 @@ public:
   }
   /// @brief Join successive points without closing the path.
   ///
-  /// All of them are one thing, or up to 31 lines of them if there are more.
+  /// All of them are one thing, or up to 31 lines of them if there are more. (So with an opacity a
+  /// pixel or two in which such things meet are less transparent.)
   /// @param points Vertices in drawing order. Fewer than two draw nothing.
   /// @param color RGB565 color.
   void polyline(std::span<const PixelPoint> points, uint16_t color) const {
@@ -140,7 +143,8 @@ public:
   }
   /// @brief Draw a rectangle with independent corner radii.
   ///
-  /// With corners that are not the same it is up to four things.
+  /// With corners that are not the same it is up to four things. With a camera that is turned,
+  /// other than by a quarter, all of them are as the smallest one then.
   /// @param r Destination rectangle.
   /// @param corners Radii clamped to half the shorter side.
   /// @param color RGB565 color.
@@ -153,6 +157,11 @@ public:
     const int left_top = radius(corners.top_left), right_top = radius(corners.top_right),
               left_bottom = radius(corners.bottom_left),
               right_bottom = radius(corners.bottom_right);
+    const auto [least, largest] = std::minmax({left_top, right_top, left_bottom, right_bottom});
+    if (least == largest || !is_upright()) {
+      box(r, least, color, stroke);
+      return;
+    }
     // One whose corners are all the same, and of it only the part round one of them, or next to two
     const int half_width = r.width / 2, half_height = r.height / 2;
     const auto part = [&](int x, int y, int width, int height, int corner) {
@@ -204,6 +213,13 @@ private:
     Paint how = paint(color);
     how.outline = static_cast<float>(stroke);
     inside(bounds_, [&] { renderer_->draw(shape, Frame{.origin = at(r.x, r.y) + half}, how); });
+  }
+
+  /// Whether an upright rectangle in the world is one in the picture.
+  bool is_upright() const {
+    const Vector along = renderer_->to_picture(at(1024, 0)) - renderer_->to_picture(at(0, 0));
+    const float x = std::abs(along.x()), y = std::abs(along.y());
+    return std::min(x, y) < 1e-4f * std::max(x, y);
   }
 
   /// The upright rectangle round what one in the world is in the picture.

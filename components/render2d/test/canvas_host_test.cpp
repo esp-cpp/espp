@@ -179,6 +179,49 @@ TEST_CASE("an outline that is wider than half of a shape fills it") {
   }
 }
 
+TEST_CASE("an outline has no gap where a line of pixels goes right through a corner") {
+  // The hole in it has its corners there, and one that is not found leaves all of the line filled
+  struct Case {
+    collision::Box2<float> box;
+    Frame frame;
+    float outline{0};
+  };
+  Random random(33);
+  std::vector<Case> cases{{{.half = Vector(78, 24)}, frame_at(160, 30, 0.069820568f), 0.5f},
+                          {{.half = Vector(4.96697521f, 4), .radius = 1},
+                           frame_at(58, 8.81620693f, -0.785398185f),
+                           1.5f},
+                          {{.half = Vector(8101.00977f, 9.98268509f)},
+                           frame_at(-2039.07104f, -7770.5f, -1.85287011f),
+                           0.481523186f}};
+  for (int i = 0; i < 100 * kTimes; i++) {
+    // a corner of the hole right in the middle of a line, where nothing else of it is
+    const float radius = random.one_in(2) ? 0 : random.from(0, 3), size = random.from(5, 90),
+                angle = random.from(-0.2f, 0.2f);
+    const Vector half(size, random.from(5, 24));
+    const Vector corner = frame_at(0, 0, angle).turn_to_world(Vector(half.x(), -half.y()));
+    cases.push_back(
+        {{.half = half, .radius = radius},
+         frame_at(160.3f, static_cast<float>(random.up_to(20)) + 0.5f - corner.y(), angle),
+         radius + 0.5f - (random.one_in(2) ? 0 : random.from(0, 0.002f))});
+  }
+  for (size_t i = 0; i < cases.size(); i++) {
+    const auto &[box, frame, outline] = cases[i];
+    const Picture picture = draw(
+        {.width = 320, .height = 60, .strip_height = 60},
+        [&, &a = box, &b = frame, &c = outline](Renderer &r) { r.draw(a, b, {.outline = c}); });
+    CAPTURE(i);
+    CHECK(off(picture, [&, &a = box, &b = frame, &c = outline](double x, double y) {
+            const double dx = x - b.origin.x(), dy = y - b.origin.y(),
+                         u = std::abs(dx * b.along.x() + dy * b.along.y()) - a.half.x(),
+                         v = std::abs(dy * b.along.x() - dx * b.along.y()) - a.half.y(),
+                         out = std::hypot(std::max(u, 0.0), std::max(v, 0.0)) +
+                               std::min(std::max(u, v), 0.0) - a.radius;
+            return part(out) - part(out + c);
+          }) <= 2);
+  }
+}
+
 namespace {
 /// How much of a pixel is in a ring, from many places in it.
 double covered(const Arc &arc, double x, double y) {
@@ -360,6 +403,31 @@ TEST_CASE("a polyline has as much of each pixel as the line that has most of it"
               nearest = std::min(nearest, distance_to_line(corners[i], corners[i + 1], {x, y}));
             return part(nearest - 0.5 * double{wide});
           }) <= 1);
+  }
+}
+
+TEST_CASE("a polyline is as a line, however long it is") {
+  const Renderer::Config config{.width = 40, .height = 40, .strip_height = 40};
+  for (const float size : {60.0f, 3000.0f, 20000.0f, 100000.0f, 900000.0f}) {
+    CAPTURE(size);
+    const Vector from(-size, 10.5f), to(0.7f * size, 10.5f);
+    const Picture level = draw(config, [&](Renderer &renderer) {
+      renderer.draw_polyline(std::array{from, to}, 1, {});
+    });
+    CHECK(level.at(0, 10) == 0xffff);
+    CHECK(level.at(39, 10) == 0xffff);
+    CHECK(level.at(20, 9) == 0);
+    CHECK(level.at(20, 11) == 0);
+    // and one that is slanted, as far as its place is known
+    if (size > 30000)
+      continue;
+    const Vector way = Vector(0.8f, 0.6f) * size, middle(20, 20);
+    const Picture lines = draw(config, [&](Renderer &renderer) {
+      renderer.draw_polyline(std::array{middle - way, middle + way}, 3, {});
+    });
+    CHECK(off(lines, [](double x, double y) {
+            return part(std::abs((y - 20) * 0.8 - (x - 20) * 0.6) - 1.5);
+          }) <= 2);
   }
 }
 
@@ -719,6 +787,9 @@ TEST_CASE("what makes no sense is not drawn") {
   CHECK_FALSE(renderer.draw_gradient({5, 5, 5, 5}, 1, 2, kNaN));
   CHECK_FALSE(renderer.draw_gradient({40, 5, 5, 5}, 1, 2));
   CHECK_FALSE(renderer.draw_gradient({-2000000, 5, 2000010, 5}, 1, 2));
+  // Radii that are the same only as large as they are in the picture
+  renderer.look({.zoom = 1.1f});
+  CHECK_FALSE(renderer.draw(Arc{.inner = 15.9187174f, .outer = 15.9187183f}, frame, {}));
   renderer.look({.zoom = 0});
   CHECK_FALSE(renderer.draw_gradient({5, 5, 5, 5}, 1, 2));
   CHECK_FALSE(renderer.draw(Arc{.outer = 5}, frame, {}));
@@ -1048,6 +1119,39 @@ TEST_CASE("a canvas draws in the world") {
           const double away = std::hypot(x - 31, y - 31);
           return x > 32 ? part(away - 21) - part(away - 15) : 0;
         }) <= 1);
+}
+
+TEST_CASE("corners that are not the same, with a camera") {
+  const Rect area{10, 20, 40, 24};
+  const auto seen = [&](float angle, float zoom, const auto &scene) {
+    Renderer renderer(kBoth);
+    renderer.begin({.at = Vector(30, 32), .on = Vector(32, 32), .zoom = zoom, .angle = angle});
+    scene(RendererCanvas(renderer, 0.5f));
+    return picture_of(renderer);
+  };
+  const auto draw_it = [&](const render2d::Radii &corners) {
+    return [&, corners](const RendererCanvas &canvas) { canvas.rounded(area, corners, 0xffff); };
+  };
+  for (const float zoom : {1.0f, 1.5f}) {
+    // Upright, each has its own corners, and nothing is drawn twice
+    for (const float angle : {0.0f, render2d::kTau / 4, render2d::kTau / 2}) {
+      const Picture picture = seen(angle, zoom, draw_it({12, 0, 6, 0}));
+      const Picture round = seen(angle, zoom, draw_it({12, 12, 12, 12})),
+                    sharp = seen(angle, zoom, draw_it({}));
+      CAPTURE(angle);
+      int most = 0, less = 0, more = 0;
+      for (size_t i = 0; i < picture.pixels.size(); i++) {
+        most = std::max(most, white(picture.pixels[i]));
+        less += picture.pixels[i] != sharp.pixels[i] ? 1 : 0;
+        more += picture.pixels[i] != round.pixels[i] ? 1 : 0;
+      }
+      CHECK(most == 16);
+      CHECK(less > 0);
+      CHECK(more > less);
+    }
+    // and turned all of them are as the smallest one
+    CHECK(seen(0.3f, zoom, draw_it({12, 5, 6, 8})) == seen(0.3f, zoom, draw_it({5, 5, 5, 5})));
+  }
 }
 
 TEST_CASE("a canvas takes what a raster takes") {
