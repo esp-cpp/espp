@@ -57,6 +57,11 @@ public:
     return with_16 != nullptr ? with_16->size() : std::get_if<1>(this)->size();
   }
   constexpr bool empty() const { return size() == 0; }
+  constexpr const void *data() const {
+    const auto *const with_16 = std::get_if<0>(this);
+    return with_16 != nullptr ? static_cast<const void *>(with_16->data())
+                              : static_cast<const void *>(std::get_if<1>(this)->data());
+  }
   constexpr uint32_t operator[](size_t i) const {
     const auto *const with_16 = std::get_if<0>(this);
     return with_16 != nullptr ? (*with_16)[i] : (*std::get_if<1>(this))[i];

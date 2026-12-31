@@ -46,6 +46,7 @@
 #include "render3d.hpp"
 #include "render3d_shapes.hpp"
 
+#include "kept.h"
 #include "pixel_data.h"
 
 namespace py = pybind11;
@@ -82,7 +83,7 @@ struct Mesh {
 /// A renderer, and what it looks at until the next picture begins.
 struct Renderer {
   render3d::Renderer renderer;
-  std::vector<std::shared_ptr<const void>> kept{};
+  py_detail::Kept kept{};
   std::vector<render3d::Lamp> lamps{};
   /// Strips are made without python's lock, so another thread could begin the next picture
   /// meanwhile: begin() and draw() have to wait for this one. Who has this one must never wait for
@@ -90,6 +91,12 @@ struct Renderer {
   std::shared_mutex in_use{};
   explicit Renderer(const render3d::Renderer::Config &config)
       : renderer(config) {}
+
+  /// Keep what is drawn until the next picture begins.
+  void keep(const std::shared_ptr<const void> &owner) {
+    if (kept.keep(owner))
+      renderer.forget();
+  }
 };
 } // namespace espp::python
 
@@ -601,7 +608,7 @@ void bind_render3d(py::module &m) {
                               .color = light_color,
                               .ambient_color = ambient_color},
                              r.lamps, fog);
-            r.kept.clear();
+            r.kept.begin();
           },
           py::arg("camera").none(false), py::kw_only(), py::arg("light") = Point{0.4f, 0.8f, 0.45f},
           py::arg("ambient") = 0.35f, py::arg("light_color") = uint16_t(0xffff),
@@ -613,13 +620,13 @@ void bind_render3d(py::module &m) {
           "Fog, or None.")
       .def(
           "draw",
-          [](Renderer &r, const Mesh &mesh, const std::optional<Frame> &frame,
+          [](Renderer &r, const std::shared_ptr<Mesh> &mesh, const std::optional<Frame> &frame,
              const std::shared_ptr<Texture> &texture, uint16_t color, bool lit, bool two_sided,
              Blend blend, float opacity) {
             const auto lock = to_change(r);
-            if (texture != nullptr)
-              r.kept.push_back(texture); // it is looked at when the strips are made
-            return r.renderer.draw(mesh.look, frame.value_or(Frame{}),
+            r.keep(mesh);
+            r.keep(texture); // (it is looked at when the strips are made as well)
+            return r.renderer.draw(mesh->look, frame.value_or(Frame{}),
                                    {.texture = texture != nullptr ? &texture->look : nullptr,
                                     .color = color,
                                     .lit = lit,
@@ -639,7 +646,7 @@ void bind_render3d(py::module &m) {
           [](Renderer &r, const std::shared_ptr<gltf::Model> &model,
              const std::optional<Frame> &frame) {
             const auto lock = to_change(r);
-            r.kept.push_back(model);
+            r.keep(model);
             return model->draw(r.renderer, frame.value_or(Frame{}));
           },
           py::arg("model").none(false), py::arg("frame") = py::none(),
@@ -649,8 +656,7 @@ void bind_render3d(py::module &m) {
           [](Renderer &r, const std::vector<Sprite> &sprites,
              const std::shared_ptr<Texture> &texture, bool lit, Blend blend, float opacity) {
             const auto lock = to_change(r);
-            if (texture != nullptr)
-              r.kept.push_back(texture);
+            r.keep(texture);
             return r.renderer.draw_sprites(
                 sprites, {.texture = texture != nullptr ? &texture->look : nullptr,
                           .lit = lit,
@@ -666,10 +672,11 @@ void bind_render3d(py::module &m) {
           "any of them is to be seen.")
       .def(
           "draw_shadow",
-          [](Renderer &r, const Mesh &mesh, const std::optional<Frame> &frame, const Point &on,
-             const Point &normal, float opacity, uint16_t color, bool two_sided) {
+          [](Renderer &r, const std::shared_ptr<Mesh> &mesh, const std::optional<Frame> &frame,
+             const Point &on, const Point &normal, float opacity, uint16_t color, bool two_sided) {
             const auto lock = to_change(r);
-            return r.renderer.draw_shadow(mesh.look, frame.value_or(Frame{}),
+            r.keep(mesh);
+            return r.renderer.draw_shadow(mesh->look, frame.value_or(Frame{}),
                                           {.on = from(on),
                                            .normal = from(normal),
                                            .opacity = opacity,
@@ -684,10 +691,12 @@ void bind_render3d(py::module &m) {
           "thing that has only one side. Returns whether any of it is to be seen.")
       .def(
           "draw_shadow",
-          [](Renderer &r, const gltf::Model &model, const std::optional<Frame> &frame,
-             const Point &on, const Point &normal, float opacity, uint16_t color) {
+          [](Renderer &r, const std::shared_ptr<gltf::Model> &model,
+             const std::optional<Frame> &frame, const Point &on, const Point &normal, float opacity,
+             uint16_t color) {
             const auto lock = to_change(r);
-            return model.draw_shadow(
+            r.keep(model);
+            return model->draw_shadow(
                 r.renderer, frame.value_or(Frame{}),
                 {.on = from(on), .normal = from(normal), .opacity = opacity, .color = color});
           },
@@ -695,6 +704,24 @@ void bind_render3d(py::module &m) {
           py::arg("on") = Point{}, py::arg("normal") = Point{0.0f, 1.0f, 0.0f},
           py::arg("opacity") = 0.5f, py::arg("color") = uint16_t(0),
           "Put the shadow of a model on something flat.")
+      .def(
+          "has_changed",
+          [](Renderer &r, size_t strip) {
+            const auto lock = to_change(r); // (another thread may be making it)
+            return r.renderer.has_changed(strip);
+          },
+          py::arg("strip"),
+          "Whether anything in a strip is not as it was when that was rendered the last time, by "
+          "render() or by picture(). Keep the meshes, textures and models that you draw again: "
+          "once one that was drawn is gone, all strips count as changed when the next new one is "
+          "drawn.")
+      .def(
+          "forget",
+          [](Renderer &r) {
+            const auto lock = to_change(r);
+            r.renderer.forget();
+          },
+          "Take all strips as changed until they are rendered again.")
       .def_property_readonly("strips", [](const Renderer &r) { return r.renderer.strips(); })
       .def(
           "first_line",

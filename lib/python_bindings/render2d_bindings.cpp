@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -27,6 +26,7 @@
 
 #include "render2d.hpp"
 
+#include "kept.h"
 #include "pixel_data.h"
 
 namespace py = pybind11;
@@ -64,31 +64,22 @@ public:
 
   void begin(const render2d::Camera &camera) {
     renderer.begin(camera);
-    kept_.clear();
+    kept_.begin();
   }
   /// Keep an image until the next picture begins.
   void keep(const Image &image) {
     keep(image.pixels);
     keep(image.indexed.indices);
-    kept_.push_back(image.indexed.palette); // (has_changed() looks at what is in it)
+    kept_.hold(image.indexed.palette); // (has_changed() looks at what is in it)
   }
   /// Keep what is drawn until the next picture begins.
   void keep(const std::shared_ptr<const void> &owner) {
-    if (owner == nullptr)
-      return;
-    kept_.push_back(owner);
-    if (seen_.contains(owner))
-      return;
-    // The renderer knows an image by where it is in memory. What was drawn before may be gone, and
-    // this in its place: then has_changed() would not see that it is another one
-    if (std::erase_if(seen_, [](const auto &one) { return one.expired(); }) > 0)
+    if (kept_.keep(owner))
       renderer.forget();
-    seen_.insert(owner);
   }
 
 private:
-  std::vector<std::shared_ptr<const void>> kept_{};
-  std::set<std::weak_ptr<const void>, std::owner_less<>> seen_{}; ///< in all pictures
+  py_detail::Kept kept_{};
 };
 } // namespace espp::python_2d
 

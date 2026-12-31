@@ -321,6 +321,25 @@ struct Shades {
 };
 } // namespace
 
+namespace {
+/// (These are added at many places, and it takes a lot of instructions to add one.)
+ESPP_RENDER3D_NOINLINE void add_all(espp::detail::Checksum &sum, const float *numbers,
+                                    size_t count) {
+  for (size_t i = 0; i < count; i++)
+    sum.add(numbers[i]);
+}
+void add_all(espp::detail::Checksum &sum, const Vector &v) { add_all(sum, &v[0], 3); }
+void add_all(espp::detail::Checksum &sum, std::initializer_list<float> numbers) {
+  add_all(sum, numbers.begin(), numbers.size());
+}
+/// Where something is, and how many there are of it.
+ESPP_RENDER3D_NOINLINE void add_place(espp::detail::Checksum &sum, const void *first,
+                                      size_t count) {
+  sum.add(first);
+  sum.add(static_cast<uint32_t>(count));
+}
+} // namespace
+
 /// What draw() works with.
 struct Renderer::Drawing {
   const Mesh &mesh;
@@ -427,17 +446,23 @@ Renderer::Renderer(const Config &config, std::span<std::byte> memory)
 
 Renderer::~Renderer() = default;
 
+namespace {
+size_t strips_of(const Renderer::Config &config) {
+  return static_cast<size_t>((config.height + config.strip_height - 1) / config.strip_height);
+}
+} // namespace
+
 size_t Renderer::memory_needed(const Config &config) {
   const auto within = [](auto v, auto low, auto high) { return v >= low && v <= high; };
   if (!within(config.width, 1, 2048) || !within(config.height, 1, 2048) ||
-      !within(config.strip_height, 1, 2048) ||
-      (config.height + config.strip_height - 1) / config.strip_height > 250 ||
+      !within(config.strip_height, 1, 2048) || strips_of(config) > 250 ||
       !within(config.max_vertices, size_t(3), kMostVertices) ||
       !within(config.max_triangles, size_t(1), size_t(1) << 24) ||
       !within(config.max_meshes, size_t(1), kMostVertices))
     return 0;
   return config.max_vertices * sizeof(Point) + config.max_triangles * sizeof(Triangle) +
-         config.max_meshes * (sizeof(Batch) + sizeof(Number)) + alignof(Batch);
+         config.max_meshes * (sizeof(Batch) + sizeof(Number)) + strips_of(config) * sizeof(Sum) +
+         std::max(alignof(Sum), alignof(Batch));
 }
 
 void Renderer::set_up(std::span<std::byte> memory) {
@@ -447,12 +472,15 @@ void Renderer::set_up(std::span<std::byte> memory) {
   void *place = memory.data();
   size_t space = memory.size();
   // what needs the most to be aligned goes first
-  std::byte *at = static_cast<std::byte *>(std::align(alignof(Batch), 1, place, space));
+  static_assert(sizeof(Sum) % alignof(Batch) == 0);
+  std::byte *at =
+      static_cast<std::byte *>(std::align(std::max(alignof(Sum), alignof(Batch)), 1, place, space));
   const auto take = [&]<typename T>(T *&items, size_t count) {
     items = reinterpret_cast<T *>(at);
     std::uninitialized_default_construct_n(items, count);
     at += count * sizeof(T);
   };
+  take(sums_, strips_of(config_));
   take(batches_, config_.max_meshes);
   take(points_, config_.max_vertices);
   take(triangles_, config_.max_triangles);
@@ -464,7 +492,12 @@ void Renderer::begin(const Camera &camera, const Light &light, std::span<const L
                      const std::optional<Fog> &fog) {
   points_used_ = triangles_used_ = batches_used_ = covering_ = 0;
   counts_ = {};
-  foggy_ = false;
+  foggy_ = shadows_ = false;
+  palettes_.begin();
+  for (size_t strip = 0; strip < strips(); strip++) { // (what was shown stays)
+    sums_[strip].now = Checksum{}.sum();
+    sums_[strip].over = false;
+  }
   seeing_ = valid_ && camera.is_valid();
   if (!seeing_)
     return;
@@ -485,8 +518,82 @@ void Renderer::begin(const Camera &camera, const Light &light, std::span<const L
   lamps_ = lamps;
   foggy_ = fog.has_value();
   seen_to_ = furthest_;
-  if (foggy_)
-    set_fog(*fog);
+  view_ = {};
+  add_all(view_, {nearest_, furthest_, slope_y_});
+  if (!foggy_)
+    return;
+  set_fog(*fog);
+  add_all(view_, {fog_.from, fog_.to});
+  view_.add(uint32_t{fog_.color});
+  // (it is seen as well where there is nothing, or it is not)
+  if (fog_.background) {
+    Checksum nothing;
+    nothing.add(uint32_t{fog_.color});
+    for (size_t strip = 0; strip < strips(); strip++)
+      sums_[strip].now = nothing.sum();
+  }
+}
+
+void Renderer::forget() {
+  for (size_t strip = 0; strip < strips(); strip++)
+    sums_[strip].shown = 0;
+}
+
+/// All that a strip depends on. It is never 0.
+uint64_t Renderer::sum_of(size_t strip) const {
+  const Sum &sum = sums_[strip];
+  // (where there is any shadow in the picture, what can be seen through is drawn a little otherwise
+  // in all strips: see render())
+  return std::max<uint64_t>(sum.over && shadows_ ? ~sum.now : sum.now, 1);
+}
+
+/// What a thing looks like, but for the light on it. (What other numbers tell as well is not in
+/// here: a palette of 16 colors has 4 bits, what is seen from both sides has more triangles, and
+/// what is lit has its light)
+void Renderer::add_look(Checksum &sum, const Batch &batch, const Material &material) {
+  sum.add(uint32_t{material.color} | static_cast<uint32_t>(batch.blend) << 16 |
+          (batch.transparent ? 1U << 18 : 0U) | uint32_t{batch.log2_width} << 19 |
+          uint32_t{batch.log2_height} << 23);
+  if (batch.bits == 0)
+    return;
+  if (batch.indices == nullptr) {
+    add_place(sum, batch.colors, batch.left_out);
+    return;
+  }
+  const auto &[colors, opacity] = material.texture->palette;
+  const size_t most = size_t{1} << batch.bits;
+  add_place(sum, batch.indices, 0);
+  sum.add(palettes_.of(colors.first(most), opacity.first(std::min(opacity.size(), most))));
+}
+
+/// All that it depends on how a mesh is seen, but for what is in it.
+Renderer::Checksum Renderer::sum_of(const Drawing &drawing) {
+  Checksum sum = view_;
+  const Mesh &mesh = drawing.mesh;
+  add_place(sum, mesh.vertices.data(), mesh.vertices.size());
+  add_place(sum, mesh.triangles.data(), mesh.triangles.size());
+  if (drawing.colored)
+    add_place(sum, mesh.colors.data(), 0);
+  add_all(sum, drawing.at.origin);
+  for (const Vector &axis : drawing.at.axes)
+    add_all(sum, axis);
+  add_look(sum, *drawing.batch, drawing.material);
+  sum.add(uint32_t{drawing.weight});
+  if (drawing.is_shadow) {
+    add_all(sum, drawing.away);
+    add_all(sum, drawing.up);
+    add_all(sum, {drawing.high, drawing.deepest});
+  }
+  if (drawing.material.lit) {
+    add_all(sum, drawing.light);
+    add_all(sum, {sun_[0], sun_[1], sun_[2], ambient_[0], ambient_[1], ambient_[2]});
+    for (size_t i = 0; i < drawing.lamps_used; i++) {
+      const auto &lamp = drawing.lamps[i];
+      add_all(sum, {lamp.at.x(), lamp.at.y(), lamp.at.z(), lamp.reach_squared, lamp.color[0],
+                    lamp.color[1], lamp.color[2]});
+    }
+  }
+  return sum;
 }
 
 void Renderer::set_fog(const Fog &fog) {
@@ -571,7 +678,7 @@ bool Renderer::draw(const Mesh &mesh, const Frame &frame, const Material &materi
     }
   }
   add(drawing);
-  return finish(*batch, drawing.first_point, material.two_sided);
+  return finish(drawing, sum_of(drawing));
 }
 
 bool Renderer::draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &shadow) {
@@ -615,7 +722,10 @@ bool Renderer::draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &s
                         .high = high - up_in_mesh.dot(mesh.center),
                         .deepest = r * toward * (-1 / 32.0f)};
   add(drawing);
-  return finish(*batch, drawing.first_point, shadow.two_sided);
+  if (!finish(drawing, sum_of(drawing)))
+    return false;
+  shadows_ = true;
+  return true;
 }
 
 bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &material) {
@@ -638,8 +748,8 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
   look.color = 0xffff; // each has its own
   look.lit = false;    // and its light as well
   look.two_sided = false;
-  Drawing drawing{.mesh = mesh, .material = look};
-  const size_t first_point = points_used_;
+  Drawing drawing{.mesh = mesh, .material = look, .first_point = points_used_};
+  Checksum sum = view_;
   Batch *batch = nullptr;
   float nearest = furthest_, ahead = 0, count = 0;
   for (const Sprite &sprite : sprites) {
@@ -679,6 +789,7 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
       drawing.textured = batch->bits > 0;
       drawing.width = static_cast<float>(1 << batch->log2_width);
       drawing.height = static_cast<float>(1 << batch->log2_height);
+      add_look(sum, *batch, look);
     }
     // (those that go over each other are put in order by a point before their corners, which only
     // says how far ahead the middle is: see sort_sprites())
@@ -710,6 +821,11 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
       for (size_t c = 0; c < 3; c++)
         drawing.bright[c] *= light[c];
     }
+    for (const Vector &v : {center, right, up})
+      add_all(sum, v);
+    add_all(sum, {left, top, right_end, bottom, drawing.bright[0], drawing.bright[1],
+                  drawing.bright[2]});
+    sum.add(uint32_t{drawing.weight});
     // (all of its corners are as bright, so that is worked out only once)
     Point point = project(drawing, corner(drawing, 0), kFarBeside);
     bool is_known = true;
@@ -741,7 +857,7 @@ bool Renderer::draw_sprites(std::span<const Sprite> sprites, const Material &mat
   if (batch == nullptr)
     return false;
   batch->nearest = blend == Blend::Cover ? nearest : ahead / count;
-  return finish(*batch, first_point, false);
+  return finish(drawing, sum);
 }
 
 /// How much there is of red, green and blue at a place, from all sides.
@@ -820,11 +936,23 @@ void Renderer::add(const Drawing &drawing) {
 }
 
 /// All of a thing is in: put it in order with the others.
+/// @param sum All that it depends on, but for its order and how much of it there was room for.
 /// @return Whether any of it is to be seen.
-bool Renderer::finish(const Batch &batch, size_t first_point, bool two_sided) {
+bool Renderer::finish(const Drawing &drawing, const Checksum &sum) {
+  const Batch &batch = *drawing.batch;
   if (batch.count == 0) {
-    points_used_ = first_point;
+    points_used_ = drawing.first_point;
     return false;
+  }
+  Checksum of_it = sum;
+  of_it.add(batch.nearest);
+  of_it.add(batch.count);
+  for (size_t strip = batch.first; strip <= batch.last; strip++) {
+    Checksum all{sums_[strip].now};
+    all.add(of_it);
+    sums_[strip].now = all.sum();
+    if (batch.blend != Blend::Cover && batch.kind != Batch::Kind::Shadow)
+      sums_[strip].over = true;
   }
   counts_.vertices = points_used_;
   Number *const end = order_ + batches_used_;
@@ -847,7 +975,7 @@ bool Renderer::finish(const Batch &batch, size_t first_point, bool two_sided) {
     if (batch.blend == Blend::Mix && batch.kind == Batch::Kind::Sprites)
       sort_sprites(first, last);
     else if (batch.blend == Blend::Mix && batch.kind == Batch::Kind::Mesh)
-      sort_triangles(first, last, two_sided);
+      sort_triangles(first, last, drawing.material.two_sided);
   }
   std::move_backward(place, end, end + 1);
   *place = static_cast<Number>(batches_used_++);
@@ -1176,6 +1304,7 @@ bool Renderer::render(size_t strip, std::span<uint16_t> pixels, std::span<uint16
   draw_all(covering_, batches_used_);
   if (config_.swap_bytes)
     espp::swap_bytes(pixels.first(count));
+  sums_[strip].shown = sum_of(strip);
   return true;
 }
 

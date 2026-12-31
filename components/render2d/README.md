@@ -171,8 +171,8 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 
 With `Config::background` set to `std::nullopt` a strip is drawn over what is in it: such as one that
 [`render3d`](../render3d) has made, for a score or buttons. Give both the same size and `strip_height`, render the
-strip with one and then with the other, and turn the bytes round only after that. Do that for every strip:
-`has_changed()` does not know whether the 3D picture has changed. `DirtyRegions` still finds what to send.
+strip with one and then with the other, and turn the bytes round only after that. Do that for each strip of which
+`has_changed()` of either says so, as neither knows of the other.
 
 ## On two cores
 

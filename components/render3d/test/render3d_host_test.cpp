@@ -2899,6 +2899,637 @@ TEST_CASE("each vertex can have a color of its own") {
   CHECK(last == 0);
 }
 
+namespace {
+/// A display that is only sent the strips that have changed.
+class Lazy {
+public:
+  explicit Lazy(Renderer &renderer)
+      : renderer_(renderer)
+      , pixels_(renderer.strip_pixels())
+      , depths_(pixels_.size())
+      , shown(static_cast<size_t>(renderer.config().width * renderer.config().height)) {}
+  /// @return How many strips it took.
+  size_t show(const Scene &scene) {
+    put(scene, renderer_);
+    size_t count = 0;
+    for (size_t strip = 0; strip < renderer_.strips(); strip++) {
+      if (!renderer_.has_changed(strip))
+        continue;
+      count++;
+      REQUIRE(renderer_.render(strip, pixels_, depths_));
+      REQUIRE(!renderer_.has_changed(strip));
+      const auto width = static_cast<size_t>(renderer_.config().width);
+      std::copy_n(pixels_.begin(), static_cast<size_t>(renderer_.lines(strip)) * width,
+                  shown.begin() + static_cast<ptrdiff_t>(
+                                      static_cast<size_t>(renderer_.first_line(strip)) * width));
+    }
+    return count;
+  }
+
+private:
+  Renderer &renderer_;
+  std::vector<uint16_t> pixels_, depths_;
+
+public:
+  std::vector<uint16_t> shown;
+};
+} // namespace
+
+TEST_CASE("a strip that has not changed need not be rendered") {
+  // Something in a scene changes at each step, whatever it may be. What is only rendered where it
+  // has changed has to be the very same picture as one that is all new
+  std::mt19937 random(7);
+  const auto below = [&](size_t count) { return static_cast<size_t>(random() % count); };
+  const auto any = [&](float low, float high) {
+    return low + (high - low) * static_cast<float>(random() % 4096) / 4096;
+  };
+  const auto color = [&] { return static_cast<uint16_t>(random()); };
+  const std::array shapes{espp::render3d::make_box(V(0.4f, 0.3f, 0.5f)),
+                          espp::render3d::make_ball(0.5f, {}, 8),
+                          espp::render3d::make_box(V(0.2f, 0.6f, 0.2f))};
+  std::array<uint16_t, 64> texels{}, other_texels{};
+  std::array<uint8_t, 32> indices{};
+  std::array<uint16_t, 16> colors{}, other_colors{};
+  std::array<uint8_t, 16> opacities{};
+  for (size_t i = 0; i < 64; i++) {
+    texels[i] = color();
+    other_texels[i] = color();
+    indices[i / 2] = static_cast<uint8_t>(random());
+    colors[i / 4] = color();
+    other_colors[i / 4] = color();
+    opacities[i / 4] = static_cast<uint8_t>(random());
+  }
+  const std::array textures{
+      Texture{.texels = texels.data(), .log2_width = 3, .log2_height = 3},
+      Texture{.texels = other_texels.data(), .log2_width = 3, .log2_height = 3},
+      Texture{.texels = texels.data(), .log2_width = 2, .log2_height = 4},
+      Texture{.texels = texels.data(), .log2_width = 3, .log2_height = 3, .transparent = texels[9]},
+      Texture{.log2_width = 3,
+              .log2_height = 3,
+              .indices = indices.data(),
+              .bits = 4,
+              .palette = {.colors = colors}},
+      Texture{.log2_width = 3,
+              .log2_height = 3,
+              .indices = indices.data(),
+              .bits = 4,
+              .palette = {.colors = other_colors}},
+      Texture{.log2_width = 3,
+              .log2_height = 3,
+              .indices = indices.data(),
+              .bits = 4,
+              .palette = {.colors = colors, .opacity = opacities}},
+      Texture{.log2_width = 3,
+              .log2_height = 3,
+              .indices = indices.data(),
+              .bits = 4,
+              .palette = {.colors = colors, .opacity = std::span(opacities).first(3)}}};
+  std::array<std::vector<uint16_t>, 2> of_vertices;
+  for (auto &one : of_vertices)
+    for (size_t i = 0; i < 400; i++)
+      one.push_back(color());
+
+  const auto place = [&] { return V(any(-3, 3), any(-2.5f, 2.5f), any(-3, 1)); };
+  const auto turn = [&] {
+    return Quaternion<float>::from_axis_angle(V(any(-1, 1), any(-1, 1), 0.3f), any(-3, 3));
+  };
+  const auto thing = [&] {
+    return Thing{.mesh = shapes[below(shapes.size())].mesh(),
+                 .frame = Frame::from(place(), turn()),
+                 .material = {.color = color()},
+                 .throws = below(3) == 0};
+  };
+  const auto sprite = [&] {
+    return Sprite{.position = place(),
+                  .width = any(0.1f, 1),
+                  .height = any(0.1f, 1),
+                  .color = color(),
+                  .opacity = any(0.3f, 1)};
+  };
+  // the second one has too little room for all of it
+  for (const size_t triangles : {size_t(4000), size_t(150)}) {
+    CAPTURE(triangles);
+    Scene scene{.camera = Camera::looking(V(0, 1, 6), V(0, 0, 0))};
+    for (int i = 0; i < 6; i++)
+      scene.things.push_back(thing());
+    scene.sprites = {{.all = {sprite(), sprite(), sprite()}, .material = {.blend = Blend::Mix}}};
+    scene.lamps = {{.position = V(1, 1, 1), .reach = 2}, {.position = V(-1, 0, 1), .reach = 3}};
+    scene.shadows = {{.on = V(0, -2, 0)}};
+    const Renderer::Config config{.width = 96,
+                                  .height = 90,
+                                  .strip_height = 8,
+                                  .max_vertices = 4000,
+                                  .max_triangles = triangles,
+                                  .max_meshes = 64,
+                                  .background = kNothing};
+    Renderer renderer(config);
+    Lazy lazy(renderer);
+    size_t rendered = 0, needed = 0, all = 0;
+    std::vector<uint16_t> before;
+    for (int step = 0; step < 3000; step++) {
+      auto &one = scene.things[below(scene.things.size())];
+      auto &material = one.material;
+      auto &of_it = scene.sprites[0];
+      auto &a_sprite = of_it.all[below(of_it.all.size())];
+      Lamp &lamp = scene.lamps[below(scene.lamps.size())];
+      const size_t what = below(48);
+      switch (what) {
+      case 0:
+        one.frame = Frame::from(place(), turn());
+        break;
+      case 1:
+        one.frame.origin.x(one.frame.origin.x() + 0.02f);
+        break;
+      case 2:
+        one.mesh = shapes[below(shapes.size())].mesh();
+        break;
+      case 3:
+        material.color = color();
+        break;
+      case 4:
+        material.lit = !material.lit;
+        break;
+      case 5:
+        material.two_sided = !material.two_sided;
+        break;
+      case 6:
+      case 7:
+        material.blend = std::array{Blend::Cover, Blend::Mix, Blend::Add}[below(3)];
+        break;
+      case 8:
+        material.opacity = any(0, 1);
+        break;
+      case 9:
+      case 10:
+        material.texture = below(3) == 0 ? nullptr : &textures[below(textures.size())];
+        break;
+      case 11:
+        one.mesh.colors = below(3) == 0 ? std::span<const uint16_t>()
+                                        : std::span<const uint16_t>(of_vertices[below(2)]);
+        break;
+      case 12:
+        one.throws = !one.throws;
+        break;
+      case 13:
+        colors[below(16)] = color();
+        break;
+      case 14:
+        opacities[below(16)] = static_cast<uint8_t>(random());
+        break;
+      case 15:
+        other_colors[below(16)] = color();
+        break;
+      case 16:
+        a_sprite.position = place();
+        break;
+      case 17:
+        a_sprite.width = any(0.1f, 1);
+        break;
+      case 18:
+        a_sprite.height = any(0.1f, 1);
+        break;
+      case 19:
+        a_sprite.turn = below(2) == 0 ? 0 : any(-3, 3);
+        break;
+      case 20:
+        a_sprite.along = below(2) == 0 ? V() : V(any(-1, 1), any(-1, 1), 0);
+        break;
+      case 21:
+        a_sprite.color = color();
+        break;
+      case 22:
+        a_sprite.opacity = any(0, 1);
+        break;
+      case 23:
+        a_sprite.part = {.u = any(0, 0.5f), .v = any(0, 0.5f), .width = 0.5f, .height = 0.5f};
+        break;
+      case 24:
+        of_it.material.texture = below(3) == 0 ? nullptr : &textures[below(textures.size())];
+        break;
+      case 25:
+        of_it.material.blend = std::array{Blend::Cover, Blend::Mix, Blend::Add}[below(3)];
+        break;
+      case 26:
+        of_it.material.opacity = any(0, 1);
+        break;
+      case 27:
+        of_it.material.lit = !of_it.material.lit;
+        break;
+      case 28:
+        lamp.position = place();
+        break;
+      case 29:
+        lamp.reach = any(0.5f, 4);
+        break;
+      case 30:
+        lamp.color = color();
+        break;
+      case 31:
+        lamp.brightness = any(0, 3);
+        break;
+      case 32:
+        scene.light.direction = V(any(-1, 1), any(0.2f, 1), any(-1, 1));
+        break;
+      case 33:
+        scene.light.ambient = any(0, 1);
+        break;
+      case 34:
+        scene.light.color = color();
+        break;
+      case 35:
+        scene.light.ambient_color = color();
+        break;
+      case 36:
+        scene.shadows[0].opacity = any(0, 1);
+        break;
+      case 37:
+        scene.shadows[0].on.y(any(-2.5f, -1));
+        break;
+      case 38:
+        scene.shadows[0].normal = V(any(-0.3f, 0.3f), 1, any(-0.3f, 0.3f));
+        break;
+      case 39:
+        scene.shadows[0].color = color();
+        break;
+      case 40:
+        if (below(4) == 0)
+          scene.fog = below(3) == 0 ? std::optional<Fog>() : Fog{.from = 4, .to = 9};
+        break;
+      case 41:
+        if (scene.fog)
+          scene.fog->color = color();
+        break;
+      case 42:
+        if (scene.fog)
+          (below(2) == 0 ? scene.fog->from : scene.fog->to) += any(-1, 1);
+        break;
+      case 43:
+        if (scene.fog)
+          scene.fog->background = !scene.fog->background;
+        break;
+      case 44:
+        if (below(6) == 0)
+          scene.camera = Camera::looking(V(any(-1, 1), 1, any(5, 7)), V(0, 0, 0));
+        break;
+      case 45:
+        if (below(6) == 0)
+          (below(2) == 0 ? scene.camera.field_of_view : scene.camera.nearest) = any(0.5f, 1.2f);
+        break;
+      case 46:
+        if (scene.things.size() < 9 && below(2) == 0)
+          scene.things.insert(scene.things.begin() +
+                                  static_cast<ptrdiff_t>(below(scene.things.size() + 1)),
+                              thing());
+        else if (scene.things.size() > 3)
+          scene.things.erase(scene.things.begin() +
+                             static_cast<ptrdiff_t>(below(scene.things.size())));
+        break;
+      default:
+        std::swap(scene.things.front(), scene.things.back());
+      }
+      CAPTURE(step);
+      CAPTURE(what);
+      rendered += lazy.show(scene);
+      Renderer anew(config);
+      const Picture picture = draw(scene, anew);
+      REQUIRE((lazy.shown == picture.pixels));
+      // how many strips really are other ones
+      for (size_t strip = 0; strip < renderer.strips() && !before.empty(); strip++) {
+        const auto first = static_cast<ptrdiff_t>(renderer.first_line(strip) * config.width),
+                   end = first + static_cast<ptrdiff_t>(renderer.lines(strip) * config.width);
+        needed += !std::equal(before.begin() + first, before.begin() + end,
+                              picture.pixels.begin() + first);
+        all++;
+      }
+      before = picture.pixels;
+    }
+    MESSAGE(rendered << " strips of " << all << " were rendered, and " << needed << " had to be");
+    CHECK(needed > all / 10);
+    CHECK(rendered < all / 2);
+  }
+}
+
+TEST_CASE("whatever is another one is a change, also if it is the only one") {
+  using espp::render3d::make_box;
+  const Shape box = make_box(V(0.5f, 0.5f, 0.5f)), other_box = make_box(V(0.7f, 0.3f, 0.4f));
+  const std::array<Vertex, 4> corners{{{.position = V(-1, -1, 0), .u = 0, .v = 1},
+                                       {.position = V(1, -1, 0), .u = 1, .v = 1},
+                                       {.position = V(1, 1, 0), .u = 1, .v = 0},
+                                       {.position = V(-1, 1, 0), .u = 0, .v = 0}}};
+  const std::array<uint16_t, 6> two{0, 1, 2, 0, 2, 3};
+  const Mesh sheet = Mesh::of(corners, two);
+  std::array<uint16_t, 64> texels{};
+  for (size_t i = 0; i < texels.size(); i++)
+    texels[i] = i % 5 == 0 ? 0 : static_cast<uint16_t>(i * 1027);
+  const Texture picture{.texels = texels.data(), .log2_width = 3, .log2_height = 3};
+
+  const Frame flat =
+      Frame::from(V(0, -1, 0), Quaternion<float>::from_axis_angle(V(1, 0, 0), -1.5f));
+  const Scene base{.camera = {.frame = Camera::looking(V(0, 1, 5), V(0, 0, 0)).frame},
+                   .things = {{.mesh = box.mesh(), .material = {.color = 0xf81f, .lit = false}}}};
+  Renderer::Config config{.width = 96, .height = 90, .strip_height = 8, .background = kNothing};
+  // Both ways, and each time only what there is to do is done
+  const auto is_seen = [&](const char *what, const Scene &one, const Scene &other,
+                           const Renderer::Config &of) {
+    CAPTURE(what);
+    const Picture a = draw(one, of), b = draw(other, of);
+    CHECK(differing(a, b) > 0); // (else this pair is of no use)
+    Renderer renderer(of);
+    Lazy lazy(renderer);
+    lazy.show(one);
+    CHECK(lazy.show(one) == 0);
+    for (const auto &[scene, wanted] : {std::pair{&other, &b}, {&one, &a}, {&other, &b}}) {
+      CHECK(lazy.show(*scene) > 0);
+      CHECK(differing(lazy.shown, wanted->pixels) == 0);
+    }
+  };
+  /// The base with something else in it, and something other than that.
+  const auto pair = [&](const char *what, const auto &with, const auto &then) {
+    Scene one = base;
+    with(one);
+    Scene other = one;
+    then(other);
+    is_seen(what, one, other, config);
+  };
+  const auto nothing = [](Scene &) {};
+  const auto to_sheet = [&](Scene &scene) { scene.things[0].mesh = sheet; };
+  const auto to_picture = [&](Scene &scene) {
+    scene.things[0].mesh = sheet;
+    scene.things[0].material.texture = &picture;
+  };
+
+  // (each of these has as many triangles, that are seen as well, and is as large)
+  Mesh one_box = box.mesh(), another_box = Mesh::of(other_box.vertices, box.triangles);
+  one_box.radius = another_box.radius = 1;
+  pair(
+      "vertices", [&](Scene &scene) { scene.things[0].mesh = one_box; },
+      [&](Scene &scene) { scene.things[0].mesh = another_box; });
+  const std::array<uint16_t, 6> other_two{0, 1, 2, 0, 1, 3};
+  pair("triangles", to_sheet, [&](Scene &scene) { scene.things[0].mesh.triangles = other_two; });
+  pair("its place", nothing, [](Scene &scene) { scene.things[0].frame.origin.x(0.2f); });
+  const auto turned = [](float angle) {
+    return Frame::from(V(), Quaternion<float>::from_axis_angle(V(0, 1, 0), angle));
+  };
+  pair(
+      "its turn", [&](Scene &scene) { scene.things[0].frame = turned(0.4f); },
+      [&](Scene &scene) { scene.things[0].frame = turned(0.5f); });
+  pair(
+      "where the view ends",
+      [&](Scene &scene) {
+        scene.things[0] = {.mesh = sheet, .frame = flat, .material = {.lit = false}};
+        scene.camera.furthest = 5;
+      },
+      [](Scene &scene) { scene.camera.furthest = 5.2f; });
+  pair(
+      "where it begins",
+      [&](Scene &scene) {
+        scene.things[0] = {.mesh = sheet, .frame = flat, .material = {.lit = false}};
+        scene.camera.nearest = 4.8f;
+      },
+      [](Scene &scene) { scene.camera.nearest = 5.1f; });
+  pair("how wide it is", nothing, [](Scene &scene) { scene.camera.field_of_view = 1.1f; });
+  pair(
+      "fog on a thing",
+      [](Scene &scene) { scene.fog = Fog{.from = 1, .to = 12, .background = false}; },
+      [](Scene &scene) { scene.fog->color = 0x07e0; });
+  for (const bool is_width : {true, false}) {
+    Texture less = picture;
+    (is_width ? less.log2_width : less.log2_height) = 2;
+    pair("the size of a texture", to_picture,
+         [&](Scene &scene) { scene.things[0].material.texture = &less; });
+  }
+  Texture with_holes = picture, with_others = picture;
+  with_holes.transparent = 0; // (as it is where there are none)
+  with_others.transparent = texels[1];
+  pair("holes in a texture", to_picture,
+       [&](Scene &scene) { scene.things[0].material.texture = &with_holes; });
+  pair(
+      "which color is a hole",
+      [&](Scene &scene) {
+        to_picture(scene);
+        scene.things[0].material.texture = &with_holes;
+      },
+      [&](Scene &scene) { scene.things[0].material.texture = &with_others; });
+
+  // other numbers of the same colors
+  std::array<uint8_t, 32> indices{}, other_indices{};
+  for (size_t i = 0; i < indices.size(); i++) {
+    indices[i] = static_cast<uint8_t>(i * 37);
+    other_indices[i] = static_cast<uint8_t>(i * 91);
+  }
+  const Texture numbered{.log2_width = 3,
+                         .log2_height = 3,
+                         .indices = indices.data(),
+                         .bits = 4,
+                         .palette = {.colors = texels}};
+  Texture other_numbers = numbered;
+  other_numbers.indices = other_indices.data();
+  pair(
+      "the numbers in a texture",
+      [&](Scene &scene) {
+        to_picture(scene);
+        scene.things[0].material.texture = &numbered;
+      },
+      [&](Scene &scene) { scene.things[0].material.texture = &other_numbers; });
+
+  // Shadows, on a floor that no light falls on. What throws them is a sheet, or a box, that is not
+  // to be seen itself
+  const auto with_shadow = [&](Scene &scene) {
+    scene.light.direction = V(0, 1, 0);
+    scene.things[0] = {.mesh = sheet,
+                       .frame =
+                           Frame::from(V(), Quaternion<float>::from_axis_angle(V(1, 0, 0), -1.5f)),
+                       .material = {.blend = Blend::Mix, .opacity = 0},
+                       .throws = true};
+    scene.things.push_back(
+        {.mesh = sheet,
+         .frame = {.origin = V(0, -1.2f, 0), .axes = {V(3, 0, 0), V(0, 0, -3), V(0, 3, 0)}},
+         .material = {.color = 0xffff, .lit = false}});
+    scene.shadows = {{.on = V(0, -1.2f, 0)}};
+  };
+  pair(
+      "which way a shadow goes",
+      [&](Scene &scene) {
+        with_shadow(scene);
+        scene.light.direction = V(0.3f, 1, 0);
+      },
+      [](Scene &scene) { scene.light.direction = V(-0.3f, 1, 0); });
+  pair(
+      "which way its surface faces",
+      [&](Scene &scene) {
+        with_shadow(scene);
+        scene.shadows[0].on = V(0, -1.1f, 0);
+        scene.shadows[0].normal = V(0.2f, 1, 0);
+      },
+      [](Scene &scene) { scene.shadows[0].normal = V(-0.2f, 1, 0); });
+  // (with two of its corners a little below the surface it is one triangle, cut there or not)
+  const std::array<uint16_t, 3> one_triangle{0, 1, 3};
+  pair(
+      "how deep a thing may be in the surface",
+      [&](Scene &scene) {
+        with_shadow(scene);
+        scene.light.direction = V(0, 1, 1);
+        scene.things[0].mesh.triangles = one_triangle;
+        scene.things[0].frame = {.origin = V(0, -0.35f, 0)};
+      },
+      [](Scene &scene) { scene.things[0].mesh.radius *= 12; });
+
+  // sprites
+  const auto with_sprite = [&](Scene &scene) {
+    scene.sprites = {{.all = {{.position = V(0, 0, 2),
+                               .part = {.u = 0.2f, .v = 0.2f, .width = 0.5f, .height = 0.5f}}},
+                      .material = {.texture = &picture, .lit = false}}};
+  };
+  const auto of_sprite = [&](const char *what, const auto &change) {
+    pair(what, with_sprite, [&](Scene &scene) { change(scene.sprites[0].all[0]); });
+  };
+  of_sprite("the left of its part", [](Sprite &sprite) {
+    sprite.part.u = 0;
+    sprite.part.width = 0.7f;
+  });
+  of_sprite("the right of its part", [](Sprite &sprite) { sprite.part.width = 0.8f; });
+  of_sprite("the top of its part", [](Sprite &sprite) {
+    sprite.part.v = 0;
+    sprite.part.height = 0.7f;
+  });
+  of_sprite("the bottom of its part", [](Sprite &sprite) { sprite.part.height = 0.8f; });
+  of_sprite("its place", [](Sprite &sprite) { sprite.position.x(0.1f); });
+  of_sprite("its width", [](Sprite &sprite) { sprite.width = 1.2f; });
+  of_sprite("its height", [](Sprite &sprite) { sprite.height = 1.2f; });
+  of_sprite("its red", [](Sprite &sprite) { sprite.color = 0x7fff; });
+  of_sprite("its green", [](Sprite &sprite) { sprite.color = 0xfbff; });
+  of_sprite("its blue", [](Sprite &sprite) { sprite.color = 0xfff0; });
+
+  // Two sheets at the same place: the one that is taken for nearer is seen
+  pair(
+      "which one is nearer",
+      [&](Scene &scene) {
+        to_sheet(scene);
+        scene.things.push_back({.mesh = sheet, .material = {.color = 0x07e0, .lit = false}});
+      },
+      [](Scene &scene) { scene.things[1].mesh.radius *= 2; });
+
+  // There is only room for some of the triangles, and the first thing gets another number of them.
+  // It is elsewhere in the picture
+  config.max_triangles = 8;
+  pair(
+      "how much room there is left",
+      [&](Scene &scene) {
+        scene.things[0].frame =
+            Frame::from(V(0, 1.6f, 0), Quaternion<float>::from_axis_angle(V(1, 1, 0), 0.7f));
+        scene.things.push_back(
+            {.mesh = box.mesh(),
+             .frame =
+                 Frame::from(V(0, -1.2f, 0), Quaternion<float>::from_axis_angle(V(1, 1, 0), 0.7f)),
+             .material = {.color = 0x07e0, .lit = false}});
+      },
+      [&](Scene &scene) { scene.things[0].mesh = sheet; });
+  config.max_triangles = 2048;
+
+  // A pane of glass that is hardly before a wall: where there is any shadow in the picture, a
+  // little less of it is seen, though that is in other strips
+  const auto with_glass = [&](Scene &scene) {
+    const auto turn = Quaternion<float>::from_axis_angle(V(1, 0.3f, 0), 0.6f);
+    scene.things = {
+        {.mesh = sheet,
+         .frame = Frame::from(V(0, 1.2f, 0), turn),
+         .material = {.color = 0xffff, .lit = false}},
+        {.mesh = sheet,
+         .frame = Frame::from(V(0, 1.2f, 0.001f), turn),
+         .material = {.color = 0xf800, .lit = false, .blend = Blend::Mix, .opacity = 0.5f}},
+        {.mesh = box.mesh(), .frame = {.origin = V(0, -1.2f, 0)}, .material = {.lit = false}}};
+    scene.light.direction = V(0, 1, 0);
+    scene.shadows = {{.on = V(0, -1.9f, 0)}};
+  };
+  pair("a shadow elsewhere", with_glass, [](Scene &scene) { scene.things[2].throws = true; });
+
+  // And what makes no difference is no change
+  const auto is_same = [&](const char *what, const auto &with, const auto &then) {
+    CAPTURE(what);
+    Scene one = base;
+    with(one);
+    Scene other = one;
+    then(other);
+    Renderer renderer(config);
+    Lazy lazy(renderer);
+    lazy.show(one);
+    CHECK(lazy.show(other) == 0);
+    CHECK(differing(lazy.shown, draw(other, config).pixels) == 0);
+  };
+  is_same("light on what is not lit", nothing, [](Scene &scene) {
+    scene.light = {.direction = V(1, 0, 0), .ambient = 0.9f, .color = 0x1234};
+  });
+  is_same(
+      "a lamp that is too far away",
+      [](Scene &scene) {
+        scene.things[0].material.lit = true;
+        scene.lamps = {{.position = V(5, 0, 0), .reach = 2}};
+      },
+      [](Scene &scene) { scene.lamps[0].position = V(-5, 0, 0); });
+  is_same(
+      "a thing that is not in view",
+      [&](Scene &scene) {
+        scene.things.push_back({.mesh = box.mesh(), .frame = {.origin = V(20, 0, 0)}});
+      },
+      [](Scene &scene) { scene.things[1].frame.origin.x(21); });
+  // where there was glass a shadow elsewhere makes no difference any more
+  Scene scene = base;
+  with_glass(scene);
+  Renderer renderer(config);
+  Lazy lazy(renderer);
+  lazy.show(scene);
+  scene.things.erase(scene.things.begin() + 1);
+  CHECK(lazy.show(scene) > 0);
+  scene.things[1].throws = true;
+  const size_t of_the_shadow = lazy.show(scene);
+  CHECK(of_the_shadow > 0);
+  CHECK(of_the_shadow <= 4);
+}
+
+TEST_CASE("what is only told apart when it is asked") {
+  const Shape box = espp::render3d::make_box(V(0.5f, 0.5f, 0.5f));
+  Scene scene{
+      .camera = Camera::looking(V(0, 0, 5), V(0, 0, 0)),
+      .things = {{.mesh = box.mesh()}, {.mesh = box.mesh(), .frame = {.origin = V(0, 1.6f, 0)}}}};
+  Renderer renderer({.width = 96, .height = 90, .strip_height = 8});
+  // all of it is new at first, also before there was a picture
+  for (size_t strip = 0; strip < renderer.strips(); strip++)
+    CHECK(renderer.has_changed(strip));
+  CHECK_FALSE(renderer.has_changed(renderer.strips()));
+  Lazy lazy(renderer);
+  CHECK(lazy.show(scene) == 12);
+  CHECK(lazy.show(scene) == 0);
+  // only the strips of the one that moves, where it was and where it is
+  const size_t moved = [&] {
+    scene.things[1].frame.origin.x(0.1f);
+    return lazy.show(scene);
+  }();
+  CHECK(moved >= 2);
+  CHECK(moved <= 5);
+  // there and back again without being rendered is no change
+  scene.things[0].frame.origin.x(0.1f);
+  put(scene, renderer);
+  size_t changed = 0;
+  for (size_t strip = 0; strip < renderer.strips(); strip++)
+    changed += renderer.has_changed(strip);
+  CHECK(changed >= 2);
+  scene.things[0].frame.origin.x(0);
+  CHECK(lazy.show(scene) == 0);
+  // what it cannot know it is told
+  renderer.forget();
+  CHECK(lazy.show(scene) == 12);
+  // a camera that makes no sense shows nothing, which is another picture
+  scene.camera.field_of_view = 0;
+  CHECK(lazy.show(scene) > 0);
+  CHECK(std::all_of(lazy.shown.begin(), lazy.shown.end(), [](uint16_t v) { return v == 0; }));
+  CHECK(lazy.show(scene) == 0);
+  // and one that is not valid has no strips
+  Renderer none({.width = 0});
+  CHECK_FALSE(none.has_changed(0));
+  none.forget();
+  none.begin({});
+}
+
 TEST_CASE("the display's byte order, and a picture that is drawn on") {
   const Room room(3);
   Scene scene = room.scene;
