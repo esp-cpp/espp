@@ -43,11 +43,30 @@ public:
         plot(x, y, color);
   }
   void line(int x, int y, int a, int b, uint16_t color) const {
-    int n = std::max(std::abs(a - x), std::abs(b - y));
-    if (!n)
-      return dot(x, y, color);
-    for (int i = 0; i <= n; ++i)
-      dot(x + (a - x) * i / n, y + (b - y) * i / n, color);
+    if (std::max(x, a) < bounds.x || std::min(x, a) >= bounds.x + bounds.w ||
+        std::max(y, b) < bounds.y || std::min(y, b) >= bounds.y + bounds.h)
+      return;
+    if (x > a || (x == a && y > b)) {
+      std::swap(x, a);
+      std::swap(y, b);
+    }
+    // Canonical endpoint order makes tie-breaking independent of direction.
+    const int dx = a - x, dy = -std::abs(b - y), step = y < b ? 1 : -1;
+    int error = dx + dy;
+    for (;;) {
+      dot(x, y, color);
+      if (x == a && y == b)
+        break;
+      const int twice = 2 * error;
+      if (twice >= dy) {
+        error += dy;
+        ++x;
+      }
+      if (twice <= dx) {
+        error += dx;
+        y += step;
+      }
+    }
   }
   void polyline(std::span<const PixelPoint> points, uint16_t color) const {
     for (size_t i = 1; i < points.size(); ++i)
@@ -59,16 +78,40 @@ public:
     if (radius < 0 || thickness <= 0 || !std::isfinite(start) || !std::isfinite(sweep) ||
         sweep == 0)
       return;
-    sweep = std::clamp(sweep, -6.28318531f, 6.28318531f);
-    int n = std::max(1, int(std::ceil(std::abs(sweep) * (radius + thickness) * 1.5f)));
-    float cs = std::cos(sweep / n), sn = std::sin(sweep / n), a = std::cos(start),
-          b = std::sin(start);
-    for (int i = 0; i <= n; ++i) {
-      for (int r = radius; r < radius + thickness; ++r)
-        dot(x + int(std::round(r * a)), y + int(std::round(r * b)), color);
-      float next = a * cs - b * sn;
-      b = b * cs + a * sn;
-      a = next;
+    // Pixel centers within half a pixel of each nominal radius. Scan two
+    // runs per row so no samples are lost between adjacent circumferences.
+    constexpr float pi = 3.141592653589793f;
+    if (radius > 32767 || thickness > 32767 - radius)
+      return;
+    const int outer = radius + thickness - 1;
+    const auto area = clipped({x - outer, y - outer, 2 * outer + 1, 2 * outer + 1}).bounds;
+    if (area.w <= 0 || area.h <= 0)
+      return;
+    const bool full = std::abs(sweep) >= 2 * pi;
+    if (sweep < 0) {
+      if (!full)
+        start += sweep;
+      sweep = -sweep;
+    }
+    const float a = full ? 0 : std::cos(start), b = full ? 0 : std::sin(start);
+    const float u = full ? 0 : std::cos(start + sweep), v = full ? 0 : std::sin(start + sweep);
+    for (int row = area.y; row < area.y + area.h; ++row) {
+      int dy = row - y;
+      // For integer d², d < r+0.5 is equivalent to d² <= r*(r+1).
+      int hi = int(std::sqrt(float(outer * (outer + 1) - dy * dy)));
+      int hole = radius * (radius - 1) - dy * dy;
+      int lo = radius && hole >= 0 ? int(std::sqrt(float(hole))) + 1 : 0;
+      auto run = [&](int left, int right) {
+        int end = std::min(right, area.x + area.w - 1 - x);
+        for (int dx = std::max(left, area.x - x); dx <= end; ++dx) {
+          bool after = a * dy - b * dx >= -0.0001f, before = dx * v - dy * u >= -0.0001f;
+          if (full || (sweep <= pi ? after && before : after || before))
+            plot(x + dx, row, color);
+        }
+      };
+      if (lo)
+        run(-hi, -lo);
+      run(lo ? lo : -hi, hi);
     }
   }
   /// A zero stroke fills the shape. A positive stroke draws the inside border.
@@ -95,13 +138,16 @@ public:
   }
   /// Vertical gradient in native RGB565. For indexed sinks use fill() with palette bands.
   void gradient(Rect r, uint16_t top, uint16_t bottom) const {
+    if (r.w <= 0 || r.h <= 0)
+      return;
     const int n = std::max(1, r.h - 1);
     for (int i = 0; i < r.h; ++i) {
       auto blend = [&](int shift, int mask) {
         return ((((top >> shift) & mask) * (n - i) + ((bottom >> shift) & mask) * i + n / 2) / n)
                << shift;
       };
-      fill({r.x, r.y + i, r.w, 1}, blend(11, 31) | blend(5, 63) | blend(0, 31));
+      fill({r.x, r.y + i, r.w, 1},
+           static_cast<uint16_t>(blend(11, 31) | blend(5, 63) | blend(0, 31)));
     }
   }
 };

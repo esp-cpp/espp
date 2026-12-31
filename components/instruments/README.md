@@ -1,5 +1,9 @@
 # Instruments
 
+![Animated dashboard](example/dashboard.gif)
+
+[Build the dashboard example](example/README.md)
+
 C++20 drawing helpers for [widgets](../widgets) and [render2d](../render2d).
 They have no device, timing or input dependencies. Use them on a whole canvas or on
 each visible strip. Pass colors in the target's representation.

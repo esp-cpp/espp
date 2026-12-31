@@ -12,10 +12,10 @@ inline void vector(const auto &c, int x, int y, float angle, int length, uint16_
 struct Radar {
   int x, y, radius, rings = 4;
   void draw(const auto &c, float angle, Theme t, std::span<const PixelPoint> contacts = {}) const {
-    if (radius <= 0)
+    if (radius <= 0 || radius > 32766)
       return;
-    for (int i = 1; i <= rings; ++i)
-      c.arc(x, y, radius * i / rings, 0, tau, t.background);
+    for (int i = 1; i <= std::min(rings, radius); ++i)
+      c.arc(x, y, int(int64_t(radius) * i / std::min(rings, radius)), 0, tau, t.background);
     widgets::crosshair(c, x, y, radius, t.background);
     for (int j = 15; j >= 0; --j)
       vector(c, x, y, angle - j * .034f, radius, j > 8 ? t.muted : j > 1 ? t.accent : t.highlight);
@@ -50,23 +50,31 @@ inline void scope(const auto &c, Rect r, std::span<const float> trace, uint16_t 
   widgets::sparkline(c, r, trace, color);
 }
 inline void spectrum(const auto &c, Rect r, std::span<const float> bins, Theme t) {
-  int n = int(bins.size());
-  for (int i = 0; i < n; i++) {
-    if (!std::isfinite(bins[i]))
-      continue;
-    int h = int(std::round(std::clamp(bins[i], 0.f, 1.f) * r.h));
-    c.fill({r.x + i * r.w / n, r.y + r.h - h, std::max(1, r.w / n - 1), h},
+  if (r.w <= 0 || r.h <= 0 || bins.empty())
+    return;
+  // Pool narrow bins by peak, so a later low value cannot erase a spike.
+  const int n = int(std::min(size_t(r.w), bins.size()));
+  for (int i = 0; i < n; ++i) {
+    float value = 0;
+    for (size_t j = bins.size() * i / n; j < bins.size() * (i + 1) / n; ++j)
+      if (std::isfinite(bins[j]))
+        value = std::max(value, bins[j]);
+    int h = int(std::round(std::min(value, 1.f) * r.h));
+    int x = int(int64_t(i) * r.w / n);
+    int width = int(int64_t(i + 1) * r.w / n) - x;
+    c.fill({r.x + x, r.y + r.h - h, std::max(1, width - 1), h},
            h > r.h * .45f ? t.highlight : t.accent);
   }
 }
 inline bool heatmap(const auto &c, Rect r, int columns, int rows,
                     std::span<const uint16_t> colors) {
-  if (columns <= 0 || rows <= 0 || size_t(rows) > colors.size() / columns)
+  if (r.w <= 0 || r.h <= 0 || columns <= 0 || rows <= 0 || size_t(rows) > colors.size() / columns)
     return false;
   for (int j = 0; j < rows; j++)
     for (int i = 0; i < columns; i++) {
-      int x = r.w * i / columns, y = r.h * j / rows;
-      c.fill({r.x + x, r.y + y, r.w * (i + 1) / columns - x, r.h * (j + 1) / rows - y},
+      int x = int(int64_t(r.w) * i / columns), y = int(int64_t(r.h) * j / rows);
+      c.fill({r.x + x, r.y + y, int(int64_t(r.w) * (i + 1) / columns) - x,
+              int(int64_t(r.h) * (j + 1) / rows) - y},
              colors[size_t(j) * columns + i]);
     }
   return true;

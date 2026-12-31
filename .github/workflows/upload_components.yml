@@ -186,6 +186,8 @@ jobs:
             components/reflect_cpp
             components/remote_debug
             components/render2d
+            components/widgets
+            components/instruments
             components/render3d
             components/gltf
             components/rmt

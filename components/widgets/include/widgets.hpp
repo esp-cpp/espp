@@ -13,10 +13,16 @@ inline bool label(render2d::Renderer &r, int x, int y, std::string_view s, uint1
 }
 inline bool readout(render2d::Renderer &r, int x, int y, int value, std::string_view units,
                     uint16_t color) {
-  char buf[16];
-  std::snprintf(buf, sizeof buf, "%d", value);
-  return label(r, x, y, buf, color) &&
-         label(r, x + 6 * (int(std::string_view(buf).size()) + 1), y, units, color);
+  // One text item keeps the units beside the number at every camera zoom.
+  char buf[64];
+  int n = std::snprintf(buf, sizeof buf, "%d", value);
+  if (n < 0 || size_t(n) >= sizeof buf || units.size() > sizeof buf - size_t(n) - 1)
+    return false;
+  if (!units.empty()) {
+    buf[n++] = ' ';
+    std::copy(units.begin(), units.end(), buf + n);
+  }
+  return label(r, x, y, std::string_view(buf, size_t(n) + units.size()), color);
 }
 inline void panel(const auto &c, Rect r, int radius, uint16_t color, int border = 0) {
   c.rounded(r, {radius, radius, radius, radius}, color, border);

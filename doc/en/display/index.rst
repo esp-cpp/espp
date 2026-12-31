@@ -11,6 +11,7 @@ Display APIs
     gltf
     png
     render2d
+    instruments
     render3d
 
 Code examples for the display API are provided in the `display_drivers` example

@@ -508,6 +508,9 @@ INPUT = \
   $(PROJECT_PATH)/components/qtpy/include/qtpy.hpp \
   $(PROJECT_PATH)/components/qwiicnes/include/qwiicnes.hpp \
   $(PROJECT_PATH)/components/remote_debug/include/remote_debug.hpp \
+  $(PROJECT_PATH)/components/render2d/include/render2d_raster.hpp \
+  $(PROJECT_PATH)/components/widgets/include/widgets.hpp \
+  $(PROJECT_PATH)/components/instruments/include/instruments.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_font.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_types.hpp \

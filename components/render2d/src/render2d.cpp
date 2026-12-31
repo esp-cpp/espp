@@ -162,8 +162,10 @@ struct Source {
 };
 template <bool kKeyed, bool kBlended>
 inline void put_pixel(uint16_t &to, uint16_t color, uint16_t key, uint32_t weight) {
-  if (kKeyed && color == key)
-    return;
+  if constexpr (kKeyed) {
+    if (color == key)
+      return;
+  }
   to = kBlended ? blend(spread(color), to, weight) : color;
 }
 /// Calls one of four, so that a loop does not have to ask for each pixel.
@@ -217,12 +219,14 @@ struct Colors {
       if (part > 0)
         to = blend(spread(colors[index]), to, part);
     } else {
-      if (kCover == Cover::Some && index < opacities) {
-        const uint32_t part = part_of(index);
-        if (part < kFull) {
-          if (part > 0)
-            to = blend(spread(colors[index]), to, part);
-          return;
+      if constexpr (kCover == Cover::Some) {
+        if (index < opacities) {
+          const uint32_t part = part_of(index);
+          if (part < kFull) {
+            if (part > 0)
+              to = blend(spread(colors[index]), to, part);
+            return;
+          }
         }
       }
       to = colors[index];
@@ -324,7 +328,7 @@ ESPP_RENDER2D_NOINLINE void walk_indexed(uint16_t *to, int count, const Source &
     u += step_u;
     v += step_v;
     uint32_t index = kBits == 8 ? indices[at] : indices[at / 2];
-    if (kBits == 4) // the left one is the upper half
+    if constexpr (kBits == 4) // the left one is the upper half
       index = at % 2 == 0 ? index >> 4 : index & 15;
     colors.put<kCover>(*to++, index);
   }

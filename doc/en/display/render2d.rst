@@ -40,5 +40,6 @@ API Reference
 -------------
 
 .. include-build-file:: inc/render2d.inc
+.. include-build-file:: inc/render2d_raster.inc
 .. include-build-file:: inc/render2d_types.inc
 .. include-build-file:: inc/render2d_font.inc
