@@ -160,7 +160,7 @@ python make_font.py --height 24 --bits 1 --name kHard24 --output hard24.hpp
 ```
 
 Besides ASCII and the signs above it has the letters with accents of languages such as German, French (but not æ and
-œ), Spanish, Italian, Portuguese and Swedish. It says so if there is one that it has not.
+œ), Spanish (with ¿ and ¡), Italian, Portuguese and Swedish. It says so if there is one that it has not.
 
 With `--bits 1` the edges are hard, as those of the small font. It takes about a third less flash, and 100 letters 0.1 to 0.4 ms
 less. `--weight` says how wide the strokes are, and `--png` writes a picture of all letters.

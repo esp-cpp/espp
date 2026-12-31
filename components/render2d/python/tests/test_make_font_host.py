@@ -151,6 +151,14 @@ class MakeFont(unittest.TestCase):
                 if height > 12 or other not in "\u00cf\u0128":  # (there is no room for a larger I)
                     self.assertEqual(other, glyph.letter, f"height {height}")
 
+        # and with other strokes: what matters is that no accent is like another one
+        for height, weight in ((12, 1.125), (12, 1.5), (13, 1.625), (14, 1.75), (16, 1), (16, 2)):
+            seen = {}
+            for glyph in make_font.make(set(ACCENTS), height, weight, 2)[1:]:
+                other = seen.setdefault((glyph.top, str(ink_of(glyph))), glyph.letter)
+                if other.lower() != glyph.letter:  # (a small I and a large one)
+                    self.assertEqual(other, glyph.letter, f"height {height}, weight {weight}")
+
     def test_accents_are_where_they_belong(self):
         for height in (12, 13, 16, 17, 24, 41, 100):
             scale = height / (make_font.ABOVE + make_font.BELOW)
@@ -201,17 +209,30 @@ class MakeFont(unittest.TestCase):
                         self.assertEqual(areas(ink_of(glyph), True), parts[glyph.letter],
                                          f"{glyph.letter} {height} {weight}")
 
+    def test_stems_are_straight(self):
+        for height in (12, 16, 24, 32, 64, 100, 200):
+            glyphs = make_font.make("BDEFHKLNPRbhkmnpr", height, make_font.weight_for(height), 2)
+            for glyph in glyphs[1:]:  # nothing sticks out of a stem at the left
+                with self.subTest(height=height, letter=glyph.letter):
+                    self.assertGreaterEqual(sum(row[0] >= 2 for row in glyph.rows), 0.7 * len(glyph.rows))
+
     def test_nothing_is_cut_at_the_sides(self):
+        def checked(rows, *args):
+            cover(rows, *args)
+            self.assertFalse(any(row[0] or row[-1] for row in rows))
+
+        cover = make_font.cover
         letters = "AKMNQRVWXYZkvwxyz2467/\\<>^*,&%\u00d7\u2191\u2190\u00ed\u010d\u0159"
         for height, weight, bits in ((12, 1.5, 4), (16, 1.5, 2), (24, 2, 2), (48, 6, 4), (120, 15, 2)):
             with self.subTest(height=height):
-                found = make_font.make(letters, height, weight, bits)
+                with unittest.mock.patch.object(make_font, "cover", checked):
+                    found = make_font.make(letters, height, weight, bits)
                 with unittest.mock.patch.object(make_font, "MARGIN", 12):
                     wider = make_font.make(letters, height, weight, bits)
                 self.assertEqual([vars(glyph) for glyph in found], [vars(glyph) for glyph in wider])
 
     def test_upright_and_level_lines_are_sharp(self):
-        for height, weight in ((16, 2), (24, 2), (32, 3), (48, 4)):
+        for height, weight in ((16, 2), (24, 2), (32, 3), (48, 4), (120, 15)):
             glyphs = {glyph.letter: glyph for glyph in make_font.make("HLETi", height, weight, 4)}
             for letter in "HLE":
                 with self.subTest(height=height, letter=letter):
