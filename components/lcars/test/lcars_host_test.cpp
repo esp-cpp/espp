@@ -17,6 +17,26 @@ enum class Action { Save };
 using Screen = Display<Page, Action>;
 constexpr Screen::Page kPages[] = {{Page::Sensor, "SENSOR", "SAVE", Action::Save},
                                    {Page::Log, "LOG"}};
+
+std::vector<uint16_t> draw_pixels(const Screen &screen, const Status &status, bool smooth) {
+  const int width = screen.config().width, height = screen.config().height;
+  std::vector<uint16_t> pixels(width * height);
+  if (!smooth) {
+    screen.draw_frame(Raster(Rect{0, 0, width, height},
+                             [&](int x, int y, int n, uint16_t ink) {
+                               std::fill_n(pixels.begin() + y * width + x, n, ink);
+                             }),
+                      status);
+  } else {
+    Renderer renderer({.width = width, .height = height, .strip_height = 8});
+    renderer.begin();
+    screen.draw_frame(RendererCanvas(renderer), status);
+    REQUIRE(renderer.counts().left_out == 0);
+    for (size_t i = 0; i < renderer.strips(); ++i)
+      REQUIRE(renderer.render(i, std::span(pixels).subspan(i * width * 8, width * 8)));
+  }
+  return pixels;
+}
 } // namespace
 
 TEST_CASE("invalid configurations neither dispatch nor draw") {
@@ -112,6 +132,41 @@ TEST_CASE("indexed strips agree with the full picture, even with long labels and
   }
 }
 
+TEST_CASE("truncated readings and centered badges end in two dots on both canvases") {
+  constexpr int height = 240;
+  for (int width : {192, 240}) {
+    const Screen screen({.width = width, .height = height, .pages = kPages});
+    for (bool smooth : {false, true}) {
+      CAPTURE(width);
+      CAPTURE(smooth);
+      const auto picture = [&](const Status &status) {
+        return draw_pixels(screen, status, smooth);
+      };
+      const auto full = picture({.message = "BATTERY LEVEL 100 %"});
+      CHECK(full == picture({.message = width == 240 ? "BATTERY LEVEL .." : "BATTER.."}));
+      CHECK(full != picture({.message = width == 240 ? "BATTERY LEVEL 10" : "BATTERY "}));
+      CHECK(picture({.badge = "1234567890"}) == picture({.badge = "1234567.."}));
+      CHECK(picture({.badge = "123456789"}) != picture({.badge = "1234567.."}));
+    }
+  }
+}
+
+TEST_CASE("the rail marker starts at 168 pixels tall") {
+  for (int height : {167, 168}) {
+    Screen screen({.width = 240, .height = height, .pages = kPages});
+    auto column = [&](unsigned tick) {
+      std::vector<uint16_t> pixels(24 * height);
+      screen.draw_frame(Raster(Rect{0, 0, 24, height},
+                               [&](int x, int y, int n, uint16_t ink) {
+                                 std::fill_n(pixels.begin() + y * 24 + x, n, ink);
+                               }),
+                        {.tick = tick});
+      return pixels;
+    };
+    CHECK((column(0) != column(1)) == (height >= 168));
+  }
+}
+
 TEST_CASE("the header and footer share edges and text baselines on both example panels") {
   for (const int width : {240, 320}) {
     const int height = width == 240 ? 240 : 176;
@@ -124,21 +179,7 @@ TEST_CASE("the header and footer share edges and text baselines on both example 
     for (const bool smooth : {false, true}) {
       CAPTURE(width);
       CAPTURE(smooth);
-      std::vector<uint16_t> pixels(width * height);
-      if (!smooth) {
-        screen.draw_frame(Raster(Rect{0, 0, width, height},
-                                 [&](int x, int y, int n, uint16_t ink) {
-                                   std::fill_n(pixels.begin() + y * width + x, n, ink);
-                                 }),
-                          status);
-      } else {
-        Renderer renderer({.width = width, .height = height, .strip_height = 8});
-        renderer.begin();
-        screen.draw_frame(RendererCanvas(renderer), status);
-        REQUIRE(renderer.counts().left_out == 0);
-        for (size_t i = 0; i < renderer.strips(); ++i)
-          REQUIRE(renderer.render(i, std::span(pixels).subspan(i * width * 8, width * 8)));
-      }
+      const auto pixels = draw_pixels(screen, status, smooth);
       const auto pixel = [&](int x, int y) { return pixels[y * width + x]; };
       const int top = area.message.y;
       // Test the straight edge of each cap, away from the antialiased corners.

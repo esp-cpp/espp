@@ -50,7 +50,12 @@ The C++ display borrows the page table and its strings. Keep them stable and che
 `is_valid()`. Sizes start at 192 × 128. Fixed-height bands and buttons leave
 extra room for content on larger panels. The two numbers on the left show the current page and total page
 count when space permits. Condensed labels use `kPanelFont`, derived from render2d's
-small bitmap font. Long labels fall back to the small font and shorten to fit. For a precomposed picture, draw the content first
+small bitmap font. Use printable ASCII for page and status text. Each unsupported
+byte draws as a space, so spell out units such as `deg C` or `uA`. Labels that
+still overflow in the small font end in `..`. The moving rail marker appears
+on displays at least 168 pixels high when you set `Status::tick`.
+
+For a precomposed picture, draw the content first
 and call `draw_frame` to add the controls.
 
 - [Scanner](example) draws each strip directly with a Raster.
@@ -58,5 +63,7 @@ and call `draw_frame` to add the controls.
 - [ESP32-S3-BOX-3](box_example) adds touchscreen navigation, four animated
   instruments and a repeatable LCD benchmark with dirty regions.
 - [Python](../../python/lcars_example.py) uses the same renderer, with string IDs
-  and owned labels. Run `python python/lcars_test.py` against the installed package.
+  and owned labels. Page fields are read-only. Set colors with keyword arguments
+  such as `lcars.Theme(header=0xf800)` and update `status.tick` between frames.
+  Run `python python/lcars_test.py` against the installed package.
 - [Host tests](test) run under CTest as `lcars_host_test`.

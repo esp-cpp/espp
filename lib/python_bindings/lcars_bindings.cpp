@@ -91,7 +91,10 @@ void py_init_lcars(py::module &m) {
       .value("Disabled", Visibility::Disabled)
       .value("Hidden", Visibility::Hidden);
   py::class_<Theme>(lcars, "Theme", "RGB565 colors copied when constructing a display.")
-      .def(py::init<>())
+      .def(py::init<uint16_t, uint16_t, uint16_t, uint16_t, uint16_t, uint16_t>(),
+           "background"_a = Theme{}.background, "header"_a = Theme{}.header,
+           "footer"_a = Theme{}.footer, "accent"_a = Theme{}.accent, "muted"_a = Theme{}.muted,
+           "text"_a = Theme{}.text)
       .def_readwrite("background", &Theme::background)
       .def_readwrite("header", &Theme::header)
       .def_readwrite("footer", &Theme::footer)
@@ -100,12 +103,23 @@ void py_init_lcars(py::module &m) {
       .def_readwrite("text", &Theme::text);
   py::class_<Page>(lcars, "Page", "A string ID, title and optional action button.")
       .def(py::init<std::string, std::string, std::string, std::optional<std::string>>(), "id"_a,
-           "title"_a, "button"_a = "", "action"_a = py::none());
+           "title"_a, "button"_a = "", "action"_a = py::none())
+      .def_readonly("id", &Page::id)
+      .def_readonly("title", &Page::title)
+      .def_readonly("button", &Page::button)
+      .def_readonly("action", &Page::action);
   py::class_<Status>(lcars, "Status", "Labels and input state for one picture.")
       .def(py::init<std::string, std::string, std::string, Visibility, std::optional<Key>,
                     std::optional<uint16_t>, std::optional<unsigned>>(),
            "badge"_a = "", "message"_a = "", "tag"_a = "", "action"_a = Visibility::Enabled,
-           "pressed"_a = py::none(), "badge_color"_a = py::none(), "tick"_a = py::none());
+           "pressed"_a = py::none(), "badge_color"_a = py::none(), "tick"_a = py::none())
+      .def_readwrite("badge", &Status::badge)
+      .def_readwrite("message", &Status::message)
+      .def_readwrite("tag", &Status::tag)
+      .def_readwrite("action", &Status::action)
+      .def_readwrite("pressed", &Status::pressed)
+      .def_readwrite("badge_color", &Status::badge_color)
+      .def_readwrite("tick", &Status::tick);
   py::class_<Display>(lcars, "Display", "Page navigation shared by logical keys and taps.")
       .def(py::init<int, int, std::vector<Page>, Theme, bool>(), "width"_a, "height"_a, "pages"_a,
            "theme"_a = Theme{}, "navigation"_a = true)

@@ -14,6 +14,41 @@ def make_display():
 
 
 class TestDisplay(unittest.TestCase):
+    def test_page_fields_are_read_only(self):
+        page = lcars.Page("a", "ALPHA", "SAVE", "save")
+        fields = dict(id="a", title="ALPHA", button="SAVE", action="save")
+        for field, value in fields.items():
+            self.assertEqual(getattr(page, field), value)
+            with self.assertRaises(AttributeError):
+                setattr(page, field, value)
+        self.assertIsNone(lcars.Page("b", "BRAVO").action)
+
+    def test_status_can_be_updated_between_frames(self):
+        status = lcars.Status()
+        self.assertIsNone(status.tick)
+        fields = dict(badge="SCI", message="READY", tag="LOG",
+                      action=lcars.Visibility.Disabled, pressed=lcars.Key.Next,
+                      badge_color=0x1234, tick=15)
+        for field, value in fields.items():
+            setattr(status, field, value)
+            self.assertEqual(getattr(status, field), value)
+        display = make_display()
+        self.assertIsNone(display.press(lcars.Key.Activate, status))
+        status.action = lcars.Visibility.Enabled
+        self.assertEqual(display.press(lcars.Key.Activate, status), "save")
+        status.tick += 1
+        self.assertEqual(status.tick, 16)
+        status.tick = None
+        self.assertIsNone(status.tick)
+
+    def test_theme_keywords(self):
+        theme = lcars.Theme(header=0xf800, text=0x1234)
+        self.assertEqual(theme.header, 0xf800)
+        self.assertEqual(theme.text, 0x1234)
+        self.assertEqual(theme.footer, lcars.Theme().footer)
+        with self.assertRaises(TypeError):
+            lcars.Theme(header=65536)
+
     def test_lifetime_and_controls(self):
         display = make_display()
         other = make_display()

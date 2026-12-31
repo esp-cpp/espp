@@ -61,6 +61,8 @@ enum class Visibility {
 };
 
 /// @brief Values for one picture. Keep them unchanged while drawing the strips of that picture.
+/// Use printable ASCII for the badge, message and tag. The bitmap fonts treat each byte
+/// outside this range as a space. Labels too long for the small font end in two dots.
 struct Status {
   std::string_view badge{};                ///< Short mode label in the top right.
   std::string_view message{};              ///< Status or measurement in the footer.
@@ -68,7 +70,7 @@ struct Status {
   Visibility action = Visibility::Enabled; ///< The application decides when an action is available.
   std::optional<Key> pressed{};            ///< Highlight a key without dispatching it.
   std::optional<uint16_t> badge_color{};   ///< Defaults to the accent color.
-  std::optional<unsigned> tick{};          ///< Animate the left rail, one step per tick.
+  std::optional<unsigned> tick{}; ///< Animate the left rail on displays at least 168 pixels tall.
 };
 
 /// @brief Bounds in logical display pixels, shared by drawing and hit testing.
@@ -99,6 +101,7 @@ struct Layout {
 template <typename Id, typename Action> class Display {
 public:
   /// @brief One entry in the navigation order. The label and action go together.
+  /// Use printable ASCII for the title and button. Each unsupported byte draws as a space.
   struct Page {
     Id id{};                        ///< Unique stable ID.
     std::string_view title{};       ///< Single-line title.
@@ -348,7 +351,7 @@ private:
     canvas.fill({0, 51 + height - last, 24, last}, colors.accent);
     if (last >= 12)
       number(canvas, 51 + height - 11, config_.pages.size(), colors.background);
-    if (state.tick && height >= 60) {
+    if (state.tick && height >= 61) {
       const int step = (height - first - last - 6) / 10;
       const int top = 54 + first;
       for (unsigned i = 0; i < 10; ++i)
@@ -402,11 +405,21 @@ private:
     const auto &font = text.size() <= static_cast<size_t>(width / kPanelFont.width)
                            ? kPanelFont
                            : render2d::kSmallFont;
-    const int x = center ? area.x + area.width / 2 : area.x + 4;
-    Label{.at = {x, area.y + (area.height - font.height) / 2 + 1},
-          .align = center ? Align::Center : Align::Left,
-          .font = font}
-        .draw(canvas.clipped(area), text.substr(0, width / font.width), color);
+    const int fits = width / font.width;
+    const int y = area.y + (area.height - font.height) / 2 + 1;
+    const auto draw = [&](int x, Align align, std::string_view part) {
+      Label{.at = {x, y}, .align = align, .font = font}.draw(canvas.clipped(area), part, color);
+    };
+    if (text.size() <= static_cast<size_t>(fits)) {
+      draw(center ? area.x + area.width / 2 : area.x + 4, center ? Align::Center : Align::Left,
+           text);
+      return;
+    }
+    // A clipped measurement can look like a different reading. Reserve the last two cells.
+    const int first = center ? area.x + area.width / 2 - fits * font.width / 2 : area.x + 4;
+    const int prefix = fits - 2;
+    draw(first, Align::Left, text.substr(0, prefix));
+    draw(first + prefix * font.width, Align::Left, "..");
   }
 
   void action_button(const render2d::Canvas auto &canvas, const render2d::Rect &area,

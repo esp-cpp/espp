@@ -106,7 +106,7 @@ class Theme:
     """
     RGB565 colors copied when constructing a display.
     """
-    def __init__(self) -> None:
+    def __init__(self, background: typing.SupportsInt | typing.SupportsIndex = 0, header: typing.SupportsInt | typing.SupportsIndex = 50463, footer: typing.SupportsInt | typing.SupportsIndex = 64840, accent: typing.SupportsInt | typing.SupportsIndex = 65235, muted: typing.SupportsInt | typing.SupportsIndex = 39732, text: typing.SupportsInt | typing.SupportsIndex = 65534) -> None:
         ...
     @property
     def accent(self) -> int:
@@ -150,11 +150,40 @@ class Page:
     """
     def __init__(self, id: str, title: str, button: str = '', action: str | None = None) -> None:
         ...
+    @property
+    def action(self) -> str | None:
+        ...
+    @property
+    def button(self) -> str:
+        ...
+    @property
+    def id(self) -> str:
+        ...
+    @property
+    def title(self) -> str:
+        ...
 class Status:
     """
     Labels and input state for one picture.
     """
+    action: Visibility
+    badge: str
+    message: str
+    pressed: Key | None
+    tag: str
     def __init__(self, badge: str = '', message: str = '', tag: str = '', action: Visibility = Visibility.Enabled, pressed: Key | None = None, badge_color: typing.SupportsInt | typing.SupportsIndex | None = None, tick: typing.SupportsInt | typing.SupportsIndex | None = None) -> None:
+        ...
+    @property
+    def badge_color(self) -> int | None:
+        ...
+    @badge_color.setter
+    def badge_color(self, arg0: typing.SupportsInt | typing.SupportsIndex | None) -> None:
+        ...
+    @property
+    def tick(self) -> int | None:
+        ...
+    @tick.setter
+    def tick(self, arg0: typing.SupportsInt | typing.SupportsIndex | None) -> None:
         ...
 class Display:
     """
