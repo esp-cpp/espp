@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -176,25 +177,34 @@ inline void sparkline(const Canvas auto &canvas, const Rect &bounds, std::span<c
                       uint16_t color) {
   if (!canvas.visible(bounds))
     return;
-  PixelPoint previous{};
-  bool valid = false;
+  // Some at a time, each beginning where the last one ended.
+  std::array<PixelPoint, 32> points;
+  size_t count = 0;
+  const auto draw = [&] {
+    if (count == 1)
+      canvas.dot(points[0].x, points[0].y, color);
+    else
+      canvas.polyline(std::span<const PixelPoint>(points).first(count), color);
+  };
   for (size_t i = 0; i < samples.size(); ++i) {
     if (!std::isfinite(samples[i])) {
-      valid = false;
+      draw();
+      count = 0;
       continue;
+    }
+    if (count == points.size()) {
+      draw();
+      points[0] = points[count - 1];
+      count = 1;
     }
     const int x = bounds.x + static_cast<int>(i * (bounds.width - 1) /
                                               std::max<size_t>(1, samples.size() - 1));
     const int y =
         bounds.y +
         static_cast<int>(std::lround((1 - std::clamp(samples[i], 0.f, 1.f)) * (bounds.height - 1)));
-    if (valid)
-      canvas.line(previous.x, previous.y, x, y, color);
-    else
-      canvas.dot(x, y, color);
-    previous = {x, y};
-    valid = true;
+    points[count++] = {x, y};
   }
+  draw();
 }
 } // namespace widgets
 } // namespace render2d

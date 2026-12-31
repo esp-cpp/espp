@@ -36,6 +36,16 @@ struct Rect {
   int height = 0; ///< Height in pixels.
 };
 
+/// @brief What two rectangles have in common.
+/// @param a One of them.
+/// @param b The other one.
+/// @return That part, whose width or height is 0 if there is none.
+constexpr Rect intersection(const Rect &a, const Rect &b) {
+  const int x = std::max(a.x, b.x), y = std::max(a.y, b.y);
+  return {x, y, std::max(0, std::min(a.x + a.width, b.x + b.width) - x),
+          std::max(0, std::min(a.y + a.height, b.y + b.height) - y)};
+}
+
 /// @brief The frame of a thing at a place.
 /// @param place Where it is.
 /// @param angle How far it is turned, clockwise, rad.
@@ -57,7 +67,7 @@ constexpr uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue) {
 /// @param from The one at 0.
 /// @param to The one at `all`.
 /// @param part How far it is from the first to the second, 0 to `all`.
-/// @param all How far that is in all, 1 to 32767.
+/// @param all How far that is in all, 1 to a million.
 /// @return The nearest one that there is, RGB565.
 constexpr uint16_t mix(uint16_t from, uint16_t to, int part, int all) {
   const auto between = [&](int shift, int most) {
@@ -149,6 +159,19 @@ struct Layer {
 struct Paint {
   uint16_t color{0xffff}; ///< RGB565
   float opacity{1.0f};    ///< from 0, not to be seen, to 1
+  /// How wide a line along the edge of a shape is drawn, on its inner side, in the world's units.
+  /// With 0 all of the shape is. (It does not count for an Arc, a polyline and a text.)
+  float outline{0.0f};
+};
+
+/// @brief A ring or a disk, or the part of one that is between two angles, such as for a gauge.
+struct Arc {
+  Vector center{};   ///< where its middle is in the body that has it
+  float inner{0.0f}; ///< the radius of the hole in the middle, or 0 if there is none
+  float outer{1.0f}; ///< the radius of all of it
+  float start{0.0f}; ///< where it begins, clockwise from the right, rad
+  float sweep{kTau}; ///< how far it goes on clockwise, or the other way if it is less than 0, rad:
+                     ///< a full turn or more is all the way round
 };
 
 /// @brief A large picture that is made of small ones: each number in the map is one of the tiles on

@@ -62,13 +62,13 @@ public:
   /// @brief Limit subsequent drawing to part of this surface.
   /// @param r Destination rectangle in absolute pixels.
   /// @return A copy with the intersection of the two clip rectangles.
-  Raster clipped(const Rect &r) const { return {intersection(r), plot_}; }
+  Raster clipped(const Rect &r) const { return {intersection(bounds_, r), plot_}; }
 
   /// @brief Test whether a drawing can touch this strip.
   /// @param r Bounding rectangle of the drawing.
   /// @return True when the intersection contains at least one pixel.
   bool visible(const Rect &r) const {
-    const auto area = intersection(r);
+    const auto area = intersection(bounds_, r);
     return area.width > 0 && area.height > 0;
   }
 
@@ -86,7 +86,7 @@ public:
   /// @param r Destination rectangle in absolute pixels.
   /// @param color RGB565 color or palette index.
   void fill(const Rect &r, uint16_t color) const {
-    const auto b = intersection(r);
+    const auto b = intersection(bounds_, r);
     if (b.width > 0)
       for (int y = b.y; y < b.y + b.height; ++y)
         plot_(b.x, y, b.width, color);
@@ -117,7 +117,7 @@ public:
       }
       if (column >= bounds_.x + bounds_.width)
         continue;
-      const Rect area = intersection({column, y, advance, height});
+      const Rect area = intersection(bounds_, {column, y, advance, height});
       if (area.width > 0 && area.height > 0) {
         const int index = static_cast<uint8_t>(ch) - static_cast<uint8_t>(font.first);
         const size_t glyph = index >= 0 && static_cast<size_t>(index) < count ? index : 0;
@@ -242,7 +242,7 @@ public:
     if (radius > 32767 || thickness > 32767 - radius)
       return;
     const int outer = radius + thickness - 1;
-    const auto area = intersection({x - outer, y - outer, 2 * outer + 1, 2 * outer + 1});
+    const auto area = intersection(bounds_, {x - outer, y - outer, 2 * outer + 1, 2 * outer + 1});
     if (area.width <= 0 || area.height <= 0)
       return;
     const bool full = std::abs(sweep) >= 2 * pi;
@@ -326,7 +326,7 @@ public:
     if (r.width <= 0 || r.height <= 0 || stroke < 0)
       return;
     const int most = std::min(r.width, r.height) / 2;
-    const auto b = intersection(r);
+    const auto b = intersection(bounds_, r);
     for (int y = b.y; y < b.y + b.height; ++y) {
       const int above = y - r.y, below = r.height - 1 - above;
       const int dy = std::min(above, below);
@@ -373,7 +373,7 @@ public:
   /// @param top Color of the first row, also used for a single row.
   /// @param bottom Color of the last row.
   void gradient(const Rect &r, uint16_t top, uint16_t bottom) const {
-    const auto area = intersection(r);
+    const auto area = intersection(bounds_, r);
     if (area.width <= 0 || area.height <= 0)
       return;
     const int n = std::max(1, r.height - 1);
@@ -383,12 +383,6 @@ public:
   }
 
 private:
-  Rect intersection(const Rect &r) const {
-    const int x = std::max(bounds_.x, r.x), y = std::max(bounds_.y, r.y);
-    return {x, y, std::max(0, std::min(bounds_.x + bounds_.width, r.x + r.width) - x),
-            std::max(0, std::min(bounds_.y + bounds_.height, r.y + r.height) - y)};
-  }
-
   // Emit each contiguous part of the row in one call.
   void runs(int first, int last, int y, uint16_t color, const auto &inside) const {
     int start = first;

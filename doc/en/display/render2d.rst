@@ -14,6 +14,9 @@ fit into a microcontroller's internal memory.
 * `Renderer::has_changed()` tells whether anything in a strip is not as it was, so that
   it needs neither be drawn nor sent. In a strip that has changed
   :doc:`dirty_regions <dirty_regions>` finds the part to send.
+* `Renderer::clip()` leaves out what is not in a part of the picture.
+* `Arc` is a ring or a part of one, and `Paint::outline` draws only a line along the edge of a
+  shape. `draw_polyline()` draws lines through many points as one thing.
 * `Image`, `TileMap` and `Font` are what is drawn. They can stay in flash. An `Image` with a
   `Palette` takes a half or a quarter of the memory, and each of its colors can be more or
   less transparent.
@@ -42,6 +45,14 @@ The widgets and instruments in ``render2d_widgets.hpp`` and ``render2d_instrumen
 take a Canvas. Labels use bitmap fonts and can be aligned relative to an anchor.
 Use the same theme for a meter, its value and the grid of an instrument.
 
+Widgets with smooth edges
+-------------------------
+
+``render2d_canvas.hpp`` has a RendererCanvas, which is a Canvas that draws with a Renderer.
+Draw the same widgets and instruments with it once for a picture, between ``begin()`` and
+``render()``. Their edges are smooth then, they lie over and below other things in the picture, and
+``has_changed()`` knows of them.
+
 .. toctree::
 
    render2d_example
@@ -57,6 +68,45 @@ API Reference
 .. include-build-file:: inc/render2d.inc
 .. include-build-file:: inc/render2d_types.inc
 .. include-build-file:: inc/render2d_font.inc
+
+.. doxygenstruct:: espp::render2d::Image
+   :members:
+
+.. doxygenstruct:: espp::render2d::Palette
+   :members:
+
+.. doxygenstruct:: espp::render2d::Sprite
+   :members:
+
+.. doxygenstruct:: espp::render2d::TileMap
+   :members:
+
+.. doxygenstruct:: espp::render2d::Layer
+   :members:
+
+.. doxygenstruct:: espp::render2d::Arc
+   :members:
+
+.. doxygenstruct:: espp::render2d::Paint
+   :members:
+
+.. doxygenstruct:: espp::render2d::Font
+   :members:
+
+.. doxygenstruct:: espp::render2d::Camera
+   :members:
+
+.. doxygenvariable:: espp::render2d::kSmallFont
+
+.. doxygenfunction:: espp::render2d::frame_at
+
+.. doxygenfunction:: espp::render2d::rgb565
+
+.. doxygenfunction:: espp::render2d::mix
+
+.. doxygenfunction:: espp::render2d::intersection
+
+.. include-build-file:: inc/render2d_canvas.inc
 
 .. include-build-file:: inc/render2d_raster.inc
 

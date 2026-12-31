@@ -45,11 +45,13 @@ class Renderer {
 public:
   /// What a renderer is made for.
   struct Config {
-    int width{320};          ///< of the picture, pixels, up to 2048
-    int height{240};         ///< of the picture, pixels, up to 2048
-    int strip_height{40};    ///< lines in a strip; the last one may have fewer
-    size_t max_things{128};  ///< how many things there are in view, 112 bytes each
-    size_t max_corners{256}; ///< of all shapes in view, 8 bytes each: a box has 4, a line 2
+    int width{320};         ///< of the picture, pixels, up to 2048
+    int height{240};        ///< of the picture, pixels, up to 2048
+    int strip_height{40};   ///< lines in a strip; the last one may have fewer
+    size_t max_things{128}; ///< how many things there are in view, 112 bytes each
+    /// Of all shapes in view, 8 bytes each: a box has 4, or none if it is upright and has whole
+    /// pixels only, a line 2, a ring 1, a part of one 3, and a polyline as many as it has points.
+    size_t max_corners{256};
     size_t max_letters{256}; ///< of all texts in view, 1 byte each
     /// The color where there is nothing. Without one the strip is drawn over what is in it, such as
     /// a strip that render3d has made, with the low byte of a pixel first.
@@ -58,7 +60,7 @@ public:
 
   /// What there was to do for a picture.
   struct Counts {
-    size_t things{0};   ///< the calls of draw() and draw_line() and draw_text()
+    size_t things{0};   ///< the calls of draw() and those that begin with draw_
     size_t drawn{0};    ///< those of things that are in the picture
     size_t left_out{0}; ///< those for which there was no room, or that have too many corners
   };
@@ -99,13 +101,19 @@ public:
                             : 0;
   }
 
-  /// @brief Begin a new picture: nothing is in it.
+  /// @brief Begin a new picture: nothing is in it, and clip() is all of it.
   /// @param camera Where it is seen from. With one that is not valid nothing is drawn.
   void begin(const Camera &camera = {});
   /// @brief Go on with another camera, for what is drawn from now on: such as Camera{} for a score
   ///        that stays where it is while the scene moves.
   /// @param camera Where that is seen from.
   void look(const Camera &camera);
+  /// @brief Draw only in a part of the picture from now on, until the next begin().
+  /// @param area The part, in pixels of the picture, whatever the camera. It may reach beyond it.
+  void clip(const Rect &area);
+  /// @brief The part of the picture that is drawn in: all of it, or that of clip(). Keep it to go
+  ///        back to it.
+  const Rect &clip() const { return clip_; }
   /// @brief Where a place in the world is in the picture, with the camera of begin() or look().
   /// @param place The place.
   /// @return Pixels, from the top left corner of the picture.
@@ -145,6 +153,12 @@ public:
   bool draw(const collision::Hull2<float> &shape, const Frame &frame, const Paint &paint) {
     return draw(collision::HullView2<float>{shape.points, shape.radius}, frame, paint);
   }
+  /// @brief Draw a ring, a disk or a part of one, with smooth edges.
+  /// @param arc What there is of it.
+  /// @param frame Where the body is that has it, and how it is turned.
+  /// @param paint Its color.
+  /// @return Whether any of it is to be seen: it is in view, and there was room for it.
+  bool draw(const Arc &arc, const Frame &frame, const Paint &paint);
   /// @brief Draw a line with round ends.
   ///
   /// Whole numbers are between two pixels, and the middle of the first one is at 0.5. So a line
@@ -156,6 +170,22 @@ public:
   /// @param paint Its color.
   /// @return Whether any of it is to be seen: it is in view, and there was room for it.
   bool draw_line(const Vector &from, const Vector &to, float width, const Paint &paint);
+  /// @brief Draw lines from each point to the next, with round ends and corners, as one thing: such
+  ///        as a signal, or the outline of something that has hollows.
+  /// @param points The points, which are copied. For one that is closed the last is the first one.
+  /// @param width How wide the lines are, in the world's units.
+  /// @param paint Their color.
+  /// @param frame Where the body is that has the points.
+  /// @return Whether any of it is to be seen: it is in view, and there was room for it.
+  bool draw_polyline(std::span<const Vector> points, float width, const Paint &paint,
+                     const Frame &frame = {});
+  /// @brief Fill a rectangle with colors from one at its top to one at its bottom, such as a sky.
+  /// @param area Where it is, in pixels of the picture, whatever the camera.
+  /// @param top The color of its first line, RGB565.
+  /// @param bottom The color of its last line, RGB565.
+  /// @param opacity From 0, not to be seen, to 1.
+  /// @return Whether any of it is to be seen: it is in view, and there was room for it.
+  bool draw_gradient(const Rect &area, uint16_t top, uint16_t bottom, float opacity = 1.0f);
 
   /// @brief Write a text. It is always upright, and as large as `size` says, whatever the camera.
   /// @param text The text, which is copied. It can have several lines.
@@ -197,11 +227,17 @@ private:
   struct Tiles;
   struct Outlined;
   struct Letters;
+  struct Area;
   struct Placed; ///< where pixels of an image are in the picture
   struct Around; ///< a rectangle
-  struct Strip;  ///< what render() works with
+  struct Lines;
+  struct Strip; ///< what render() works with
 
+  Rect in_view(const Rect &area) const;
+  Thing *put(int left, int top, int right, int bottom, float opacity);
   Thing *put(const Around &around, float opacity);
+  Thing *put_shape(const Vector &low, const Vector &high, float radius, float opacity);
+  bool put_area(Thing &thing, const Rect &area, uint16_t top, uint16_t bottom);
   void add_to(espp::detail::Checksum &hash, const Image &image);
   void done(const Thing &thing, const espp::detail::Checksum &hash);
   static bool place(const Vector &middle, const Vector &along, float width, float height,
@@ -212,9 +248,18 @@ private:
   static void draw_image(const Thing &thing, const Picture &picture, const Strip &strip);
   static void draw_tiles(const Thing &thing, const Tiles &map, const Strip &strip);
   void draw_shape(const Thing &thing, const Strip &strip) const;
+  void draw_plain(const Thing &thing, const Outlined &shape, const Lines &lines,
+                  const Strip &strip) const;
+  void draw_edges(const Thing &thing, const Outlined &shape, const Lines &lines,
+                  const Strip &strip) const;
   template <typename Shape>
   static void draw_outline(const Shape &outline, const Thing &thing, uint16_t color,
-                           const Strip &strip);
+                           const Lines &lines, const Strip &strip);
+  template <typename Shape>
+  static void draw_part(const Shape &shape, const Thing &thing, uint16_t color, const Lines &lines,
+                        const Strip &strip);
+  void draw_path(const Thing &thing, const Strip &strip) const;
+  static void draw_area(const Thing &thing, const Area &area, const Strip &strip);
   void draw_letters(const Thing &thing, const Strip &strip) const;
 
   Config config_;
@@ -232,6 +277,7 @@ private:
   Frame camera_{};
   Vector on_{};
   float zoom_{1};
+  Rect clip_{};
 };
 } // namespace render2d
 } // namespace espp
