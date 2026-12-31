@@ -655,21 +655,22 @@ del others
 
 def share_of_time(*what_others_do):
     """How much of the time this thread goes on while others do that, again and again."""
-    end = time.perf_counter() + 0.15
+    is_over = threading.Event()
 
     def until_the_end(what):
-        while time.perf_counter() < end:
+        while not is_over.is_set():
             what()
 
     others = [threading.Thread(target=until_the_end, args=(what,)) for what in what_others_do]
     for other in others:
         other.start()
-    went_on, last = 0, time.perf_counter()
+    went_on, last = 0, time.perf_counter()  # (it can take long until they have begun)
     start = last
-    while last < end:
+    while last < start + 0.15:
         now = time.perf_counter()
         went_on += now - last if now - last < 0.001 else 0  # (else it had to wait)
         last = now
+    is_over.set()
     for other in others:
         other.join()
     return went_on / (last - start)
