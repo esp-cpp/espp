@@ -32,6 +32,7 @@ with the same renderer as the page content.
 
    lcars_example
    lcars_console_example
+   lcars_box_example
 
 API Reference
 -------------

@@ -323,6 +323,8 @@ jobs:
           target: esp32s3
         - path: 'components/lcars/example'
           target: esp32s3
+        - path: 'components/lcars/box_example'
+          target: esp32s3
         - path: 'components/lcars/console_example'
           target: esp32s3
         - path: 'components/render2d/example'

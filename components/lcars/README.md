@@ -55,6 +55,8 @@ and call `draw_frame` to add the controls.
 
 - [Scanner](example) draws each strip directly with a Raster.
 - [Console](console_example) records the whole frame once with a RendererCanvas.
+- [ESP32-S3-BOX-3](box_example) adds touchscreen navigation, four animated
+  instruments and a repeatable LCD benchmark with dirty regions.
 - [Python](../../python/lcars_example.py) uses the same renderer, with string IDs
   and owned labels. Run `python python/lcars_test.py` against the installed package.
 - [Host tests](test) run under CTest as `lcars_host_test`.

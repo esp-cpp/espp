@@ -9,6 +9,7 @@ documentation: "https://esp-cpp.github.io/espp/display/lcars.html"
 examples:
   - path: example
   - path: console_example
+  - path: box_example
 tags:
   - cpp
   - Component
