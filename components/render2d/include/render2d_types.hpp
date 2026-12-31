@@ -202,37 +202,216 @@ struct TileMap {
   }
 };
 
-/// @brief A font whose letters are all as wide, up to 8 pixels. Its lines stay where they are, such
-///        as in flash.
+/// @brief A letter of a font whose letters are not all as wide.
+struct Glyph {
+  uint32_t start{0};  ///< where its pixels begin in Font::lines
+  uint8_t advance{0}; ///< from this letter to the next one, pixels
+  int8_t left{0};     ///< from the letter's left edge to its first pixels
+  int8_t top{0};      ///< from the top of the line of text to its first pixels
+  uint8_t width{0};   ///< of its pixels. Each line of them begins with a byte of its own
+  uint8_t height{0};  ///< of its pixels
+};
+
+/// @brief A font. What it looks at stays where it is, such as in flash.
+///
+/// Either its letters are all as wide, up to 8 pixels, with a bit for each pixel: then it needs
+/// only `lines`, `width`, `height` and `first`, and each byte of a text is a letter. Or it has
+/// `glyphs`, each of its own size. Then a text is UTF-8, and with more than one bit for a pixel its
+/// edges are smooth.
 struct Font {
-  /// A byte for each line of a letter, with its leftmost pixel in the highest bit, and one letter
-  /// after the other.
+  /// The pixels of the letters, the leftmost one of a line in the highest bits. Without `glyphs` it
+  /// is a byte for each line of a letter, and one letter after the other.
   std::span<const uint8_t> lines{};
-  int width{0};    ///< from one letter to the next, pixels
-  int height{0};   ///< from one line of text to the next, pixels, and bytes for each letter
-  char first{' '}; ///< the first letter that it has. For one that it has not it takes this one
+  int width{0};    ///< from one letter to the next, pixels. (With `glyphs` they say it)
+  int height{0};   ///< from one line of text to the next, pixels
+  char first{' '}; ///< the first of the letters that follow each other. For one that it has not it
+                   ///< takes the first one that it has
+  int bits{1};     ///< for each pixel: 1, or with `glyphs` also 2 or 4, how much of it is covered
+  std::span<const Glyph> glyphs{};  ///< the letters from `first` on, and then those of `more`
+  std::span<const char16_t> more{}; ///< which letters the last of the glyphs are, in rising order
+
+  /// A letter as it is drawn, in pixels of the font.
+  struct Letter {
+    const uint8_t *lines{nullptr}; ///< its pixels
+    int stride{0};                 ///< bytes for each line of them
+    int bits{1};                   ///< for each pixel
+    int left{0}, top{0};           ///< where they begin in the letter
+    int width{0}, height{0};       ///< how many there are
+    int advance{0};                ///< from this letter to the next one
+
+    /// @brief How much of a pixel is covered, from 0 to 1, 3 or 15 with 1, 2 or 4 bits.
+    constexpr int at(int column, int row) const {
+      const int place = column * bits;
+      return lines[row * stride + (place >> 3)] >> (8 - bits - (place & 7)) & ((1 << bits) - 1);
+    }
+    /// @brief Find the pixels next to each other in a line that are alike.
+    /// @param row The line.
+    /// @param from The first pixel to look at.
+    /// @param to The one behind the last one, up to `width`.
+    /// @param look What to make of how much a pixel is covered: 0 if it is not seen.
+    /// @param run Called with the first pixel, how many there are, and what look() has made of
+    /// them.
+    template <typename Look, typename Run>
+    constexpr void each_run(int row, int from, int to, const Look &look, const Run &run) const {
+      if (from >= to)
+        return;
+      const uint8_t *next = lines + row * stride + (from * bits >> 3);
+      const int skipped = from * bits & 7, in_a_byte = 8 >> (bits >> 1);
+      uint32_t parts = static_cast<uint32_t>(*next) << skipped & 0xffU; // the rest of a byte
+      int start = from, before = 0;
+      for (int column = from, end = from + ((8 - skipped) >> (bits >> 1));;) {
+        end = std::min(end, to);
+        while (column < end) {
+          if (parts == 0 && before == 0) // most of a line is empty
+            break;
+          const int now = look(static_cast<int>(parts >> (8 - bits)));
+          if (now != before) {
+            if (before != 0)
+              run(start, column - start, before);
+            start = column;
+            before = now;
+          }
+          parts = parts << bits & 0xffU;
+          column++;
+        }
+        column = end;
+        if (column >= to)
+          break;
+        parts = *++next;
+        end += in_a_byte;
+      }
+      if (before != 0)
+        run(start, to - start, before);
+    }
+  };
 
   /// @brief Whether its sizes make sense, and it has a letter.
   constexpr bool is_valid() const {
-    return width > 0 && width <= 64 && height > 0 && height <= 64 &&
+    if (!glyphs.empty())
+      return height > 0 && height <= 255 && (bits == 1 || bits == 2 || bits == 4) &&
+             more.size() <= glyphs.size();
+    return width > 0 && width <= 64 && height > 0 && height <= 64 && bits == 1 &&
            lines.size() >= static_cast<size_t>(height);
+  }
+  /// @brief Take the first letter from a text.
+  /// @param text The text, which is not empty. It begins with the next letter then.
+  /// @return The letter: a byte, or with `glyphs` what it is in Unicode. What is not UTF-8 is a
+  ///         letter for each byte.
+  constexpr char32_t take(std::string_view &text) const {
+    char32_t code = static_cast<uint8_t>(text.front());
+    size_t bytes = 1;
+    if (code >= 0xc2 && code < 0xf5 && !glyphs.empty()) {
+      const size_t wanted = code < 0xe0 ? 2 : code < 0xf0 ? 3 : 4;
+      char32_t all = code & (0x7fU >> wanted);
+      while (bytes < wanted && bytes < text.size() &&
+             (static_cast<uint8_t>(text[bytes]) & 0xc0U) == 0x80)
+        all = all << 6 | (static_cast<uint8_t>(text[bytes++]) & 0x3fU);
+      if (bytes == wanted && all >= (wanted == 3 ? 0x800U : wanted == 4 ? 0x10000U : 0x80U))
+        code = all;
+      else
+        bytes = 1;
+    }
+    text.remove_prefix(bytes);
+    return code;
+  }
+  /// @brief A letter of the font, or its first one if it has not got that. The font is_valid().
+  /// @param code The letter, as from take().
+  constexpr Letter letter(char32_t code) const {
+    const char32_t number = code - static_cast<uint8_t>(first); // (very large if it is before that)
+    if (glyphs.empty()) {
+      const auto rows = static_cast<size_t>(height);
+      const size_t start = number * rows; // (not too large for 32 bits: see is_valid() and take())
+      return {.lines = lines.data() + (number < 256 && start + rows <= lines.size() ? start : 0),
+              .stride = 1,
+              .width = std::min(width, 8),
+              .height = height,
+              .advance = width};
+    }
+    const Glyph &glyph = glyphs[index_of(code, number)];
+    const int stride = (glyph.width * bits + 7) / 8;
+    const bool is_there = glyph.start <= lines.size() &&
+                          static_cast<size_t>(stride * glyph.height) <= lines.size() - glyph.start;
+    return {.lines = lines.data() + (is_there ? glyph.start : 0),
+            .stride = stride,
+            .bits = bits,
+            .left = glyph.left,
+            .top = glyph.top,
+            .width = glyph.width,
+            .height = is_there ? glyph.height : 0,
+            .advance = glyph.advance};
+  }
+  /// @brief Which bits of a line of a letter without `glyphs` are in view.
+  /// @param x Where the letter is.
+  /// @param left The first pixel in view.
+  /// @param right The one behind the last one, more than x.
+  constexpr uint32_t bits_in_view(int x, int left, int right) const {
+    uint32_t seen = 0xff00U >> std::min({width, 8, right - x}) & 0xffU;
+    if (x < left)
+      seen = left - x < 8 ? seen & 0xffU >> (left - x) : 0;
+    return seen;
+  }
+  /// @brief Go through the letters of a text that may be in view. The font is_valid().
+  /// @param text The text, which can have several lines.
+  /// @param x Where it begins, in pixels of the picture.
+  /// @param y Its top.
+  /// @param size How large it is written: 2 is twice as wide and high.
+  /// @param view What is to be seen of the picture.
+  /// @param draw Called with each letter(), as from take(), and where it is: x and y. It returns
+  /// how
+  ///        far it is from there to the next one, pixels of the picture.
+  template <typename Draw>
+  constexpr void each_letter(std::string_view text, int x, int y, int size, const Rect &view,
+                             const Draw &draw) const {
+    const int line_height = height * size;
+    // a letter that begins right of what is seen can still reach back into it
+    const int right = view.x + view.width + (glyphs.empty() ? 0 : 128 * size);
+    int at = x;
+    while (!text.empty() && y < view.y + view.height) {
+      if (y + line_height <= view.y || at >= right) { // no more of this line is seen
+        const size_t end = text.find('\n');
+        if (end == std::string_view::npos)
+          return;
+        text.remove_prefix(end + 1);
+      } else if (const char32_t code = take(text); code != '\n') {
+        at += draw(code, at, y);
+        continue;
+      }
+      y += line_height;
+      at = x;
+    }
   }
   /// @brief How much room a text takes.
   /// @param text The text, which can have several lines.
   /// @param size How large it is written: 2 is twice as wide and high.
   /// @return The width of its longest line and the height of all, pixels.
   Vector size_of(std::string_view text, int size = 1) const {
-    size_t longest = 0, lines_of_text = 1, letters = 0;
-    for (const char letter : text) {
-      if (letter == '\n') {
+    size_t longest = 0, lines_of_text = 1, now = 0;
+    while (!text.empty()) {
+      const char32_t code = take(text);
+      if (code == '\n') {
         lines_of_text++;
-        letters = 0;
+        now = 0;
       } else {
-        longest = std::max(longest, ++letters);
+        now += glyphs.empty() ? static_cast<size_t>(width)
+                              : glyphs[index_of(code, code - static_cast<uint8_t>(first))].advance;
+        longest = std::max(longest, now);
       }
     }
-    return Vector(static_cast<float>(longest) * static_cast<float>(width * size),
+    return Vector(static_cast<float>(longest) * static_cast<float>(size),
                   static_cast<float>(lines_of_text) * static_cast<float>(height * size));
+  }
+
+private:
+  /// Which of the glyphs a letter is.
+  constexpr size_t index_of(char32_t code, char32_t number) const {
+    const size_t in_a_row = glyphs.size() - more.size();
+    if (number < in_a_row)
+      return number;
+    const auto short_code = static_cast<char16_t>(code);
+    const auto found = std::lower_bound(more.begin(), more.end(), short_code);
+    return found != more.end() && *found == short_code && code <= 0xffff
+               ? in_a_row + static_cast<size_t>(found - more.begin())
+               : 0;
   }
 };
 

@@ -380,6 +380,17 @@ check(raises((RuntimeError, TypeError), lambda: r.draw_text("a", (0, 0), font=re
       "a font without __init__")
 for size in (0, -1, 2049):
     check(raises(ValueError, lambda: r.draw_text("a", (0, 0), size=size)), f"a text of size {size}")
+# those with smooth edges, whose letters are not all as wide
+for smooth, high in ((render2d.font16, 16), (render2d.font24, 24), (render2d.font32, 32), (render2d.digits48, 48)):
+    check((smooth.width, smooth.height) == (0, high) and smooth.size_of("7\n7", 2)[1] == 4 * high, f"a font: {smooth}")
+    check(smooth.size_of("1111") == smooth.size_of("7890"), f"digits are as wide as each other: {smooth}")
+    check(smooth.size_of("\u00b0") != smooth.size_of("\u4e00") == smooth.size_of(" "), f"it has the sign for degrees: {smooth}")
+    r = new()
+    check(r.draw_text("1", (4, 0), color=GREEN, font=smooth), f"it can be drawn: {smooth}")
+    seen = Seen(r.picture())
+    colors = {color for row in seen.rows(0, 0, 40, 30) for color in row}
+    check(G in colors and B in colors and len(colors) > 2, f"its edges are smooth: {smooth} {colors}")
+check(render2d.font24.size_of("Wi")[0] > 2 * render2d.font24.size_of("i")[0], "a W is wider than an i")
 
 
 class Clears:

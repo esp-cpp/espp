@@ -95,10 +95,13 @@ public:
   /// @brief Draw bitmap text in call order, leaving unset pixels transparent.
   /// @param x First column of each line.
   /// @param y First row of the first line.
-  /// @param value Text to draw. Newlines advance by one scaled glyph height.
+  /// @param value Text to draw, in UTF-8 if the font has glyphs. Newlines advance by one scaled
+  ///        glyph height.
   /// @param color RGB565 color or palette index.
   /// @param scale Integer magnification, from 1 through 512.
-  /// @param font Bitmap font. Unknown bytes use the first glyph.
+  /// @param font Bitmap font. Unknown letters use the first glyph. Of one with smooth edges the
+  /// pixels
+  ///        are drawn that are covered by a half or more.
   /// @param before How many columns of the text are before `x`, for one that is centered or ends
   ///        there.
   /// @return False for invalid font metrics, missing glyph data or an invalid scale.
@@ -106,35 +109,50 @@ public:
             const Font &font = kSmallFont, int before = 0) const {
     if (scale < 1 || scale > 512 || !font.is_valid())
       return false;
-    const int advance = font.width * scale, height = font.height * scale;
-    const auto count = font.lines.size() / font.height;
-    x -= before;
-    int column = x;
-    for (const char ch : value) {
-      if (y >= bounds_.y + bounds_.height)
-        break;
-      if (ch == '\n') {
-        y += height;
-        column = x;
-        continue;
-      }
-      if (column >= bounds_.x + bounds_.width)
-        continue;
-      const Rect area = intersection(bounds_, {column, y, advance, height});
-      if (area.width > 0 && area.height > 0) {
-        const int index = static_cast<uint8_t>(ch) - static_cast<uint8_t>(font.first);
-        const size_t glyph = index >= 0 && static_cast<size_t>(index) < count ? index : 0;
-        for (int row = area.y; row < area.y + area.height; ++row) {
-          const auto bits = font.lines[glyph * font.height + (row - y) / scale];
-          if (bits)
-            runs(area.x, area.x + area.width, row, color, [&](int px) {
-              const int bit = (px - column) / scale;
-              return bit < 8 && (bits & (0x80 >> bit));
-            });
+    const int end_x = bounds_.x + bounds_.width, end_y = bounds_.y + bounds_.height;
+    if (font.glyphs.empty() && scale == 1) { // most are: a pixel for a bit
+      font.each_letter(value, x - before, y, 1, bounds_, [&](char32_t code, int column, int top) {
+        const uint32_t seen = font.bits_in_view(column, bounds_.x, end_x);
+        const uint8_t *const lines = font.letter(code).lines;
+        const int last = std::min(top + font.height, end_y);
+        for (int row = std::max(top, bounds_.y); seen != 0 && row < last; ++row) {
+          int px = column;
+          for (uint32_t bits = lines[row - top] & seen; bits != 0; bits = bits << 1 & 0xff, ++px) {
+            if ((bits & 0x80) == 0)
+              continue;
+            const int start = px;
+            for (; (bits & 0x80) != 0; bits <<= 1)
+              ++px;
+            plot_(start, row, px - start, color);
+          }
         }
-      }
-      column += advance;
+        return font.width;
+      });
+      return true;
     }
+    font.each_letter(value, x - before, y, scale, bounds_, [&](char32_t code, int column, int row) {
+      const Font::Letter letter = font.letter(code);
+      const int left = column + letter.left * scale, top = row + letter.top * scale;
+      const int right = std::min(left + letter.width * scale, end_x),
+                bottom = std::min({top + letter.height * scale, row + font.height * scale, end_y});
+      const int seen = std::max(bounds_.x - left, 0) / scale,
+                unseen = right > left ? (right - left - 1) / scale + 1 : 0;
+      const int least = 1 << (letter.bits - 1); // a pixel is drawn if a half of it is covered
+      if (seen < unseen)
+        for (int from = std::max({top, row, bounds_.y}); from < bottom;) {
+          const int line = (from - top) / scale, next = std::min(top + (line + 1) * scale, bottom);
+          letter.each_run(
+              line, seen, unseen, [&](int part) { return part >= least ? 1 : 0; },
+              [&](int first, int count, int) {
+                const int low = std::max(left + first * scale, bounds_.x),
+                          high = std::min(left + (first + count) * scale, right);
+                for (int to = from; to < next; ++to)
+                  plot_(low, to, high - low, color);
+              });
+          from = next;
+        }
+      return letter.advance * scale;
+    });
     return true;
   }
 

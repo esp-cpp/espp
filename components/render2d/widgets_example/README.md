@@ -7,7 +7,8 @@ each strip in call order.
 
 ![Charge meter, signal trace and segmented level indicator](./picture.png)
 
-With a RendererCanvas they get smooth edges, and only strips that have changed are rendered.
+With a RendererCanvas they get smooth edges, and only strips that have changed are rendered. Here
+the text is written with `kFont16` and `kFont24`, which have smooth edges as well, and above with the small font.
 
 ![The same with smooth edges](./smooth.png)
 

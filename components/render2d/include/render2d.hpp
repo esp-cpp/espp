@@ -189,11 +189,13 @@ public:
   bool draw_gradient(const Rect &area, uint16_t top, uint16_t bottom, float opacity = 1.0f);
 
   /// @brief Write a text. It is always upright, and as large as `size` says, whatever the camera.
-  /// @param text The text, which is copied. It can have several lines.
+  /// @param text The text, which is copied. It can have several lines, and is UTF-8 if the font has
+  ///        glyphs.
   /// @param at Where its top left corner is.
   /// @param paint Its color.
   /// @param size How large it is: 2 is twice as wide and high.
-  /// @param font The font, whose lines have to stay where they are.
+  /// @param font The font, such as one of render2d_fonts.hpp. What it looks at has to stay where it
+  ///        is.
   /// @return Whether any of it is to be seen: it is in view, and there was room for it.
   bool draw_text(std::string_view text, const Vector &at, const Paint &paint, int size = 1,
                  const Font &font = kSmallFont);

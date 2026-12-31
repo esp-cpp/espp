@@ -103,6 +103,97 @@ ESPP_RENDER2D_NOINLINE void fill(uint16_t *to, int count, uint16_t color, uint32
     to[count - 1] = color;
 }
 
+/// Letters without glyphs whose pixels are as large as those of the picture.
+/// @param line The first line in view.
+/// @param width How many pixels there are from one line of the picture to the next.
+/// @param x,y Where the text begins.
+ESPP_RENDER2D_NOINLINE void draw_cells(uint16_t *line, int width, const Rect &view,
+                                       const Font &font, std::string_view text, int x, int y,
+                                       uint16_t color) {
+  const int right = view.x + view.width, end = view.y + view.height;
+  font.each_letter(text, x, y, 1, view, [&](char32_t code, int at, int top) {
+    const uint32_t in_view = font.bits_in_view(at, view.x, right);
+    if (in_view == 0)
+      return font.width;
+    const uint8_t *const lines = font.letter(code).lines;
+    const int from = std::max(top, view.y), to = std::min(top + font.height, end);
+    uint16_t *start = line + static_cast<ptrdiff_t>(from - view.y) * width;
+    for (int row = from; row < to; row++, start += width) {
+      int column = at;
+      for (uint32_t bits = lines[row - top] & in_view; bits != 0; bits = bits << 1 & 0xff) {
+        if ((bits & 0x80) != 0)
+          start[column] = color;
+        column++;
+      }
+    }
+    return font.width;
+  });
+}
+
+/// Some lines of a letter whose pixels are as large as those of the picture, all of it in view.
+/// @param to Where its first pixel is.
+/// @param width How many pixels there are from one line of the picture to the next.
+/// @param weights What a pixel weighs that is covered so much.
+ESPP_RENDER2D_NOINLINE void draw_letter(uint16_t *to, int width, const Font::Letter &letter,
+                                        int first, int end, uint16_t color,
+                                        const std::array<uint32_t, 16> &weights) {
+  const int bits = letter.bits, in_a_byte = 8 >> (bits >> 1), stride = letter.stride;
+  // what is right of the letter in its last byte does not count
+  const uint32_t last = 0xff00U >> (letter.width - (stride - 1) * in_a_byte) * bits & 0xff;
+  const uint8_t *from = letter.lines + first * stride;
+  const uint32_t over = spread(color);
+  for (int row = first; row < end; row++, to += width) {
+    uint16_t *start = to;
+    for (int byte = 1; byte <= stride; byte++, start += in_a_byte) {
+      uint32_t parts = *from++;
+      if (byte == stride)
+        parts &= last;
+      uint16_t *pixel = start;
+      for (; parts != 0; parts = parts << bits & 0xff, pixel++) {
+        const uint32_t weight = weights[parts >> (8 - bits)];
+        if (weight == kFull)
+          *pixel = color;
+        else if (weight != 0)
+          *pixel = blend(over, *pixel, weight);
+      }
+    }
+  }
+}
+
+/// A letter of any size, or one that is not all in view.
+/// @param line The first line in view.
+/// @param width How many pixels there are from one line of the picture to the next.
+/// @param left,top Where its pixels begin, in the picture.
+/// @param weights What a pixel weighs that is covered so much.
+ESPP_RENDER2D_NOINLINE void draw_large_letter(uint16_t *line, int width, const Rect &view,
+                                              const Font::Letter &letter, int left, int top,
+                                              int size, uint16_t color,
+                                              const std::array<uint32_t, 16> &weights) {
+  const int right = view.x + view.width, end = view.y + view.height;
+  const int seen = std::max(view.x - left, 0) / size,
+            unseen = std::min(letter.width, (right - left - 1) / size + 1);
+  int row = (view.y - top) / size;
+  for (int y = view.y, next = top + (row + 1) * size; y < end; row++, next += size) {
+    const int lines = std::min(next, end) - y;
+    letter.each_run(
+        row, seen, unseen, [](int part) { return part; },
+        [&](int column, int count, int part) {
+          const int low = std::max(left + column * size, view.x),
+                    pixels = std::min(left + (column + count) * size, right) - low;
+          const uint32_t weight = weights[static_cast<size_t>(part)];
+          uint16_t *to = line + low;
+          for (int i = 0; i < lines; i++, to += width) {
+            if (weight == kFull && pixels <= 8) // (a call takes longer than a few pixels)
+              std::fill_n(to, pixels, color);
+            else
+              fill(to, pixels, color, weight);
+          }
+        });
+    line += static_cast<ptrdiff_t>(lines) * width;
+    y += lines;
+  }
+}
+
 /// Pixels next to each other, as they are.
 ESPP_RENDER2D_NOINLINE void copy(uint16_t *to, const uint16_t *from, int count) {
   if (count <= 0)
@@ -1179,6 +1270,11 @@ bool Renderer::draw_text(std::string_view text, const Vector &at, const Paint &p
   hash.add(font.width);
   hash.add(font.height);
   hash.add(int{font.first});
+  hash.add(font.bits);
+  hash.add(font.glyphs.data());
+  hash.add(static_cast<uint32_t>(font.glyphs.size()));
+  hash.add(font.more.data());
+  hash.add(static_cast<uint32_t>(font.more.size()));
   hash.add(static_cast<uint32_t>(text.size()));
   for (const char letter : text)
     hash.add(int{letter});
@@ -2343,48 +2439,34 @@ void Renderer::draw_area(const Thing &thing, const Area &area, const Strip &stri
 void Renderer::draw_letters(const Thing &thing, const Strip &strip) const {
   const auto &text = *std::get_if<Letters>(&thing.what);
   const Font &font = text.font;
-  const int size = text.size, letter_width = font.width * size, line_height = font.height * size;
-  const int columns = std::min(font.width, 8);
-  const uint32_t seen = 0xff00U >> columns & 0xff;          // those bits of a line
-  const bool is_plain = size == 1 && thing.weight == kFull; // most are: a pixel for each
-  const auto known = static_cast<int>(font.lines.size() / static_cast<size_t>(font.height));
-  const int first = std::max(thing.top, strip.first), end = std::min(thing.bottom, strip.end);
-  int x = text.x, y = text.y;
-  for (const char *letter = letters_.get() + text.first, *const last = letter + text.count;
-       letter != last && y < end; letter++) {
-    if (*letter == '\n') {
-      x = text.x;
-      y += line_height;
-      continue;
-    }
-    if (y + line_height > first && x < thing.right && x + letter_width > thing.left) {
-      const int number = static_cast<uint8_t>(*letter) - static_cast<uint8_t>(font.first);
-      const uint8_t *const lines =
-          font.lines.data() + (number >= 0 && number < known ? number : 0) * font.height;
-      for (int to = std::max(y, first); to < std::min(y + line_height, end); to++) {
-        const uint32_t bits = lines[(to - y) / size];
-        if (is_plain && x >= thing.left && x + columns <= thing.right) {
-          uint16_t *pixel = strip.line(to) + x;
-          for (uint32_t rest = bits & seen; rest != 0; rest = rest << 1 & 0xff, pixel++) {
-            if ((rest & 0x80) != 0)
-              *pixel = text.color;
-          }
-          continue;
-        }
-        for (int from = 0; from < columns;) {
-          int count = 0;
-          while (from + count < columns && (bits >> (7 - from - count) & 1) != 0)
-            count++;
-          if (count > 0) {
-            const int left = std::max(x + from * size, thing.left),
-                      right = std::min(x + (from + count) * size, thing.right);
-            fill(strip.line(to) + left, right - left, text.color, thing.weight);
-          }
-          from += count + 1;
-        }
-      }
-    }
-    if (x < thing.right) // (there may be very many)
-      x += letter_width;
+  const std::string_view letters(letters_.get() + text.first, text.count);
+  const int size = text.size, first = std::max(thing.top, strip.first),
+            end = std::min(thing.bottom, strip.end);
+  const Rect view{thing.left, first, thing.right - thing.left, end - first};
+  if (font.glyphs.empty() && size == 1 && thing.weight == kFull) { // most are: a pixel for a bit
+    draw_cells(strip.line(first), strip.width, view, font, letters, text.x, text.y, text.color);
+    return;
   }
+  std::array<uint32_t, 16> weights{}; // of a pixel that is covered so much
+  const auto most = (1U << font.bits) - 1;
+  for (uint32_t part = 1; part <= most; part++)
+    weights[part] = (2 * thing.weight * part + most) / (2 * most);
+  font.each_letter(letters, text.x, text.y, size, view, [&](char32_t code, int x, int y) {
+    const Font::Letter letter = font.letter(code);
+    const int left = x + letter.left * size, right = left + letter.width * size,
+              top = y + letter.top * size;
+    const int from = std::max({top, y, first}),
+              bottom = std::min({top + letter.height * size, y + font.height * size, end});
+    if (left >= thing.right || right <= thing.left || from >= bottom)
+      return letter.advance * size;
+    if (size == 1 && left >= thing.left && right <= thing.right) {
+      draw_letter(strip.line(from) + left, strip.width, letter, from - top, bottom - top,
+                  text.color, weights);
+      return letter.advance;
+    }
+    draw_large_letter(strip.line(from), strip.width,
+                      {thing.left, from, thing.right - thing.left, bottom - from}, letter, left,
+                      top, size, text.color, weights);
+    return letter.advance * size;
+  });
 }
