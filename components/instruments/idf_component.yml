@@ -1,9 +1,22 @@
-license: MIT
-description: "Immediate-mode instruments for RGB565 and indexed displays using espp render2d"
-url: https://github.com/esp-cpp/espp/tree/main/components/instruments
-repository: git://github.com/esp-cpp/espp.git
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "Radar, compass, horizon, spectrum and heat map displays drawn in strips with widgets, for ESP-IDF"
+url: "https://github.com/esp-cpp/espp/tree/main/components/instruments"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/display/instruments.html"
+examples:
+  - path: example
+tags:
+  - cpp
+  - Component
+  - Display
+  - 2D-Graphics
+  - Instruments
 dependencies:
-  idf: ">=5.0"
+  idf:
+    version: '>=5.0'
   espp/widgets:
-    version: ">=1.6.2"
+    version: '>=1.6.2'
     public: true

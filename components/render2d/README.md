@@ -18,6 +18,7 @@ which of them nothing has changed, so that those need neither be made nor sent.
   - [Images with a palette](#images-with-a-palette)
   - [Where it is](#where-it-is)
   - [On a display](#on-a-display)
+  - [Drawing directly into a strip](#drawing-directly-into-a-strip)
   - [Over a 3D picture](#over-a-3d-picture)
   - [On two cores](#on-two-cores)
   - [What it costs](#what-it-costs)
@@ -167,6 +168,17 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 
 (`dirty_regions` is a component of its own: add `espp/dirty_regions` to your project for it.)
 
+## Drawing directly into a strip
+
+Include [render2d_raster.hpp](include/render2d_raster.hpp) to draw lines, polylines, arcs,
+sectors, rounded fills and outlines, and RGB565 gradients. A `Raster` calls your pixel
+callback with absolute coordinates. Its `clipped()` view draws only within the intersection
+of two rectangles. Angles increase clockwise from the right, in radians.
+
+These direct writes bypass `Renderer::has_changed()`. To skip unchanged pixels, pass
+the completed strip to [dirty_regions](../dirty_regions). See [widgets](../widgets)
+and [instruments](../instruments) for examples.
+
 ## Over a 3D picture
 
 With `Config::background` set to `std::nullopt` a strip is drawn over what is in it: such as one that
@@ -218,13 +230,7 @@ and 112 bytes for each thing there is room for (`Config::max_things`). `render()
   steps. Shapes have smooth edges. For a ground take a tile map and not many images side by side: when they are
   turned or zoomed a pixel or a line of them may be missing between two now and then.
 - **Text is always upright,** and in one size of the font or a multiple of it.
-- The queued renderer has no shape outlines or rectangular clip stack. For immediate pixel
-  operations, include [render2d_raster.hpp](include/render2d_raster.hpp). Its Raster draws lines,
-  polylines, annular arcs, sectors, per-corner rounded fills and outlines, and RGB565 gradients.
-  Raster::clipped returns a view restricted to the intersection of two half-open rectangles.
-  Coordinates are absolute pixels. Angles are clockwise radians from +X. This path does not
-  participate in has_changed(). Compose the strip before checking its pixels with DirtyRegions.
-  See [widgets](../widgets) and [instruments](../instruments) for examples.
+- For outlines and rectangular clipping, use [Raster](#drawing-directly-into-a-strip).
 - **It loads no files.** The [`png`](../png) component reads pictures.
 - **Only RGB565,** and what is half transparent has 32 steps.
 

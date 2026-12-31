@@ -1,61 +1,101 @@
 #pragma once
+
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <span>
+#include <utility>
 
-namespace espp::render2d {
+namespace espp {
+namespace render2d {
+
+/// @brief A point in screen coordinates.
 struct PixelPoint {
-  int x, y;
+  int x; ///< Column, increasing to the right.
+  int y; ///< Row, increasing downwards.
 };
+
+/// @brief A rectangle that includes its top and left edges and excludes its bottom and right edges.
 struct Rect {
-  int x, y, w, h;
+  int x; ///< First column.
+  int y; ///< First row.
+  int w; ///< Width in pixels.
+  int h; ///< Height in pixels.
 };
+
+/// @brief Corner radii for Raster::rounded(), in clockwise order.
 struct Radii {
-  int tl = 0, tr = 0, br = 0, bl = 0;
+  int tl = 0; ///< Top left, in pixels.
+  int tr = 0; ///< Top right, in pixels.
+  int br = 0; ///< Bottom right, in pixels.
+  int bl = 0; ///< Bottom left, in pixels.
 };
 
-/// Immediate pixel-space drawing into an RGB565 strip or a palette-indexed surface.
-/// Bounds are half-open. The callback receives absolute coordinates and a color or index.
-/// Use screen-sized integer coordinates. Positive angles run clockwise from the right.
-template <class Plot> class Raster {
-  Rect bounds;
-  Plot plot;
-
+/// @brief Draw directly into a strip, a frame buffer or an indexed image.
+/// @tparam Plot Copyable callback taking an absolute column, row and 16-bit color or index.
+///
+/// Use screen-sized coordinates. Each operation clips its writes to the current bounds.
+/// Angles are in radians, clockwise from the positive x axis. Raster owns no pixel storage.
+template <typename Plot> class Raster {
 public:
+  /// @brief Make a drawing surface.
+  /// @param clip Writable area in absolute pixels.
+  /// @param put Called for every pixel written, including repeated writes.
   Raster(Rect clip, Plot put)
-      : bounds(clip)
-      , plot(put) {}
+      : bounds_(clip)
+      , plot_(std::move(put)) {}
+
+  /// @brief Limit subsequent drawing to part of this surface.
+  /// @param r Destination rectangle in absolute pixels.
+  /// @return A copy with the intersection of the two clip rectangles.
   Raster clipped(Rect r) const {
-    int x = std::max(bounds.x, r.x), y = std::max(bounds.y, r.y);
-    return {{x, y, std::max(0, std::min(bounds.x + bounds.w, r.x + r.w) - x),
-             std::max(0, std::min(bounds.y + bounds.h, r.y + r.h) - y)},
-            plot};
+    int x = std::max(bounds_.x, r.x), y = std::max(bounds_.y, r.y);
+    return {{x, y, std::max(0, std::min(bounds_.x + bounds_.w, r.x + r.w) - x),
+             std::max(0, std::min(bounds_.y + bounds_.h, r.y + r.h) - y)},
+            plot_};
   }
+
+  /// @brief Draw a single pixel.
+  /// @param x Horizontal position, in pixels.
+  /// @param y Vertical position, in pixels.
+  /// @param color RGB565 color or palette index.
   void dot(int x, int y, uint16_t color) const {
-    if (x >= bounds.x && x < bounds.x + bounds.w && y >= bounds.y && y < bounds.y + bounds.h)
-      plot(x, y, color);
+    if (x >= bounds_.x && x < bounds_.x + bounds_.w && y >= bounds_.y && y < bounds_.y + bounds_.h)
+      plot_(x, y, color);
   }
+
+  /// @brief Fill a rectangle.
+  /// @param r Destination rectangle in absolute pixels.
+  /// @param color RGB565 color or palette index.
   void fill(Rect r, uint16_t color) const {
-    auto b = clipped(r).bounds;
+    auto b = clipped(r).bounds_;
     for (int y = b.y; y < b.y + b.h; ++y)
       for (int x = b.x; x < b.x + b.w; ++x)
-        plot(x, y, color);
+        plot_(x, y, color);
   }
-  void line(int x, int y, int a, int b, uint16_t color) const {
-    if (std::max(x, a) < bounds.x || std::min(x, a) >= bounds.x + bounds.w ||
-        std::max(y, b) < bounds.y || std::min(y, b) >= bounds.y + bounds.h)
+
+  /// @brief Draw a line including both endpoints.
+  /// @param x Horizontal position, in pixels.
+  /// @param y Vertical position, in pixels.
+  /// @param end_x Last column.
+  /// @param end_y Last row.
+  /// @param color RGB565 color or palette index.
+  void line(int x, int y, int end_x, int end_y, uint16_t color) const {
+    if (std::max(x, end_x) < bounds_.x || std::min(x, end_x) >= bounds_.x + bounds_.w ||
+        std::max(y, end_y) < bounds_.y || std::min(y, end_y) >= bounds_.y + bounds_.h)
       return;
-    if (x > a || (x == a && y > b)) {
-      std::swap(x, a);
-      std::swap(y, b);
+    if (x > end_x || (x == end_x && y > end_y)) {
+      std::swap(x, end_x);
+      std::swap(y, end_y);
     }
     // Canonical endpoint order makes tie-breaking independent of direction.
-    const int dx = a - x, dy = -std::abs(b - y), step = y < b ? 1 : -1;
+    const int dx = end_x - x, dy = -std::abs(end_y - y), step = y < end_y ? 1 : -1;
     int error = dx + dy;
     for (;;) {
       dot(x, y, color);
-      if (x == a && y == b)
+      if (x == end_x && y == end_y)
         break;
       const int twice = 2 * error;
       if (twice >= dy) {
@@ -68,11 +108,26 @@ public:
       }
     }
   }
+
+  /// @brief Join successive points without closing the path.
+  /// @param points Vertices in drawing order. Fewer than two draw nothing.
+  /// @param color RGB565 color or palette index.
   void polyline(std::span<const PixelPoint> points, uint16_t color) const {
     for (size_t i = 1; i < points.size(); ++i)
       line(points[i - 1].x, points[i - 1].y, points[i].x, points[i].y, color);
   }
-  /// Thickness extends out from the inner radius. Zero inner radius fills a sector.
+
+  /// @brief Draw an arc, a ring or a filled sector.
+  ///
+  /// The sum of the radius and thickness must be at most 32767. Non-finite angles, a zero
+  /// sweep, a negative radius or a nonpositive thickness draw nothing.
+  /// @param x Horizontal position, in pixels.
+  /// @param y Vertical position, in pixels.
+  /// @param radius Inner radius in pixels. Use zero for a filled sector.
+  /// @param start Angle of the first ray, in radians.
+  /// @param sweep Signed angle in radians. A full turn or more draws a ring.
+  /// @param color RGB565 color or palette index.
+  /// @param thickness Number of radii drawn, extending outwards.
   void arc(int x, int y, int radius, float start, float sweep, uint16_t color,
            int thickness = 1) const {
     if (radius < 0 || thickness <= 0 || !std::isfinite(start) || !std::isfinite(sweep) ||
@@ -80,11 +135,11 @@ public:
       return;
     // Pixel centers within half a pixel of each nominal radius. Scan two
     // runs per row so no samples are lost between adjacent circumferences.
-    constexpr float pi = 3.141592653589793f;
+    constexpr float pi = std::numbers::pi_v<float>;
     if (radius > 32767 || thickness > 32767 - radius)
       return;
     const int outer = radius + thickness - 1;
-    const auto area = clipped({x - outer, y - outer, 2 * outer + 1, 2 * outer + 1}).bounds;
+    const auto area = clipped({x - outer, y - outer, 2 * outer + 1, 2 * outer + 1}).bounds_;
     if (area.w <= 0 || area.h <= 0)
       return;
     const bool full = std::abs(sweep) >= 2 * pi;
@@ -98,15 +153,15 @@ public:
     for (int row = area.y; row < area.y + area.h; ++row) {
       int dy = row - y;
       // For integer d², d < r+0.5 is equivalent to d² <= r*(r+1).
-      int hi = int(std::sqrt(float(outer * (outer + 1) - dy * dy)));
+      int hi = static_cast<int>(std::sqrt(static_cast<float>(outer * (outer + 1) - dy * dy)));
       int hole = radius * (radius - 1) - dy * dy;
-      int lo = radius && hole >= 0 ? int(std::sqrt(float(hole))) + 1 : 0;
+      int lo = radius && hole >= 0 ? static_cast<int>(std::sqrt(static_cast<float>(hole))) + 1 : 0;
       auto run = [&](int left, int right) {
         int end = std::min(right, area.x + area.w - 1 - x);
         for (int dx = std::max(left, area.x - x); dx <= end; ++dx) {
           bool after = a * dy - b * dx >= -0.0001f, before = dx * v - dy * u >= -0.0001f;
           if (full || (sweep <= pi ? after && before : after || before))
-            plot(x + dx, row, color);
+            plot_(x + dx, row, color);
         }
       };
       if (lo)
@@ -114,7 +169,12 @@ public:
       run(lo ? lo : -hi, hi);
     }
   }
-  /// A zero stroke fills the shape. A positive stroke draws the inside border.
+
+  /// @brief Draw a rectangle with independent corner radii.
+  /// @param r Destination rectangle in absolute pixels.
+  /// @param corners Radii clamped to half the shorter side.
+  /// @param color RGB565 color or palette index.
+  /// @param stroke Width of the inside border in pixels. Zero fills the rectangle.
   void rounded(Rect r, Radii corners, uint16_t color, int stroke = 0) const {
     if (r.w <= 0 || r.h <= 0 || stroke < 0)
       return;
@@ -130,13 +190,19 @@ public:
       float a = rad - dx - .5f, b = rad - dy - .5f;
       return a * a + b * b <= (rad - inset) * (rad - inset);
     };
-    auto b = clipped(r).bounds;
+    auto b = clipped(r).bounds_;
     for (int y = b.y; y < b.y + b.h; ++y)
       for (int x = b.x; x < b.x + b.w; ++x)
         if (inside(x - r.x, y - r.y, 0) && (!stroke || !inside(x - r.x, y - r.y, stroke)))
-          plot(x, y, color);
+          plot_(x, y, color);
   }
-  /// Vertical gradient in native RGB565. For indexed sinks use fill() with palette bands.
+
+  /// @brief Fill a rectangle with a vertical RGB565 gradient.
+  ///
+  /// For an indexed surface draw bands with fill() instead.
+  /// @param r Destination rectangle in absolute pixels.
+  /// @param top Color of the first row, also used for a single row.
+  /// @param bottom Color of the last row.
   void gradient(Rect r, uint16_t top, uint16_t bottom) const {
     if (r.w <= 0 || r.h <= 0)
       return;
@@ -150,5 +216,10 @@ public:
            static_cast<uint16_t>(blend(11, 31) | blend(5, 63) | blend(0, 31)));
     }
   }
+
+private:
+  Rect bounds_;
+  Plot plot_;
 };
-} // namespace espp::render2d
+} // namespace render2d
+} // namespace espp

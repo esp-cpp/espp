@@ -322,7 +322,6 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/png/include
   ${ESPP_COMPONENTS}/render2d/include
   ${ESPP_COMPONENTS}/render3d/include
-  ${ESPP_COMPONENTS}/widgets/include
   ${ESPP_COMPONENTS}/rtps/include
   ${ESPP_COMPONENTS}/rtsp/include
   ${ESPP_COMPONENTS}/serialization/include
@@ -336,6 +335,7 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/state_machine/include
   ${ESPP_COMPONENTS}/stream_frame/include
   ${ESPP_COMPONENTS}/wdi/include
+  ${ESPP_COMPONENTS}/widgets/include
   ${CMAKE_CURRENT_LIST_DIR}/include
 )
 

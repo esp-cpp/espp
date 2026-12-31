@@ -59,6 +59,7 @@ extern "C" {
 #include "generic_packetizer.hpp"
 #include "h264_depacketizer.hpp"
 #include "h264_packetizer.hpp"
+#include "instruments.hpp"
 #include "joint_map.hpp"
 #include "joystick.hpp"
 #include "logger.hpp"
@@ -78,8 +79,6 @@ extern "C" {
 #include "range_mapper.hpp"
 #include "render2d.hpp"
 #include "render2d_raster.hpp"
-#include "widgets.hpp"
-#include "instruments.hpp"
 #include "render3d.hpp"
 #include "render3d_shapes.hpp"
 #include "rtp_depacketizer.hpp"
@@ -105,6 +104,7 @@ extern "C" {
 #include "socket_reactor.hpp"
 #include "vector2d.hpp"
 #include "vector3d.hpp"
+#include "widgets.hpp"
 
 // state machine includes
 #include "deep_history_state.hpp"

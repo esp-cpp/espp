@@ -1,12 +1,23 @@
-# Instruments
+# Instruments Component
 
-![Animated dashboard](example/dashboard.gif)
-
-[Build the dashboard example](example/README.md)
+[![Badge](https://components.espressif.com/components/espp/instruments/badge.svg)](https://components.espressif.com/components/espp/instruments)
 
 C++20 drawing helpers for [widgets](../widgets) and [render2d](../render2d).
 They have no device, timing or input dependencies. Use them on a whole canvas or on
 each visible strip. Pass colors in the target's representation.
+
+![Radar, signal trace, spectrum and depth grid](./example/dashboard.gif)
+
+<!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
+**Table of Contents**
+
+- [Instruments Component](#instruments-component)
+  - [Use it](#use-it)
+  - [Example](#example)
+
+<!-- markdown-toc end -->
+
+## Use it
 
 ```cpp
 #include "instruments.hpp"
@@ -30,4 +41,8 @@ void draw_radar(const auto &canvas, float seconds) {
 - Heatmap takes a row-major array of precolored cells. It returns false on missing data or
   nonpositive dimensions. Map sensor values to colors and choose the color for invalid returns.
 
-[Host test](test/instruments_host_test.cpp) compares strip and whole-canvas drawing.
+## Example
+
+The [example](./example) draws the picture above in eight-row strips on an ESP32-S3
+or a computer. See the [API reference](https://esp-cpp.github.io/espp/display/instruments.html)
+and [host tests](./test/instruments_host_test.cpp) for details.

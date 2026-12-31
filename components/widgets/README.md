@@ -1,7 +1,22 @@
-# Widgets
+# Widgets Component
+
+[![Badge](https://components.espressif.com/components/espp/widgets/badge.svg)](https://components.espressif.com/components/espp/widgets)
 
 Small immediate-mode display elements for C++20. The application owns the data and clock.
 This component depends on [render2d](../render2d). It needs no display driver or event loop.
+
+![Charge meter, signal trace and segmented level indicator](./example/picture.png)
+
+<!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->
+**Table of Contents**
+
+- [Widgets Component](#widgets-component)
+  - [Use it](#use-it)
+  - [Example](#example)
+
+<!-- markdown-toc end -->
+
+## Use it
 
 Use `label` and `readout` once per picture with a render2d Renderer. They queue text using
 the built-in font. Use the other widgets on a Raster with a pixel callback. Theme colors are
@@ -9,8 +24,10 @@ background, muted, accent, highlight. Pass palette indices for indexed storage o
 values for direct drawing. The caller controls the display byte order.
 
 ```cpp
+#include <cstdint>
+#include <span>
+
 #include "widgets.hpp"
-#include <array>
 
 void draw_strip(int first, std::span<uint16_t> pixels) {
   using namespace espp;
@@ -27,5 +44,11 @@ void draw_strip(int first, std::span<uint16_t> pixels) {
 Redraw for each intersecting strip, supplying at least 240 × 8 pixels in this example.
 A panel with a positive border draws an outline. Use pill for fully rounded ends,
 crosshair for an aiming mark, and sparkline for a normalized trace with non-finite gaps.
-For a text overlay, set the renderer background to std::nullopt and render after the
+For a text overlay, set the renderer background to `std::nullopt` and render after the
 widgets. Apply dirty-region detection to the completed strip.
+
+## Example
+
+The [example](./example) draws the picture above in eight-row strips on an ESP32-S3
+or a computer. See the [API reference](https://esp-cpp.github.io/espp/display/widgets.html)
+and [host tests](./test/widgets_host_test.cpp) for details.

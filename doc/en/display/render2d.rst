@@ -29,6 +29,15 @@ it along. It also makes images with a `Palette` out of pictures, as a header fil
 From Python (the `espp` package) all of this is in `espp.render2d`, and `picture()` gives
 all of the picture at once.
 
+Drawing directly into a strip
+-----------------------------
+
+In C++, ``render2d_raster.hpp`` supplies a Raster that sends individual pixels to a
+callback. Clip to a strip or part of a panel and keep positions in absolute pixels.
+These writes bypass the renderer's scene tracking. Compare the completed pixels
+with :doc:`dirty_regions` when combining the two drawing paths. See :doc:`widgets`
+and :doc:`instruments` for examples.
+
 .. toctree::
 
    render2d_example
@@ -40,6 +49,16 @@ API Reference
 -------------
 
 .. include-build-file:: inc/render2d.inc
-.. include-build-file:: inc/render2d_raster.inc
 .. include-build-file:: inc/render2d_types.inc
 .. include-build-file:: inc/render2d_font.inc
+
+.. include-build-file:: inc/render2d_raster.inc
+
+.. doxygenstruct:: espp::render2d::PixelPoint
+   :members:
+
+.. doxygenstruct:: espp::render2d::Rect
+   :members:
+
+.. doxygenstruct:: espp::render2d::Radii
+   :members:

@@ -1,31 +1,47 @@
-Widgets and instruments
-***********************
-
-The C++ components use :doc:`render2d`. Raster draws into an application-provided
-pixel callback. Use absolute coordinates and clip to the visible strip. Choose
-native RGB565 values or palette indices to match the callback.
-
-Widgets
--------
-
-Labels and numeric readouts use the renderer's text queue. Panels, indicators,
-progress rings, segmented bars and sparklines draw immediately. For a text overlay,
-set the renderer background to std::nullopt, queue text once per frame, then
-render each strip after its graphics and before :doc:`dirty_regions`.
+Instruments APIs
+****************
 
 Instruments
 -----------
 
-Radar and compass angles are in radians. Radar sweeps clockwise from the right
-and takes contacts in absolute screen coordinates. Compass heading increases
-clockwise from north. The highlighted ray shows north relative to the sensor.
-Scope and spectrum take normalized samples. Heatmap takes row-major cell colors.
+Draw a radar sweep, compass, artificial horizon, signal trace, spectrum or heat map
+on a :doc:`render2d` raster. Choose colors with the theme from :doc:`widgets`.
+Each call draws the current readings. The application supplies samples and time.
 
-.. image:: ../../../components/instruments/example/dashboard.gif
-   :alt: Radar, signal trace, spectrum and depth instruments
+The radar sweeps clockwise from the right and takes contacts in absolute pixels.
+Compass heading increases clockwise from north. Angles are in radians.
+The scope and spectrum take normalized samples. The heat map takes row-major
+cell colors.
+
+.. toctree::
+
+   instruments_example
+
+.. ---------------------------- API Reference ----------------------------------
 
 API Reference
 -------------
 
-.. include-build-file:: inc/widgets.inc
 .. include-build-file:: inc/instruments.inc
+
+.. doxygenstruct:: espp::instruments::Radar
+   :members:
+
+.. doxygenvariable:: espp::instruments::tau
+
+Functions
+^^^^^^^^^
+
+.. doxygenfunction:: espp::instruments::vector
+
+.. doxygenfunction:: espp::instruments::target
+
+.. doxygenfunction:: espp::instruments::compass
+
+.. doxygenfunction:: espp::instruments::horizon
+
+.. doxygenfunction:: espp::instruments::scope
+
+.. doxygenfunction:: espp::instruments::spectrum
+
+.. doxygenfunction:: espp::instruments::heatmap

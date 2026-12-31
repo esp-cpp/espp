@@ -1,1 +1,3 @@
-idf_component_register(INCLUDE_DIRS "include" REQUIRES render2d)
+idf_component_register(
+  INCLUDE_DIRS "include"
+  REQUIRES render2d)

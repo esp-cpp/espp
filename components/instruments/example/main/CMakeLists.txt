@@ -1,1 +1,3 @@
-idf_component_register(SRCS "dashboard.cpp" REQUIRES instruments)
+idf_component_register(SRC_DIRS "."
+                       INCLUDE_DIRS "."
+                       REQUIRES logger instruments)
