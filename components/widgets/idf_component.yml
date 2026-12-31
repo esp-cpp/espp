@@ -1,0 +1,9 @@
+license: MIT
+description: "Immediate-mode widgets for RGB565 and indexed displays using espp render2d"
+url: https://github.com/esp-cpp/espp/tree/main/components/widgets
+repository: git://github.com/esp-cpp/espp.git
+dependencies:
+  idf: ">=5.0"
+  espp/render2d:
+    version: ">=1.0"
+    public: true

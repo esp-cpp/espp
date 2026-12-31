@@ -218,7 +218,13 @@ and 112 bytes for each thing there is room for (`Config::max_things`). `render()
   steps. Shapes have smooth edges. For a ground take a tile map and not many images side by side: when they are
   turned or zoomed a pixel or a line of them may be missing between two now and then.
 - **Text is always upright,** and in one size of the font or a multiple of it.
-- **No outlines** of balls and boxes: draw a smaller one on top. No clipping to a part of the picture.
+- The queued renderer has no shape outlines or rectangular clip stack. For immediate pixel
+  operations, include [render2d_raster.hpp](include/render2d_raster.hpp). Its Raster draws lines,
+  polylines, annular arcs, sectors, per-corner rounded fills and outlines, and RGB565 gradients.
+  Raster::clipped returns a view restricted to the intersection of two half-open rectangles.
+  Coordinates are absolute pixels. Angles are clockwise radians from +X. This path does not
+  participate in has_changed(). Compose the strip before checking its pixels with DirtyRegions.
+  See [widgets](../widgets) and [instruments](../instruments) for examples.
 - **It loads no files.** The [`png`](../png) component reads pictures.
 - **Only RGB565,** and what is half transparent has 32 steps.
 
