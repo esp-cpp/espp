@@ -41,6 +41,7 @@ STUB_FILES = [
     "_espp/__init__.pyi",
     "_espp/collision.pyi",
     "_espp/gltf.pyi",
+    "_espp/lcars.pyi",
     "_espp/linkage.pyi",
     "_espp/png.pyi",
     "_espp/render2d.pyi",
@@ -54,6 +55,7 @@ STUB_FILES = [
 # write `Logger.Verbosity.WARN`.
 _ENUM_LOCATIONS = [
     "Verbosity:espp._espp.Logger",
+    "Visibility:espp._espp.lcars",
     "Blend:espp._espp.render3d",
     "QosBand:espp._espp",
     "Dscp:espp._espp",

@@ -1,0 +1,21 @@
+## IDF Component Manager Manifest File
+license: "MIT"
+description: "LCARS page frames, themes and button navigation for render2d"
+url: "https://github.com/esp-cpp/espp/tree/main/components/lcars"
+repository: "git://github.com/esp-cpp/espp.git"
+maintainers:
+  - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/display/lcars.html"
+examples:
+  - path: example
+  - path: console_example
+tags:
+  - cpp
+  - Component
+  - Display
+  - Graphics
+  - UI
+dependencies:
+  idf:
+    version: '>=5.0'
+  espp/render2d: '>=1.6.2'

@@ -1,0 +1,136 @@
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <string>
+#include <vector>
+
+#include "lcars.hpp"
+#include "render2d_canvas.hpp"
+
+namespace {
+using namespace espp::lcars;
+using namespace espp::render2d;
+enum class Page { Log = 7, Sensor = 13 };
+enum class Action { Save };
+using Screen = Display<Page, Action>;
+constexpr Screen::Page kPages[] = {{Page::Sensor, "SENSOR", "SAVE", Action::Save},
+                                   {Page::Log, "LOG"}};
+} // namespace
+
+TEST_CASE("invalid configurations neither dispatch nor draw") {
+  constexpr Screen::Page duplicate[] = {kPages[0], kPages[0]};
+  for (auto config :
+       {Screen::Config{}, Screen::Config{.width = 191, .pages = kPages},
+        Screen::Config{.height = 127, .pages = kPages},
+        Screen::Config{.width = 32768, .pages = kPages},
+        Screen::Config{.height = 32768, .pages = kPages}, Screen::Config{.pages = duplicate}}) {
+    Screen screen(config);
+    CHECK_FALSE(screen.is_valid());
+    CHECK_FALSE(screen.select(Page::Sensor));
+    CHECK(screen.current() == nullptr);
+    CHECK_FALSE(screen.press(Key::Next));
+    CHECK_FALSE(screen.tap(220, 220));
+    CHECK(screen.layout().body.width == 0);
+    screen.draw(Raster(Rect{0, 0, 240, 240}, [](int, int, int, uint16_t) { FAIL("draw"); }), {},
+                [](auto &&...) { FAIL("paint"); });
+  }
+}
+
+TEST_CASE("key and touch navigation share page order, boundaries and activation rules") {
+  Screen a({.pages = kPages});
+  Screen b({.width = 320, .height = 176, .pages = kPages, .navigation = false});
+  REQUIRE(a.is_valid());
+  REQUIRE(b.is_valid());
+  CHECK(a.current()->id == Page::Sensor);
+  CHECK(a.hit_test(0, 205) == Key::Previous);
+  CHECK_FALSE(a.hit_test(29, 205));
+  CHECK_FALSE(a.tap(32, 239));
+  CHECK(a.current()->id == Page::Log);
+  CHECK_FALSE(a.press(Key::Activate));
+  CHECK(a.layout().action.width == 0);
+  CHECK_FALSE(a.select(static_cast<Page>(9)));
+  CHECK(a.current()->id == Page::Log);
+  a.press(Key::Next);
+  CHECK(a.press(Key::Activate) == Action::Save);
+  a.press(Key::Previous);
+  CHECK(a.current()->id == Page::Log);
+  CHECK(a.select(Page::Sensor));
+  CHECK_FALSE(b.hit_test(10, 160));
+  CHECK(b.tap(319, 175) == Action::Save);
+  b.press(Key::Next);
+  CHECK(b.current()->id == Page::Log);
+  CHECK(a.current()->id == Page::Sensor);
+  CHECK(a.tap(175, 205) == Action::Save);
+  CHECK_FALSE(a.hit_test(174, 205));
+  CHECK_FALSE(a.hit_test(240, 239));
+  CHECK_FALSE(a.hit_test(239, 240));
+  for (auto visibility : {Visibility::Disabled, Visibility::Hidden}) {
+    const Status status{.action = visibility, .pressed = Key::Activate};
+    CHECK_FALSE(a.press(Key::Activate, status));
+    CHECK_FALSE(a.tap(200, 220, status));
+    CHECK((a.layout(status).action.width == 0) == (visibility == Visibility::Hidden));
+  }
+  Screen one({.pages = std::span(kPages).first(1)});
+  CHECK_FALSE(one.hit_test(0, 220));
+  one.press(Key::Next);
+  CHECK(one.current()->id == Page::Sensor);
+}
+
+TEST_CASE("indexed strips agree with the full picture, even with long labels and clipped content") {
+  const std::string long_text(4096, 'W');
+  const Screen::Page pages[] = {{Page::Sensor, long_text, long_text, Action::Save}, kPages[1]};
+  constexpr int width = 192, height = 128;
+  Screen screen({.width = width, .height = height, .pages = pages, .theme = {0, 1, 2, 3, 4, 5}});
+  const auto picture = [&](int lines, Visibility action) {
+    std::vector<uint16_t> image(width * height, 99);
+    for (int y = 0; y < height; y += lines) {
+      const int rows = std::min(lines, height - y);
+      Raster canvas(Rect{0, y, width, rows}, [&](int x, int row, int n, uint16_t ink) {
+        if (row < y || row >= y + rows || x < 0 || x + n > width || ink > 6)
+          FAIL("invalid run");
+        std::fill_n(image.begin() + row * width + x, n, ink);
+      });
+      screen.draw(canvas, {long_text, long_text, long_text, action, Key::Activate, 4, 7},
+                  [](Page page, const auto &surface, Rect, const auto &) {
+                    CHECK(page == Page::Sensor);
+                    surface.fill({0, 0, width, height}, 6);
+                  });
+    }
+    return image;
+  };
+  for (auto action : {Visibility::Enabled, Visibility::Disabled, Visibility::Hidden}) {
+    const auto full = picture(height, action);
+    CHECK(picture(7, action) == full);
+    CHECK(picture(1, action) == full);
+    CHECK(std::count(full.begin(), full.end(), 6) == (width - 20) * (height - 68));
+    CHECK(std::count(full.begin(), full.end(), 99) == 0);
+    CHECK(full[110 * width + 131] == (action == Visibility::Hidden     ? 2
+                                      : action == Visibility::Disabled ? 4
+                                                                       : 5));
+  }
+}
+
+TEST_CASE("the renderer skips unchanged strips and sees changes to button state") {
+  Screen screen({.pages = kPages});
+  Renderer renderer({.width = 240, .height = 240, .strip_height = 8});
+  std::array<uint16_t, 240 * 8> pixels{};
+  const auto picture = [&](Status state) {
+    renderer.begin();
+    screen.draw_frame(RendererCanvas(renderer), state);
+    CHECK(renderer.counts().left_out == 0);
+    int changed = 0;
+    for (size_t i = 0; i < renderer.strips(); ++i)
+      if (renderer.has_changed(i)) {
+        CHECK(renderer.render(i, pixels));
+        ++changed;
+      }
+    return changed;
+  };
+  const Status state{.badge = "LIVE", .message = "OK"};
+  CHECK(picture(state) > 0);
+  CHECK(picture(state) == 0);
+  const int changed = picture({.badge = "LIVE", .message = "OK", .pressed = Key::Activate});
+  CHECK(changed > 0);
+  CHECK(changed <= 5);
+}

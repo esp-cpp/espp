@@ -1,0 +1,52 @@
+LCARS
+=====
+
+Use ``espp::lcars::Display`` to give an instrument panel its own page order, colors,
+status and buttons. Choose typed IDs and actions, then pass the display a table of
+pages. The table and labels must outlive it. Check ``is_valid()`` before using
+``current()``. The smallest supported size is 192 × 128.
+
+With a :doc:`render2d` Raster, call ``draw()`` once per strip with a fixed snapshot.
+The callback receives the selected ID, a clipped canvas, the body bounds in absolute
+coordinates and the theme. With a RendererCanvas, draw once after ``begin()`` and
+check ``counts().left_out`` before rendering strips. To overlay controls on a camera
+or :doc:`render3d` picture, call ``draw_frame()`` after composing the body.
+
+Call ``press()`` for logical keys and ``tap()`` for touch. Supply the displayed
+status to both. Only an enabled action returns a request. The application decides
+how to handle it. To use physical navigation only, set ``navigation`` to false.
+
+On a computer, link ``espp::espp`` or use the Python bindings. The Python display
+copies the labels and uses strings for page IDs and actions. The frame is drawn
+with the same renderer as the page content.
+
+.. literalinclude:: ../../../python/lcars_example.py
+   :language: python
+   :start-at: from espp import
+
+.. toctree::
+   :maxdepth: 1
+
+   lcars_example
+   lcars_console_example
+
+API Reference
+-------------
+
+.. include-build-file:: inc/lcars.inc
+
+.. doxygenenum:: espp::lcars::Key
+
+.. doxygenenum:: espp::lcars::Visibility
+
+.. doxygenstruct:: espp::lcars::Theme
+   :members:
+
+.. doxygenstruct:: espp::lcars::Status
+   :members:
+
+.. doxygenstruct:: espp::lcars::Layout
+   :members:
+
+.. doxygenclass:: espp::lcars::Display
+   :members:

@@ -320,6 +320,7 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/plant/include
   ${ESPP_COMPONENTS}/png/include
   ${ESPP_COMPONENTS}/render2d/include
+  ${ESPP_COMPONENTS}/lcars/include
   ${ESPP_COMPONENTS}/render3d/include
   ${ESPP_COMPONENTS}/rtps/include
   ${ESPP_COMPONENTS}/rtsp/include
@@ -440,6 +441,7 @@ set(ESPP_PYTHON_SOURCES
   ${ESPP_PYTHON_BINDINGS_DIR}/odrive_native_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/planar_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/render2d_bindings.cpp
+  ${ESPP_PYTHON_BINDINGS_DIR}/lcars_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/render3d_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/rtps_bindings.cpp
   ${ESPP_PYTHON_BINDINGS_DIR}/socket_reactor_bindings.cpp
