@@ -13,7 +13,7 @@ using espp::detail::Checksum;
 
 namespace {
 constexpr int kMostPixels = 2048;   // each way
-constexpr size_t kMostCorners = 16; // (each takes 76 bytes of stack in render())
+constexpr size_t kMostCorners = 16; // (each takes 80 bytes of stack in render())
 /// How many steps there are from nothing to a color that covers what is behind it.
 constexpr uint32_t kFull = 32;
 /// How far from the edge of a shape the middle of a pixel is that has just so much of it that it is
@@ -845,16 +845,25 @@ bool Renderer::draw_corners(std::span<const Vector> corners, float radius, const
   constexpr float kMost = std::numeric_limits<float>::max();
   Vector low(kMost, kMost), high(-kMost, -kMost);
   float sum = radius;
-  const size_t count = corners.size();
-  for (size_t i = 0; i < count; i++) {
-    const Vector place = to_picture(frame.to_world(corners[i]));
+  size_t count = 0;
+  const auto is_one = [](const Vector &a, const Vector &b) {
+    return (a - b).magnitude_squared() < 1e-6f;
+  };
+  for (const Vector &corner : corners) {
+    const Vector place = to_picture(frame.to_world(corner));
     sum += place.x() + place.y();
-    places[i] = place;
+    // (two that are less than a thousandth of a pixel apart are one: an edge between them has no
+    // direction that is known, and there must be no gap in its place)
+    if (count > 0 && is_one(place, places[count - 1]))
+      continue;
+    places[count++] = place;
     low = Vector(std::min(low.x(), place.x()), std::min(low.y(), place.y()));
     high = Vector(std::max(high.x(), place.x()), std::max(high.y(), place.y()));
   }
   if (!std::isfinite(sum))
     return false;
+  if (count > 1 && is_one(places[count - 1], places[0]))
+    count--;
   const float round = radius * zoom_;
   Thing *const thing = put_shape(low, high, round, paint.opacity);
   if (thing == nullptr)
@@ -1353,7 +1362,7 @@ public:
     ESPP_RENDER2D_INLINE float at(float line, float slope) const { return x + (line - y) * slope; }
   };
   struct Edge {
-    float from_x, from_y, to_y, along_x, along_y, out_x, out_y, length;
+    float from_x, from_y, to_x, to_y, along_x, along_y, out_x, out_y, length;
     float place; ///< how far out it is from (0, 0)
     float slope; ///< to the right from one line to the next
     bool level;  ///< there are no sides then
@@ -1380,6 +1389,7 @@ public:
       Edge &edge = edges_[count_++];
       edge.from_x = from.x();
       edge.from_y = from.y();
+      edge.to_x = to.x();
       edge.to_y = to.y();
       edge.along_x = way.x() * inverse;
       edge.along_y = way.y() * inverse;
@@ -1524,7 +1534,10 @@ public:
       const float from = edge->from_y + edge->out_y * reach, to = edge->to_y + edge->out_y * reach;
       if (edge->level || y < std::min(from, to) || y > std::max(from, to))
         continue;
-      const float x = edge->from_x + edge->out_x * reach + (y - from) * edge->slope;
+      // (nor does one that is nearly level go beyond them)
+      const float x = edge->out_x * reach + std::clamp(edge->from_x + (y - from) * edge->slope,
+                                                       std::min(edge->from_x, edge->to_x),
+                                                       std::max(edge->from_x, edge->to_x));
       left = std::min(left, x);
       right = std::max(right, x);
     }
@@ -1811,10 +1824,11 @@ ESPP_RENDER2D_NOINLINE void Renderer::draw_part(const Shape &shape, const Thing 
       };
       while (x < end) {
         const uint32_t weight = weight_at(x);
-        // (as for a shape: along an edge it is the same for many)
+        // (as for a shape: along an edge it is the same for many. Not where the hole ends before
+        // all of a pixel is in it, as there is a hump then)
         const int rest = std::min(end - x, 256);
-        if (!on_ray && rest >= 16 && weight_at(x + rest - 1) == weight &&
-            weight_at(x + rest / 2) == weight) {
+        if (!on_ray && !(in_hole && shape.most < 1) && rest >= 16 &&
+            weight_at(x + rest - 1) == weight && weight_at(x + rest / 2) == weight) {
           if (weight > 0)
             fill(line + x, rest, color, weight);
           x += rest;

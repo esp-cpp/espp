@@ -25,7 +25,8 @@ namespace render2d {
  * Each call but polyline() and rounded() is one thing of Renderer::Config::max_things. What there
  * is no room for is left out: see Renderer::counts().
  *
- * Use screen-sized coordinates (signed 16-bit positions and extents), except for line().
+ * Use screen-sized coordinates (signed 16-bit positions and extents). A line may reach further, but
+ * one that reaches a million pixels beyond the picture is not drawn.
  *
  * With another camera than that of Renderer::begin() the coordinates are those of the world, such
  * as for a gauge that goes with what it belongs to. Text is always upright and as large as it is,
@@ -162,26 +163,42 @@ public:
       box(r, least, color, stroke);
       return;
     }
-    // One whose corners are all the same, and of it only the part round one of them, or next to two
-    const int half_width = r.width / 2, half_height = r.height / 2;
-    const auto part = [&](int x, int y, int width, int height, int corner) {
-      const RendererCanvas some = clipped({r.x + x, r.y + y, width, height});
-      some.box(r, corner, color, stroke);
+    // One whose corners are all the same, and of it only the part round one of them, or next to
+    // two. Where such parts meet they are cut at the same pixels, and nothing is cut off at the
+    // outside
+    const Vector cut = renderer_->to_picture(at(r.x + r.width / 2, r.y + r.height / 2));
+    const auto part = [&](int across, int down, int corner) {
+      const Vector way =
+          renderer_->to_picture(at(1024 * across, 1024 * down)) - renderer_->to_picture(at(0, 0));
+      const float some = 0.5f * std::max(std::abs(way.x()), std::abs(way.y()));
+      const auto side = [some](float to, float place, int &first, int &size) {
+        const int before = pixel(place) - first;
+        if (to < -some) {
+          size = std::min(size, before);
+        } else if (to > some && before > 0) {
+          first += before;
+          size -= before;
+        }
+      };
+      RendererCanvas canvas = *this;
+      side(way.x(), cut.x(), canvas.bounds_.x, canvas.bounds_.width);
+      side(way.y(), cut.y(), canvas.bounds_.y, canvas.bounds_.height);
+      canvas.box(r, corner, color, stroke);
     };
-    const auto row = [&](int y, int height, int left, int right) {
+    const auto row = [&](int down, int left, int right) {
       if (left == right) {
-        part(0, y, r.width, height, left);
+        part(0, down, left);
         return;
       }
-      part(0, y, half_width, height, left);
-      part(half_width, y, r.width - half_width, height, right);
+      part(-1, down, left);
+      part(1, down, right);
     };
     if (left_top == left_bottom && right_top == right_bottom) {
-      row(0, r.height, left_top, right_top);
+      row(0, left_top, right_top);
       return;
     }
-    row(0, half_height, left_top, right_top);
-    row(half_height, r.height - half_height, left_bottom, right_bottom);
+    row(-1, left_top, right_top);
+    row(1, left_bottom, right_bottom);
   }
   /// @brief Fill a rectangle with a vertical RGB565 gradient.
   /// @param r Destination rectangle.
@@ -195,6 +212,12 @@ private:
   static Vector at(int x, int y) { return Vector(static_cast<float>(x), static_cast<float>(y)); }
   static Vector middle(int x, int y) { return at(x, y) + Vector(0.5f, 0.5f); }
   Paint paint(uint16_t color) const { return {.color = color, .opacity = opacity_}; }
+
+  /// The first pixel after a place between two of them, or the nearest such one.
+  static int pixel(float place) {
+    constexpr float kMost = 1e6f;
+    return static_cast<int>(std::lround(std::clamp(place, -kMost, kMost)));
+  }
 
   /// Draw only there, and leave the renderer as it was.
   void inside(const Rect &area, const auto &draw) const {
@@ -235,10 +258,6 @@ private:
       low = Vector(std::min(low.x(), corner.x()), std::min(low.y(), corner.y()));
       high = Vector(std::max(high.x(), corner.x()), std::max(high.y(), corner.y()));
     }
-    const auto pixel = [](float place) {
-      constexpr float kMost = 1e6f;
-      return static_cast<int>(std::lround(std::clamp(place, -kMost, kMost)));
-    };
     const int x = pixel(low.x()), y = pixel(low.y());
     return {.x = x, .y = y, .width = pixel(high.x()) - x, .height = pixel(high.y()) - y};
   }

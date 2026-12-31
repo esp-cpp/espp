@@ -222,6 +222,40 @@ TEST_CASE("an outline has no gap where a line of pixels goes right through a cor
   }
 }
 
+TEST_CASE("details of outlines that a random one hardly ever has") {
+  const auto row = [](const auto &shape, const Frame &frame, float outline, int width, int y) {
+    const Picture picture = draw({.width = width, .height = 300, .strip_height = 20},
+                                 [&](Renderer &r) { r.draw(shape, frame, {.outline = outline}); });
+    std::vector<int> found;
+    for (int x = 0; x < width; x++)
+      found.push_back(white(picture.at(x, y)));
+    return found;
+  };
+  SUBCASE("a side that is nearly level, right on the middle of a line") {
+    const collision::Box2<float> box{.half = Vector(3.5f, 32), .radius = 2.5f};
+    const auto found = row(box, frame_at(22, 224, -3.48869435e-06f), 1.5f, 40, 256);
+    const auto level = row(box, frame_at(22, 224.0001f), 1.5f, 40, 256);
+    for (size_t x = 0; x < found.size(); x++)
+      CHECK(std::abs(found[x] - level[x]) <= 1);
+  }
+  SUBCASE("two corners that are nearly the same, on both sides of the middle of a line") {
+    const std::vector<Vector> points{Vector(5, -20), Vector(5, 30), Vector(40, 4.4998f),
+                                     Vector(40, 4.5002f)},
+        three{Vector(5, -20), Vector(5, 30), Vector(40, 4.5f)};
+    CHECK(row(collision::Hull2<float>{.points = points}, {}, 0.5f, 60, 4) ==
+          row(collision::Hull2<float>{.points = three}, {}, 0.5f, 60, 4));
+  }
+  SUBCASE("a line that is thinner than a pixel, and has an outline") {
+    const collision::Capsule2<float> line{.from = Vector(5.00001431f, 13.4999971f),
+                                          .to = Vector(50.9151764f, 15.4999886f),
+                                          .radius = 0.3f};
+    const auto found = row(line, {}, 0.12f, 60, 13);
+    CHECK(found[6] > 9); // (it goes away from the middle of this line little by little)
+    CHECK(found[15] < found[8]);
+    CHECK(found[30] == 0);
+  }
+}
+
 namespace {
 /// How much of a pixel is in a ring, from many places in it.
 double covered(const Arc &arc, double x, double y) {
@@ -1148,6 +1182,29 @@ TEST_CASE("corners that are not the same, with a camera") {
       CHECK(most == 16);
       CHECK(less > 0);
       CHECK(more > less);
+    }
+    // also between two pixels, where its rim has a part of some beyond it
+    for (const float angle : {0.0f, render2d::kTau / 4, render2d::kTau / 2}) {
+      const Camera camera{
+          .at = Vector(31, 32), .on = Vector(32.5f, 32.5f), .zoom = zoom, .angle = angle};
+      const auto shifted = [&](const render2d::Radii &corners) {
+        Renderer renderer(kBoth);
+        renderer.begin(camera);
+        RendererCanvas(renderer, 0.5f).rounded({11, 21, 41, 23}, corners, 0xffff, 2);
+        return picture_of(renderer);
+      };
+      const Picture same = shifted({7, 7, 7, 7}), other = shifted({7, 7, 7, 6});
+      const Point corner = to_picture(camera, {11, 44});
+      int differ = 0, elsewhere = 0;
+      for (int y = 0; y < kSize; y++)
+        for (int x = 0; x < kSize; x++)
+          if (std::abs(white(same.at(x, y)) - white(other.at(x, y))) > 1) {
+            differ++;
+            elsewhere += std::hypot(x + 0.5 - corner.x, y + 0.5 - corner.y) > 9 * zoom ? 1 : 0;
+          }
+      CAPTURE(angle);
+      CHECK(differ > 0);
+      CHECK(elsewhere == 0);
     }
     // and turned all of them are as the smallest one
     CHECK(seen(0.3f, zoom, draw_it({12, 5, 6, 8})) == seen(0.3f, zoom, draw_it({5, 5, 5, 5})));
