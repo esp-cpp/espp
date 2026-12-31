@@ -126,18 +126,14 @@ TEST_CASE_FIXTURE(RasterFixture, "Distant endpoints are clipped before walking t
   CHECK(std::count(image.begin(), image.end(), 3) == 64);
 }
 
-TEST_CASE("A gradient visits only its strip and does not copy the callback") {
+TEST_CASE("Gradients and fills visit only their strip with a move-only callback") {
   struct Sink {
     int &calls;
-    int &copies;
-    Sink(int &n, int &c)
-        : calls(n)
-        , copies(c) {}
-    Sink(const Sink &other)
-        : calls(other.calls)
-        , copies(other.copies) {
-      ++copies;
-    }
+    explicit Sink(int &n)
+        : calls(n) {}
+    Sink(Sink &&) = default;
+    Sink(const Sink &) = delete;
+
     void operator()(int x, int row, int count, uint16_t) const {
       CHECK(x == 0);
       CHECK(row == 80 + calls);
@@ -145,13 +141,9 @@ TEST_CASE("A gradient visits only its strip and does not copy the callback") {
       ++calls;
     }
   };
-  int calls = 0, copies = 0;
-  espp::render2d::Raster c(espp::render2d::Rect{0, 80, 320, 8}, Sink(calls, copies));
-  copies = 0;
-  c.gradient({0, 0, 320, 176}, 0, 0xffff);
+  int calls = 0;
+  espp::render2d::Raster c(espp::render2d::Rect{0, 80, 320, 8}, Sink(calls));
+  SUBCASE("Gradient") { c.gradient({0, 0, 320, 176}, 0, 0xffff); }
+  SUBCASE("Fill") { c.fill({-10, 0, 400, 176}, 2); }
   CHECK(calls == 8);
-  calls = 0;
-  c.fill({-10, 0, 400, 176}, 2);
-  CHECK(calls == 8);
-  CHECK(copies == 0);
 }
