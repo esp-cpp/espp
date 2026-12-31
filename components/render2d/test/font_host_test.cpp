@@ -331,7 +331,7 @@ TEST_CASE("the fonts that are built in") {
     CHECK(std::is_sorted(font->more.begin(), font->more.end()));
     size_t next = 0;
     for (size_t i = 0; i < font->glyphs.size(); i++) {
-      const char32_t code = i < in_a_row ? U' ' + i : font->more[i - in_a_row];
+      const auto code = static_cast<char32_t>(i < in_a_row ? ' ' + i : font->more[i - in_a_row]);
       CAPTURE(static_cast<uint32_t>(code));
       const Font::Letter letter = font->letter(code);
       CHECK(font->glyphs[i].start == next); // one after the other, and none is left over
