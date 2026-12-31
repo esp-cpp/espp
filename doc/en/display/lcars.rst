@@ -47,6 +47,3 @@ API Reference
 
 .. doxygenstruct:: espp::lcars::Layout
    :members:
-
-.. doxygenclass:: espp::lcars::Display
-   :members:
