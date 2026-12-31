@@ -130,6 +130,21 @@ TEST_CASE_FIXTURE(RasterFixture, "The needle tip rounds to the nearest pixel") {
   CHECK(image[38 * 64 + 38] == 9);
 }
 
+TEST_CASE_FIXTURE(RasterFixture, "The leading edge of a sweep is unbroken from the center") {
+  for (int radius : {6, 12, 31})
+    for (int step = 0; step < 32; ++step) {
+      const float angle = step * kTau / 32 + .05f;
+      image.fill(0);
+      Radar{.center = {32, 32}, .radius = radius}.draw(surface(image), angle, colors);
+      Image edge{};
+      Needle{.pivot = {32, 32}, .length = radius}.draw(surface(edge), angle, 1);
+      int missing = 0;
+      for (size_t i = 0; i < edge.size(); ++i)
+        missing += edge[i] && image[i] != colors.highlight;
+      REQUIRE(missing == 0);
+    }
+}
+
 TEST_CASE("The outer half of each radar sweep is solid at multiple radii") {
   for (int radius : {46, 110, 160}) {
     const int side = 2 * radius + 1;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <numbers>
@@ -112,6 +113,85 @@ TEST_CASE_FIXTURE(RasterFixture, "Clipped lines keep the rounding of a full Bres
       }
     }
     REQUIRE(image == expected);
+  }
+}
+
+TEST_CASE_FIXTURE(RasterFixture, "Sectors match a test of every pixel's angle") {
+  std::mt19937 rng(31);
+  auto between = [&](int low, int high) {
+    return low + static_cast<int>(rng() % static_cast<unsigned>(high - low + 1));
+  };
+  for (int i = 0; i < 600; ++i) {
+    const int x = between(-10, 74), y = between(-10, 74);
+    const int radius = between(0, 40), thickness = between(1, 30);
+    // Every third pair of rays lies on an axis or a diagonal, where rounding matters most.
+    const float start = i % 3 ? between(-900, 900) * .01f : between(-8, 8) * kTau / 8;
+    const float sweep = i % 3 ? between(-620, 620) * .01f : between(-7, 7) * kTau / 8;
+    if (sweep == 0)
+      continue;
+    image.fill(0);
+    for (int row = 0; row < 64; row += 8)
+      surface(image, row, 8).arc(x, y, radius, start, sweep, 9, thickness);
+    const double first = sweep < 0 ? double{start} + sweep : double{start};
+    const int outer = radius + thickness - 1;
+    int wrong = 0;
+    for (int row = 0; row < 64; ++row)
+      for (int column = 0; column < 64; ++column) {
+        const int dx = column - x, dy = row - y, squared = dx * dx + dy * dy;
+        bool expected =
+            squared <= outer * (outer + 1) && (!radius || squared > radius * (radius - 1));
+        if (expected && squared) {
+          double turned = std::remainder(std::atan2(double(dy), double(dx)) - first, double{kTau});
+          if (turned < 0)
+            turned += kTau;
+          const double length = std::abs(double{sweep});
+          // A pixel on a ray may go either way.
+          if (turned < 1e-3 || turned > kTau - 1e-3 || std::abs(turned - length) < 1e-3)
+            continue;
+          expected = turned < length;
+        }
+        wrong += expected != (image[row * 64 + column] == 9);
+      }
+    REQUIRE(wrong == 0);
+  }
+}
+
+TEST_CASE_FIXTURE(RasterFixture, "Rounded fills and borders match a test of every pixel") {
+  std::mt19937 rng(32);
+  auto between = [&](int low, int high) {
+    return low + static_cast<int>(rng() % static_cast<unsigned>(high - low + 1));
+  };
+  for (int i = 0; i < 600; ++i) {
+    const espp::render2d::Rect r{between(-20, 50), between(-20, 50), between(1, 60),
+                                 between(1, 60)};
+    const espp::render2d::Radii corners{between(-2, 32), between(-2, 32), between(-2, 32),
+                                        between(-2, 32)};
+    const int stroke = i % 2 ? between(1, 12) : 0;
+    image.fill(0);
+    for (int row = 0; row < 64; row += 8)
+      surface(image, row, 8).rounded(r, corners, 9, stroke);
+    // Inside a rectangle that is smaller by the inset, whose corners keep their centers
+    auto inside = [&](int x, int y, int inset) {
+      const int dx = std::min(x, r.width - 1 - x), dy = std::min(y, r.height - 1 - y);
+      const bool left = x < r.width / 2, top = y < r.height / 2;
+      const int radius = std::clamp(top ? (left ? corners.top_left : corners.top_right)
+                                        : (left ? corners.bottom_left : corners.bottom_right),
+                                    0, std::min(r.width, r.height) / 2);
+      if (dx < inset || dy < inset)
+        return false;
+      if (dx >= radius || dy >= radius)
+        return true;
+      return std::hypot(radius - dx - .5, radius - dy - .5) <= radius - inset;
+    };
+    int wrong = 0;
+    for (int row = 0; row < 64; ++row)
+      for (int column = 0; column < 64; ++column) {
+        const int x = column - r.x, y = row - r.y;
+        const bool expected = x >= 0 && y >= 0 && x < r.width && y < r.height && inside(x, y, 0) &&
+                              (!stroke || !inside(x, y, stroke));
+        wrong += expected != (image[row * 64 + column] == 9);
+      }
+    REQUIRE(wrong == 0);
   }
 }
 

@@ -269,30 +269,59 @@ public:
     }
     const float a = full ? 0 : std::cos(start), b = full ? 0 : std::sin(start);
     const float u = full ? 0 : std::cos(start + sweep), v = full ? 0 : std::sin(start + sweep);
+    // A row crosses each ray at most once. Find the crossings instead of testing every pixel.
+    const auto after = [&](int dx, int dy) { return a * dy - b * dx >= -0.0001f; };
+    const auto before = [&](int dx, int dy) { return dx * v - dy * u >= -0.0001f; };
+    // The first column of [first, last) that is on the other side than the first one, or last. The
+    // limits hold even if the compiler rounds the same test differently in another place.
+    const auto change = [](int first, int last, float guess, const auto &is) {
+      if (first >= last)
+        return last;
+      const bool side = is(first);
+      if (is(last - 1) == side)
+        return last;
+      int at = static_cast<int>(
+          std::clamp(guess, static_cast<float>(first + 1), static_cast<float>(last - 1)));
+      while (at < last && is(at) == side)
+        ++at;
+      while (at > first + 1 && is(at - 1) != side)
+        --at;
+      return at;
+    };
     for (int row = area.y; row < area.y + area.height; ++row) {
-      int dy = row - y;
+      const int dy = row - y;
       // For integer d², d < r+0.5 is equivalent to d² <= r*(r+1).
-      int hi = static_cast<int>(std::sqrt(static_cast<float>(outer * (outer + 1) - dy * dy)));
-      int hole = radius * (radius - 1) - dy * dy;
-      int lo = radius && hole >= 0 ? static_cast<int>(std::sqrt(static_cast<float>(hole))) + 1 : 0;
-      auto run = [&](int left, int right) {
-        const int first = std::max(x + left, area.x);
-        const int last = std::min(x + right + 1, area.x + area.width);
+      const int hi = static_cast<int>(std::sqrt(static_cast<float>(outer * (outer + 1) - dy * dy)));
+      const int hole = radius * (radius - 1) - dy * dy;
+      const int lo =
+          radius && hole >= 0 ? static_cast<int>(std::sqrt(static_cast<float>(hole))) + 1 : 0;
+      const auto run = [&](int left, int right) {
+        const int first = std::max(left, area.x - x);
+        const int last = std::min(right + 1, area.x + area.width - x);
         if (first >= last)
           return;
         if (full) {
-          plot_(first, row, last - first, color);
+          plot_(x + first, row, last - first, color);
           return;
         }
-        runs(first, last, row, color, [&](int column) {
-          const int dx = column - x;
-          const bool after = a * dy - b * dx >= -0.0001f;
-          const bool before = dx * v - dy * u >= -0.0001f;
+        const int cuts[] = {
+            change(first, last, b != 0 ? a * dy / b : 0.f, [&](int dx) { return after(dx, dy); }),
+            change(first, last, v != 0 ? u * dy / v : 0.f, [&](int dx) { return before(dx, dy); })};
+        int from = first;
+        for (const int to : {std::min(cuts[0], cuts[1]), std::max(cuts[0], cuts[1]), last}) {
+          if (from >= to)
+            continue;
           // Near zero both half-plane tolerances can admit the opposite ray.
-          if (sweep < .001f && a * dx + b * dy < 0)
-            return false;
-          return sweep <= pi ? after && before : after || before;
-        });
+          const bool in = sweep <= pi ? after(from, dy) && before(from, dy)
+                                      : after(from, dy) || before(from, dy);
+          if (in && sweep >= .001f) {
+            plot_(x + from, row, to - from, color);
+          } else if (in) {
+            runs(x + from, x + to, row, color,
+                 [&](int column) { return a * (column - x) + b * dy >= 0; });
+          }
+          from = to;
+        }
       };
       if (lo)
         run(-hi, -lo);
@@ -308,23 +337,42 @@ public:
   void rounded(const Rect &r, const Radii &corners, uint16_t color, int stroke = 0) const {
     if (r.width <= 0 || r.height <= 0 || stroke < 0)
       return;
-    auto inside = [&](int x, int y, int inset) {
-      int dx = std::min(x, r.width - 1 - x), dy = std::min(y, r.height - 1 - y);
-      if (std::min(dx, dy) < inset)
-        return false;
-      int rad = y < r.height / 2 ? (x < r.width / 2 ? corners.top_left : corners.top_right)
-                                 : (x < r.width / 2 ? corners.bottom_left : corners.bottom_right);
-      rad = std::clamp(rad, 0, std::min(r.width, r.height) / 2);
-      if (dx >= rad || dy >= rad)
-        return true;
-      float a = rad - dx - .5f, b = rad - dy - .5f;
-      return a * a + b * b <= (rad - inset) * (rad - inset);
-    };
+    const int most = std::min(r.width, r.height) / 2;
     const auto b = intersection(r);
-    for (int y = b.y; y < b.y + b.height; ++y)
-      runs(b.x, b.x + b.width, y, color, [&](int x) {
-        return inside(x - r.x, y - r.y, 0) && (!stroke || !inside(x - r.x, y - r.y, stroke));
-      });
+    for (int y = b.y; y < b.y + b.height; ++y) {
+      const int above = y - r.y, below = r.height - 1 - above;
+      const int dy = std::min(above, below);
+      // Columns to skip at one side of a rectangle that is smaller by the inset. Only rows next to
+      // a corner need a search.
+      const auto margin = [&](int corner, int inset) {
+        const int rad = std::clamp(corner, 0, most);
+        int dx = inset;
+        if (dy < rad) {
+          const float up = rad - dy - .5f,
+                      reach = static_cast<float>((rad - inset) * (rad - inset));
+          while (dx < rad && (rad - dx - .5f) * (rad - dx - .5f) + up * up > reach)
+            ++dx;
+        }
+        return dx;
+      };
+      const bool top = above < r.height / 2;
+      const int left = top ? corners.top_left : corners.bottom_left;
+      const int right = top ? corners.top_right : corners.bottom_right;
+      const auto run = [&](int from, int to) {
+        from = std::max(from, b.x);
+        to = std::min(to, b.x + b.width);
+        if (from < to)
+          plot_(from, y, to - from, color);
+      };
+      const int from = r.x + margin(left, 0), to = r.x + r.width - margin(right, 0);
+      const int hole = r.x + margin(left, stroke), end = r.x + r.width - margin(right, stroke);
+      if (!stroke || dy < stroke || hole >= end) {
+        run(from, to);
+      } else {
+        run(from, hole);
+        run(end, to);
+      }
+    }
   }
 
   /// @brief Fill a rectangle with a vertical RGB565 gradient.

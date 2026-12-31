@@ -60,6 +60,7 @@ struct Radar {
     canvas.arc(x, y, 0, angle - .510f, .238f, theme.muted, radius + 1);
     canvas.arc(x, y, 0, angle - .272f, .238f, theme.accent, radius + 1);
     canvas.arc(x, y, 0, angle - .034f, .034f, theme.highlight, radius + 1);
+    Needle{.pivot = center, .length = radius}.draw(canvas, angle, theme.highlight);
     for (auto p : contacts)
       if (std::hypot(static_cast<float>(p.x) - x, static_cast<float>(p.y) - y) <= radius)
         canvas.fill({p.x - 1, p.y - 1, 3, 3}, theme.highlight);
