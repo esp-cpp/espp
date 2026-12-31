@@ -224,7 +224,6 @@ std::optional<Data> below(const render2d::Renderer &renderer, const std::optiona
 
 /// A strip as a microcontroller has it in its memory: the low byte first.
 py::bytes render(Renderer &r, size_t strip, const std::optional<py::buffer> &over) {
-  r.shown();
   render2d::Renderer &renderer = r.renderer;
   if (strip >= renderer.strips())
     throw py::index_error(fmt::format("there are {} strips", renderer.strips()));
@@ -235,6 +234,7 @@ py::bytes render(Renderer &r, size_t strip, const std::optional<py::buffer> &ove
       pixels[i] = static_cast<uint16_t>(bytes[2 * i] | bytes[2 * i + 1] << 8);
   }
   auto made = espp::py_detail::empty_bytes(2 * pixels.size());
+  r.shown(); // (what is below may have been made by python, which can draw meanwhile)
   renderer.render(strip, pixels);
   uint8_t *at = espp::py_detail::writable(made);
   for (const uint16_t pixel : pixels) {
@@ -246,7 +246,6 @@ py::bytes render(Renderer &r, size_t strip, const std::optional<py::buffer> &ove
 
 /// All of it, with a byte for each color.
 py::bytes picture_of(Renderer &r, const std::optional<py::buffer> &over) {
-  r.shown();
   render2d::Renderer &renderer = r.renderer;
   const size_t size = 3 * static_cast<size_t>(renderer.config().width) *
                       static_cast<size_t>(renderer.config().height);
@@ -255,6 +254,7 @@ py::bytes picture_of(Renderer &r, const std::optional<py::buffer> &over) {
   auto made = espp::py_detail::empty_bytes(size);
   uint8_t *at = espp::py_detail::writable(made);
   std::vector<uint16_t> buffer(renderer.strip_pixels());
+  r.shown();
   for (size_t strip = 0; strip < renderer.strips(); strip++) {
     const auto pixels = std::span(buffer).first(pixels_in(renderer, strip));
     for (uint16_t &pixel : pixels) {

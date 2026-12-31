@@ -1313,8 +1313,8 @@ bool Renderer::render(size_t strip, std::span<uint16_t> pixels, std::span<uint16
   if (foggy_) // (what can be seen through gets its own fog: see draw_over())
     put_fog(clearer_.data(), fog_.color, depths.data(), pixels.data(), count, false);
   // (Shadows come first. If there are any the depths are made ready in all strips, so that what
-  // comes after them is the same however high those are)
-  if (batches_used_ > covering_ && batches_[order_[covering_]].kind == Batch::Kind::Shadow)
+  // comes after them is the same however high those are. That is in sum_of() as well)
+  if (shadows_)
     make_ready_for_shadows(depths.data(), count);
   draw_all(covering_, batches_used_);
   if (config_.swap_bytes)

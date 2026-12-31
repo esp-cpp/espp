@@ -896,7 +896,7 @@ def tetra(size):
                          [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3])
 
 
-lazy = render3d.Renderer(64, 64, strip_height=16)
+lazy = render3d.Renderer(64, 64, strip_height=16, background=0x7bef) # (not black, for the shadows)
 eye = render3d.Camera((0, 0, 5), (0, 0, 0))
 thing, small_one = tetra(1), tetra(0.3)
 paint = render3d.Texture(2, 2, four)
@@ -921,17 +921,29 @@ check(show(0.2, small_one, texture=paint) != [], "a texture")
 check(show(0.2, small_one, texture=paint) == [], "the same texture")
 lazy.forget()
 check(show(0.2, small_one, texture=paint) == [0, 1, 2, 3], "all of it when that is forgotten")
-# (each of these is gone when the next picture begins, and so the next one may be where it was)
-for what, draw in (("mesh", lambda i: lazy.draw(tetra(1 + 0.1 * (i % 2)))),
+# (each of these is gone when the next picture begins, and so the next one may be where it was. They are
+# all as large, and mirrored, so that nothing but the pixels tells them apart)
+def mirrored(i):
+    x = 1 if i % 2 else -1
+    return render3d.Mesh([(-x, 0, -1), (x, 0, -1), (x, 0, 1)], [0, 1, 2])
+
+
+for what, draw in (("mesh", lambda i: lazy.draw(mirrored(i), lit=False, two_sided=True)),
                    ("texture", lambda i: lazy.draw(thing, texture=render3d.Texture(1, 1, bytes((255 * (i % 2), 90, 90, 255))))),
-                   ("mesh of a shadow", lambda i: lazy.draw_shadow(tetra(1 + 0.1 * (i % 2)), on=(0, -1.5, 0)))):
-    missed = 0
-    for i in range(200):
-        lazy.begin(render3d.Camera((0, 2, 5), (0, 0, 0)))
-        draw(i)
-        missed += changed(lazy) == []
-        lazy.picture()
-    check(missed == 0, f"a {what} in the place of another one: missed {missed} times")
+                   ("mesh of a shadow", lambda i: lazy.draw_shadow(mirrored(i), on=(0, -1.5, 0), two_sided=True))):
+    for one_by_one in (False, True):
+        missed = differ = 0
+        before = None
+        for i in range(200):
+            lazy.begin(render3d.Camera((0, 2, 5), (0, 0, 0)), light=(0, 1, 0.3))
+            draw(i)
+            says = changed(lazy) != []
+            now = b"".join(lazy.render(strip) for strip in range(lazy.strips)) if one_by_one else lazy.picture()
+            differ += now != before
+            missed += now != before and not says
+            before = now
+        check(differ == 200, f"a {what} in the place of another one: {differ} of 200 pictures were others")
+        check(missed == 0, f"a {what} in the place of another one: missed {missed} times (strips: {one_by_one})")
 rockets = [rocket, rocket]
 for i, model in enumerate(rockets):
     lazy.begin(eye)

@@ -3721,6 +3721,46 @@ TEST_CASE("what is only told apart when it is asked") {
   none.begin({});
 }
 
+TEST_CASE("something that is as far away as a number can be, before a shadow and after it") {
+  // Shadows come before all else that can be seen through, for which they change the depths a
+  // little: not only in their own strips. There is one below, and glass that all but touches what
+  // is behind it above. What says that it is so far away is sorted before the shadow
+  const Renderer::Config config{
+      .width = 64, .height = 64, .strip_height = 8, .background = uint16_t{0x1234}};
+  const std::array<Vertex, 4> corners{Vertex{.position = V(-1, -1, 0)},
+                                      {.position = V(1, -1, 0)},
+                                      {.position = V(1, 1, 0)},
+                                      {.position = V(-1, 1, 0)}};
+  const std::array<uint16_t, 6> triangles{0, 1, 2, 0, 2, 3};
+  const Mesh sheet{.vertices = corners, .triangles = triangles, .radius = 2};
+  Mesh far_off = sheet;
+  far_off.center = V(0, 0, -std::numeric_limits<float>::max());
+  far_off.radius = std::numeric_limits<float>::max();
+  const Material plain{.color = 0xffff, .lit = false, .two_sided = true};
+  Material glass = plain;
+  glass.color = 0xf800;
+  glass.blend = Blend::Mix;
+  glass.opacity = 0.5f;
+  Material nothing = glass;
+  nothing.opacity = 0;
+  const auto turn = Quaternion<float>::from_axis_angle(V(1, 0.3f, 0), 0.6f);
+  Scene scene{.camera = Camera::looking(V(0, 0, 5), V(0, 0, 0)),
+              .light = {.direction = V(0, 0, 1)}};
+  scene.things = {
+      {.mesh = sheet, .frame = Frame::from(V(0, 1.2f, 0), turn), .material = plain},
+      {.mesh = sheet, .frame = Frame::from(V(0, 1.2f, 0.001f), turn), .material = glass},
+      {.mesh = sheet, .frame = {.origin = V(0, -1.5f, 0)}, .material = nothing, .throws = true},
+      {.mesh = far_off, .frame = {.origin = V(0, -1.5f, 0)}, .material = glass}};
+  scene.shadows = {{.on = V(0, 0, -0.5f), .normal = V(0, 0, 1), .two_sided = true}};
+  Renderer renderer(config);
+  Lazy lazy(renderer);
+  for (int i = 0; i < 4; i++) {
+    lazy.show(scene);
+    CHECK(differing(lazy.shown, draw(scene, config).pixels) == 0);
+    std::swap(scene.things[2], scene.things[3]);
+  }
+}
+
 TEST_CASE("the display's byte order, and a picture that is drawn on") {
   const Room room(3);
   Scene scene = room.scene;
