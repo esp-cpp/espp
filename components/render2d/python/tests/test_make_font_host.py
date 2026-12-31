@@ -7,7 +7,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
+import unittest.mock
 import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -27,6 +29,24 @@ def numbers(text, name):
     """The numbers of an array in a header."""
     body = re.search(rf"{name}{{+\n(.*?)\n}}", text, re.S).group(1)
     return [int(word, 0) for word in re.findall(r"0x[0-9a-f]+|-?\d+", re.sub(r"//.*", "", body))]
+
+
+def trimmed(rows):
+    """Without the empty columns at both sides."""
+    columns = [i for i in range(len(rows[0])) if any(row[i] for row in rows)]
+    return [row[columns[0] : columns[-1] + 1] for row in rows]
+
+
+# All letters with an accent that it has
+ACCENTS = "".join(
+    letter for letter in map(chr, range(0xC0, 0x180))
+    if len(parts := unicodedata.normalize("NFD", letter)) == 2 and parts[0] in make_font.STROKES
+    and parts[1] in make_font.MARKS and (parts[1] == "\u0327" or parts[0] not in "bdfhklt"))
+
+
+def ink_of(glyph):
+    """Which of its pixels are seen without smooth edges, with 2 bits and with 1."""
+    return [[part >= 2 for part in row] for row in glyph.rows]
 
 
 def areas(ink, of_ink, least=1):
@@ -89,9 +109,8 @@ class MakeFont(unittest.TestCase):
                         self.assertEqual(found, row, glyph.letter)
 
     def test_all_letters_of_any_size_are_in_their_place(self):
-        accents = "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿČčĎŇňŘřŠšŽžŞş"
-        letters = "".join(sorted(set(make_font.STROKES) | set(accents)))
-        for height in (10, 13, 17, 24, 41):
+        letters = "".join(sorted(set(make_font.STROKES) | set(ACCENTS)))
+        for height in (12, 13, 17, 24, 41):
             weight = make_font.weight_for(height)
             for glyph in make_font.make(letters, height, weight, 2):
                 with self.subTest(height=height, letter=glyph.letter):
@@ -111,27 +130,60 @@ class MakeFont(unittest.TestCase):
 
     def test_letters_keep_their_shape_at_any_size(self):
         """A dot does not touch what it stands over, and openings do not close."""
-        two, three = 'ij!?:;="\u00b1\u00e9\u00e8\u00ea\u00f1\u00e5\u00c5\u0161\u0160', "\u00e4\u00f6\u00fc\u00c4\u00d6\u00dc\u00f7"
-        parts = {**dict.fromkeys(two, 2), **dict.fromkeys(three, 3)}
+        parts = {**dict.fromkeys('ij!?:;="\u00a1\u00bf\u00b1', 2), "\u00f7": 3}
         holes = {**dict.fromkeys("ADOPQRabdegopq0469", 1), **dict.fromkeys("B8", 2)}
-        letters = set(make_font.ASCII) - set(" %") | set("\u00b0\u03a9" + two + three)
-        for height in (*range(10, 26), 27, 28, 32, 33, 39, 40, 48, 63, 64, 100):
-            for bits in (1, 2):
-                seen = {}
-                for glyph in make_font.make(letters, height, make_font.weight_for(height), bits)[1:]:
-                    ink = [[2 * part >= 1 << bits for part in row] for row in glyph.rows]
-                    with self.subTest(height=height, bits=bits, letter=glyph.letter):
-                        self.assertEqual(areas(ink, True), parts.get(glyph.letter, 1), "parts")
-                        if height >= 18 and glyph.letter in make_font.ASCII and glyph.letter not in "#$&@":
-                            # (three pixels can be at the tip of a wedge, as in a K)
-                            self.assertEqual(areas(ink, False, 4) - 1, holes.get(glyph.letter, 0), "holes")
-                        alike = seen.setdefault((glyph.top, str(glyph.rows)), glyph.letter)
-                        self.assertIn(alike, (glyph.letter, "0"))  # (an O can be like a 0)
+        letters = set(make_font.ASCII) - set(" %") | set("\u00b0\u03a9") | set(parts)
+        for height in (*range(12, 26), 27, 28, 32, 33, 39, 40, 48, 63, 64, 100):
+            for glyph in make_font.make(letters, height, make_font.weight_for(height), 2)[1:]:
+                ink = ink_of(glyph)
+                with self.subTest(height=height, letter=glyph.letter):
+                    self.assertEqual(areas(ink, True), parts.get(glyph.letter, 1), "parts")
+                    if height >= 14 and glyph.letter in make_font.ASCII and glyph.letter not in "#$&@":
+                        # (three pixels can be at the tip of a wedge, as in a K)
+                        self.assertEqual(areas(ink, False, 4) - 1, holes.get(glyph.letter, 0), "holes")
+
+    def test_no_two_letters_are_alike(self):
+        letters = set(make_font.ASCII + make_font.MORE + ACCENTS + "\u00a1\u00bf\u00df\u20ac")
+        for height in (*range(12, 22), 24, 32):
+            seen = {}
+            for glyph in make_font.make(letters, height, make_font.weight_for(height), 2):
+                other = seen.setdefault((glyph.top, str(ink_of(glyph))), glyph.letter)
+                if height > 12 or other not in "\u00cf\u0128":  # (there is no room for a larger I)
+                    self.assertEqual(other, glyph.letter, f"height {height}")
+
+    def test_accents_are_where_they_belong(self):
+        for height in (12, 13, 16, 17, 24, 41, 100):
+            scale = height / (make_font.ABOVE + make_font.BELOW)
+            weight = make_font.weight_for(height)
+            glyphs = {glyph.letter: glyph for glyph in make_font.make(ACCENTS + make_font.ASCII, height,
+                                                                      weight, 4)}
+            for letter in ACCENTS:
+                base, mark = unicodedata.normalize("NFD", letter)
+                with self.subTest(height=height, letter=letter):
+                    mine, plain = glyphs[letter], glyphs[base]
+                    bottom = mine.top + len(mine.rows)
+                    if mark == "\u0327":  # (it is under the letter)
+                        self.assertEqual(mine.top, plain.top)
+                        self.assertGreater(bottom, plain.top + len(plain.rows) - (base == "g"))
+                        continue
+                    self.assertEqual(bottom, plain.top + len(plain.rows))
+                    # what is over it, a line without anything, and the letter
+                    empty = next(i for i, row in enumerate(mine.rows) if not any(row))
+                    self.assertGreaterEqual(empty, 1 if height == 12 else 2)
+                    self.assertGreaterEqual(empty, 1.2 * scale)
+                    if base in make_font.ASCII.lower() and base not in "ij":
+                        body = [row for row in mine.rows if any(row)][-len(plain.rows):]
+                        self.assertEqual([[part for part in row] for row in trimmed(body)], plain.rows)
+                    middle = [sum(sum(row[i] for row in rows) * i for i in range(len(rows[0])))
+                              / sum(map(sum, rows)) for rows in (mine.rows[:empty], mine.rows[empty:])]
+                    if base.lower() in "aoucnswxyz":  # (which are about as heavy on both sides)
+                        self.assertLess(abs(middle[0] - middle[1]), 1.6 * scale + 1)
 
     def test_a_header_has_only_numbers_that_fit(self):
         most = {"start": 2**32, "advance": 256, "left": 128, "top": 2**15, "width": 256, "height": 256}
         for weight in ("0.75", "25"):
-            done = run("--height", "200", "--weight", weight, "--bits", "4", "--add", "\u00c4\u00e7")
+            done = run("--height", "200", "--weight", weight, "--bits", "4", "--letters",
+                       "W@_.,%gj|0\u00c4\u00e7")
             self.assertEqual(done.returncode, 0, done.stderr)
             table = numbers(done.stdout, "kFontGlyphs")
             self.assertEqual(len(table) % 6, 0)
@@ -140,11 +192,23 @@ class MakeFont(unittest.TestCase):
                 self.assertLess(max(table[i::6]), limit, name)
 
     def test_the_thinnest_and_the_widest_strokes(self):
-        for height in range(10, 201, 7):
-            for bits in (1, 2):
-                for weight in (0.75, height / 8):
-                    glyphs = make_font.make("i=`~,.", height, weight, bits)
-                    self.assertTrue(all(glyph.rows for glyph in glyphs[1:]))
+        parts = {**dict.fromkeys("i=!?:", 2), **dict.fromkeys("IHo.", 1)}
+        for height in (*range(12, 41), 57, 80, 121, 200):
+            for weight in (0.75, 1, height / 8):
+                for glyph in make_font.make(parts, height, weight, 2)[1:]:
+                    self.assertTrue(glyph.rows)
+                    if weight >= 1:
+                        self.assertEqual(areas(ink_of(glyph), True), parts[glyph.letter],
+                                         f"{glyph.letter} {height} {weight}")
+
+    def test_nothing_is_cut_at_the_sides(self):
+        letters = "AKMNQRVWXYZkvwxyz2467/\\<>^*,&%\u00d7\u2191\u2190\u00ed\u010d\u0159"
+        for height, weight, bits in ((12, 1.5, 4), (16, 1.5, 2), (24, 2, 2), (48, 6, 4), (120, 15, 2)):
+            with self.subTest(height=height):
+                found = make_font.make(letters, height, weight, bits)
+                with unittest.mock.patch.object(make_font, "MARGIN", 12):
+                    wider = make_font.make(letters, height, weight, bits)
+                self.assertEqual([vars(glyph) for glyph in found], [vars(glyph) for glyph in wider])
 
     def test_upright_and_level_lines_are_sharp(self):
         for height, weight in ((16, 2), (24, 2), (32, 3), (48, 4)):
@@ -169,20 +233,30 @@ class MakeFont(unittest.TestCase):
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
         width, height = struct.unpack(">II", data[16:24])
         size = struct.unpack(">I", data[33:37])[0]
-        self.assertEqual(len(zlib.decompress(data[41 : 41 + size])), height * (width + 1))
+        pixels = zlib.decompress(data[41 : 41 + size])
+        rows = [pixels[i * (width + 1) + 1 : (i + 1) * (width + 1)] for i in range(height)]
+        glyphs = make_font.make(make_font.ASCII + make_font.MORE, 16, make_font.weight_for(16), 2)
+        exclamation = glyphs[1]  # the second one in the first line of letters
+        left = 4 + glyphs[0].advance + exclamation.left
+        for y, row in enumerate(exclamation.rows, 4 + exclamation.top):
+            self.assertEqual(list(rows[y][left : left + len(row)]),
+                             [24 + (255 - 24) * part // 3 for part in row])
 
     def test_what_makes_no_sense_is_refused(self):
         for args, why in (
-            (("--height", "9"), "--height"),
+            (("--height", "11"), "--height"),
             (("--name", "kMine"), "--height"),
             (("--height", "201"), "--height"),
             (("--height", "20", "--weight", "0.1"), "--weight"),
             (("--height", "20", "--weight", "0.7"), "--weight"),
+            (("--height", "20", "--weight", "0.9", "--bits", "1"), "--weight"),
             (("--height", "20", "--weight", "2.6"), "--weight"),
             (("--height", "20", "--bits", "3"), "--bits"),
             (("--height", "20", "--name", "my font"), "--name"),
             (("--height", "20", "--name", "class"), "--name"),
-            (("--height", "20", "--name", "std"), "--name"),
+            (("--height", "20", "--name", "clock"), "--name"),
+            (("--height", "20", "--name", "EOF"), "--name"),
+            (("--height", "20", "--name", "_Kx"), "--name"),
             (("--height", "20", "--name", "gr\u00f6\u00dfe"), "--name"),
             (("--height", "20", "--add", "\u0165"), "U+0165"),  # (a mark over a t)
             (("--height", "20", "--add", "\u1ea5"), "U+1EA5"),  # (two marks)
