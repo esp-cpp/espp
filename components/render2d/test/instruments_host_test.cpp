@@ -105,7 +105,7 @@ TEST_CASE_FIXTURE(RasterFixture, "Non-finite attitude and empty data are ignored
 
 TEST_CASE_FIXTURE(RasterFixture,
                   "Pitch remains perpendicular at a quarter turn and intermediate rolls") {
-  const Horizon horizon{.bounds = {-8, -8, 80, 80}};
+  const Horizon horizon{.bounds = {-8, -8, 81, 81}};
   for (float pitch : {-.5f, .5f}) {
     for (float angle : {0.f, kTau / 8, kTau * 80 / 360, kTau / 4}) {
       image.fill(0);
@@ -131,9 +131,20 @@ TEST_CASE_FIXTURE(RasterFixture, "The horizon stays visible at full pitch") {
       image.fill(0);
       Horizon{.bounds = {4, 10, 40, height}}.draw(surface(image), pitch, 0, colors);
       CHECK(std::count(image.begin(), image.end(), colors.accent) == 40);
-      // The center of an even height is below its middle, so its first row is one further away.
-      const int edge = pitch > 0 ? 10 + height - 1 : 10 + (height % 2 == 0);
+      const int edge = pitch > 0 ? 10 + height - 1 : 10;
       CHECK(image[edge * 64 + 4] == colors.accent);
+    }
+}
+
+TEST_CASE_FIXTURE(RasterFixture, "A level horizon goes through its center mark") {
+  for (int height : {20, 21})
+    for (float roll : {0.f, kTau / 2}) {
+      image.fill(0);
+      Horizon{.bounds = {4, 10, 40, height}, .marker = 0}.draw(surface(image), 0, roll, colors);
+      const int row = 10 + height / 2;
+      CHECK(std::count(image.begin(), image.end(), colors.accent) == 39);
+      CHECK(image[row * 64 + 4] == colors.accent);
+      CHECK(image[row * 64 + 24] == colors.highlight);
     }
 }
 

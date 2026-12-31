@@ -44,8 +44,7 @@ struct Label {
   /// @return False for invalid metrics or an aligned block wider than 32767 pixels.
   bool draw(const Canvas auto &canvas, std::string_view value,
             uint16_t color = Theme{}.text) const {
-    if (scale < 1 || scale > 512 || font.width < 1 || font.width > 64 || font.height < 1 ||
-        font.height > 64)
+    if (scale < 1 || scale > 512 || !font.is_valid())
       return false;
     int x = at.x;
     if (align != Align::Left) {

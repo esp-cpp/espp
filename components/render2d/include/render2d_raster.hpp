@@ -15,22 +15,6 @@
 namespace espp {
 namespace render2d {
 
-inline constexpr float kTau = 2 * std::numbers::pi_v<float>; ///< One turn in radians.
-
-/// @brief A point in screen coordinates.
-struct PixelPoint {
-  int x = 0; ///< Column, increasing to the right.
-  int y = 0; ///< Row, increasing downwards.
-};
-
-/// @brief A rectangle that includes its top and left edges and excludes its bottom and right edges.
-struct Rect {
-  int x = 0;      ///< First column.
-  int y = 0;      ///< First row.
-  int width = 0;  ///< Width in pixels.
-  int height = 0; ///< Height in pixels.
-};
-
 /// @brief Corner radii for Raster::rounded(), in clockwise order.
 struct Radii {
   int top_left = 0;     ///< Top left, in pixels.
@@ -49,6 +33,7 @@ concept Canvas = requires(const T &canvas, const Rect &rect, uint16_t color, con
   canvas.dot(0, 0, color);
   canvas.fill(rect, color);
   canvas.line(0, 0, 1, 1, color);
+  canvas.polyline(std::span<const PixelPoint>{}, color);
   canvas.arc(0, 0, 1, 0.f, 1.f, color, 1);
   canvas.rounded(rect, Radii{}, color, 0);
   { canvas.text(0, 0, value, color, 1, font) } -> std::convertible_to<bool>;
@@ -117,8 +102,7 @@ public:
   /// @return False for invalid font metrics, missing glyph data or an invalid scale.
   bool text(int x, int y, std::string_view value, uint16_t color, int scale = 1,
             const Font &font = kSmallFont) const {
-    if (scale < 1 || scale > 512 || font.width < 1 || font.width > 64 || font.height < 1 ||
-        font.height > 64 || font.lines.size() < static_cast<size_t>(font.height))
+    if (scale < 1 || scale > 512 || !font.is_valid())
       return false;
     const int advance = font.width * scale, height = font.height * scale;
     const auto count = font.lines.size() / font.height;
@@ -347,10 +331,10 @@ public:
       const int above = y - r.y, below = r.height - 1 - above;
       const int dy = std::min(above, below);
       // Columns to skip at one side of a rectangle that is smaller by the inset. Only rows next to
-      // a corner need a search.
-      const auto margin = [&](int corner, int inset) {
+      // a corner need a search, and only its visible columns: a corner may be very large.
+      const auto margin = [&](int corner, int inset, int hidden) {
         const int rad = std::clamp(corner, 0, most);
-        int dx = inset;
+        int dx = std::max(inset, hidden);
         if (dy < rad) {
           const float up = rad - dy - .5f,
                       reach = static_cast<float>((rad - inset) * (rad - inset));
@@ -368,8 +352,11 @@ public:
         if (from < to)
           plot_(from, y, to - from, color);
       };
-      const int from = r.x + margin(left, 0), to = r.x + r.width - margin(right, 0);
-      const int hole = r.x + margin(left, stroke), end = r.x + r.width - margin(right, stroke);
+      const int before = b.x - r.x, behind = r.x + r.width - b.x - b.width;
+      const int from = r.x + margin(left, 0, before);
+      const int to = r.x + r.width - margin(right, 0, behind);
+      const int hole = r.x + margin(left, stroke, before);
+      const int end = r.x + r.width - margin(right, stroke, behind);
       if (!stroke || dy < stroke || hole >= end) {
         run(from, to);
       } else {
@@ -391,13 +378,7 @@ public:
       return;
     const int n = std::max(1, r.height - 1);
     for (int row = area.y; row < area.y + area.height; ++row) {
-      const int i = row - r.y;
-      auto blend = [&](int shift, int mask) {
-        return ((((top >> shift) & mask) * (n - i) + ((bottom >> shift) & mask) * i + n / 2) / n)
-               << shift;
-      };
-      plot_(area.x, row, area.width,
-            static_cast<uint16_t>(blend(11, 31) | blend(5, 63) | blend(0, 31)));
+      plot_(area.x, row, area.width, mix(top, bottom, row - r.y, n));
     }
   }
 

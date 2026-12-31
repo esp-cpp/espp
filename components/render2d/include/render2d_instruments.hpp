@@ -115,8 +115,8 @@ struct Horizon {
 
   /// @brief Draw the line at a perpendicular distance set by pitch.
   /// @param canvas Drawing surface for this strip.
-  /// @param pitch Offset in half-heights, clamped to [-1,1]. At zero roll positive moves down, and
-  /// at 1 the line is on the last row.
+  /// @param pitch Offset in half-heights, clamped to [-1,1]. At zero roll positive moves down: the
+  /// line is on the first row at -1 and on the last row at 1.
   /// @param roll Clockwise angle from horizontal in radians.
   /// @param theme Display colors.
   void draw(const Canvas auto &canvas, float pitch, float roll, const Theme &theme) const {
@@ -124,11 +124,13 @@ struct Horizon {
       return;
     const auto view = canvas.clipped(bounds);
     const PixelPoint center{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2};
-    // At full pitch the line is on the first or last row, and still visible.
-    const float offset = std::clamp(pitch, -1.f, 1.f) * ((bounds.height - 1) / 2);
+    // The middle of an even number of rows is between two of them. From there it is equally far to
+    // the first and the last row.
+    const float middle_x = (bounds.width - 1) * .5f, middle_y = (bounds.height - 1) * .5f;
+    const float offset = std::clamp(pitch, -1.f, 1.f) * middle_y;
     const float sine = std::sin(roll), cosine = std::cos(roll);
-    const int x = center.x - static_cast<int>(std::lround(offset * sine));
-    const int y = center.y + static_cast<int>(std::lround(offset * cosine));
+    const int x = bounds.x + static_cast<int>(std::lround(middle_x - offset * sine));
+    const int y = bounds.y + static_cast<int>(std::lround(middle_y + offset * cosine));
     const int reach = bounds.width + bounds.height;
     const int dx = static_cast<int>(std::lround(reach * cosine));
     const int dy = static_cast<int>(std::lround(reach * sine));
