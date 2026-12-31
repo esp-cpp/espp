@@ -32,8 +32,15 @@ void picture(auto send) {
   const auto draw = [](Page page, const auto &canvas, Rect body, const lcars::Theme &theme) {
     const PixelPoint center{body.x + body.width / 2, body.y + body.height / 2};
     if (page == Page::Contacts) {
-      constexpr PixelPoint contacts[] = {{154, 81}, {94, 145}, {129, 126}};
+      constexpr PixelPoint contacts[] = {{166, 81}, {106, 145}, {141, 126}};
       instruments::Radar{.center = center, .radius = 77}.draw(canvas, .7f, {}, contacts);
+      canvas.line(174, 73, 196, 51, theme.footer);
+      canvas.line(196, 51, 231, 51, theme.footer);
+      widgets::Label{.at = {231, 40}, .align = widgets::Align::Right}.draw(canvas, "A-01",
+                                                                           theme.footer);
+      canvas.line(98, 153, 72, 179, theme.header);
+      canvas.line(72, 179, 33, 179, theme.header);
+      widgets::Label{.at = {33, 184}}.draw(canvas, "A-02", theme.header);
       for (auto p : contacts)
         instruments::Target{.center = p, .radius = 8, .arm = 4, .width = 1}.draw(canvas,
                                                                                  theme.footer);

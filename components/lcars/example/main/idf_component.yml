@@ -3,4 +3,5 @@ dependencies:
   ## Required IDF version
   idf:
     version: '>=5.0'
+  espp/lcars: '>=1.0'
   espp/logger: '>=1.0'

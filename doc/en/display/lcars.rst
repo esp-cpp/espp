@@ -4,7 +4,10 @@ LCARS
 Use ``espp::lcars::Display`` to give an instrument panel its own page order, colors,
 status and buttons. Choose typed IDs and actions, then pass the display a table of
 pages. The table and labels must outlive it. Check ``is_valid()`` before using
-``current()``. The smallest supported size is 192 × 128.
+``current()``. The smallest supported size is 192 × 128. The left column shows the selected
+page and, when space permits, the page count. Short labels use the condensed
+``kPanelFont``. For custom content, get the usable rectangle from ``layout().body``
+instead of assuming that the plot is centered on the panel.
 
 With a :doc:`render2d` Raster, call ``draw()`` once per strip with a fixed snapshot.
 The callback receives the selected ID, a clipped canvas, the body bounds in absolute
@@ -34,6 +37,10 @@ API Reference
 -------------
 
 .. include-build-file:: inc/lcars.inc
+
+.. cpp:var:: inline constexpr espp::render2d::Font espp::lcars::kPanelFont
+
+   Condensed 8 × 16 ASCII lettering for instrument labels, derived from the render2d small font.
 
 .. doxygenenum:: espp::lcars::Key
 

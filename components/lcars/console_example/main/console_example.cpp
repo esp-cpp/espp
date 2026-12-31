@@ -43,13 +43,18 @@ void picture(auto send) {
       [](Page page, const auto &canvas, Rect, const lcars::Theme &theme) {
         if (page == Page::Power) {
           const widgets::Theme colors{.accent = theme.accent};
-          widgets::Ring{.center = {75, 81}, .radius = 43, .width = 8}.draw(canvas, .76f, colors);
-          widgets::Label{.at = {75, 74}, .align = widgets::Align::Center, .scale = 2}.readout(
+          widgets::Ring{.center = {84, 81}, .radius = 43, .width = 8}.draw(canvas, .76f, colors);
+          widgets::Label{.at = {84, 74}, .align = widgets::Align::Center, .scale = 2}.readout(
               canvas, 76, "%", theme.text);
-          widgets::Label{.at = {143, 51}, .scale = 2}.draw(canvas, "CELL 01", theme.header);
+          widgets::Label{.at = {143, 51}, .font = lcars::kPanelFont}.draw(canvas, "CELL 01",
+                                                                          theme.header);
           widgets::Segments{.bounds = {143, 76, 143, 14}, .count = 15, .gap = 2}.draw(canvas, .76f,
                                                                                       colors);
           widgets::Label{.at = {143, 101}}.draw(canvas, "USB   /   4.08 V", theme.text);
+          widgets::Label{.at = {286, 55}, .align = widgets::Align::Right}.draw(canvas, "PWR-01",
+                                                                               theme.footer);
+          canvas.fill({143, 115, 110, 3}, theme.muted);
+          canvas.fill({256, 115, 30, 3}, theme.header);
         } else {
           widgets::Label{.at = {32, 72}, .scale = 2}.readout(canvas, -42, "DBM", theme.accent);
         }

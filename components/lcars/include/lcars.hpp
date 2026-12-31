@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -13,13 +14,32 @@ namespace espp {
 /// Page frames, navigation and controls for LCARS displays.
 namespace lcars {
 
+namespace detail {
+// A narrow display face made from render2d's own bitmap. Double the height and add a pixel
+// to the stems. Leave two pixels between letters for legibility on small panels.
+inline constexpr auto lettering = [] {
+  constexpr auto font = render2d::kSmallFont;
+  std::array<uint8_t, font.lines.size() * 2> lines{};
+  for (size_t i = 0; i < font.lines.size(); ++i) {
+    const auto row = font.lines[i];
+    const uint8_t bold = row | (row >> 1);
+    lines[2 * i] = bold;
+    lines[2 * i + 1] = bold;
+  }
+  return lines;
+}();
+} // namespace detail
+
+/// @brief Condensed panel lettering derived from the render2d small font, 8 × 16 per character.
+inline constexpr render2d::Font kPanelFont{.lines = detail::lettering, .width = 8, .height = 16};
+
 /// @brief Native RGB565 colors, or palette indices for an indexed Raster.
 struct Theme {
-  uint16_t background = 0x0843; ///< Body background and lettering on light controls.
+  uint16_t background = 0x0000; ///< Body background and lettering on light controls.
   uint16_t header = 0xc51f;     ///< Title band and previous button.
   uint16_t footer = 0xfd48;     ///< Status band and next button.
-  uint16_t accent = 0x97ff;     ///< Primary action and active marker.
-  uint16_t muted = 0x39ac;      ///< Disabled buttons and inactive markers.
+  uint16_t accent = 0xfed3;     ///< Primary action and active marker.
+  uint16_t muted = 0x9b34;      ///< Disabled buttons and inactive markers.
   uint16_t text = 0xfffe;       ///< Pressed buttons and lettering on dark controls.
 };
 
@@ -45,7 +65,7 @@ struct Status {
   Visibility action = Visibility::Enabled; ///< The application decides when an action is available.
   std::optional<Key> pressed{};            ///< Highlight a key without dispatching it.
   std::optional<uint16_t> badge_color{};   ///< Defaults to the accent color.
-  std::optional<unsigned> tick{};          ///< Animate the right rail, one step per tick.
+  std::optional<unsigned> tick{};          ///< Animate the left rail, one step per tick.
 };
 
 /// @brief Bounds in logical display pixels, shared by drawing and hit testing.
@@ -105,7 +125,7 @@ public:
   const Config &config() const { return config_; }
 
   /// @brief Return the selected page, or nullptr for an invalid configuration.
-  const Page *current() const { return valid_ ? &config_.pages[index_] : nullptr; }
+  constexpr const Page *current() const { return valid_ ? &config_.pages[index_] : nullptr; }
 
   /// @brief Select by ID, leaving the current page unchanged for an unknown ID.
   /// @param id Page identifier.
@@ -125,15 +145,15 @@ public:
   /// @brief Compute the rectangles for the current page. Right and bottom edges are exclusive.
   /// @param state Determines whether the action has space reserved in the footer.
   /// @return Empty rectangles for an invalid configuration.
-  Layout layout(const Status &state = {}) const {
+  constexpr Layout layout(const Status &state = {}) const {
     if (!valid_)
       return {};
     const int width = config_.width, height = config_.height;
     const int top = height - 35;
-    Layout result{.title = {0, 0, width - 66, 25},
-                  .badge = {width - 63, 0, 63, 25},
-                  .body = {10, 28, width - 20, height - 68}};
-    int left = 18, right = width;
+    Layout result{.title = {0, 0, width - 57, 20},
+                  .badge = {width - 54, 0, 54, 20},
+                  .body = {28, 28, width - 32, height - 68}};
+    int left = 42, right = width;
     if (config_.navigation && config_.pages.size() > 1) {
       result.previous = {0, top, 29, 35};
       result.next = {32, top, 29, 35};
@@ -204,14 +224,14 @@ public:
   void draw(const render2d::Canvas auto &canvas, const Status &state, Paint &&paint) const {
     if (!valid_)
       return;
-    canvas.fill({0, 0, config_.width, config_.height}, config_.theme.background);
     const auto body = layout(state).body;
+    canvas.fill(body, config_.theme.background);
     if (canvas.visible(body))
       paint(current()->id, canvas.clipped(body), body, config_.theme);
     draw_frame(canvas, state);
   }
 
-  /// @brief Draw just the controls and rails over an existing image.
+  /// @brief Repaint the frame around an existing image, preserving every pixel in Layout::body.
   /// @param canvas Existing surface, for example a camera or 3D view.
   /// @param state Snapshot for this picture.
   void draw_frame(const render2d::Canvas auto &canvas, const Status &state = {}) const {
@@ -220,36 +240,20 @@ public:
     const auto &colors = config_.theme;
     const auto area = layout(state);
     const auto &page = *current();
-    canvas.fill(area.title, colors.header);
-    canvas.fill({9, 0, 5, 25}, colors.background);
-    const int tag = state.tag.empty() ? 0 : 32;
-    label(canvas, {15, 0, area.title.width - 15 - tag, 25}, page.title, colors.background, false);
-    if (tag)
-      label(canvas, {area.title.width - tag, 0, tag, 25}, state.tag, colors.background);
-    canvas.rounded(area.badge, {0, 12, 12, 0}, state.badge_color.value_or(colors.accent));
-    label(canvas, area.badge, state.badge, colors.background);
-
-    const int height = area.body.height / 10;
-    for (int i = 0; i < 10; ++i) {
-      const int y = 30 + i * height;
-      const auto color = i < 4 ? colors.footer : i < 7 ? colors.muted : colors.header;
-      canvas.fill({0, y, 8, height - 3}, color);
-      const bool lit = state.tick && *state.tick % 10 == static_cast<unsigned>(i);
-      canvas.fill({config_.width - 8, y, 8, height - 3}, lit     ? colors.text
-                                                         : i % 3 ? colors.header
-                                                                 : colors.accent);
-    }
-
-    if (area.previous.width) {
-      button(canvas, area.previous, "<", Key::Previous, colors.header, state);
-      button(canvas, area.next, ">", Key::Next, colors.footer, state);
-    } else {
-      canvas.fill({0, area.message.y, 14, area.message.height}, colors.header);
-    }
-    canvas.fill(area.message, colors.footer);
-    label(canvas, area.message, state.message, colors.background, false);
+    // Erase stale text and the spaces between keys on a retained surface. The caller owns
+    // every pixel of the body, including its corners.
+    const auto body = area.body;
+    canvas.fill({0, 0, config_.width, body.y}, colors.background);
+    canvas.fill({0, body.y, body.x, body.height}, colors.background);
+    const int right = body.x + body.width;
+    canvas.fill({right, body.y, config_.width - right, body.height}, colors.background);
+    const int bottom = body.y + body.height;
+    canvas.fill({0, bottom, config_.width, config_.height - bottom}, colors.background);
+    draw_header(canvas, area, page, state);
+    draw_column(canvas, area, state);
+    draw_footer(canvas, area, state);
     if (area.action.width)
-      button(canvas, area.action, page.button, Key::Activate, colors.accent, state);
+      action_button(canvas, area.action, page.button, state);
   }
 
 private:
@@ -264,9 +268,109 @@ private:
     return true;
   }
 
-  bool has_action(const Status &state) const {
+  constexpr bool has_action(const Status &state) const {
     const auto &page = *current();
     return state.action != Visibility::Hidden && page.action && !page.button.empty();
+  }
+
+  // Keep the body intact even on a precomposed image. Each inside curve ends in the gap
+  // between the horizontal band and the body, never in the body itself.
+  void draw_header(const render2d::Canvas auto &canvas, const Layout &area, const Page &page,
+                   const Status &state) const {
+    if (!canvas.visible({0, 0, config_.width, 48}))
+      return;
+    const auto &colors = config_.theme;
+    const int tag = state.tag.empty() ? 0 : 34;
+    const int end = area.title.width - tag;
+    const int max_letters = (end - 44) / kPanelFont.width;
+    const int width =
+        page.title.size() >= static_cast<size_t>(max_letters)
+            ? end - 44
+            : std::min(end - 44, static_cast<int>(page.title.size()) * kPanelFont.width + 10);
+    const int start = end - width;
+    const auto band = canvas.clipped({0, 0, 44, area.body.y});
+    band.rounded({0, 0, 44, 48}, {22, 0, 0, 0}, colors.header);
+    band.rounded({24, 18, 20, 30}, {10, 0, 0, 0}, colors.background);
+    canvas.fill({0, area.body.y, 24, 48 - area.body.y}, colors.header);
+    if (start > 44)
+      canvas.fill({44, 0, start - 44, 18}, colors.header);
+    const int split = start - 13;
+    if (split >= 91) {
+      canvas.fill({49, 0, 3, 18}, colors.background);
+      canvas.fill({52, 0, 18, 18}, colors.footer);
+      canvas.fill({70, 0, 3, 18}, colors.background);
+    }
+    if (split >= 44) {
+      canvas.fill({split, 0, 3, 18}, colors.background);
+      canvas.fill({split + 3, 0, 10, 18}, colors.muted);
+    }
+    label(canvas, {start, 0, width, 20}, page.title, colors.footer);
+    if (tag) {
+      canvas.fill({end, 0, tag - 2, 18}, colors.footer);
+      label(canvas, {end, 0, tag - 2, 18}, state.tag, colors.background);
+    }
+    canvas.rounded(area.badge, {0, 10, 10, 0}, state.badge_color.value_or(colors.accent));
+    label(canvas, area.badge, state.badge, colors.background);
+    number(canvas, 36, index_ + 1, colors.background);
+  }
+
+  static void number(const render2d::Canvas auto &canvas, int y, size_t value, uint16_t color) {
+    if (value > 999)
+      return;
+    const char digits[] = {char('0' + value / 100), char('0' + value / 10 % 10),
+                           char('0' + value % 10)};
+    const std::string_view text(digits, 3);
+    render2d::widgets::Label{.at = {21, y}, .align = render2d::widgets::Align::Right}.draw(
+        canvas, value > 99 ? text : text.substr(1), color);
+  }
+
+  void draw_column(const render2d::Canvas auto &canvas, const Layout &area,
+                   const Status &state) const {
+    const int height = area.message.y - 72;
+    if (!canvas.visible({0, 51, 24, height}))
+      return;
+    const auto &colors = config_.theme;
+    const int first = height / 4, last = height / 3;
+    canvas.fill({0, 51, 24, first}, colors.footer);
+    canvas.fill({0, 54 + first, 24, height - first - last - 6}, colors.muted);
+    canvas.fill({0, 51 + height - last, 24, last}, colors.accent);
+    if (last >= 12)
+      number(canvas, 51 + height - 11, config_.pages.size(), colors.background);
+    if (state.tick && height >= 60) {
+      const int step = (height - first - last - 6) / 10;
+      const int top = 54 + first;
+      for (unsigned i = 0; i < 10; ++i)
+        canvas.fill({14, top + int(i) * step, 10, step - 1},
+                    i == *state.tick % 10 ? colors.text : colors.background);
+    }
+  }
+
+  void draw_footer(const render2d::Canvas auto &canvas, const Layout &area,
+                   const Status &state) const {
+    const auto &colors = config_.theme;
+    const int top = area.message.y;
+    if (!canvas.visible({0, top - 18, config_.width, 53}))
+      return;
+    const bool arrows = area.previous.width != 0;
+    const auto elbow = arrows && state.pressed == Key::Previous ? colors.text : colors.header;
+    // The previous key is the end of the lower elbow. Keep its hit area in the footer.
+    const int end = arrows ? area.previous.width : 42;
+    canvas.fill({0, top - 18, 24, 18}, elbow);
+    canvas.rounded({0, top, end, 35}, {0, 0, 0, 17}, elbow);
+    if (arrows) {
+      canvas.rounded({24, top - 5, 10, 10}, {0, 0, 0, 5}, colors.background);
+      label(canvas, area.previous, "<", colors.background);
+      canvas.fill(area.next, state.pressed == Key::Next ? colors.text : colors.footer);
+      label(canvas, area.next, ">", colors.background);
+    } else {
+      canvas.rounded({24, top - 5, 18, 31}, {0, 0, 0, 9}, colors.background);
+    }
+    const auto &message = area.message;
+    const int right = message.x + message.width;
+    const int cap = area.action.width ? 0 : 4;
+    canvas.fill({message.x, top + 26, message.width - 17, 9}, colors.footer);
+    canvas.rounded({right - 14, top + 26, 14, 9}, {0, cap, cap, 0}, colors.header);
+    label(canvas, {message.x, top, message.width, 23}, state.message, colors.footer, false);
   }
 
   static void label(const render2d::Canvas auto &canvas, const render2d::Rect &area,
@@ -275,22 +379,26 @@ private:
     if (!canvas.visible(area) || text.empty())
       return;
     const int width = area.width - 8;
-    const int scale = text.size() <= static_cast<size_t>(width / 12) ? 2 : 1;
+    const auto &font = text.size() <= static_cast<size_t>(width / kPanelFont.width)
+                           ? kPanelFont
+                           : render2d::kSmallFont;
     const int x = center ? area.x + area.width / 2 : area.x + 4;
-    Label{.at = {x, area.y + (area.height - 7 * scale) / 2},
+    Label{.at = {x, area.y + (area.height - font.height) / 2 + 1},
           .align = center ? Align::Center : Align::Left,
-          .scale = scale}
-        .draw(canvas.clipped(area), text.substr(0, width / (scale * 6)), color);
+          .font = font}
+        .draw(canvas.clipped(area), text.substr(0, width / font.width), color);
   }
 
-  void button(const render2d::Canvas auto &canvas, const render2d::Rect &area,
-              std::string_view text, Key key, uint16_t color, const Status &state) const {
+  void action_button(const render2d::Canvas auto &canvas, const render2d::Rect &area,
+                     std::string_view text, const Status &state) const {
     if (!canvas.visible(area))
       return;
     const auto &theme = config_.theme;
-    const bool disabled = key == Key::Activate && state.action == Visibility::Disabled;
-    const auto fill = disabled ? theme.muted : state.pressed == key ? theme.text : color;
-    render2d::widgets::pill(canvas, area, fill);
+    const bool disabled = state.action == Visibility::Disabled;
+    const auto fill = disabled                         ? theme.muted
+                      : state.pressed == Key::Activate ? theme.text
+                                                       : theme.accent;
+    canvas.rounded(area, {0, 17, 17, 0}, fill);
     label(canvas, area, text, disabled ? theme.text : theme.background);
   }
 

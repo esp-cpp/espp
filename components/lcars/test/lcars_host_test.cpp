@@ -103,12 +103,35 @@ TEST_CASE("indexed strips agree with the full picture, even with long labels and
     const auto full = picture(height, action);
     CHECK(picture(7, action) == full);
     CHECK(picture(1, action) == full);
-    CHECK(std::count(full.begin(), full.end(), 6) == (width - 20) * (height - 68));
+    CHECK(std::count(full.begin(), full.end(), 6) == (width - 32) * (height - 68));
     CHECK(std::count(full.begin(), full.end(), 99) == 0);
-    CHECK(full[110 * width + 131] == (action == Visibility::Hidden     ? 2
+    CHECK(full[110 * width + 131] == (action == Visibility::Hidden     ? 0
                                       : action == Visibility::Disabled ? 4
                                                                        : 5));
   }
+}
+
+TEST_CASE("a retained panel erases old controls without touching the content") {
+  constexpr int width = 240, height = 240;
+  Screen screen({.width = width, .height = height, .pages = kPages, .navigation = false});
+  const auto body = screen.layout().body;
+  std::vector<uint16_t> pixels(width * height, 11);
+  const Raster canvas(Rect{0, 0, width, height}, [&](int x, int y, int n, uint16_t ink) {
+    std::fill_n(pixels.begin() + y * width + x, n, ink);
+  });
+  screen.draw_frame(canvas, {.badge = "SCI", .message = "LOCK", .tag = "HOLD", .tick = 1});
+  screen.press(Key::Next);
+  screen.draw_frame(canvas);
+  const auto retained = pixels;
+  std::fill(pixels.begin(), pixels.end(), 11);
+  screen.draw(canvas, {}, [](Page, const auto &surface, Rect bounds, const auto &) {
+    surface.fill(bounds, 11);
+  });
+  CHECK(pixels == retained);
+  CHECK(std::count(pixels.begin(), pixels.end(), 11) == body.width * body.height);
+  CHECK(pixels[0] == screen.config().theme.background);
+  CHECK(pixels[32] == screen.config().theme.header);
+  CHECK(pixels[35 * width + 5] == screen.config().theme.header);
 }
 
 TEST_CASE("the renderer skips unchanged strips and sees changes to button state") {

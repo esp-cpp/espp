@@ -1,4 +1,6 @@
-# LCARS
+# LCARS Component
+
+[![Badge](https://components.espressif.com/components/espp/lcars/badge.svg)](https://components.espressif.com/components/espp/lcars)
 
 Build a page-based instrument panel with a title, mode badge, side indicators, status
 and buttons. The application supplies the data and draws the middle of each page.
@@ -6,6 +8,14 @@ Each display has its own selection and colors.
 
 ![Contact scanner](./example/picture.png)
 ![Power console](./console_example/picture.png)
+
+## Design references
+
+The curved column and separated controls draw on the [Enterprise-D engineering keypad](https://propstoreauction.com/lot-details/index/catalog/319/lot/89031/Lot-328-Star-Trek-The-Next-Generation-T-V-Series-1987-1994-Main-Engineering-Master-Systems-Display-Table-LCARS-Keypad-Panel).
+The [Okudagram collection](https://wrathofdhanprops.blogspot.com/2018/06/okudagrams-part-ii-creating-24th.html)
+and [TNG desktop monitors](https://www.ex-astris-scientia.org/inconsistencies/monitors_tng.htm)
+inspired the dark plotting area, narrow lettering and leader lines. The examples draw
+their own graphics with render2d.
 
 ## Using the component
 
@@ -38,8 +48,9 @@ Use `hit_test` and `Status::pressed` to highlight a pending press. With
 
 The C++ display borrows the page table and its strings. Keep them stable and check
 `is_valid()`. Sizes start at 192 × 128. Fixed-height bands and buttons leave
-extra room for content on larger panels. Labels use render2d's small bitmap
-font and shorten to fit. For a precomposed picture, draw the content first
+extra room for content on larger panels. The two numbers on the left show the current page and total page
+count when space permits. Condensed labels use `kPanelFont`, derived from render2d's
+small bitmap font. Long labels fall back to the small font and shorten to fit. For a precomposed picture, draw the content first
 and call `draw_frame` to add the controls.
 
 - [Scanner](example) draws each strip directly with a Raster.
