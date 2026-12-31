@@ -156,6 +156,45 @@ TEST_CASE_FIXTURE(RasterFixture, "Sectors match a test of every pixel's angle") 
   }
 }
 
+TEST_CASE("Rounding at a pixel on a ray changes no other pixel of its row") {
+  // Whether a pixel on a ray belongs to the sector may depend on how a compiler rounds, and that
+  // may differ between two places that compute the same: such as with fused multiply-adds on an
+  // ESP32-S3. Look for rows where a ray crosses so close to a pixel that this decides, and test
+  // only those.
+  constexpr int kRadius = 160;
+  std::mt19937 rng(33);
+  int tested = 0, wrong = 0;
+  for (int i = 0; i < 3000; ++i) {
+    const float start = static_cast<float>(rng() >> 8) * (kTau / 16777216);
+    const float sweep = i % 2 ? .238f : 4.5f;
+    const float a = std::cos(start), b = std::sin(start);
+    const float u = std::cos(start + sweep), v = std::sin(start + sweep);
+    const auto is_close = [](float column, float slope) {
+      return std::abs(column) < kRadius &&
+             std::abs(column - std::round(column)) * std::abs(slope) < 2e-5f;
+    };
+    for (int dy = -kRadius; dy <= kRadius; ++dy) {
+      // The tolerance of the two half-planes is 0.0001.
+      if (!is_close((a * dy + .0001f) / b, b) && !is_close((u * dy - .0001f) / v, v))
+        continue;
+      ++tested;
+      int count = 0;
+      espp::render2d::Raster row(espp::render2d::Rect{-kRadius, dy, 2 * kRadius + 1, 1},
+                                 [&count](int, int, int run, uint16_t) { count += run; });
+      row.arc(0, 0, 0, start, sweep, 9, kRadius + 1);
+      int expected = 0;
+      for (int dx = -kRadius; dx <= kRadius; ++dx) {
+        const float after = a * dy - b * dx, before = v * dx - u * dy;
+        expected += dx * dx + dy * dy <= kRadius * (kRadius + 1) &&
+                    (i % 2 ? after > 0 && before > 0 : after > 0 || before > 0);
+      }
+      wrong += std::abs(count - expected) > 2;
+    }
+  }
+  CHECK(tested > 50);
+  CHECK(wrong == 0);
+}
+
 TEST_CASE_FIXTURE(RasterFixture, "Rounded fills and borders match a test of every pixel") {
   std::mt19937 rng(32);
   auto between = [&](int low, int high) {

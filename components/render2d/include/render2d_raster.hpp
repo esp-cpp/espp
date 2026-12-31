@@ -272,21 +272,25 @@ public:
     // A row crosses each ray at most once. Find the crossings instead of testing every pixel.
     const auto after = [&](int dx, int dy) { return a * dy - b * dx >= -0.0001f; };
     const auto before = [&](int dx, int dy) { return dx * v - dy * u >= -0.0001f; };
-    // The first column of [first, last) that is on the other side than the first one, or last. The
-    // limits hold even if the compiler rounds the same test differently in another place.
-    const auto change = [](int first, int last, float guess, const auto &is) {
-      if (first >= last)
-        return last;
+    // Compilers may round the same test differently in two places, so a pixel on a ray may pass it
+    // here and fail it there. Decide once which side the columns before and after the crossing are
+    // on, and keep the search within its limits.
+    struct Crossing {
+      int at;    // First column behind the ray, or the end of the row.
+      bool side; // Result of the test for the columns before it.
+      bool operator()(int dx) const { return (dx < at) == side; }
+    };
+    const auto cross = [](int first, int last, float guess, const auto &is) -> Crossing {
       const bool side = is(first);
-      if (is(last - 1) == side)
-        return last;
+      if (last - first < 2 || is(last - 1) == side)
+        return {last, side};
       int at = static_cast<int>(
           std::clamp(guess, static_cast<float>(first + 1), static_cast<float>(last - 1)));
       while (at < last && is(at) == side)
         ++at;
       while (at > first + 1 && is(at - 1) != side)
         --at;
-      return at;
+      return {at, side};
     };
     for (int row = area.y; row < area.y + area.height; ++row) {
       const int dy = row - y;
@@ -304,16 +308,16 @@ public:
           plot_(x + first, row, last - first, color);
           return;
         }
-        const int cuts[] = {
-            change(first, last, b != 0 ? a * dy / b : 0.f, [&](int dx) { return after(dx, dy); }),
-            change(first, last, v != 0 ? u * dy / v : 0.f, [&](int dx) { return before(dx, dy); })};
+        const Crossing begin =
+            cross(first, last, b != 0 ? a * dy / b : 0.f, [&](int dx) { return after(dx, dy); });
+        const Crossing end =
+            cross(first, last, v != 0 ? u * dy / v : 0.f, [&](int dx) { return before(dx, dy); });
         int from = first;
-        for (const int to : {std::min(cuts[0], cuts[1]), std::max(cuts[0], cuts[1]), last}) {
+        for (const int to : {std::min(begin.at, end.at), std::max(begin.at, end.at), last}) {
           if (from >= to)
             continue;
           // Near zero both half-plane tolerances can admit the opposite ray.
-          const bool in = sweep <= pi ? after(from, dy) && before(from, dy)
-                                      : after(from, dy) || before(from, dy);
+          const bool in = sweep <= pi ? begin(from) && end(from) : begin(from) || end(from);
           if (in && sweep >= .001f) {
             plot_(x + from, row, to - from, color);
           } else if (in) {

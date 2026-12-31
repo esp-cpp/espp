@@ -70,7 +70,7 @@ struct Radar {
 /// @brief Four corner brackets around a point.
 struct Target {
   PixelPoint center{}; ///< Center of the tracking square.
-  int radius = 16;     ///< Distance to each side, in pixels.
+  int radius = 16;     ///< Distance to the outer edge of each side, in pixels.
   int arm = 12;        ///< Length of each bracket arm.
   int width = 2;       ///< Thickness of the brackets.
 
@@ -80,9 +80,10 @@ struct Target {
   void draw(const Canvas auto &canvas, uint16_t color) const {
     for (int i : {-1, 1})
       for (int j : {-1, 1}) {
+        // The outer edge of each arm is `radius` pixels from the center.
         const int x = center.x + i * radius, y = center.y + j * radius;
-        canvas.fill({x - (i > 0 ? arm - width : 0), y, arm, width}, color);
-        canvas.fill({x, y - (j > 0 ? arm - width : 0), width, arm}, color);
+        canvas.fill({i > 0 ? x - arm + 1 : x, j > 0 ? y - width + 1 : y, arm, width}, color);
+        canvas.fill({i > 0 ? x - width + 1 : x, j > 0 ? y - arm + 1 : y, width, arm}, color);
       }
   }
 };
@@ -114,7 +115,8 @@ struct Horizon {
 
   /// @brief Draw the line at a perpendicular distance set by pitch.
   /// @param canvas Drawing surface for this strip.
-  /// @param pitch Offset in half-heights, clamped to [-1,1]. Positive moves down at zero roll.
+  /// @param pitch Offset in half-heights, clamped to [-1,1]. At zero roll positive moves down, and
+  /// at 1 the line is on the last row.
   /// @param roll Clockwise angle from horizontal in radians.
   /// @param theme Display colors.
   void draw(const Canvas auto &canvas, float pitch, float roll, const Theme &theme) const {
@@ -122,7 +124,8 @@ struct Horizon {
       return;
     const auto view = canvas.clipped(bounds);
     const PixelPoint center{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2};
-    const float offset = std::clamp(pitch, -1.f, 1.f) * bounds.height / 2;
+    // At full pitch the line is on the first or last row, and still visible.
+    const float offset = std::clamp(pitch, -1.f, 1.f) * ((bounds.height - 1) / 2);
     const float sine = std::sin(roll), cosine = std::cos(roll);
     const int x = center.x - static_cast<int>(std::lround(offset * sine));
     const int y = center.y + static_cast<int>(std::lround(offset * cosine));

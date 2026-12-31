@@ -125,6 +125,34 @@ TEST_CASE_FIXTURE(RasterFixture,
   }
 }
 
+TEST_CASE_FIXTURE(RasterFixture, "The horizon stays visible at full pitch") {
+  for (int height : {20, 21})
+    for (float pitch : {-3.f, -1.f, 1.f, 3.f}) {
+      image.fill(0);
+      Horizon{.bounds = {4, 10, 40, height}}.draw(surface(image), pitch, 0, colors);
+      CHECK(std::count(image.begin(), image.end(), colors.accent) == 40);
+      // The center of an even height is below its middle, so its first row is one further away.
+      const int edge = pitch > 0 ? 10 + height - 1 : 10 + (height % 2 == 0);
+      CHECK(image[edge * 64 + 4] == colors.accent);
+    }
+}
+
+TEST_CASE_FIXTURE(RasterFixture, "A target reaches equally far in each direction") {
+  for (int width : {1, 2, 5}) {
+    image.fill(0);
+    Target{.center = {32, 32}, .radius = 16, .arm = 9, .width = width}.draw(surface(image), 8);
+    int wrong = 0;
+    for (int y = 1; y < 64; ++y)
+      for (int x = 1; x < 64; ++x) {
+        const int dx = std::abs(x - 32), dy = std::abs(y - 32);
+        const bool expected =
+            std::max(dx, dy) <= 16 && std::min(dx, dy) > 16 - 9 && std::max(dx, dy) > 16 - width;
+        wrong += expected != (image[y * 64 + x] == 8);
+      }
+    CHECK(wrong == 0);
+  }
+}
+
 TEST_CASE_FIXTURE(RasterFixture, "The needle tip rounds to the nearest pixel") {
   Needle{.pivot = {32, 32}, .length = 8}.draw(surface(image), kTau / 8, 9);
   CHECK(image[38 * 64 + 38] == 9);
