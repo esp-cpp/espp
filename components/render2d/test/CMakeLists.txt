@@ -9,3 +9,5 @@ espp_add_component_test(pinball_host_test
   TIMEOUT 300) # for the sanitizers
 
 espp_add_component_test(raster_host_test DOCTEST SOURCES raster_host_test.cpp)
+espp_add_component_test(widgets_host_test DOCTEST SOURCES widgets_host_test.cpp)
+espp_add_component_test(instruments_host_test DOCTEST SOURCES instruments_host_test.cpp)

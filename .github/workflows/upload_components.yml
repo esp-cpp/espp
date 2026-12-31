@@ -56,10 +56,6 @@ jobs:
           #       pca9535, sx126x) to be uploaded, so it resolves them on its
           #       first upload.
           #
-          # Note: widgets depends on render2d and instruments depends on widgets.
-          #       Upload them in that order so both new components can resolve
-          #       their dependencies on the first release.
-          #
           # Note: comments are not allowed in the "components" list, so please
           #       do not add any comments here.
           components: |
@@ -190,8 +186,6 @@ jobs:
             components/reflect_cpp
             components/remote_debug
             components/render2d
-            components/widgets
-            components/instruments
             components/render3d
             components/gltf
             components/rmt

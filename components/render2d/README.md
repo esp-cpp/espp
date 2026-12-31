@@ -170,14 +170,41 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 
 ## Drawing directly into a strip
 
-Include [render2d_raster.hpp](include/render2d_raster.hpp) to draw lines, polylines, arcs,
-sectors, rounded fills and outlines, and RGB565 gradients. A `Raster` calls your pixel
-callback with absolute coordinates. Its `clipped()` view draws only within the intersection
-of two rectangles. Angles increase clockwise from the right, in radians.
+A [Raster](include/render2d_raster.hpp) draws into a strip of pixels in call order.
+The callback takes the first column, row, number of pixels and color of a horizontal run.
+The coordinates are absolute. Only runs inside the clip are sent. The color may also be a
+palette index, except for `gradient()`, which blends RGB565.
 
-These direct writes bypass `Renderer::has_changed()`. To skip unchanged pixels, pass
-the completed strip to [dirty_regions](../dirty_regions). See [widgets](../widgets)
-and [instruments](../instruments) for examples.
+[Widgets](include/render2d_widgets.hpp) and [instruments](include/render2d_instruments.hpp)
+take a C++20 `Canvas`. Use the same canvas for shapes and text. Here the charge readout
+stays centered as the number of digits changes. Call this once for each eight-row strip.
+
+```cpp
+#include <algorithm>
+#include <span>
+
+#include "render2d_widgets.hpp"
+
+void draw_strip(std::span<uint16_t, 320 * 8> pixels, int first, int charge) {
+  using namespace espp::render2d;
+  Raster canvas(Rect{0, first, 320, 8}, [&](int x, int y, int count, uint16_t color) {
+    std::fill_n(pixels.data() + (y - first) * 320 + x, count, color);
+  });
+  constexpr widgets::Theme theme{};
+  canvas.fill({0, first, 320, 8}, 0);
+  widgets::Ring{.center = {64, 100}, .radius = 34, .width = 6}.draw(canvas, charge / 100.f, theme);
+  widgets::Label{.at = {64, 92}, .align = widgets::Align::Center, .scale = 2}
+      .readout(canvas, charge, "%", theme.text);
+}
+```
+
+Angles increase clockwise from the right, in radians. A compass takes its heading from
+north. `Segments::draw()` and `Heatmap::draw()` return false if their cells do not fit.
+`spectrum()` keeps the peak when several bins share a column. It returns false for an
+empty plot or a missing data set. A valid plot outside the strip returns true.
+
+Direct writes bypass `Renderer::has_changed()`. To skip unchanged pixels, pass the
+completed strip to [dirty_regions](../dirty_regions).
 
 ## Over a 3D picture
 
@@ -230,7 +257,7 @@ and 112 bytes for each thing there is room for (`Config::max_things`). `render()
   steps. Shapes have smooth edges. For a ground take a tile map and not many images side by side: when they are
   turned or zoomed a pixel or a line of them may be missing between two now and then.
 - **Text is always upright,** and in one size of the font or a multiple of it.
-- For outlines and rectangular clipping, use [Raster](#drawing-directly-into-a-strip).
+- **Renderer has no outlines or rectangular clipping.** For both, use [Raster](#drawing-directly-into-a-strip).
 - **It loads no files.** The [`png`](../png) component reads pictures.
 - **Only RGB565,** and what is half transparent has 32 steps.
 
@@ -282,3 +309,11 @@ it runs on any board.
 The [pinball example](./pinball_example) is a game on an ESP32-S3-BOX, at 250 pictures a second:
 
 ![A game of pinball](./pinball_example/pinball.webp)
+
+The [widgets example](./widgets_example) draws a meter, an aligned readout and a sparkline.
+
+![Charge and signal](./widgets_example/picture.png)
+
+The [instruments example](./instruments_example) adds a radar sweep, a scope, a spectrum and a heat map.
+
+![Instrument dashboard](./instruments_example/dashboard.gif)

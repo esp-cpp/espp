@@ -2,7 +2,7 @@
 
 `main/instruments_example.cpp` draws a 320 × 176 picture in eight-row strips.
 The radar, oscilloscope, spectrum and 8 × 8 map use synthetic inputs.
-The renderer adds labels to each strip before handing it to the output callback.
+Text and shapes draw directly on the same raster in call order.
 
 ![Radar, signal trace, spectrum and depth grid](./dashboard.gif)
 
@@ -28,8 +28,8 @@ Convert RGB565 to the panel's byte order only once.
 From the espp root with the fmt submodule initialized, run in Bash
 
 ```sh
-c++ -std=c++20 -O2 -Icomponents/{instruments,widgets,render2d,collision,math,format}/include \
-    -Icomponents/format/detail/fmt/include components/instruments/example/main/instruments_example.cpp \
+c++ -std=c++20 -O2 -Icomponents/{render2d,dirty_regions,collision,math,format}/include \
+    -Icomponents/format/detail/fmt/include components/render2d/instruments_example/main/instruments_example.cpp \
     components/render2d/src/render2d.cpp -o dashboard
 ./dashboard
 ffplay -f rawvideo -pixel_format rgb565le -video_size 320x176 -framerate 16 dashboard.rgb565

@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -14,11 +15,12 @@ struct RasterFixture {
 
   static auto surface(Image &dest, int y = 0, int height = 64) {
     return espp::render2d::Raster(espp::render2d::Rect{0, y, 64, height},
-                                  [&dest, y, height](int x, int row, uint16_t color) {
-                                    if (row < y || row >= y + height || x < 0 || x >= 64)
+                                  [&dest, y, height](int x, int row, int count, uint16_t color) {
+                                    if (row < y || row >= y + height || x < 0 || count <= 0 ||
+                                        count > 64 - x)
                                       FAIL("Write outside strip at (" << x << ", " << row << ")");
                                     else
-                                      dest[row * 64 + x] = color;
+                                      std::fill_n(dest.data() + row * 64 + x, count, color);
                                   });
   }
 };

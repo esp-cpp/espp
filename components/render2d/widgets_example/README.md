@@ -2,7 +2,7 @@
 
 `main/widgets_example.cpp` draws a 320 × 176 picture in eight-row strips.
 The ring, sparkline and segmented meter show a simulated battery and signal.
-The renderer adds labels to each strip before handing it to the output callback.
+Text and shapes draw directly on the same raster in call order.
 
 ![Charge meter, signal trace and segmented level indicator](./picture.png)
 
@@ -28,8 +28,8 @@ Convert RGB565 to the panel's byte order only once.
 From the espp root with the fmt submodule initialized, run in Bash
 
 ```sh
-c++ -std=c++20 -O2 -Icomponents/{widgets,render2d,collision,math,format}/include \
-    -Icomponents/format/detail/fmt/include components/widgets/example/main/widgets_example.cpp \
+c++ -std=c++20 -O2 -Icomponents/{render2d,dirty_regions,collision,math,format}/include \
+    -Icomponents/format/detail/fmt/include components/render2d/widgets_example/main/widgets_example.cpp \
     components/render2d/src/render2d.cpp -o widgets
 ./widgets
 ffplay -f rawvideo -pixel_format rgb565le -video_size 320x176 -autoexit -framerate 1 widgets.rgb565

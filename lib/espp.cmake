@@ -308,7 +308,6 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/gamepad_map/include
   ${ESPP_COMPONENTS}/gltf/include
   ${ESPP_COMPONENTS}/hid-rp/include
-  ${ESPP_COMPONENTS}/instruments/include
   ${ESPP_COMPONENTS}/joystick/include
   ${ESPP_COMPONENTS}/linkage/include
   ${ESPP_COMPONENTS}/logger/include
@@ -335,7 +334,6 @@ set(ESPP_INCLUDES
   ${ESPP_COMPONENTS}/state_machine/include
   ${ESPP_COMPONENTS}/stream_frame/include
   ${ESPP_COMPONENTS}/wdi/include
-  ${ESPP_COMPONENTS}/widgets/include
   ${CMAKE_CURRENT_LIST_DIR}/include
 )
 

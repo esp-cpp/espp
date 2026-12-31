@@ -9,6 +9,8 @@ documentation: "https://esp-cpp.github.io/espp/display/render2d.html"
 examples:
   - path: example
   - path: pinball_example
+  - path: widgets_example
+  - path: instruments_example
 tags:
   - cpp
   - Component

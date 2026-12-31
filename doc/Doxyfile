@@ -148,7 +148,6 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/icm20948/example/main/icm20948_example.cpp \
   $(PROJECT_PATH)/components/icm42607/example/main/icm42607_example.cpp \
   $(PROJECT_PATH)/components/ina226/example/main/ina226_example.cpp \
-  $(PROJECT_PATH)/components/instruments/example/main/instruments_example.cpp \
   $(PROJECT_PATH)/components/interrupt/example/main/interrupt_example.cpp \
   $(PROJECT_PATH)/components/iperf_menu/example/main/iperf_menu_example.cpp \
   $(PROJECT_PATH)/components/joystick/example/main/joystick_example.cpp \
@@ -192,6 +191,8 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/qwiicnes/example/main/qwiicnes_example.cpp \
   $(PROJECT_PATH)/components/remote_debug/example/main/remote_debug_example.cpp \
   $(PROJECT_PATH)/components/render2d/example/main/render2d_example.cpp \
+  $(PROJECT_PATH)/components/render2d/instruments_example/main/instruments_example.cpp \
+  $(PROJECT_PATH)/components/render2d/widgets_example/main/widgets_example.cpp \
   $(PROJECT_PATH)/components/render3d/example/main/render3d_example.cpp \
   $(PROJECT_PATH)/components/rmt/example/main/rmt_example.cpp \
   $(PROJECT_PATH)/components/rtps/example/main/rtps_example.cpp \
@@ -241,7 +242,6 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/vl53l/example/main/vl53l_example.cpp \
   $(PROJECT_PATH)/components/vl53l/vl53l5cx_example/main/vl53l5cx_example.cpp \
   $(PROJECT_PATH)/components/vl53l/vl53l5cx_webapp_example/main/vl53l5cx_webapp_example.cpp \
-  $(PROJECT_PATH)/components/widgets/example/main/widgets_example.cpp \
   $(PROJECT_PATH)/components/wifi/example/main/wifi_example.cpp \
   $(PROJECT_PATH)/components/wrover-kit/example/main/wrover_kit_example.cpp \
   $(PROJECT_PATH)/components/ws-s3-geek/example/main/ws_s3_geek_example.cpp \
@@ -426,7 +426,6 @@ INPUT = \
   $(PROJECT_PATH)/components/icm42607/include/icm42607.hpp \
   $(PROJECT_PATH)/components/icm42607/include/icm42607_detail.hpp \
   $(PROJECT_PATH)/components/ina226/include/ina226.hpp \
-  $(PROJECT_PATH)/components/instruments/include/instruments.hpp \
   $(PROJECT_PATH)/components/interrupt/include/interrupt.hpp \
   $(PROJECT_PATH)/components/input_drivers/include/encoder_input.hpp \
   $(PROJECT_PATH)/components/input_drivers/include/keypad_input.hpp \
@@ -515,6 +514,8 @@ INPUT = \
   $(PROJECT_PATH)/components/render2d/include/render2d_font.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_raster.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_types.hpp \
+  $(PROJECT_PATH)/components/render2d/include/render2d_instruments.hpp \
+  $(PROJECT_PATH)/components/render2d/include/render2d_widgets.hpp \
   $(PROJECT_PATH)/components/render3d/include/render3d.hpp \
   $(PROJECT_PATH)/components/render3d/include/render3d_shapes.hpp \
   $(PROJECT_PATH)/components/render3d/include/render3d_types.hpp \
@@ -609,7 +610,6 @@ INPUT = \
   $(PROJECT_PATH)/components/vl53l/include/vl53l5cx_protocol.hpp \
   $(PROJECT_PATH)/components/vl53l/include/vl53l5cx_service.hpp \
   $(PROJECT_PATH)/components/utils/include/bitmask_operators.hpp \
-  $(PROJECT_PATH)/components/widgets/include/widgets.hpp \
   $(PROJECT_PATH)/components/wifi/include/wifi.hpp \
   $(PROJECT_PATH)/components/wifi/include/wifi_base.hpp \
   $(PROJECT_PATH)/components/wifi/include/wifi_ap.hpp \

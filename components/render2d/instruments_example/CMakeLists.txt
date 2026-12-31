@@ -12,7 +12,7 @@ set(EXTRA_COMPONENT_DIRS
 
 set(
   COMPONENTS
-  "main esptool_py logger instruments"
+  "main esptool_py logger render2d"
   CACHE STRING
   "List of components to include"
   )

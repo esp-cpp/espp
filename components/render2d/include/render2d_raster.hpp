@@ -2,47 +2,74 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <string_view>
 #include <utility>
+
+#include "render2d_font.hpp"
 
 namespace espp {
 namespace render2d {
 
+inline constexpr float kTau = 2 * std::numbers::pi_v<float>; ///< One turn in radians.
+
 /// @brief A point in screen coordinates.
 struct PixelPoint {
-  int x; ///< Column, increasing to the right.
-  int y; ///< Row, increasing downwards.
+  int x = 0; ///< Column, increasing to the right.
+  int y = 0; ///< Row, increasing downwards.
 };
 
 /// @brief A rectangle that includes its top and left edges and excludes its bottom and right edges.
 struct Rect {
-  int x; ///< First column.
-  int y; ///< First row.
-  int w; ///< Width in pixels.
-  int h; ///< Height in pixels.
+  int x = 0;      ///< First column.
+  int y = 0;      ///< First row.
+  int width = 0;  ///< Width in pixels.
+  int height = 0; ///< Height in pixels.
 };
 
 /// @brief Corner radii for Raster::rounded(), in clockwise order.
 struct Radii {
-  int tl = 0; ///< Top left, in pixels.
-  int tr = 0; ///< Top right, in pixels.
-  int br = 0; ///< Bottom right, in pixels.
-  int bl = 0; ///< Bottom left, in pixels.
+  int top_left = 0;     ///< Top left, in pixels.
+  int top_right = 0;    ///< Top right, in pixels.
+  int bottom_right = 0; ///< Bottom right, in pixels.
+  int bottom_left = 0;  ///< Bottom left, in pixels.
+};
+
+/// @brief Operations needed to draw text, widgets and instruments in absolute pixels.
+/// @tparam T A drawing surface. Its clipped view supports the same drawing operations.
+template <typename T>
+concept Canvas = requires(const T &canvas, const Rect &rect, uint16_t color, const Font &font,
+                          std::string_view value) {
+  { canvas.visible(rect) } -> std::convertible_to<bool>;
+  canvas.clipped(rect);
+  canvas.dot(0, 0, color);
+  canvas.fill(rect, color);
+  canvas.line(0, 0, 1, 1, color);
+  canvas.arc(0, 0, 1, 0.f, 1.f, color, 1);
+  canvas.rounded(rect, Radii{}, color, 0);
+  { canvas.text(0, 0, value, color, 1, font) } -> std::convertible_to<bool>;
 };
 
 /// @brief Draw directly into a strip, a frame buffer or an indexed image.
-/// @tparam Plot Copyable callback taking an absolute column, row and 16-bit color or index.
+/// @tparam Plot Copyable callback taking an absolute column, row, run length and 16-bit color or
+/// index.
 ///
-/// Use screen-sized coordinates. Each operation clips its writes to the current bounds.
+/// Use screen-sized coordinates (signed 16-bit positions and extents), except line() which
+/// also accepts distant endpoints.
+/// Each operation clips its writes to the current bounds.
 /// Angles are in radians, clockwise from the positive x axis. Raster owns no pixel storage.
+///
+/// \section render2d_raster_example Example
+/// \snippet widgets_example.cpp raster example
 template <typename Plot> class Raster {
 public:
   /// @brief Make a drawing surface.
   /// @param clip Writable area in absolute pixels.
-  /// @param put Called for every pixel written, including repeated writes.
+  /// @param put Called for horizontal runs of one or more pixels, always within the clip.
   Raster(Rect clip, Plot put)
       : bounds_(clip)
       , plot_(std::move(put)) {}
@@ -50,11 +77,14 @@ public:
   /// @brief Limit subsequent drawing to part of this surface.
   /// @param r Destination rectangle in absolute pixels.
   /// @return A copy with the intersection of the two clip rectangles.
-  Raster clipped(const Rect &r) const {
-    int x = std::max(bounds_.x, r.x), y = std::max(bounds_.y, r.y);
-    return {{x, y, std::max(0, std::min(bounds_.x + bounds_.w, r.x + r.w) - x),
-             std::max(0, std::min(bounds_.y + bounds_.h, r.y + r.h) - y)},
-            plot_};
+  Raster clipped(const Rect &r) const { return {intersection(r), plot_}; }
+
+  /// @brief Test whether a drawing can touch this strip.
+  /// @param r Bounding rectangle of the drawing.
+  /// @return True when the intersection contains at least one pixel.
+  bool visible(const Rect &r) const {
+    const auto area = intersection(r);
+    return area.width > 0 && area.height > 0;
   }
 
   /// @brief Draw a single pixel.
@@ -62,18 +92,63 @@ public:
   /// @param y Vertical position, in pixels.
   /// @param color RGB565 color or palette index.
   void dot(int x, int y, uint16_t color) const {
-    if (x >= bounds_.x && x < bounds_.x + bounds_.w && y >= bounds_.y && y < bounds_.y + bounds_.h)
-      plot_(x, y, color);
+    if (x >= bounds_.x && x < bounds_.x + bounds_.width && y >= bounds_.y &&
+        y < bounds_.y + bounds_.height)
+      plot_(x, y, 1, color);
   }
 
   /// @brief Fill a rectangle.
   /// @param r Destination rectangle in absolute pixels.
   /// @param color RGB565 color or palette index.
   void fill(const Rect &r, uint16_t color) const {
-    auto b = clipped(r).bounds_;
-    for (int y = b.y; y < b.y + b.h; ++y)
-      for (int x = b.x; x < b.x + b.w; ++x)
-        plot_(x, y, color);
+    const auto b = intersection(r);
+    if (b.width > 0)
+      for (int y = b.y; y < b.y + b.height; ++y)
+        plot_(b.x, y, b.width, color);
+  }
+
+  /// @brief Draw bitmap text in call order, leaving unset pixels transparent.
+  /// @param x First column of each line.
+  /// @param y First row of the first line.
+  /// @param value Text to draw. Newlines advance by one scaled glyph height.
+  /// @param color RGB565 color or palette index.
+  /// @param scale Integer magnification, from 1 through 512.
+  /// @param font Bitmap font. Unknown bytes use the first glyph.
+  /// @return False for invalid font metrics, missing glyph data or an invalid scale.
+  bool text(int x, int y, std::string_view value, uint16_t color, int scale = 1,
+            const Font &font = kSmallFont) const {
+    if (scale < 1 || scale > 512 || font.width < 1 || font.width > 64 || font.height < 1 ||
+        font.height > 64 || font.lines.size() < static_cast<size_t>(font.height))
+      return false;
+    const int advance = font.width * scale, height = font.height * scale;
+    const auto count = font.lines.size() / font.height;
+    int column = x;
+    for (const char ch : value) {
+      if (y >= bounds_.y + bounds_.height)
+        break;
+      if (ch == '\n') {
+        y += height;
+        column = x;
+        continue;
+      }
+      if (column >= bounds_.x + bounds_.width)
+        continue;
+      const Rect area = intersection({column, y, advance, height});
+      if (area.width > 0 && area.height > 0) {
+        const int index = static_cast<uint8_t>(ch) - static_cast<uint8_t>(font.first);
+        const size_t glyph = index >= 0 && static_cast<size_t>(index) < count ? index : 0;
+        for (int row = area.y; row < area.y + area.height; ++row) {
+          const auto bits = font.lines[glyph * font.height + (row - y) / scale];
+          if (bits)
+            runs(area.x, area.x + area.width, row, color, [&](int px) {
+              const int bit = (px - column) / scale;
+              return bit < 8 && (bits & (0x80 >> bit));
+            });
+        }
+      }
+      column += advance;
+    }
+    return true;
   }
 
   /// @brief Draw a line including both endpoints.
@@ -83,28 +158,72 @@ public:
   /// @param end_y Last row.
   /// @param color RGB565 color or palette index.
   void line(int x, int y, int end_x, int end_y, uint16_t color) const {
-    if (std::max(x, end_x) < bounds_.x || std::min(x, end_x) >= bounds_.x + bounds_.w ||
-        std::max(y, end_y) < bounds_.y || std::min(y, end_y) >= bounds_.y + bounds_.h)
+    if (std::max(x, end_x) < bounds_.x || std::min(x, end_x) >= bounds_.x + bounds_.width ||
+        std::max(y, end_y) < bounds_.y || std::min(y, end_y) >= bounds_.y + bounds_.height)
       return;
     if (x > end_x || (x == end_x && y > end_y)) {
       std::swap(x, end_x);
       std::swap(y, end_y);
     }
-    // Canonical endpoint order makes tie-breaking independent of direction.
-    const int dx = end_x - x, dy = -std::abs(end_y - y), step = y < end_y ? 1 : -1;
-    int error = dx + dy;
-    for (;;) {
+    // Jump to the first visible step without resetting the rounding error. Clipping
+    // the endpoints geometrically instead would change pixels at strip boundaries.
+    const int64_t dx = int64_t{end_x} - x;
+    const int64_t dy = std::abs(int64_t{end_y} - y);
+    const int sign = y <= end_y ? 1 : -1;
+    const bool steep = dy > dx;
+    const int64_t major = std::max(dx, dy), minor = std::min(dx, dy);
+    if (!major) {
       dot(x, y, color);
-      if (x == end_x && y == end_y)
-        break;
-      const int twice = 2 * error;
-      if (twice >= dy) {
-        error += dy;
-        ++x;
+      return;
+    }
+    const int64_t first_x = int64_t{bounds_.x} - x;
+    const int64_t first_y =
+        sign > 0 ? int64_t{bounds_.y} - y : int64_t{y} - bounds_.y - bounds_.height + 1;
+    const int64_t start = steep ? first_y : first_x;
+    int64_t first = std::max<int64_t>(0, start);
+    int64_t last = std::min(major, start + (steep ? bounds_.height : bounds_.width) - 1);
+    // The minor coordinate advances by floor((step * minor + major / 2) / major).
+    // Invert that expression only where the clip cuts the line on this axis.
+    const int64_t low = steep ? first_x : first_y;
+    const int64_t high = low + (steep ? bounds_.width : bounds_.height);
+    if (high <= 0 || low > minor)
+      return;
+    const auto first_step = [major, minor](int64_t distance) {
+      // Called with 1 <= distance <= minor. Even opposite int endpoints fit in uint64_t.
+      return static_cast<int64_t>(
+          (static_cast<uint64_t>(distance) * major - major / 2 + minor - 1) / minor);
+    };
+    if (low > 0)
+      first = std::max(first, first_step(low));
+    if (high <= minor)
+      last = std::min(last, first_step(high) - 1);
+    if (first > last)
+      return;
+    if (!steep && !minor) {
+      plot_(static_cast<int>(first + x), y, static_cast<int>(last - first + 1), color);
+      return;
+    }
+    int64_t offset = 0, error = major / 2;
+    if (first > 0) {
+      const uint64_t phase = static_cast<uint64_t>(first) * minor + major / 2;
+      offset = static_cast<int64_t>(phase / major);
+      error = static_cast<int64_t>(phase % major);
+    }
+    int run_start = steep ? 0 : static_cast<int>(first + x);
+    for (int64_t step = first; step <= last; ++step) {
+      const int row = static_cast<int>(y + sign * (steep ? step : offset));
+      error += minor;
+      if (steep) {
+        dot(static_cast<int>(x + offset), row, color);
+      } else if (error >= major || step == last) {
+        const int end = static_cast<int>(x + step);
+        if (row >= bounds_.y && row < bounds_.y + bounds_.height)
+          plot_(run_start, row, end - run_start + 1, color);
+        run_start = end + 1;
       }
-      if (twice <= dx) {
-        error += dx;
-        y += step;
+      if (error >= major) {
+        error -= major;
+        ++offset;
       }
     }
   }
@@ -139,8 +258,8 @@ public:
     if (radius > 32767 || thickness > 32767 - radius)
       return;
     const int outer = radius + thickness - 1;
-    const auto area = clipped({x - outer, y - outer, 2 * outer + 1, 2 * outer + 1}).bounds_;
-    if (area.w <= 0 || area.h <= 0)
+    const auto area = intersection({x - outer, y - outer, 2 * outer + 1, 2 * outer + 1});
+    if (area.width <= 0 || area.height <= 0)
       return;
     const bool full = std::abs(sweep) >= 2 * pi;
     if (sweep < 0) {
@@ -150,19 +269,30 @@ public:
     }
     const float a = full ? 0 : std::cos(start), b = full ? 0 : std::sin(start);
     const float u = full ? 0 : std::cos(start + sweep), v = full ? 0 : std::sin(start + sweep);
-    for (int row = area.y; row < area.y + area.h; ++row) {
+    for (int row = area.y; row < area.y + area.height; ++row) {
       int dy = row - y;
       // For integer d², d < r+0.5 is equivalent to d² <= r*(r+1).
       int hi = static_cast<int>(std::sqrt(static_cast<float>(outer * (outer + 1) - dy * dy)));
       int hole = radius * (radius - 1) - dy * dy;
       int lo = radius && hole >= 0 ? static_cast<int>(std::sqrt(static_cast<float>(hole))) + 1 : 0;
       auto run = [&](int left, int right) {
-        int end = std::min(right, area.x + area.w - 1 - x);
-        for (int dx = std::max(left, area.x - x); dx <= end; ++dx) {
-          bool after = a * dy - b * dx >= -0.0001f, before = dx * v - dy * u >= -0.0001f;
-          if (full || (sweep <= pi ? after && before : after || before))
-            plot_(x + dx, row, color);
+        const int first = std::max(x + left, area.x);
+        const int last = std::min(x + right + 1, area.x + area.width);
+        if (first >= last)
+          return;
+        if (full) {
+          plot_(first, row, last - first, color);
+          return;
         }
+        runs(first, last, row, color, [&](int column) {
+          const int dx = column - x;
+          const bool after = a * dy - b * dx >= -0.0001f;
+          const bool before = dx * v - dy * u >= -0.0001f;
+          // Near zero both half-plane tolerances can admit the opposite ray.
+          if (sweep < .001f && a * dx + b * dy < 0)
+            return false;
+          return sweep <= pi ? after && before : after || before;
+        });
       };
       if (lo)
         run(-hi, -lo);
@@ -176,25 +306,25 @@ public:
   /// @param color RGB565 color or palette index.
   /// @param stroke Width of the inside border in pixels. Zero fills the rectangle.
   void rounded(const Rect &r, const Radii &corners, uint16_t color, int stroke = 0) const {
-    if (r.w <= 0 || r.h <= 0 || stroke < 0)
+    if (r.width <= 0 || r.height <= 0 || stroke < 0)
       return;
     auto inside = [&](int x, int y, int inset) {
-      int dx = std::min(x, r.w - 1 - x), dy = std::min(y, r.h - 1 - y);
+      int dx = std::min(x, r.width - 1 - x), dy = std::min(y, r.height - 1 - y);
       if (std::min(dx, dy) < inset)
         return false;
-      int rad = y < r.h / 2 ? (x < r.w / 2 ? corners.tl : corners.tr)
-                            : (x < r.w / 2 ? corners.bl : corners.br);
-      rad = std::clamp(rad, 0, std::min(r.w, r.h) / 2);
+      int rad = y < r.height / 2 ? (x < r.width / 2 ? corners.top_left : corners.top_right)
+                                 : (x < r.width / 2 ? corners.bottom_left : corners.bottom_right);
+      rad = std::clamp(rad, 0, std::min(r.width, r.height) / 2);
       if (dx >= rad || dy >= rad)
         return true;
       float a = rad - dx - .5f, b = rad - dy - .5f;
       return a * a + b * b <= (rad - inset) * (rad - inset);
     };
-    auto b = clipped(r).bounds_;
-    for (int y = b.y; y < b.y + b.h; ++y)
-      for (int x = b.x; x < b.x + b.w; ++x)
-        if (inside(x - r.x, y - r.y, 0) && (!stroke || !inside(x - r.x, y - r.y, stroke)))
-          plot_(x, y, color);
+    const auto b = intersection(r);
+    for (int y = b.y; y < b.y + b.height; ++y)
+      runs(b.x, b.x + b.width, y, color, [&](int x) {
+        return inside(x - r.x, y - r.y, 0) && (!stroke || !inside(x - r.x, y - r.y, stroke));
+      });
   }
 
   /// @brief Fill a rectangle with a vertical RGB565 gradient.
@@ -204,20 +334,42 @@ public:
   /// @param top Color of the first row, also used for a single row.
   /// @param bottom Color of the last row.
   void gradient(const Rect &r, uint16_t top, uint16_t bottom) const {
-    if (r.w <= 0 || r.h <= 0)
+    const auto area = intersection(r);
+    if (area.width <= 0 || area.height <= 0)
       return;
-    const int n = std::max(1, r.h - 1);
-    for (int i = 0; i < r.h; ++i) {
+    const int n = std::max(1, r.height - 1);
+    for (int row = area.y; row < area.y + area.height; ++row) {
+      const int i = row - r.y;
       auto blend = [&](int shift, int mask) {
         return ((((top >> shift) & mask) * (n - i) + ((bottom >> shift) & mask) * i + n / 2) / n)
                << shift;
       };
-      fill({r.x, r.y + i, r.w, 1},
-           static_cast<uint16_t>(blend(11, 31) | blend(5, 63) | blend(0, 31)));
+      plot_(area.x, row, area.width,
+            static_cast<uint16_t>(blend(11, 31) | blend(5, 63) | blend(0, 31)));
     }
   }
 
 private:
+  Rect intersection(const Rect &r) const {
+    const int x = std::max(bounds_.x, r.x), y = std::max(bounds_.y, r.y);
+    return {x, y, std::max(0, std::min(bounds_.x + bounds_.width, r.x + r.width) - x),
+            std::max(0, std::min(bounds_.y + bounds_.height, r.y + r.height) - y)};
+  }
+
+  // Emit each contiguous part of the row in one call.
+  void runs(int first, int last, int y, uint16_t color, const auto &inside) const {
+    int start = first;
+    for (int x = first; x < last; ++x) {
+      if (inside(x))
+        continue;
+      if (x > start)
+        plot_(start, y, x - start, color);
+      start = x + 1;
+    }
+    if (last > start)
+      plot_(start, y, last - start, color);
+  }
+
   Rect bounds_;
   Plot plot_;
 };
