@@ -316,6 +316,25 @@ TEST_CASE("an image that is half transparent all over has all colors for that") 
   }
 }
 
+TEST_CASE("the opaque colors get all that the others do not need") {
+  // fourteen of them, and one color each that is a third and two thirds there: that is sixteen, so
+  // none is lost
+  const auto rgba = painted(64, 64, [](int x, int) {
+    const int n = x / 4;
+    return n == 14   ? std::array{0, 255, 0, 85}
+           : n == 15 ? std::array{255, 0, 255, 170}
+                     : std::array{n * 16 + 8, 255 - n * 16, 0, 255};
+  });
+  begin();
+  REQUIRE(sl_flat_image("some.png", 64, 64, rgba.data(), kSoft + 16) == 1);
+  REQUIRE(change(sl_flat_add(kImage, 100, 100), {.x = 100, .y = 100, .size = {1}}));
+  sl_flat_draw();
+  CHECK(colors().size() == 1 + 16);
+  for (int n = 0; n < 14; n++)
+    CHECK(pixel(68 + 4 * n + 1, 80) ==
+          std::array{(n * 16 + 8) / 8 * 255 / 31, (255 - n * 16) / 4 * 255 / 63, 0});
+}
+
 TEST_CASE("the image that is there gets other colors, and another one does not touch it") {
   begin();
   REQUIRE(sample(0));
@@ -629,6 +648,28 @@ TEST_CASE("what is drawn is what the program says, to the last digit") {
   CHECK(Said(sl_flat_things()).number("1.at.0") == doctest::Approx(200.12).epsilon(1e-6));
 }
 
+TEST_CASE("a scene that was not moved is drawn without a camera, as its program says") {
+  // (with one round the middle some of these are a pixel different, by rounding)
+  begin();
+  const int id = sl_flat_add(kBox, 0, 0);
+  for (int i = 0; i < 40; i++) {
+    CAPTURE(i);
+    const float x = 5.25f + 7.37f * float(i), y = 187 - 4.13f * float(i);
+    REQUIRE(change(id, {.x = x, .y = y, .angle = 0.2f, .size = {12, 8}, .color = 0xf800}));
+    sl_flat_draw();
+    const Said said(sl_flat_things()); // (it is rounded a little)
+    const auto value = [&](const char *name) { return static_cast<float>(said.number(name)); };
+    espp::render2d::Renderer renderer(
+        {.width = 320, .height = 240, .background = espp::render2d::rgb565(32, 36, 48)});
+    renderer.begin();
+    renderer.draw(
+        espp::collision::Box2<float>{.half = espp::render2d::Vector(12, 8)},
+        espp::render2d::frame_at(espp::render2d::Vector(value("0.at.0"), value("0.at.1")), 0.2f),
+        {.color = 0xf800});
+    REQUIRE((picture_of(renderer) == picture()));
+  }
+}
+
 TEST_CASE("another image that is where a former one was") {
   // The first one is taken out and forgotten, so that a later one may get its memory. (Nothing is
   // drawn in between)
@@ -673,6 +714,19 @@ TEST_CASE("only what has changed is sent") {
   REQUIRE(sl_flat_display(320, 240) == 1);
   CHECK(sent(Said(sl_flat_draw())) == 320 * 240);
   CHECK((picture() == now));
+}
+
+TEST_CASE("who begins again begins with the same scene") {
+  begin();
+  REQUIRE(sample(0));
+  sl_flat_reset(1);
+  sl_flat_draw();
+  const auto first = picture();
+  for (int i = 0; i < 3; i++) {
+    sl_flat_reset(1);
+    sl_flat_draw();
+    CHECK((picture() == first));
+  }
 }
 
 TEST_CASE("displays of other sizes") {

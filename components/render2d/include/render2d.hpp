@@ -10,6 +10,7 @@
 
 #include "render2d_font.hpp"
 #include "render2d_types.hpp"
+#include "strip_checksum.hpp"
 
 namespace espp {
 namespace render2d {
@@ -199,11 +200,10 @@ private:
   struct Placed; ///< where pixels of an image are in the picture
   struct Around; ///< a rectangle
   struct Strip;  ///< what render() works with
-  struct Hash;
 
   Thing *put(const Around &around, float opacity);
-  void add_to(Hash &hash, const Image &image);
-  void done(const Thing &thing, const Hash &hash);
+  void add_to(espp::detail::Checksum &hash, const Image &image);
+  void done(const Thing &thing, const espp::detail::Checksum &hash);
   static bool place(const Vector &middle, const Vector &along, float width, float height,
                     float scale_x, float scale_y, float reach, Placed &placed, Around &around);
   bool draw_corners(std::span<const Vector> corners, float radius, const Frame &frame,
@@ -224,13 +224,7 @@ private:
   std::unique_ptr<char[]> letters_;
   std::unique_ptr<uint64_t[]> now_;   ///< what is in each strip, as a number
   std::unique_ptr<uint64_t[]> shown_; ///< and what was in it when it was rendered
-  /// The palettes that were drawn last in this picture, and what is in them, as a number.
-  struct Known {
-    Palette palette{};
-    uint64_t sum{0};
-  };
-  std::array<Known, 8> known_{};
-  size_t next_known_{0};
+  espp::detail::PaletteChecksums palettes_{};
   size_t things_used_{0}, corners_used_{0}, letters_used_{0};
   Counts counts_{};
 

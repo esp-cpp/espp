@@ -491,6 +491,39 @@ for i in range(200):
     check(Seen(r.picture())[15, 12] == (R if i % 2 else G), "the image of this picture")
 check(missed == 0, f"an image in the place of another one: missed {missed} times")
 missed = 0
+for i in range(200): # (and with one strip after the other)
+    r.begin()
+    r.draw(one(R if i % 2 else G, 20, 20), Frame((15, 12)))
+    missed += r.has_changed(1) is False
+    for strip in range(r.strips):
+        r.render(strip)
+check(missed == 0, f"an image in the place of another one, by strips: missed {missed} times")
+
+
+class Drawing:
+    """Says what is below a strip, and draws in the same renderer when it is asked."""
+    def __init__(self, renderer, color):
+        self.renderer, self.color = renderer, color
+
+    def __buffer__(self, flags):
+        self.renderer.begin()
+        self.renderer.draw(one(self.color, 20, 20), Frame((15, 12)))
+        return memoryview(bytes(2 * WIDTH * 8))
+
+
+if sys.version_info >= (3, 12): # (before that only what is written in C can say it)
+    r = new(background=None)
+    missed = 0
+    for i in range(200):
+        r.begin()
+        r.draw(one(R, 20, 20), Frame((15, 12)))
+        r.render(0)
+        r.render(0, over=Drawing(r, G))
+        r.begin()
+        r.draw(one(B, 20, 20), Frame((15, 12)))
+        missed += r.has_changed(0) is False
+    check(missed == 0, f"what is drawn while a strip is asked for: missed {missed} times")
+missed = 0
 for i in range(200):
     r.begin()
     r.draw(render2d.TileMap(8, 8, bytes((i % 2,)) * 64, tiles, **two), (4, 4))

@@ -12,6 +12,9 @@ each can go to the display as soon as it is done.
 * `Renderer`: `begin()` a picture with a `Camera` and a `Light`, `draw()` the things in
   it, and `render()` one strip after another. Two tasks, one on each core, can share
   the strips.
+* `Renderer::has_changed()` tells whether anything in a strip is not as it was, so that
+  it needs neither be made nor sent. In a strip that has changed
+  :doc:`dirty_regions <dirty_regions>` finds the part to send.
 * `Mesh`, `Vertex`, `Material` and `Texture` are what a thing is: triangles, which can
   stay in flash, with a texture, one color, or a color for each vertex.
   A `Texture` with a `Palette` takes a half or a quarter of the memory.

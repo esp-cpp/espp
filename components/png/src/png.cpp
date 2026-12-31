@@ -21,7 +21,7 @@ using Memory = std::unique_ptr<uint8_t[], Free>;
 Memory allocate(size_t size) { return Memory(static_cast<uint8_t *>(std::calloc(size, 1))); }
 
 #if defined(__GNUC__)
-using Pixel = uint32_t __attribute__((may_alias));
+typedef uint32_t __attribute__((__may_alias__)) Pixel; // (clang takes it only like that)
 #else
 using Pixel = uint32_t;
 #endif

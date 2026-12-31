@@ -31,7 +31,8 @@ constexpr size_t kStripPixels = kWidth * kStripHeight;
 struct Times {
   std::atomic<uint32_t> simulating{0}, placing{0}, waiting{0};
   std::array<std::atomic<uint32_t>, 2> making{}, comparing{}, sending{};
-  std::atomic<uint32_t> pixels{0}; ///< how many were sent
+  std::atomic<uint32_t> strips{0}; ///< how many were made
+  std::atomic<uint32_t> pixels{0}; ///< and sent
 };
 
 /// Write in the top left corner how many pictures there are in a second.
@@ -128,8 +129,8 @@ extern "C" void app_main(void) {
 
   // Each core makes strips and sends them, whichever is next, until there are none left. It has two
   // buffers: while one is on its way to the display it fills the other.
-  // Where nothing moves the display already has what it needs, and the bus is slower than the
-  // cores.
+  // Where nothing moves the display already has what it needs. So strips in which nothing has
+  // changed are not made, and of the others only the part that has is sent.
   Times times;
   espp::DirtyRegions dirty(
       {.width = kWidth, .height = kHeight, .strip_height = kStripHeight, .swap_bytes = true});
@@ -139,6 +140,9 @@ extern "C" void app_main(void) {
   const auto make_strips = [&](size_t core) {
     size_t &buffer = free_buffer[core];
     for (size_t strip; (strip = next_strip++) < renderer.strips();) {
+      if (!renderer.has_changed(strip) && !writing.has_changed(strip))
+        continue;
+      times.strips++;
       uint16_t *to = pixels[core][buffer];
       const uint32_t start = now();
       renderer.render(strip, {to, kStripPixels}, {depths[core], kStripPixels});
@@ -249,14 +253,17 @@ extern "C" void app_main(void) {
     };
     const float whole = static_cast<float>(now() - since) / 1000 / static_cast<float>(pictures);
     const auto &counts = room.world().counts();
-    logger.info("{:.1f} pictures a second, {:.1f} ms each: place {:.1f}, simulate {:.1f}, wait "
-                "{:.1f}; make {:.1f} + {:.1f}, compare {:.1f} + {:.1f}, send {:.1f} + {:.1f}; {} % "
-                "sent, {} triangles, {} awake, {} contacts",
-                1000 / whole, whole, ms(times.placing), ms(times.simulating), ms(times.waiting),
-                ms(times.making[0]), ms(times.making[1]), ms(times.comparing[0]),
-                ms(times.comparing[1]), ms(times.sending[0]), ms(times.sending[1]),
-                times.pixels.exchange(0) / static_cast<uint32_t>(kWidth * kHeight * pictures / 100),
-                renderer.counts().triangles_drawn, counts.awake, counts.contacts);
+    logger.info(
+        "{:.1f} pictures a second, {:.1f} ms each: place {:.1f}, simulate {:.1f}, wait "
+        "{:.1f}; make {:.1f} + {:.1f}, compare {:.1f} + {:.1f}, send {:.1f} + {:.1f}; {:.1f} "
+        "of {} strips, {} % sent, {} triangles, {} awake, {} contacts",
+        1000 / whole, whole, ms(times.placing), ms(times.simulating), ms(times.waiting),
+        ms(times.making[0]), ms(times.making[1]), ms(times.comparing[0]), ms(times.comparing[1]),
+        ms(times.sending[0]), ms(times.sending[1]),
+        static_cast<float>(times.strips.exchange(0)) / static_cast<float>(pictures),
+        renderer.strips(),
+        times.pixels.exchange(0) / static_cast<uint32_t>(kWidth * kHeight * pictures / 100),
+        renderer.counts().triangles_drawn, counts.awake, counts.contacts);
     pictures = 0;
     since = now();
   }

@@ -65,22 +65,25 @@ See the Getting Started Guide for full steps to configure and use ESP-IDF to bui
 On an ESP32-S3-BOX that lies on a table, from when everything falls in until it lies still:
 
 ```
-[Crates/I][3.125]: 42.8 pictures a second, 23.4 ms each: place 3.8, simulate 5.0, wait 1.9; make 10.6 + 15.8, compare 0.4 + 0.6, send 1.6 + 1.7; 21 % sent, 539 triangles, 4 awake, 5 contacts
-[Crates/I][4.841]: 58.5 pictures a second, 17.1 ms each: place 3.5, simulate 2.5, wait 1.9; make 8.4 + 12.9, compare 0.4 + 0.5, send 0.5 + 0.2; 8 % sent, 505 triangles, 4 awake, 10 contacts
-[Crates/I][6.548]: 58.8 pictures a second, 17.0 ms each: place 3.5, simulate 2.8, wait 1.7; make 8.2 + 12.9, compare 0.3 + 0.4, send 0.5 + 0.2; 5 % sent, 482 triangles, 4 awake, 11 contacts
-[Crates/I][8.164]: 62.2 pictures a second, 16.1 ms each: place 3.4, simulate 1.6, wait 0.5; make 10.1 + 10.6, compare 0.3 + 0.4, send 0.1 + 0.1; 1 % sent, 480 triangles, 0 awake, 0 contacts
+[Crates/I][2.833]: 48.9 pictures a second, 20.4 ms each: place 4.1, simulate 5.4, wait 2.4; make 7.0 + 13.6, compare 0.2 + 0.5, send 1.3 + 1.9; 4.6 of 10 strips, 22 % sent, 534 triangles, 5 awake, 13 contacts
+[Crates/I][4.021]: 84.8 pictures a second, 11.8 ms each: place 3.7, simulate 2.7, wait 0.1; make 4.8 + 5.3, compare 0.1 + 0.2, send 0.3 + 0.4; 2.2 of 10 strips, 7 % sent, 552 triangles, 4 awake, 6 contacts
+[Crates/I][7.734]: 78.8 pictures a second, 12.7 ms each: place 3.7, simulate 2.9, wait 0.8; make 4.9 + 8.0, compare 0.1 + 0.2, send 0.3 + 0.7; 3.0 of 10 strips, 4 % sent, 529 triangles, 4 awake, 10 contacts
+[Crates/I][11.536]: 236.6 pictures a second, 4.2 ms each: place 3.4, simulate 0.8, wait 0.0; make 0.0 + 0.0, compare 0.0 + 0.0, send 0.0 + 0.0; 0.0 of 10 strips, 0 % sent, 539 triangles, 0 awake, 0 contacts
 ```
 
 ## Where the time goes
 
 The display is on SPI at 40 MHz, so a whole picture of 320 x 240 takes 33 ms to send, and
 there would be no more than 30 a second. From one picture to the next only a part of it
-changes though: 20 % while everything tumbles, and nothing once it lies still. So
-[dirty_regions](../../dirty_regions/README.md) compares each strip with checksums of what was
-there before, and only the parts that changed are sent. Then it is 43 to 63 pictures a second.
+changes though: 20 % while everything tumbles, and nothing once it lies still. So a strip in which
+nothing has changed is not even made, as `Renderer::has_changed()` tells. The others
+[dirty_regions](../../dirty_regions/README.md) compares with checksums of what was
+there before, and only the parts that changed are sent. Then it is about 50 pictures a second while all of it tumbles,
+75 to 100 while a few things still roll, and about 240 once it lies still.
 
-In the dark it is 27 to 33 while a ball rolls, or 26 when one after another hits something: its light goes over most of the room, so most of the picture has to be
-sent, and the walls are of more triangles, on which the light has a color. Once everything lies still it is 39.
+In the dark it is 28 to 37 while balls roll: the light of each goes over most of the room, so all strips have changed and most
+of the picture has to be sent, and the walls are of more triangles, on which the light has a color. Once everything lies still
+it is 218.
 
 While one picture is made the simulation already works on the next one. It takes about 5 ms
 when nothing lies still, with 14 things and 70 contacts. To find out what a finger points at takes

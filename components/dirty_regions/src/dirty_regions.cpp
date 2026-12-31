@@ -36,7 +36,7 @@ inline uint32_t to_checksum(uint64_t sum) {
 }
 
 #if defined(__GNUC__)
-using TwoPixels = uint32_t __attribute__((may_alias));
+typedef uint32_t __attribute__((__may_alias__)) TwoPixels; // (clang takes it only like that)
 #define ESPP_DIRTY_REGIONS_NOINLINE                                                                \
   __attribute__((noinline)) // it needs all the registers there are
 #else

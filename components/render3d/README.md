@@ -226,14 +226,17 @@ for (size_t strip = 0; strip < renderer.strips(); strip++, next ^= 1) {
 (`write_lcd_lines()` waits until the strip before is sent, and returns while this one is on
 its way.)
 
-Where only a part of the picture changes, the [`dirty_regions`](../dirty_regions) component finds it, and no
-more than that has to be sent. The buffers take turns then only when something was sent:
+Often only a part of the picture changes. `has_changed()` tells whether anything in a strip is not as it was, without
+drawing it, so that all others need not be made. And in one that has changed the
+[`dirty_regions`](../dirty_regions) component finds the part to send. The buffers take turns then only when something was sent:
 
 ```cpp
 espp::DirtyRegions dirty({.width = 320, .height = 240, .strip_height = 40});
 size_t next = 0; // these two go on from one picture to the next
 // for each picture, after begin() and draw():
 for (size_t strip = 0; strip < renderer.strips(); strip++) {
+  if (!renderer.has_changed(strip))
+    continue;
   const std::span<uint16_t> to(pixels[next], renderer.strip_pixels());
   renderer.render(strip, to, depths);
   const auto regions = dirty.take(strip, to);
@@ -248,9 +251,19 @@ for (size_t strip = 0; strip < renderer.strips(); strip++) {
 Both have a `Config::swap_bytes`: set only one of them. That of `DirtyRegions` turns no more pixels round than
 are sent.
 
+- **It takes next to no time,** as it goes by what `draw()` was given, and not by pixels: where each thing is as the camera
+  sees it, the light and the lamps that reach it, its material, and the colors of palettes. When the camera moves all strips
+  have changed in which there is anything.
+- **`forget()`** when anything else has changed: the vertices, triangles or colors of a mesh that stays at the same place in
+  memory, or the pixels of a texture. Another one that is made where a former one was is such a case as well. When something else has drawn on the display, or it was off, call that of the renderer
+  **and** that of the `DirtyRegions`.
+- **Not with two frame buffers that take turns:** it goes by what was rendered last, and each of them has only every other
+  picture.
+- **With [`render2d`](../render2d) over it** ask both: a strip has to be made when either has changed.
+
 ## On two cores
 
-`render()` changes nothing of the renderer. So two tasks, one on each core, can take one
+`render()` changes nothing of the renderer, but for which strip was made. So two tasks, one on each core, can take one
 strip after another until there are none left, each with buffers of its own. The
 [example](./example) shows how. `begin()` and `draw()` do change the renderer, so both tasks
 have to be done with one picture before the next begins.
@@ -322,13 +335,15 @@ the vector instructions of an ESP32-S3, and 2 ms on one core without them.
 
 **The display** may take longer than all of that. One on SPI at 40 MHz takes 31 ms for as many
 pixels, so there are about 30 pictures a second at the most however fast they are made. Where only a
-part of the picture changes it helps a lot to send [no more than that](#on-a-display).
+part of the picture changes it helps a lot to send [no more than that](#on-a-display), and to make no more: in the
+[crates example](./crates_example) there are 75 to 100 pictures a second with that while a few things roll, where it would be 55, and about 240
+once all lies still.
 
 **Memory:** two buffers of a strip for each core that makes some, 25.6 KB each with 40
 lines, one more to have one on its way to the display, and 24 bytes for each vertex, 8
-for each triangle and 38 for each thing in view. `render()` takes up to 1.3 KB of stack on an
+for each triangle, 38 for each thing in view and 24 for each strip. The `Renderer` itself has 0.7 KB. `render()` takes up to 1.3 KB of stack on an
 ESP32-S3, and 2.2 KB where there is something that can be seen through.
-**Flash:** 40 KB on an ESP32, 42 KB on an ESP32-S3, and 52 to 63 KB on an ESP32-S2, C3 and P4. That is with sprites, 3 to
+**Flash:** 42 KB on an ESP32, 45 KB on an ESP32-S3, and 55 to 66 KB on an ESP32-S2, C3 and P4. That is with sprites, 3 to
 5 KB of it, and shadows, 1 to 2 KB, which are left out of a program that does not draw any.
 `CONFIG_RENDER3D_GRAY_LIGHT_ON_TEXTURES` saves 7 to 10 KB: light has no color on textures then, but still on
 everything else.

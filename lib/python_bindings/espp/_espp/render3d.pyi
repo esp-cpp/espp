@@ -297,6 +297,14 @@ class Renderer:
         """
         The first line of a strip
         """
+    def forget(self) -> None:
+        """
+        Take all strips as changed until they are rendered again.
+        """
+    def has_changed(self, strip: typing.SupportsInt | typing.SupportsIndex) -> bool:
+        """
+        Whether anything in a strip is not as it was when that was rendered the last time, by render() or by picture(). Keep the meshes, textures and models that you draw again: once one that was drawn is gone, all strips count as changed when the next new one is drawn.
+        """
     def lines(self, strip: typing.SupportsInt | typing.SupportsIndex) -> int:
         """
         How many lines a strip has

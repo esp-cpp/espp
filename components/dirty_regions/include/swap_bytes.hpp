@@ -16,7 +16,7 @@ inline void swap_bytes(std::span<uint16_t> all) {
   uint16_t *pixels = all.data();
   size_t count = all.size();
 #if defined(__GNUC__)
-  using TwoPixels = uint32_t __attribute__((may_alias));
+  typedef uint32_t __attribute__((__may_alias__)) TwoPixels; // (clang takes it only like that)
 #else
   using TwoPixels = uint32_t;
 #endif
