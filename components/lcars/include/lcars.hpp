@@ -17,21 +17,24 @@ namespace lcars {
 namespace detail {
 // A narrow display face made from render2d's own bitmap. Double the height and add a pixel
 // to the stems. Leave two pixels between letters for legibility on small panels.
-inline constexpr auto lettering = [] {
-  constexpr auto font = render2d::kSmallFont;
-  std::array<uint8_t, font.lines.size() * 2> lines{};
-  for (size_t i = 0; i < font.lines.size(); ++i) {
-    const auto row = font.lines[i];
+constexpr auto make_panel_letters() {
+  constexpr auto source = render2d::kSmallFont.lines;
+  constexpr size_t rows = source.size() * 2;
+  std::array<uint8_t, rows> lines{};
+  for (size_t i = 0; i < source.size(); ++i) {
+    const auto row = source[i];
     const uint8_t bold = row | (row >> 1);
     lines[2 * i] = bold;
     lines[2 * i + 1] = bold;
   }
   return lines;
-}();
+}
+inline constexpr auto kPanelLetters = make_panel_letters();
 } // namespace detail
 
 /// @brief Condensed panel lettering derived from the render2d small font, 8 × 16 per character.
-inline constexpr render2d::Font kPanelFont{.lines = detail::lettering, .width = 8, .height = 16};
+inline constexpr render2d::Font kPanelFont{
+    .lines = detail::kPanelLetters, .width = 8, .height = 16};
 
 /// @brief Native RGB565 colors, or palette indices for an indexed Raster.
 struct Theme {
