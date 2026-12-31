@@ -14,7 +14,7 @@ bool tap(Panel &screen, int x, int y) {
 }
 } // namespace
 
-TEST_CASE("BOX-3 dispatches one action on release and wraps in both directions") {
+TEST_CASE("The BOX panel dispatches one action on release and wraps in both directions") {
   Panel screen;
   CHECK_FALSE(tap(screen, 14, 220));
   CHECK(screen.page() == Page::Timing);
@@ -33,7 +33,7 @@ TEST_CASE("BOX-3 dispatches one action on release and wraps in both directions")
   CHECK_FALSE(screen.held());
 }
 
-TEST_CASE("BOX-3 swipes start in the plot and reject short or vertical motion") {
+TEST_CASE("The BOX panel swipes start in the plot and reject short or vertical motion") {
   Panel screen;
   screen.touch(true, 240, 120);
   screen.touch(false, 193, 120);
@@ -50,7 +50,7 @@ TEST_CASE("BOX-3 swipes start in the plot and reject short or vertical motion") 
   CHECK(screen.page() == Page::Contacts);
 }
 
-TEST_CASE("BOX-3 animation fits the renderer and the idle frame needs no strips") {
+TEST_CASE("The BOX panel animation fits the renderer and the idle frame needs no strips") {
   espp::render2d::Renderer renderer(panel::kConfig);
   REQUIRE(renderer.is_valid());
   std::vector<uint16_t> pixels(renderer.strip_pixels());

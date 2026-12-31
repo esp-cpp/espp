@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <span>
 #include <string>
 #include <vector>
@@ -20,13 +21,14 @@ constexpr Screen::Page kPages[] = {{Page::Sensor, "SENSOR", "SAVE", Action::Save
 
 std::vector<uint16_t> draw_pixels(const Screen &screen, const Status &status, bool smooth) {
   const int width = screen.config().width, height = screen.config().height;
-  std::vector<uint16_t> pixels(width * height);
+  std::vector<uint16_t> pixels(static_cast<std::size_t>(width) * height);
   if (!smooth) {
-    screen.draw_frame(Raster(Rect{0, 0, width, height},
-                             [&](int x, int y, int n, uint16_t ink) {
-                               std::fill_n(pixels.begin() + y * width + x, n, ink);
-                             }),
-                      status);
+    screen.draw_frame(
+        Raster(Rect{0, 0, width, height},
+               [&](int x, int y, int n, uint16_t ink) {
+                 std::fill_n(pixels.begin() + static_cast<std::ptrdiff_t>(y) * width + x, n, ink);
+               }),
+        status);
   } else {
     Renderer renderer({.width = width, .height = height, .strip_height = 8});
     renderer.begin();

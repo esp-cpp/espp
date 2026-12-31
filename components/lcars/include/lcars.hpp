@@ -407,19 +407,19 @@ private:
                            : render2d::kSmallFont;
     const int fits = width / font.width;
     const int y = area.y + (area.height - font.height) / 2 + 1;
-    const auto draw = [&](int x, Align align, std::string_view part) {
+    const auto write_text = [&](int x, Align align, std::string_view part) {
       Label{.at = {x, y}, .align = align, .font = font}.draw(canvas.clipped(area), part, color);
     };
     if (text.size() <= static_cast<size_t>(fits)) {
-      draw(center ? area.x + area.width / 2 : area.x + 4, center ? Align::Center : Align::Left,
-           text);
+      write_text(center ? area.x + area.width / 2 : area.x + 4,
+                 center ? Align::Center : Align::Left, text);
       return;
     }
     // A clipped measurement can look like a different reading. Reserve the last two cells.
     const int first = center ? area.x + area.width / 2 - fits * font.width / 2 : area.x + 4;
     const int prefix = fits - 2;
-    draw(first, Align::Left, text.substr(0, prefix));
-    draw(first + prefix * font.width, Align::Left, "..");
+    write_text(first, Align::Left, text.substr(0, prefix));
+    write_text(first + prefix * font.width, Align::Left, "..");
   }
 
   void action_button(const render2d::Canvas auto &canvas, const render2d::Rect &area,

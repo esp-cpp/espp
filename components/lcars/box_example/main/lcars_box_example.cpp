@@ -103,8 +103,12 @@ void benchmark(BoxDisplay &display, Results &results) {
 
 extern "C" void app_main(void) {
   auto &box = EspBox::get();
-  if (box.box_type() != EspBox::BoxType::BOX3 || !box.initialize_lcd()) {
-    std::puts("LCARS: ESP32-S3-BOX-3 display not found");
+  if (box.box_type() == EspBox::BoxType::UNKNOWN) {
+    std::puts("LCARS: could not detect an ESP32-S3-BOX or ESP32-S3-BOX-3");
+    return;
+  }
+  if (!box.initialize_lcd()) {
+    std::puts("LCARS: could not initialize the LCD");
     return;
   }
   static BoxDisplay display;
@@ -116,7 +120,7 @@ extern "C" void app_main(void) {
     return;
   }
   // The touch callback runs on the board's interrupt task. Queue the two edges, keeping
-  // the last valid position because the GT911 reports no coordinates on release.
+  // the last valid position because a release may have no coordinates.
   if (!box.initialize_touch([&box](const auto &data) {
         static Touch last{};
         const auto at = box.touchpad_convert(data);
@@ -130,10 +134,11 @@ extern "C" void app_main(void) {
           xQueueSend(events, &last, 0);
         }
       })) {
-    std::puts("LCARS: could not start GT911");
+    std::puts("LCARS: could not initialize the touch controller");
     return;
   }
-  std::puts("LCARS: BOX-3 LCD 320x240 and GT911 ready");
+  std::printf("LCARS: %s LCD 320x240 and touch ready\n",
+              box.box_type() == EspBox::BoxType::BOX3 ? "ESP32-S3-BOX-3" : "ESP32-S3-BOX");
   benchmark(display, results);
   xQueueReset(events);
   std::printf("LCARS: interactive, internal free=%u bytes\n",

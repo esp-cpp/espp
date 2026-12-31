@@ -1,6 +1,9 @@
-# LCARS touchscreen on ESP32-S3-BOX-3
+# LCARS touchscreen on ESP32-S3-BOX and ESP32-S3-BOX-3
 
-This example uses the 320 × 240 LCD and GT911 touch controller on the ESP32-S3-BOX-3.
+The same firmware drives the 320 × 240 LCD on both boards. At startup, `EspBox`
+detects the TT21100 touch controller on the original ESP32-S3-BOX or the GT911
+on the ESP32-S3-BOX-3 and selects the corresponding display and touch settings.
+
 The four instrument pages use simulated readings. The Timing page shows measurements
 from the device. At boot, let the benchmark finish and wait for **SIM** on Contacts.
 
@@ -26,14 +29,14 @@ on the same key to activate it. Slide off the key before releasing to cancel.
 | Power | LOAD | Toggle the simulated current between 80 and 460 mA. |
 | Timing | TEST | Rerun all four measurements and return to Timing. |
 
-Touch events during the benchmark are discarded. The GT911 callback queues press
+Touch events during the benchmark are discarded. The touch callback queues press
 and release positions. The drawing task owns the panel and wakes for those events
 even while the sweep is paused or the Timing page is stationary.
 
 ## Build and run
 
 From this directory in an ESP-IDF shell with espp submodules initialized, replace
-`PORT` with the BOX-3 USB Serial/JTAG port and run
+`PORT` with your board's USB Serial/JTAG port and run
 
 ```sh
 idf.py set-target esp32s3
