@@ -36,7 +36,7 @@ concept Canvas = requires(const T &canvas, const Rect &rect, uint16_t color, con
   canvas.polyline(std::span<const PixelPoint>{}, color);
   canvas.arc(0, 0, 1, 0.f, 1.f, color, 1);
   canvas.rounded(rect, Radii{}, color, 0);
-  { canvas.text(0, 0, value, color, 1, font) } -> std::convertible_to<bool>;
+  { canvas.text(0, 0, value, color, 1, font, 0) } -> std::convertible_to<bool>;
 };
 
 /// @brief Draw directly into a strip, a frame buffer or an indexed image.
@@ -99,13 +99,16 @@ public:
   /// @param color RGB565 color or palette index.
   /// @param scale Integer magnification, from 1 through 512.
   /// @param font Bitmap font. Unknown bytes use the first glyph.
+  /// @param before How many columns of the text are before `x`, for one that is centered or ends
+  ///        there.
   /// @return False for invalid font metrics, missing glyph data or an invalid scale.
   bool text(int x, int y, std::string_view value, uint16_t color, int scale = 1,
-            const Font &font = kSmallFont) const {
+            const Font &font = kSmallFont, int before = 0) const {
     if (scale < 1 || scale > 512 || !font.is_valid())
       return false;
     const int advance = font.width * scale, height = font.height * scale;
     const auto count = font.lines.size() / font.height;
+    x -= before;
     int column = x;
     for (const char ch : value) {
       if (y >= bounds_.y + bounds_.height)

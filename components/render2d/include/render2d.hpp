@@ -251,14 +251,9 @@ private:
   void draw_shape(const Thing &thing, const Strip &strip) const;
   void draw_plain(const Thing &thing, const Outlined &shape, const Lines &lines,
                   const Strip &strip) const;
+  void draw_round(const Thing &thing, const Outlined &shape, const Strip &strip) const;
   void draw_edges(const Thing &thing, const Outlined &shape, const Lines &lines,
                   const Strip &strip) const;
-  template <typename Shape>
-  static void draw_outline(const Shape &outline, const Thing &thing, uint16_t color,
-                           const Lines &lines, const Strip &strip);
-  template <typename Shape>
-  static void draw_part(const Shape &shape, const Thing &thing, uint16_t color, const Lines &lines,
-                        const Strip &strip);
   void draw_path(const Thing &thing, const Strip &strip) const;
   static void draw_area(const Thing &thing, const Area &area, const Strip &strip);
   void draw_letters(const Thing &thing, const Strip &strip) const;

@@ -76,13 +76,23 @@ public:
   /// @param value Text to draw. Newlines advance by one scaled glyph height.
   /// @param color RGB565 color.
   /// @param scale Integer magnification, from 1 through 512.
-  /// @param font Bitmap font. Unknown bytes use the first glyph.
+  /// @param font Bitmap font. Unknown bytes use the first glyph. The text is copied, but the lines
+  /// of
+  ///        the font have to stay where they are until the picture is rendered.
+  /// @param before How many pixels of the text are before `x`, for one that is centered or ends
+  ///        there. They are pixels of the picture, whatever the camera, as those of the text are.
   /// @return False for invalid font metrics, missing glyph data or an invalid scale.
   bool text(int x, int y, std::string_view value, uint16_t color, int scale = 1,
-            const Font &font = kSmallFont) const {
+            const Font &font = kSmallFont, int before = 0) const {
     if (scale < 1 || scale > 512 || !font.is_valid())
       return false;
-    inside(bounds_, [&] { renderer_->draw_text(value, at(x, y), paint(color), scale, font); });
+    Vector place = at(x, y);
+    if (before != 0) { // from the pixel where it would begin
+      const Vector there = renderer_->to_picture(place);
+      place = renderer_->to_world(Vector(std::floor(there.x() + 0.5f) - static_cast<float>(before),
+                                         std::floor(there.y() + 0.5f)));
+    }
+    inside(bounds_, [&] { renderer_->draw_text(value, place, paint(color), scale, font); });
     return true;
   }
   /// @brief Draw a line that is a pixel wide, including both endpoints.
@@ -222,6 +232,11 @@ private:
   /// Draw only there, and leave the renderer as it was.
   void inside(const Rect &area, const auto &draw) const {
     const Rect before = renderer_->clip();
+    if (area.x == before.x && area.y == before.y && area.width == before.width &&
+        area.height == before.height) { // (as for most)
+      draw();
+      return;
+    }
     renderer_->clip(area);
     draw();
     renderer_->clip(before);
@@ -249,10 +264,10 @@ private:
   Rect in_picture(const Rect &r) const {
     if (r.width <= 0 || r.height <= 0)
       return {};
-    const std::array<Vector, 4> corners{renderer_->to_picture(at(r.x, r.y)),
-                                        renderer_->to_picture(at(r.x + r.width, r.y)),
-                                        renderer_->to_picture(at(r.x, r.y + r.height)),
-                                        renderer_->to_picture(at(r.x + r.width, r.y + r.height))};
+    const Vector first = at(r.x, r.y), end = first + at(r.width, r.height);
+    const std::array<Vector, 4> corners{
+        renderer_->to_picture(first), renderer_->to_picture(Vector(end.x(), first.y())),
+        renderer_->to_picture(Vector(first.x(), end.y())), renderer_->to_picture(end)};
     Vector low = corners[0], high = corners[0];
     for (const Vector &corner : corners) {
       low = Vector(std::min(low.x(), corner.x()), std::min(low.y(), corner.y()));

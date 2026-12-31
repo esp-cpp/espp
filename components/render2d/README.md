@@ -248,7 +248,10 @@ widgets::Label{.at = {64, 92}, .align = widgets::Align::Center, .scale = 2}.read
 - **Room for more things:** each rectangle, line, ring and text is one. The picture above has 38 of them, and that of
   the [instruments example](./instruments_example) 132. `counts().left_out` tells when `Config::max_things` is too small.
 - **Colors are RGB565.** Give it an opacity to have all of it half transparent: `RendererCanvas(renderer, 0.5f)`.
-- **With a camera** it draws in the world, such as a gauge that goes with a player. Text stays upright and as large as it is.
+  Where two of its things lie over each other, such as the lines of a cross, there is more of the color.
+- **With a camera** it draws in the world, such as a gauge that goes with a player. Text stays upright and as large as
+  it is, and centered on its place if it is so aligned. Keep the camera on whole pixels, or cells that are side by side,
+  such as those of a heat map, have a fine line between them: each has a smooth edge of its own.
 
 Which one to take? A `Raster` needs no memory, and is quicker when all of the picture is made anew. It is also the one
 for a chip without a unit for floating point, such as an ESP32-C3. With a `Renderer` it looks better, and only strips
@@ -277,14 +280,14 @@ the next begins.
 | the same, turned or zoomed | 9.3 ms |
 | 100 images of 32 x 32, of which one color is left out | 3.3 ms |
 | the same, turned | 11.2 ms |
-| 100 balls of 16 x 16 | 5.9 ms |
-| 100 boxes of 30 x 20, turned | 25.0 ms |
-| a text of 100 letters | 0.9 ms |
-| 10 rings that are 80 wide, with a line of 6 | 8.2 ms |
-| 10 polylines of 160 points | 14.2 ms |
-| 10 panels of 100 x 60 with round corners | 2.6 ms |
-| 100 upright rectangles of 30 x 20, on whole pixels | 2.0 ms |
-| the picture above | 4.8 ms |
+| 100 balls of 16 x 16 | 4.9 ms |
+| 100 boxes of 30 x 20, turned | 18.2 ms |
+| a text of 100 letters | 0.5 ms |
+| 10 rings that are 80 wide, with a line of 6 | 3.4 ms |
+| 10 polylines of 160 points, up and down by 70 | 18.3 ms |
+| 10 panels of 100 x 60 with round corners | 1.7 ms |
+| 100 upright rectangles of 30 x 20, on whole pixels | 1.6 ms |
+| the picture above | 4.3 ms |
 
 And what a palette adds to that:
 
@@ -300,16 +303,16 @@ And the same widgets on both canvases, 320 x 176 pixels in strips of 24 lines:
 
 | What there is to see | `Raster` | `RendererCanvas` | when only the ring changes | when nothing does |
 |---|---|---|---|---|
-| the [widgets example](./widgets_example) | 3.2 ms | 6.5 ms | 5.4 ms | 1.2 ms |
-| the [instruments example](./instruments_example) | 3.5 ms | 8.7 ms | | 1.8 ms |
+| the [widgets example](./widgets_example) | 3.2 ms | 4.5 ms | 3.8 ms | 1.2 ms |
+| the [instruments example](./instruments_example) | 3.5 ms | 5.7 ms | | 1.5 ms |
 
-A tile map that covers everything needs no background: `std::nullopt` saves 0.3 ms. Images and tile maps that
+A tile map that covers everything needs no background: `std::nullopt` saves 0.2 ms. Images and tile maps that
 are upright take only whole numbers for each pixel. Turned ones and the edges of shapes take some floating
 point for each line, so they are slower on a chip without a unit for that, such as an ESP32-C3.
 
 **Memory:** the buffer of a strip, 15 KB with 24 lines, a second one to have one on its way to the display,
-and 112 bytes for each thing there is room for (`Config::max_things`). `render()` takes 2 KB of stack. **Flash:** 26 KB, with the font, and 2 KB more for each of `Arc` and
-`draw_polyline()` in a program that has them.
+and 112 bytes for each thing there is room for (`Config::max_things`). `render()` takes 2 KB of stack.
+**Flash:** 30 KB, with the font, and 2 KB more for each of `Arc` and `draw_polyline()` in a program that has them.
 
 ## What it does not do
 

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -1209,6 +1210,295 @@ TEST_CASE("corners that are not the same, with a camera") {
     // and turned all of them are as the smallest one
     CHECK(seen(0.3f, zoom, draw_it({12, 5, 6, 8})) == seen(0.3f, zoom, draw_it({5, 5, 5, 5})));
   }
+}
+
+TEST_CASE("a label is centered on its place, or ends there, whatever the camera" *
+          doctest::test_suite("render2d")) {
+  constexpr int kWidth = 96, kHeight = 64;
+  Renderer renderer({.width = kWidth, .height = kHeight, .strip_height = kHeight});
+  std::vector<uint16_t> picture(kWidth * kHeight);
+  for (const float zoom : {0.5f, 1.0f, 1.7f, 3.0f}) {
+    for (const float angle : {0.0f, 0.3f, render2d::kTau / 4, -2.0f}) {
+      for (const auto align :
+           {widgets::Align::Left, widgets::Align::Center, widgets::Align::Right}) {
+        CAPTURE(zoom);
+        CAPTURE(angle);
+        CAPTURE(static_cast<int>(align));
+        renderer.begin(
+            {.at = Vector(100, 100), .on = Vector(48.2f, 31.9f), .zoom = zoom, .angle = angle});
+        const widgets::Label label{.at = {100, 100}, .align = align, .scale = 2};
+        REQUIRE(label.draw(RendererCanvas(renderer), "HH", 0xffff)); // 24 wide, 22 of them seen
+        REQUIRE(renderer.render(0, picture));
+        int left = kWidth, right = -1, top = kHeight;
+        for (int i = 0; i < kWidth * kHeight; i++) {
+          if (picture[static_cast<size_t>(i)] != 0) {
+            left = std::min(left, i % kWidth);
+            right = std::max(right, i % kWidth);
+            top = std::min(top, i / kWidth);
+          }
+        }
+        const int begin = 48 - (align == widgets::Align::Left     ? 0
+                                : align == widgets::Align::Center ? 12
+                                                                  : 24);
+        CHECK(left - begin <= 2); // (a letter may have empty columns, and an empty line above)
+        CHECK(left >= begin);
+        CHECK(right > begin + 16);
+        CHECK(right < begin + 24);
+        CHECK(top >= 32);
+        CHECK(top <= 34);
+      }
+    }
+  }
+}
+
+TEST_CASE("a point too many along a side changes nothing in an outline" *
+          doctest::test_suite("render2d")) {
+  // (so close to a corner that it is hardly known which way it is from one to the other)
+  const std::array<Vector, 5> points{Vector(-100, -40), Vector(-99.9985f, -40.000015f),
+                                     Vector(100, -40), Vector(100, 40), Vector(-100, 40)};
+  const std::array<Vector, 4> without{points[0], points[2], points[3], points[4]};
+  const auto frame = render2d::frame_at(Vector(160, 120), 2.37539315f);
+  const Paint paint{.color = 0xffff, .outline = 3};
+  Renderer one({.strip_height = 8}), other({.strip_height = 8});
+  one.begin();
+  other.begin();
+  CHECK(one.draw(collision::HullView2<float>{points}, frame, paint));
+  CHECK(other.draw(collision::HullView2<float>{without}, frame, paint));
+  // (strip by strip, as a microcontroller has no room for two pictures)
+  std::vector<uint16_t> pixels(one.strip_pixels()), others(other.strip_pixels());
+  int most = 0;
+  for (size_t strip = 0; strip < one.strips(); strip++) {
+    REQUIRE(one.render(strip, pixels));
+    REQUIRE(other.render(strip, others));
+    for (size_t i = 0; i < pixels.size(); i++)
+      most = std::max(most, std::abs((pixels[i] & 31) - (others[i] & 31)));
+  }
+  CHECK(most <= 1);
+}
+
+TEST_CASE("a polyline with very many lines through a row of pixels has all of them" *
+          doctest::test_suite("render2d")) {
+  // Up and down, so that each row has a part of each line, in a picture that is wider than what is
+  // worked out at once
+  constexpr int kWidth = 300, kHeight = 24, kLines = 8;
+  std::vector<Vector> points;
+  for (int i = 0; i < 115; i++)
+    points.emplace_back(290.3f - 2.5f * static_cast<float>(i), i % 2 == 0 ? 3.2f : 20.7f);
+  Renderer renderer(
+      {.width = kWidth, .height = kHeight, .strip_height = kLines, .max_corners = points.size()});
+  renderer.begin();
+  CHECK(renderer.draw_polyline(points, 1.2f, {.color = 0xffff}));
+  std::vector<uint16_t> pixels(renderer.strip_pixels());
+  int most = 0;
+  for (int y = 0; y < kHeight; y++) {
+    if (y % kLines == 0)
+      REQUIRE(renderer.render(static_cast<size_t>(y / kLines), pixels));
+    for (int x = 0; x < kWidth; x++) {
+      const Vector place(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+      float nearest = 1e9f;
+      for (size_t i = 0; i + 1 < points.size(); i++) {
+        const Vector way = points[i + 1] - points[i], from = place - points[i];
+        const float along = std::clamp(from.dot(way) / way.magnitude_squared(), 0.0f, 1.0f);
+        nearest = std::min(nearest, (from - way * along).magnitude());
+      }
+      const auto part = static_cast<int>(std::clamp(0.5f + 0.6f - nearest, 0.0f, 1.0f) * 31 + 0.5f);
+      most = std::max(most,
+                      std::abs((pixels[static_cast<size_t>(y % kLines * kWidth + x)] & 31) - part));
+    }
+  }
+  CHECK(most <= 1);
+}
+
+TEST_CASE("the outline of a speck is still a ring" * doctest::test_suite("render2d")) {
+  // (none of its sides is longer than a tenth of a pixel, and some go nearly the same way)
+  const std::array<Vector, 4> points{
+      Vector(0.0126927029f, -0.00152720802f), Vector(-0.00933308341f, -0.0295305904f),
+      Vector(0.0333452225f, -0.00562104583f), Vector(0.0177847482f, -0.0151854334f)};
+  Renderer renderer({.width = 120, .height = 32, .strip_height = 32});
+  renderer.begin();
+  CHECK(renderer.draw(collision::HullView2<float>{points, 0.31466341f},
+                      render2d::frame_at(Vector(102, 16), 0.785398185f),
+                      {.color = 0xffff, .outline = 0.114222825f}));
+  const auto picture = picture_of(renderer);
+  for (const auto &[x, y] : {std::pair{101, 15}, {102, 15}, {101, 16}, {102, 16}})
+    CHECK((picture.at(x, y) & 31) == doctest::Approx(3.5).epsilon(0.4));
+}
+
+TEST_CASE("a side that is not quite level does not reach beyond its ends" *
+          doctest::test_suite("render2d")) {
+  Renderer renderer({.width = 320, .height = 240, .strip_height = 8});
+  const auto half_turn = std::numbers::pi_v<float>;
+  renderer.begin({.at = Vector(0, 6.9f), .on = Vector(160, 120), .angle = half_turn});
+  CHECK(renderer.draw(collision::Box2<float>{.half = Vector(3.5f, 10), .radius = 14},
+                      render2d::frame_at(Vector(39, 15.9f), half_turn), {.color = 0xffff}));
+  std::vector<uint16_t> pixels(renderer.strip_pixels());
+  REQUIRE(renderer.render(134 / 8, pixels));
+  // Beside that side, where a corner begins to go round: a tenth of the pixel is there
+  CHECK((pixels[134 % 8 * 320 + 112] & 31) == doctest::Approx(3.2).epsilon(0.4));
+}
+
+TEST_CASE("what makes no sense is not drawn, and does no harm" * doctest::test_suite("render2d")) {
+  Renderer renderer({.width = 40, .height = 40, .strip_height = 40});
+  renderer.begin();
+  // (a frame whose direction is not of length 1)
+  CHECK_FALSE(renderer.draw(Arc{.inner = 9, .outer = 10, .start = 3.1415925f, .sweep = 5e-7f},
+                            {.origin = Vector(20, 20), .along = Vector(1e10f, 0)},
+                            {.color = 0xffff}));
+  Renderer none({.width = -5, .height = 10});
+  none.clip({0, 0, 10, 10});
+  CHECK(none.clip().width == 0);
+  CHECK(none.clip().height == 0);
+}
+
+TEST_CASE("an upright box is the same as its corners, whatever the camera" *
+          doctest::test_suite("render2d")) {
+  Renderer renderer({.width = 64, .height = 48, .strip_height = 48});
+  std::vector<uint16_t> picture(64 * 48), other(64 * 48);
+  const std::array<render2d::Camera, 6> cameras{
+      {{},
+       {.at = Vector(3, 5)},
+       {.at = Vector(32, 24), .on = Vector(32, 24), .zoom = 2},
+       {.at = Vector(32, 24), .on = Vector(32, 24), .angle = render2d::kTau / 4},
+       {.at = Vector(32, 24), .on = Vector(32, 24), .angle = render2d::kTau / 2},
+       {.at = Vector(0.25f, 0.5f)}}};
+  for (const auto &camera : cameras) {
+    CAPTURE(&camera - cameras.data());
+    for (const auto &center : {Vector(0, 0), Vector(4, -3), Vector(0.5f, 2)}) {
+      const collision::Box2<float> box{.half = Vector(7, 3), .center = center};
+      const std::array<Vector, 4> corners{center + Vector(-7, -3), center + Vector(7, -3),
+                                          center + Vector(7, 3), center + Vector(-7, 3)};
+      const auto frame = render2d::frame_at(Vector(30, 22));
+      renderer.begin(camera);
+      CHECK(renderer.draw(box, frame, {.color = 0xffff}));
+      REQUIRE(renderer.render(0, picture));
+      renderer.begin(camera);
+      CHECK(renderer.draw(collision::HullView2<float>{corners}, frame, {.color = 0xffff}));
+      REQUIRE(renderer.render(0, other));
+      CHECK(picture == other);
+      CHECK(std::count(picture.begin(), picture.end(), 0xffff) >= 13 * 5);
+    }
+  }
+}
+
+TEST_CASE("text that is half transparent is so at each size" * doctest::test_suite("render2d")) {
+  Renderer renderer({.width = 48, .height = 24, .strip_height = 24});
+  std::vector<uint16_t> picture(48 * 24);
+  for (const int size : {1, 2}) {
+    CAPTURE(size);
+    renderer.begin();
+    CHECK(renderer.draw_text("H", Vector(3, 2), {.color = 0xffff}, size));
+    REQUIRE(renderer.render(0, picture));
+    const auto seen = std::count(picture.begin(), picture.end(), 0xffff);
+    CHECK(seen > 0);
+    renderer.begin();
+    CHECK(renderer.draw_text("H", Vector(3, 2), {.color = 0xffff, .opacity = 0.5f}, size));
+    REQUIRE(renderer.render(0, picture));
+    CHECK(std::count_if(picture.begin(), picture.end(),
+                        [](uint16_t pixel) { return (pixel & 31) == 15; }) == seen);
+    CHECK(std::count(picture.begin(), picture.end(), 0) ==
+          static_cast<ptrdiff_t>(picture.size()) - seen);
+  }
+}
+
+TEST_CASE("a hole that is smaller than a pixel leaves most of it" *
+          doctest::test_suite("render2d")) {
+  Renderer renderer({.width = 24, .height = 24, .strip_height = 24});
+  std::vector<uint16_t> picture(24 * 24);
+  for (const float outer : {3.0f, 9.0f}) {
+    CAPTURE(outer);
+    renderer.begin();
+    CHECK(renderer.draw(Arc{.center = Vector(12.5f, 12.5f), .inner = 0.1f, .outer = outer}, {},
+                        {.color = 0xffff}));
+    REQUIRE(renderer.render(0, picture));
+    CHECK((picture[12 * 24 + 12] & 31) >= 24);
+    CHECK((picture[12 * 24 + 12] & 31) < 31);
+    CHECK((picture[12 * 24 + 13] & 31) == 31);
+  }
+}
+
+TEST_CASE("the rays of a sector are as smooth as they should be" *
+          doctest::test_suite("render2d")) {
+  Renderer renderer({.width = 64, .height = 64, .strip_height = 64});
+  std::vector<uint16_t> picture(64 * 64);
+  int most = 0;
+  for (int i = 0; i < 40; i++) {
+    const float start = 0.7f * static_cast<float>(i),
+                sweep = 1.2f + 0.1f * static_cast<float>(i % 5);
+    const Vector center(31.3f, 32.8f), from(std::cos(start), std::sin(start)),
+        to(std::cos(start + sweep), std::sin(start + sweep));
+    renderer.begin();
+    CHECK(renderer.draw(Arc{.center = center, .outer = 80, .start = start, .sweep = sweep}, {},
+                        {.color = 0xffff}));
+    REQUIRE(renderer.render(0, picture));
+    for (int y = 0; y < 64; y++) {
+      for (int x = 0; x < 64; x++) {
+        const Vector place =
+            Vector(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f) - center;
+        if (place.magnitude() < 4) // (both of them may go through a pixel there)
+          continue;
+        const float part = std::clamp(0.5f + from.cross(place), 0.0f, 1.0f) *
+                           std::clamp(0.5f + place.cross(to), 0.0f, 1.0f);
+        most = std::max(most, std::abs((picture[static_cast<size_t>(y * 64 + x)] & 31) -
+                                       static_cast<int>(part * 31 + 0.5f)));
+      }
+    }
+  }
+  CHECK(most <= 1);
+}
+
+TEST_CASE("a canvas stays where it was made" * doctest::test_suite("render2d")) {
+  Renderer renderer({.width = 32, .height = 32, .strip_height = 32});
+  std::vector<uint16_t> picture(32 * 32);
+  const std::array<Rect, 5> others{
+      {{9, 4, 10, 8}, {5, 9, 10, 8}, {5, 4, 12, 8}, {5, 4, 10, 9}, {5, 4, 10, 8}}};
+  for (const auto &other : others) {
+    CAPTURE(&other - others.data());
+    renderer.begin();
+    renderer.clip({5, 4, 10, 8});
+    const RendererCanvas canvas(renderer);
+    renderer.clip(other);
+    canvas.fill({0, 0, 32, 32}, 0xffff);
+    CHECK(renderer.clip().x == other.x);
+    CHECK(renderer.clip().height == other.height);
+    REQUIRE(renderer.render(0, picture));
+    for (int i = 0; i < 32 * 32; i++)
+      CHECK((picture[static_cast<size_t>(i)] != 0) ==
+            (i % 32 >= 5 && i % 32 < 15 && i / 32 >= 4 && i / 32 < 12));
+  }
+}
+
+TEST_CASE("a target that is half transparent has no pixel twice" *
+          doctest::test_suite("render2d")) {
+  Renderer renderer({.width = 64, .height = 64, .strip_height = 64});
+  std::vector<uint16_t> picture(64 * 64);
+  for (const auto &[arm, width] : {std::pair{12, 3}, {3, 12}, {5, 5}, {7, 0}, {0, 4}, {20, 1}}) {
+    CAPTURE(arm);
+    CAPTURE(width);
+    renderer.begin();
+    render2d::instruments::Target{.center = {31, 32}, .radius = 24, .arm = arm, .width = width}
+        .draw(RendererCanvas(renderer, 0.5f), 0xffff);
+    REQUIRE(renderer.render(0, picture));
+    const auto seen = static_cast<int>(
+        std::count_if(picture.begin(), picture.end(), [](uint16_t pixel) { return pixel != 0; }));
+    CHECK(seen == 4 * (2 * arm * width - std::min(arm, width) * std::min(arm, width)));
+    CHECK(std::all_of(picture.begin(), picture.end(),
+                      [](uint16_t pixel) { return pixel == 0 || (pixel & 31) == 15; }));
+  }
+}
+
+TEST_CASE("a part from somewhere to the end of all numbers is just that" *
+          doctest::test_suite("render2d")) {
+  constexpr int kMost = std::numeric_limits<int>::max();
+  Renderer renderer({.width = 32, .height = 32, .strip_height = 32});
+  std::vector<uint16_t> picture(32 * 32);
+  renderer.begin();
+  const RendererCanvas canvas(renderer);
+  canvas.clipped({10, 12, kMost, kMost}).fill({0, 0, 32, 32}, 0xffff);
+  CHECK_FALSE(canvas.visible({kMost, kMost, 1, 1}));
+  CHECK_FALSE(canvas.visible({-kMost, 0, kMost, 9}));
+  REQUIRE(renderer.render(0, picture));
+  for (int i = 0; i < 32 * 32; i++)
+    CHECK((picture[static_cast<size_t>(i)] != 0) == (i % 32 >= 10 && i / 32 >= 12));
 }
 
 TEST_CASE("a canvas takes what a raster takes") {

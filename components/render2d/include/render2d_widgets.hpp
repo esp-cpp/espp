@@ -33,10 +33,12 @@ enum class Align { Left, Center, Right };
 
 /// @brief A label or a changing numeric readout with a fixed anchor.
 struct Label {
-  PixelPoint at{};           ///< Top of the text, at its left edge, center or right edge.
+  PixelPoint at{};           ///< Top of the text, at its left edge, center or right edge. (With a
+                             ///< camera this is the place in the world. The text is not zoomed.)
   Align align = Align::Left; ///< Horizontal alignment of the text block.
   int scale = 1;             ///< Integer magnification.
-  Font font = kSmallFont;    ///< Bitmap font, whose data must outlive the label.
+  Font font = kSmallFont;    ///< Bitmap font, whose data must outlive the label, and with a
+                             ///< RendererCanvas also Renderer::render().
 
   /// @brief Draw the text over whatever is already on the canvas.
   /// @param canvas Drawing surface for this strip.
@@ -47,14 +49,14 @@ struct Label {
             uint16_t color = Theme{}.text) const {
     if (scale < 1 || scale > 512 || !font.is_valid())
       return false;
-    int x = at.x;
+    int before = 0;
     if (align != Align::Left) {
       const float width = font.size_of(value, scale).x();
       if (width > std::numeric_limits<int16_t>::max())
         return false;
-      x -= static_cast<int>(width) / (align == Align::Center ? 2 : 1);
+      before = static_cast<int>(width) / (align == Align::Center ? 2 : 1);
     }
-    return canvas.text(x, at.y, value, color, scale, font);
+    return canvas.text(at.x, at.y, value, color, scale, font, before);
   }
 
   /// @brief Draw a signed integer with optional units, aligned as one label.

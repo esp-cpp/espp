@@ -94,7 +94,10 @@ ESPP_RENDER2D_NOINLINE void fill(uint16_t *to, int count, uint16_t color, uint32
   }
   auto *two = reinterpret_cast<TwoPixels *>(to);
   const uint32_t both = color | static_cast<uint32_t>(color) << 16;
-  for (int left = count / 2; left > 0; left--)
+  int left = count / 2;
+  for (; left >= 4; left -= 4, two += 4)
+    two[0] = two[1] = two[2] = two[3] = both;
+  for (; left > 0; left--)
     *two++ = both;
   if (count % 2 != 0)
     to[count - 1] = color;
@@ -442,7 +445,8 @@ struct Renderer::Around {
   float left{0}, top{0}, right{0}, bottom{0};
   /// Whether it is not so far away that it is not drawn, and all are numbers.
   bool is_near() const {
-    return left > -kFarBeside && top > -kFarBeside && right < kFarBeside && bottom < kFarBeside;
+    return std::abs(left) < kFarBeside && std::abs(top) < kFarBeside &&
+           std::abs(right) < kFarBeside && std::abs(bottom) < kFarBeside;
   }
 };
 
@@ -558,7 +562,10 @@ Rect Renderer::in_view(const Rect &area) const {
   return {.x = x, .y = y, .width = width, .height = height};
 }
 
-void Renderer::clip(const Rect &area) { clip_ = in_view(area); }
+void Renderer::clip(const Rect &area) {
+  if (valid_)
+    clip_ = in_view(area);
+}
 
 void Renderer::forget() { std::fill_n(shown_.get(), strips(), 0); }
 
@@ -812,8 +819,22 @@ bool Renderer::put_area(Thing &thing, const Rect &area, uint16_t top, uint16_t b
 namespace {
 /// Whether two numbers of pixels are the same, as far as that is seen.
 bool is_same(float a, float b) { return std::abs(a - b) < 1.0f / 128; }
-/// The pixels that there are between corners, and as far as `radius` beyond them, if those are all
-/// of an upright rectangle and none is there only in part, but for its own corners.
+/// The pixels that there are between two places from left to right, and two from top to bottom, if
+/// none is there only in part.
+/// @param sides Left, top, right and bottom.
+std::optional<Rect> whole_pixels(const std::array<float, 4> &sides) {
+  std::array<int, 4> places;
+  for (size_t i = 0; i < sides.size(); i++) {
+    if (!(std::abs(sides[i]) < kFarBeside)) // (or no number)
+      return std::nullopt;
+    places[i] = whole(sides[i] + 0.5f);
+    if (!is_same(sides[i], static_cast<float>(places[i])))
+      return std::nullopt;
+  }
+  return Rect{places[0], places[1], places[2] - places[0], places[3] - places[1]};
+}
+/// The same for those between corners, and as far as `radius` beyond them, if those are all of an
+/// upright rectangle, but for its own corners.
 std::optional<Rect> whole_pixels(std::span<const Vector> corners, float radius, const Vector &low,
                                  const Vector &high) {
   if (corners.size() != 4)
@@ -823,15 +844,7 @@ std::optional<Rect> whole_pixels(std::span<const Vector> corners, float radius, 
         (is_same(a.y(), b.y()) && is_same(b.x(), c.x()))) ||
       !is_same(corners[3].x(), other.x()) || !is_same(corners[3].y(), other.y()))
     return std::nullopt;
-  std::array<int, 4> places;
-  const std::array<float, 4> sides{low.x() - radius, low.y() - radius, high.x() + radius,
-                                   high.y() + radius};
-  for (size_t i = 0; i < sides.size(); i++) {
-    places[i] = whole(sides[i] + 0.5f);
-    if (!is_same(sides[i], static_cast<float>(places[i])))
-      return std::nullopt;
-  }
-  return Rect{places[0], places[1], places[2] - places[0], places[3] - places[1]};
+  return whole_pixels({low.x() - radius, low.y() - radius, high.x() + radius, high.y() + radius});
 }
 } // namespace
 
@@ -862,7 +875,7 @@ bool Renderer::draw_corners(std::span<const Vector> corners, float radius, const
   }
   if (!std::isfinite(sum))
     return false;
-  if (count > 1 && is_one(places[count - 1], places[0]))
+  while (count > 1 && is_one(places[count - 1], places[0]))
     count--;
   const float round = radius * zoom_;
   Thing *const thing = put_shape(low, high, round, paint.opacity);
@@ -911,6 +924,19 @@ bool Renderer::draw(const collision::Capsule2<float> &shape, const Frame &frame,
 }
 
 bool Renderer::draw(const collision::Box2<float> &shape, const Frame &frame, const Paint &paint) {
+  // Most of those of a user interface are upright and have whole pixels only
+  if (shape.radius == 0 && paint.outline == 0 && frame.along == Vector::unit_x() &&
+      camera_.along == Vector::unit_x() && seeing_) {
+    const Vector middle = to_picture(frame.origin + shape.center), half = shape.half * zoom_;
+    const std::array<float, 4> sides{middle.x() - half.x(), middle.y() - half.y(),
+                                     middle.x() + half.x(), middle.y() + half.y()};
+    if (const auto area = whole_pixels(sides); area && area->width > 0 && area->height > 0) {
+      counts_.things++;
+      Thing *const thing =
+          put(area->x, area->y, area->x + area->width, area->y + area->height, paint.opacity);
+      return thing != nullptr && put_area(*thing, *area, paint.color, paint.color);
+    }
+  }
   const Vector x(shape.half.x(), 0), y(0, shape.half.y());
   const std::array<Vector, 4> corners{shape.center - x - y, shape.center + x - y,
                                       shape.center + x + y, shape.center - x + y};
@@ -1352,21 +1378,60 @@ void Renderer::draw_tiles(const Thing &thing, const Tiles &map, const Strip &str
 }
 
 namespace {
-/// A shape as it is in the picture: its corners, and all that is within a radius of what is between
-/// them. It is made for a few lines, and then asked for each of them.
+/// How much of a pixel there is of what is within a radius of something.
+class Reach {
+public:
+  explicit Reach(float radius)
+      : radius_(radius)
+      , squared_(radius * radius + 0.25f)
+      , half_part_(radius >= 4 ? 0.5f / radius : 0) {}
+
+  /// Whether at_squared() does without a root, as it is as good near the edge of what is not small.
+  bool is_large() const { return half_part_ > 0; }
+  /// At a distance from it: 1 half a pixel inside, or more than that, and 0 half a pixel outside,
+  /// or less.
+  ESPP_RENDER2D_INLINE float at(float distance) const { return 0.5f + radius_ - distance; }
+  /// @param squared The square of the distance.
+  ESPP_RENDER2D_INLINE float at_squared(float squared) const {
+    return is_large() ? 0.5f + (squared_ - squared) * half_part_ : at(root(squared));
+  }
+
+  /// The same for a line of pixels: what there is of one is `level + slope * across * across`.
+  struct Rim {
+    float level, slope;
+  };
+  /// @param squared The square of how far the line is from it.
+  Rim rim(float squared) const {
+    return {.level = 0.5f + (squared_ - squared) * half_part_, .slope = -half_part_};
+  }
+  /// What is beyond it, and not within.
+  Rim beyond(float squared) const {
+    return {.level = 0.5f - (squared_ - squared) * half_part_, .slope = half_part_};
+  }
+
+private:
+  float radius_, squared_, half_part_;
+};
+
+/// A shape as it is in the picture: its corners, two or more, and all that is within a radius of
+/// what is between them. It is made for a few lines, and then asked for each of them.
 class Outline {
 public:
-  /// An edge that is moved outward: from line `low` to `high`, and at line `y` it is at `x`.
-  struct Side {
-    float x, y, low, high;
-    ESPP_RENDER2D_INLINE float at(float line, float slope) const { return x + (line - y) * slope; }
-  };
   struct Edge {
     float from_x, from_y, to_x, to_y, along_x, along_y, out_x, out_y, length;
     float place; ///< how far out it is from (0, 0)
     float slope; ///< to the right from one line to the next
     bool level;  ///< there are no sides then
-    Side outer, inner;
+    /// Where it is, and from which line to which, if it is moved outward to where there may be some
+    /// of a pixel.
+    float outer_x, outer_y, low, high;
+    /// How far out of it a place is, and how far along it from where it begins.
+    ESPP_RENDER2D_INLINE float beyond(float x, float y) const {
+      return out_x * x + out_y * y - place;
+    }
+    ESPP_RENDER2D_INLINE float along(float x, float y) const {
+      return along_x * (x - from_x) + along_y * (y - from_y);
+    }
   };
 
   /// @param room For as many edges as there are corners.
@@ -1374,19 +1439,14 @@ public:
       : corners_(corners)
       , edges_(room)
       , radius_(radius)
-      , outer_(radius + kSeen)
-      , inner_(radius - 0.5f)
-      , squared_(squared_for(radius))
-      , half_part_(radius >= 4 ? 0.5f / radius : 0) {
+      , reach_(radius) {
     float area = 0, round = 0; // twice the area, and how long all edges are together
-    for (size_t i = 0; i < corners.size() && corners.size() > 1; i++) {
+    for (size_t i = 0; i < corners.size(); i++) {
       const Vector from = corners[i], to = corners[i + 1 < corners.size() ? i + 1 : 0],
                    way = to - from;
-      const float squared = way.magnitude_squared();
-      if (squared < 1e-6f)
-        continue;
-      const float inverse = one_over_root(squared);
-      Edge &edge = edges_[count_++];
+      const float squared = way.magnitude_squared(), // (no two are the same)
+          inverse = one_over_root(squared);
+      Edge &edge = edges_[i];
       edge.from_x = from.x();
       edge.from_y = from.y();
       edge.to_x = to.x();
@@ -1400,37 +1460,34 @@ public:
       area += (from - corners[0]).cross(way);
       edge.place = edge.out_x * from.x() + edge.out_y * from.y();
       edge.level = std::abs(edge.along_y) < 1e-6f;
-      if (edge.level) {
-        // (as wide as it is at its line, which tells when a line is beyond the shape)
-        if (edge.out_y < 0)
-          top_ = std::max(top_, edge.from_y - inner_);
-        else
-          bottom_ = std::min(bottom_, edge.from_y + inner_);
+      if (edge.level)
         continue;
-      }
       edge.slope = edge.along_x / edge.along_y;
-      edge.outer = moved(edge, to.y(), outer_);
-      edge.inner = moved(edge, to.y(), inner_);
+      const float reach = radius + kSeen, end = to.y() + edge.out_y * reach;
+      edge.outer_x = from.x() + edge.out_x * reach;
+      edge.outer_y = from.y() + edge.out_y * reach;
+      edge.low = std::min(edge.outer_y, end);
+      edge.high = std::max(edge.outer_y, end);
     }
-    // (One or two corners have none, and what is thinner than 1/500 of a pixel is as good without)
+    // (Two corners have none, and what is thinner than 1/500 of a pixel is as good without)
     has_inside_ = corners.size() > 2 && area > 2e-3f * round;
     deep_ = has_inside_ ? area / round : 0;
   }
 
   /// One with the same corners and another radius, which can also be less than 0: then it is only
-  /// what is as far as that from all edges, or further. (It has not what some() and all() need.)
+  /// what is as far as that from all edges, or further. (It has not what some() needs.)
   Outline(const Outline &other, float radius)
       : Outline(other) {
     radius_ = radius;
-    squared_ = squared_for(radius);
-    half_part_ = radius >= 4 ? 0.5f / radius : 0;
+    reach_ = Reach(radius);
   }
 
   /// How far the place in it that is furthest from its edge is from there, or a little more if it
   /// has more than three corners and is no rectangle.
   float depth() const {
     float deep = deep_; // as much as it is if a circle can touch all edges
-    for (const Edge *edge = edges_, *const end = edge + count_; edge != end && deep > 0; edge++) {
+    for (const Edge *edge = edges_, *const end = edge + corners_.size(); edge != end && deep > 0;
+         edge++) {
       // and half as far as it is from an edge to what is on the other side
       const float wide = std::accumulate(
           corners_.begin(), corners_.end(), 0.0f, [edge](float most, const Vector &corner) {
@@ -1442,63 +1499,53 @@ public:
     return radius_ + deep;
   }
 
-  /// How much of a pixel there is, from 0 to 1.
+  /// How much of a pixel there is, from 0 to 1, or beyond those.
   ESPP_RENDER2D_INLINE float covered(float x, float y) const {
-    if (count_ == 0)
-      return part_of(squared_distance(x - corners_[0].x(), y - corners_[0].y()));
-    // The nearest edge tells, and also whether that is in or out: others may be so short that their
-    // direction is not known well, which is a lot further along. At a corner there are two of them,
-    // and it is in if it is so for both
-    constexpr float kBeside = 1.0f / 64;
-    float nearest = std::numeric_limits<float>::max(); // squared
-    float out = 0, past = 0; // how far out of it, and how far beyond its ends
-    for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
-      const float beyond = edge->out_x * x + edge->out_y * y - edge->place;
-      const float along = edge->along_x * (x - edge->from_x) + edge->along_y * (y - edge->from_y);
-      const float beside = std::max({-along, along - edge->length, 0.0f});
-      const float squared = squared_distance(beyond, beside);
-      const float same = 3e-4f + 5e-5f * squared; // as well as that is known
-      if (squared >= nearest + same)
-        continue;
-      const bool nearer = squared < nearest - same;
-      out = nearer ? beyond : std::max(out, beyond);
-      past = nearer ? beside : std::min(past, beside);
-      nearest = std::min(nearest, squared);
+    // Next to an edge it is that which it is furthest out of, or least far in. (A line has two that
+    // are the same)
+    const Edge *nearest = edges_;
+    float out = nearest->beyond(x, y);
+    if (has_inside_) {
+      const Edge *edge = nearest + 1;
+      for (size_t left = corners_.size() - 1; left > 0; left--, edge++) {
+        if (const float beyond = edge->beyond(x, y); beyond > out) {
+          out = beyond;
+          nearest = edge;
+        }
+      }
     }
-    if (has_inside_ && out <= 0 && past < kBeside)
-      return 0.5f + radius_ - out;
-    return part_of(nearest);
-  }
-
-  /// The same between 0 and 1, as a call.
-  ESPP_RENDER2D_NOINLINE float part_at(float x, float y) const {
-    return std::clamp(covered(x, y), 0.0f, 1.0f);
+    if (has_inside_ || corners_.size() == 2) {
+      const float along = nearest->along(x, y);
+      if (along >= 0 && along <= nearest->length)
+        return reach_.at(has_inside_ ? out : std::abs(out));
+      if (!has_inside_)
+        return along < 0 ? at_corner(nearest->from_x, nearest->from_y, x, y)
+                         : at_corner(nearest->to_x, nearest->to_y, x, y);
+      if (out > 0) { // next to a corner it is beyond both of its edges
+        const auto which = static_cast<size_t>(nearest - edges_), last = corners_.size() - 1;
+        if (along < 0) {
+          if (const Edge &before = edges_[which == 0 ? last : which - 1];
+              before.along(x, y) >= before.length)
+            return at_corner(nearest->from_x, nearest->from_y, x, y);
+        } else if (edges_[which == last ? 0 : which + 1].along(x, y) <= 0) {
+          return at_corner(nearest->to_x, nearest->to_y, x, y);
+        }
+      }
+    }
+    return covered_anywhere(x, y);
   }
 
   /// From where to where in a line there may be some of it. (Nothing, if `right` is before `left`.)
   ESPP_RENDER2D_INLINE void some(float y, float &left, float &right) const {
-    moved_by<&Edge::outer>(y, outer_, left, right);
-  }
-
-  /// And from where to where there is all of each pixel.
-  ESPP_RENDER2D_INLINE void all(float y, float &left, float &right) const {
-    if (inner_ >= 0) {
-      moved_by<&Edge::inner>(y, inner_, left, right);
-      return;
-    }
     left = std::numeric_limits<float>::max();
     right = -left;
-    if (!has_inside_ || y < top_ || y > bottom_)
-      return;
-    std::swap(left, right); // what is on the inner side of all edges
-    for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
-      if (edge->level)
+    add_corners(y, radius_ + kSeen, left, right);
+    for (const Edge *edge = edges_, *const end = edge + corners_.size(); edge != end; edge++) {
+      if (edge->level || y < edge->low || y > edge->high)
         continue;
-      const float x = edge->inner.at(y, edge->slope);
-      if (edge->out_x > 0)
-        right = std::min(right, x);
-      else
-        left = std::max(left, x);
+      const float x = edge->outer_x + (y - edge->outer_y) * edge->slope;
+      left = std::min(left, x);
+      right = std::max(right, x);
     }
   }
 
@@ -1510,7 +1557,12 @@ public:
     if (reach < 0) { // what is on the inner side of all edges
       left = has_inside_ ? -kMost : kMost;
       right = -left;
-      for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
+      for (const Edge *edge = edges_, *const end = edge + corners_.size(); edge != end; edge++) {
+        // (The direction of one that is very short is not known well, and could cut off what is far
+        // from it. If a longer one beside it goes the same way that tells as well)
+        if (edge->length < 1.0f / 32 && (is_told_by(*edge, edge == edges_ ? end[-1] : edge[-1]) ||
+                                         is_told_by(*edge, edge + 1 == end ? *edges_ : edge[1])))
+          continue;
         const float line = edge->from_y + edge->out_y * reach;
         if (edge->level) {
           if (edge->out_y < 0 ? y < line : y > line)
@@ -1528,7 +1580,7 @@ public:
     left = kMost;
     right = -kMost;
     add_corners(y, reach, left, right);
-    for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
+    for (const Edge *edge = edges_, *const end = edge + corners_.size(); edge != end; edge++) {
       // (it ends right at the corner, and not where its direction and length say, which are
       // rounded: else a line of the picture could go between the two)
       const float from = edge->from_y + edge->out_y * reach, to = edge->to_y + edge->out_y * reach;
@@ -1545,21 +1597,36 @@ public:
 
 private:
   static ESPP_RENDER2D_INLINE float squared_distance(float x, float y) { return x * x + y * y; }
-  /// The square of a radius, and a little more: so what part_of() makes of it is just 1 half a
-  /// pixel inside, and 0 half a pixel outside.
-  static float squared_for(float radius) { return radius * radius + 0.25f; }
-
-  /// How much of a pixel there is that is that far from the nearest corner or edge.
-  ESPP_RENDER2D_INLINE float part_of(float squared) const {
-    if (half_part_ > 0)
-      return 0.5f + (squared_ - squared) * half_part_; // as good near the edge, without a root
-    return 0.5f + radius_ - root(squared);
+  /// Whether another edge is longer and has nearly the same direction.
+  static bool is_told_by(const Edge &edge, const Edge &other) {
+    return other.length > edge.length &&
+           edge.along_x * other.along_x + edge.along_y * other.along_y > 0.99f;
+  }
+  ESPP_RENDER2D_INLINE float at_corner(float corner_x, float corner_y, float x, float y) const {
+    return reach_.at_squared(squared_distance(x - corner_x, y - corner_y));
   }
 
-  static Side moved(const Edge &edge, float to_y, float outward) {
-    const float x = edge.from_x + edge.out_x * outward, y = edge.from_y + edge.out_y * outward,
-                end = to_y + edge.out_y * outward;
-    return {.x = x, .y = y, .low = std::min(y, end), .high = std::max(y, end)};
+  /// How much of a pixel there is, wherever it is, and also where edges are so short that their
+  /// direction is not known well, which is a lot further along.
+  ESPP_RENDER2D_NOINLINE float covered_anywhere(float x, float y) const {
+    // The nearest edge tells, and also whether that is in or out. At a corner there are two of
+    // them, and it is in if it is so for both
+    constexpr float kBeside = 1.0f / 64;
+    float nearest = std::numeric_limits<float>::max(); // squared
+    float out = 0, past = 0; // how far out of it, and how far beyond its ends
+    for (const Edge *edge = edges_, *const end = edge + corners_.size(); edge != end; edge++) {
+      const float beyond = edge->beyond(x, y), along = edge->along(x, y);
+      const float beside = std::max({-along, along - edge->length, 0.0f});
+      const float squared = squared_distance(beyond, beside);
+      const float same = 3e-4f + 5e-5f * squared; // as well as that is known
+      if (squared >= nearest + same)
+        continue;
+      const bool nearer = squared < nearest - same;
+      out = nearer ? beyond : std::max(out, beyond);
+      past = nearer ? beside : std::min(past, beside);
+      nearest = std::min(nearest, squared);
+    }
+    return has_inside_ && out <= 0 && past < kBeside ? reach_.at(out) : reach_.at_squared(nearest);
   }
 
   /// What of a line is as near as that to a corner.
@@ -1574,31 +1641,28 @@ private:
     }
   }
 
-  template <Side Edge::*kSide>
-  ESPP_RENDER2D_INLINE void moved_by(float y, float reach, float &left, float &right) const {
-    float least = std::numeric_limits<float>::max(), most = -least;
-    add_corners(y, reach, least, most);
-    for (const Edge *edge = edges_, *const end = edge + count_; edge != end; edge++) {
-      const Side &side = edge->*kSide;
-      if (edge->level || y < side.low || y > side.high)
-        continue;
-      const float x = side.at(y, edge->slope);
-      least = std::min(least, x);
-      most = std::max(most, x);
-    }
-    left = least;
-    right = most;
-  }
-
   std::span<const Vector> corners_;
   Edge *edges_;
-  float radius_, outer_, inner_;
-  float squared_, half_part_; ///< squared_for() the radius, and 0.5 / it if that is not small
-  size_t count_{0};
+  float radius_;
+  Reach reach_;
   bool has_inside_{false};
   float deep_{0}; ///< how far it is from the edges to the middle, at most
-  float top_{-std::numeric_limits<float>::max()}, bottom_{std::numeric_limits<float>::max()};
 };
+
+/// The width of a line along an edge from which on no pixel is on both sides of it. (It is 1 but
+/// for rounding)
+constexpr float kThick = 0.999f;
+
+/// Pixels next to each other, from one to that after the last one.
+struct Span {
+  int from{0}, to{0};
+};
+/// Those of some pixels that are between two places.
+ESPP_RENDER2D_INLINE Span pixels_between(float left, float right, float low, float high) {
+  left = std::max(left, low);
+  right = std::min(right, high);
+  return left < right ? Span{first_pixel(left), first_pixel(right)} : Span{};
+}
 
 /// Two rays from a place, and what is between them.
 class Rays {
@@ -1610,7 +1674,9 @@ public:
       , from_(at[1])
       , to_(at[2])
       , wide_(wide)
-      , same_(from_.dot(to_)) {}
+      , same_(from_.dot(to_))
+      , first_(from_, 1)
+      , second_(to_, -1) {}
 
   /// How much of a pixel is between them, from 0 to 1.
   float covered(float x, float y) const {
@@ -1627,54 +1693,353 @@ public:
     return wide_ ? 1 - both : both;
   }
 
-  /// Where in a line one of them is, as wide as a pixel: before it all is on one side of it, and
-  /// after it on the other.
-  struct Crossing {
-    float from, to;
-    bool before; ///< whether what is before it is on the right side
+  /// Some pixels of a line that are between them, or through which one of them goes.
+  struct Zone {
+    int from, to;
+    bool on_ray;
   };
-  /// @param which The first ray, 0, or the second one, 1.
-  Crossing crossing(size_t which, float y) const {
-    const Vector &ray = which == 0 ? from_ : to_;
-    const float sign = which == 0 ? 1.0f : -1.0f;
-    // How far it is inward is `level - x * slope`
-    constexpr float kMost = std::numeric_limits<float>::max();
-    const float level = sign * ray.x() * (y - at_.y()), slope = sign * ray.y();
-    if (std::abs(slope) < 1e-6f) // it is so for all of the line
-      return level >= 0.5f    ? Crossing{kMost, kMost, true}
-             : level <= -0.5f ? Crossing{kMost, kMost, false}
-                              : Crossing{-kMost, kMost, false};
-    const float a = at_.x() + (level - 0.5f) / slope, b = at_.x() + (level + 0.5f) / slope;
-    return {std::min(a, b), std::max(a, b), slope > 0};
+  /// @param y The line.
+  /// @param some Which of its pixels to look at.
+  /// @param zones What there is between them of those, one after another.
+  /// @return How many zones that are.
+  size_t find(float y, const Span &some, std::array<Zone, 5> &zones) const {
+    const float down = y - at_.y(), low = static_cast<float>(some.from),
+                high = static_cast<float>(some.to);
+    const Side a = first_.in_line(at_.x(), down, low, high),
+               b = second_.in_line(at_.x(), down, low, high);
+    size_t count = 0;
+    for (int x = some.from, end = 0; x < some.to; x = end) {
+      end = some.to; // or where a ray begins or ends to go through a pixel
+      for (const int next : {a.from, a.to, b.from, b.to}) {
+        if (next > x && next < end)
+          end = next;
+      }
+      const bool on_a = a.is_through(x), on_b = b.is_through(x);
+      bool on_ray = on_a || on_b;
+      // Which of them counts: with more than half a turn one side that is right is enough
+      if ((!on_a && a.is_right(x) == wide_) || (!on_b && b.is_right(x) == wide_)) {
+        if (!wide_)
+          continue;
+        on_ray = false;
+      } else if (!on_ray && wide_) {
+        continue;
+      }
+      zones[count++] = {x, end, on_ray};
+    }
+    return count;
   }
-  bool is_wide() const { return wide_; }
 
 private:
+  /// Where a ray goes through a line of pixels.
+  struct Side {
+    int from{0}, to{0};
+    bool before{true}; ///< whether pixels before it are on its right side
+    bool is_through(int x) const { return x >= from && x < to; }
+    bool is_right(int x) const { return (x < from) == before; }
+  };
+  /// One of them. How far a place is on its right side is `level * down - slope * across`.
+  struct Ray {
+    float level, slope;
+    float to_right,
+        half; ///< how far it goes to the right in a line, and half of what it goes through
+
+    Ray(const Vector &way, float sign)
+        : level(sign * way.x())
+        , slope(sign * way.y())
+        , to_right(std::abs(slope) < 1e-6f ? 0 : level / slope)
+        , half(std::abs(slope) < 1e-6f ? 0 : 0.5f / std::abs(slope)) {}
+
+    /// Before it all of a pixel is on one side of it, and after it on the other.
+    Side in_line(float x, float down, float low, float high) const {
+      if (half > 0) {
+        const float middle = x + down * to_right;
+        return {first_pixel(std::clamp(middle - half, low, high)),
+                first_pixel(std::clamp(middle + half, low, high)), slope > 0};
+      }
+      const float inward = level * down; // the same for all of the line
+      const int first = static_cast<int>(low), end = static_cast<int>(high);
+      return std::abs(inward) < 0.5f ? Side{first, end, false} : Side{end, end, inward > 0};
+    }
+  };
+
   Vector at_, from_, to_;
   bool wide_;
   float same_; ///< 1 if they are the same direction, and -1 if one is the other way round
+  Ray first_, second_;
 };
 
-/// A line along the edge of a shape, on its inner side, or the part of a shape or of such a line
-/// that is between two rays.
-struct Part {
-  const Outline &all;
-  const Outline *hole{nullptr}; ///< what is not there, or none
-  float most{1};             ///< how much of a pixel the hole has at most, as it may be very small
-  const Rays *rays{nullptr}; ///< or none
+/// All that is within a radius of a place, or a ring of it, and of either the part that is between
+/// two rays. What there is of a pixel is worked out from the outside to where there is all of one.
+class Round {
+public:
+  /// What it is drawn with.
+  struct Paint {
+    uint32_t over; ///< its color, see spread()
+    float part;    ///< how opaque it is, of kFull
+  };
+
+  /// @param line How wide the ring is, or 0 for all of it.
+  Round(const Vector &center, float radius, float line, const Paint &paint)
+      : x_(center.x())
+      , y_(center.y())
+      , paint_(paint)
+      , outer_(radius)
+      , inner_(radius - line)
+      , has_hole_(line > 0 && line < radius)
+      , is_large_(outer_.is_large() && (!has_hole_ || (inner_.is_large() && line > kThick)))
+      , most_(std::min(2 * (radius - line), 1.0f))
+      , some_(square(radius + kSeen))
+      , all_(!has_hole_ && radius > 0.5f ? square(radius - 0.5f) : 0)
+      , hole_(square(radius - line + 0.5f))
+      , hollow_(radius - line > 0.5f ? square(radius - line - 0.5f) : 0) {}
+
+  /// @param line The pixels of a line of the picture.
+  /// @param middle Where it is.
+  /// @param low, high Which of its pixels to look at.
+  void draw(uint16_t *line, float middle, float low, float high, const Rays *rays, uint16_t color,
+            uint32_t weight) const {
+    const float squared = square(middle - y_);
+    if (squared >= some_)
+      return;
+    const float reach = root(some_ - squared);
+    const Span some = pixels_between(x_ - reach, x_ + reach, low, high);
+    if (some.from >= some.to)
+      return;
+    // On each side of the hole, or of its middle if no pixel is all in it. Without it there is only
+    // the left one
+    const bool in_hole = has_hole_ && squared < hole_;
+    Span left = some, right{some.to, some.to};
+    if (in_hole) {
+      const float half = squared < hollow_ ? root(hollow_ - squared) : 0;
+      left.to = std::clamp(first_pixel(x_ - half), some.from, some.to);
+      right.from = std::clamp(first_pixel(x_ + half), left.to, some.to);
+    }
+    const auto outside = outer_.rim(squared), inside = inner_.beyond(squared);
+    std::array<Rays::Zone, 5> zones; // (not all set to anything, as that takes time)
+    zones[0] = {some.from, some.to, false};
+    const size_t count = rays != nullptr ? rays->find(middle, some, zones) : 1;
+    for (size_t i = 0; i < count; i++) {
+      const auto &zone = zones[i];
+      for (const bool is_left : {true, false}) {
+        const Span &side = is_left ? left : right;
+        int from = std::max(side.from, zone.from), to = std::min(side.to, zone.to);
+        if (from >= to)
+          continue;
+        if (zone.on_ray) {
+          any(line, from, to, 1, middle, rays);
+          continue;
+        }
+        // From the left up to the first one that is all there, and from the right down to the last
+        // one
+        if (!is_large_) {
+          from = any(line, from, to, 1, middle, nullptr);
+          if (from == to)
+            continue;
+          to = any(line, to - 1, from, -1, middle, nullptr);
+        } else {
+          // (each time only one of the edges is looked at, so if they are not the same the first
+          // one that is there may still be in the other)
+          from = rim(line, from, to, 1, is_left ? outside : inside);
+          to = rim(line, to - 1, from - 1, -1, is_left && in_hole ? inside : outside);
+        }
+        fill(line + from, to + 1 - from, color, weight);
+      }
+    }
+  }
+
+private:
+  static ESPP_RENDER2D_INLINE float square(float v) { return v * v; }
+  ESPP_RENDER2D_INLINE void put(uint16_t &pixel, float covered) const {
+    if (const auto weight = static_cast<uint32_t>(covered * paint_.part + 0.5f); weight > 0)
+      pixel = blend(paint_.over, pixel, weight);
+  }
+
+  /// One pixel after another, as long as there is not all of one.
+  /// @param x The first one.
+  /// @param end The one after the last.
+  /// @param step To the next one: 1 or -1.
+  /// @return The first one of which there is all, or `end`.
+  ESPP_RENDER2D_NOINLINE int rim(uint16_t *line, int x, int end, int step,
+                                 const Reach::Rim &of) const {
+    const float center = x_ - 0.5f, level = of.level, slope = of.slope;
+    for (; x != end; x += step) {
+      const float covered = level + slope * square(static_cast<float>(x) - center);
+      if (covered >= 1)
+        break;
+      if (covered > 0)
+        put(line[x], covered);
+    }
+    return x;
+  }
+
+  /// The same for a small one, or one whose line is as thin as a pixel, and where a ray goes
+  /// through (it does not end there).
+  ESPP_RENDER2D_NOINLINE int any(uint16_t *line, int x, int end, int step, float middle,
+                                 const Rays *rays) const {
+    const float squared = square(middle - y_);
+    for (; x != end; x += step) {
+      const float at = static_cast<float>(x) + 0.5f, distance = square(at - x_) + squared;
+      if (distance < all_ && rays == nullptr)
+        break; // (known without a root)
+      float covered = std::min(outer_.at_squared(distance), 1.0f);
+      if (has_hole_)
+        covered -= std::clamp(inner_.at_squared(distance), 0.0f, most_);
+      if (rays != nullptr)
+        covered *= rays->covered(at, middle);
+      else if (covered >= 1)
+        break;
+      if (covered > 0)
+        put(line[x], covered);
+    }
+    return x;
+  }
+
+  float x_, y_;
+  Paint paint_;
+  Reach outer_, inner_;
+  bool has_hole_;
+  bool is_large_; ///< so large that no pixel is on both edges, and neither takes a root
+  float most_;    ///< how much of a pixel the hole has at most, as it may be very small
+  /// Squares of how far from its middle there may be some of it, and there is all of a pixel if it
+  /// has no hole, and there may be some and there is all of the hole.
+  float some_, all_, hole_, hollow_;
 };
-/// Pixels next to each other, from one to that after the last one.
-struct Span {
-  int from{0}, to{0};
-  /// (Asked for the first one of some, among which it does not end)
-  bool has(int x) const { return x >= from && x < to; }
-};
-/// Where a ray goes through a line of pixels.
-struct Side {
-  int from{0}, to{0};
-  bool before{true}; ///< whether pixels before it are on the right side of the ray
-  bool is_through(int x) const { return x >= from && x < to; }
-  bool is_right(int x) const { return (x < from) == before; }
+
+/// What is in an outline, or a line along it on its inner side. It is worked out from the outside
+/// to where there is all of a pixel, as for a Round.
+class Straight {
+public:
+  /// @param hole What is not there, or none.
+  /// @param line How wide the line is then.
+  /// @param most How much of a pixel the hole has at most, as it may be very small.
+  Straight(const Outline &all, const Outline *hole, float line, float most, uint16_t color,
+           uint32_t weight)
+      : all_(all)
+      , hole_(hole)
+      , is_thick_(line > kThick)
+      , most_(most)
+      , over_(spread(color))
+      , part_(static_cast<float>(weight))
+      , color_(color)
+      , weight_(weight) {}
+
+  /// As for a Round.
+  void draw(uint16_t *line, float middle, float low, float high) const {
+    float left, right;
+    all_.some(middle, left, right);
+    const Span some = pixels_between(left, right, low, high);
+    if (some.from >= some.to)
+      return;
+    if (hole_ != nullptr) {
+      low = static_cast<float>(some.from);
+      high = static_cast<float>(some.to);
+      hole_->within(middle, 0.5f, left, right);
+      if (const Span hole = pixels_between(left, right, low, high); hole.from < hole.to) {
+        hole_->within(middle, -0.5f, left, right);
+        Span hollow = pixels_between(left, right, low, high);
+        hollow = {std::max(hollow.from, hole.from), std::min(hollow.to, hole.to)};
+        if (hollow.from >= hollow.to)
+          hollow = {hole.from, hole.from};
+        const int from = edge(line, some.from, hole.from, 1, middle),
+                  to = edge(line, some.to - 1, hole.to - 1, -1, middle);
+        fill(line + from, hole.from - from, color_, weight_);
+        fill(line + hole.to, to + 1 - hole.to, color_, weight_);
+        in_hole(line, hole.from, hollow.from, middle);
+        in_hole(line, hollow.to, hole.to, middle);
+        return;
+      }
+    }
+    // From the left up to the first pixel that is all there, and from the right down to the last
+    // one
+    if (const int from = edge(line, some.from, some.to, 1, middle); from < some.to) {
+      const int to = edge(line, some.to - 1, from, -1, middle);
+      fill(line + from, to + 1 - from, color_, weight_);
+    }
+  }
+
+private:
+  ESPP_RENDER2D_INLINE uint32_t weight_of(float covered) const {
+    return covered > 0 ? static_cast<uint32_t>(std::min(covered, 1.0f) * part_ + 0.5f) : 0;
+  }
+  /// How much of a pixel is in an outline, up to `most`.
+  static ESPP_RENDER2D_NOINLINE float part_of(const Outline &outline, int x, float middle,
+                                              float most) {
+    return std::clamp(outline.covered(static_cast<float>(x) + 0.5f, middle), 0.0f, most);
+  }
+  /// And in the line along it.
+  float part_at(int x, float middle, bool in_hole) const {
+    // (all of a pixel that is in the hole is in the shape, but for a line that is thinner than one)
+    const float all = in_hole && is_thick_ ? 1 : part_of(all_, x, middle, 1);
+    return in_hole ? all - part_of(*hole_, x, middle, most_) : all;
+  }
+
+  /// Along the upper or lower edge of a box it is the same for many pixels. It is so between two of
+  /// them if it is the same in the middle, as the shape has no hollows, nor has the hole.
+  /// @param x The first one, whose weight is known.
+  /// @param count How many there are at most.
+  /// @param step To the next one: 1 or -1.
+  /// @return How many are drawn, all of them or none.
+  ESPP_RENDER2D_NOINLINE int same(uint16_t *line, int x, int count, int step, float middle,
+                                  bool in_hole, uint32_t weight) const {
+    count = std::min(count, 256);
+    const int last = x + (count - 1) * step;
+    if (weight_of(part_at(last, middle, in_hole)) != weight ||
+        weight_of(part_at(x + count / 2 * step, middle, in_hole)) != weight)
+      return 0;
+    fill(line + std::min(x, last), weight > 0 ? count : 0, color_, weight);
+    return count;
+  }
+
+  /// One pixel after another, as long as there is not all of one.
+  /// @return The first one of which there is all, or `end`, the one after the last.
+  ESPP_RENDER2D_NOINLINE int edge(uint16_t *line, int x, int end, int step, float middle) const {
+    uint32_t before = kFull + 1;
+    for (int ask = 0; x != end; x += step, ask--) {
+      const float covered = all_.covered(static_cast<float>(x) + 0.5f, middle);
+      if (covered >= 1)
+        break;
+      const uint32_t weight = weight_of(covered);
+      if (weight == before && ask <= 0) { // (not for each again if it is not)
+        if (const int left = (end - x) * step; left >= 16) {
+          if (const int count = same(line, x, left, step, middle, false, weight); count > 0) {
+            x += (count - 1) * step;
+            continue;
+          }
+          ask = 16;
+        }
+      }
+      before = weight;
+      if (weight > 0)
+        line[x] = blend(over_, line[x], weight);
+    }
+    return x;
+  }
+
+  /// Pixels that may be in the hole.
+  void in_hole(uint16_t *line, int x, int end, float middle) const {
+    while (x < end) {
+      const uint32_t weight = weight_of(part_at(x, middle, true));
+      // (Not where the line is so thin that there is a hump in between)
+      if (end - x >= 16 && is_thick_) {
+        if (const int count = same(line, x, end - x, 1, middle, true, weight); count > 0) {
+          x += count;
+          continue;
+        }
+      }
+      if (weight > 0)
+        line[x] = blend(over_, line[x], weight);
+      x++;
+    }
+  }
+
+  const Outline &all_;
+  const Outline *hole_;
+  bool is_thick_;
+  float most_;
+  uint32_t over_;
+  float part_;
+  uint16_t color_;
+  uint32_t weight_;
 };
 } // namespace
 
@@ -1683,6 +2048,10 @@ void Renderer::draw_shape(const Thing &thing, const Strip &strip) const {
   const int first = std::max(thing.top, strip.first), end = std::min(thing.bottom, strip.end),
             plain = std::clamp(int{shape.plain}, first, end),
             plain_end = std::clamp(int{shape.plain_end}, plain, end);
+  if (shape.count == 1) {
+    draw_round(thing, shape, strip);
+    return;
+  }
   if (plain < plain_end)
     draw_plain(thing, shape, {.first = plain, .end = plain_end}, strip);
   if (plain > first)
@@ -1714,206 +2083,232 @@ void Renderer::draw_plain(const Thing &thing, const Outlined &shape, const Lines
   }
 }
 
-/// And lines of any shape.
+/// What has one corner: a ball, a ring or a part of one.
+void Renderer::draw_round(const Thing &thing, const Outlined &shape, const Strip &strip) const {
+  const Vector *const corners = corners_.get() + shape.first;
+  const Round round(corners[0], shape.radius, shape.line,
+                    {.over = spread(shape.color), .part = static_cast<float>(thing.weight)});
+  std::optional<Rays> rays;
+  if (shape.as != Outlined::As::Shape)
+    rays.emplace(corners, shape.as == Outlined::As::WidePart);
+  const float low = static_cast<float>(thing.left), high = static_cast<float>(thing.right);
+  const int end = std::min(thing.bottom, strip.end);
+  for (int y = std::max(thing.top, strip.first); y < end; y++)
+    round.draw(strip.line(y), static_cast<float>(y) + 0.5f, low, high, rays ? &*rays : nullptr,
+               shape.color, thing.weight);
+}
+
+/// And lines of any other shape.
 void Renderer::draw_edges(const Thing &thing, const Outlined &shape, const Lines &lines,
                           const Strip &strip) const {
-  using As = Outlined::As;
-  const Vector *const corners = corners_.get() + shape.first;
   std::array<Outline::Edge, kMostCorners> room; // (not set to anything, as that takes time)
-  const Outline outline({corners, shape.count}, shape.radius, room.data());
+  const Outline outline({corners_.get() + shape.first, shape.count}, shape.radius, room.data());
   // (Where the edges are is too large for an ESP32 to reach what is beside it at once)
-  if (shape.as == As::Shape && shape.line == 0) {
-    draw_outline(outline, thing, shape.color, lines, strip);
-    return;
-  }
-  const Outline hole(outline, shape.radius - shape.line);
-  const float deep = shape.line > 0 ? outline.depth() - shape.line : 0;
-  const auto draw = [&](const Rays *rays) {
-    draw_part(Part{.all = outline,
-                   .hole = deep > 0 ? &hole : nullptr,
-                   .most = std::min(2 * deep, 1.0f),
-                   .rays = rays},
-              thing, shape.color, lines, strip);
+  const auto draw = [&](const Outline *hole, float most) ESPP_RENDER2D_NOINLINE {
+    const Straight straight(outline, hole, shape.line, most, shape.color, thing.weight);
+    const float low = static_cast<float>(thing.left), high = static_cast<float>(thing.right);
+    for (int y = lines.first; y < lines.end; y++)
+      straight.draw(strip.line(y), static_cast<float>(y) + 0.5f, low, high);
   };
-  if (shape.as == As::Shape) {
-    draw(nullptr);
+  if (const float deep = shape.line > 0 ? outline.depth() - shape.line : 0; deep > 0) {
+    const Outline hole(outline, shape.radius - shape.line);
+    draw(&hole, std::min(2 * deep, 1.0f));
     return;
   }
-  const Rays rays(corners, shape.as == As::WidePart);
-  draw(&rays);
+  draw(nullptr, 1);
 }
 
-template <typename Shape>
-ESPP_RENDER2D_NOINLINE void Renderer::draw_part(const Shape &shape, const Thing &thing,
-                                                uint16_t color, const Lines &lines,
-                                                const Strip &strip) {
-  const uint32_t over = spread(color);
-  const float part = static_cast<float>(thing.weight), low = static_cast<float>(thing.left),
-              high = static_cast<float>(thing.right);
-  for (int y = lines.first; y < lines.end; y++) {
-    const float middle = static_cast<float>(y) + 0.5f;
-    // Where some and all of a pixel is there, and where some and all of it is in the hole
-    std::array<Span, 4> spans{};
-    for (size_t i = 0; i < spans.size(); i++) {
-      const auto *const outline = i < 2 ? &shape.all : shape.hole;
-      if (outline == nullptr)
-        break;
-      float left, right;
-      outline->within(middle, i % 2 != 0 ? -0.5f : i == 0 ? kSeen : 0.5f, left, right);
-      left = std::max(left, low);
-      right = std::min(right, high);
-      if (left < right)
-        spans[i] = {first_pixel(left), first_pixel(right)};
-    }
-    const auto &[some, all, hole, hollow] = spans;
-    if (some.from >= some.to)
-      continue;
-    std::array<Side, 2> sides{};
-    for (size_t i = 0; i < sides.size() && shape.rays != nullptr; i++) {
-      const auto crossing = shape.rays->crossing(i, middle);
-      sides[i] = {first_pixel(std::clamp(crossing.from, low, high)),
-                  first_pixel(std::clamp(crossing.to, low, high)), crossing.before};
-    }
-    // Where each of these begins or ends the line is split. So in each part of it all pixels are in
-    // it, or none, or it has to be worked out for each
-    std::array<int, 12> ends{some.from, some.to};
-    size_t count = 2;
-    for (const int x : {all.from, all.to, hole.from, hole.to, hollow.from, hollow.to, sides[0].from,
-                        sides[0].to, sides[1].from, sides[1].to}) {
-      if (x <= some.from || x >= some.to)
-        continue;
-      size_t to = count++;
-      for (; ends[to - 1] > x; to--)
-        ends[to] = ends[to - 1];
-      ends[to] = x;
-    }
-    uint16_t *const line = strip.line(y);
-    for (size_t i = 0; i + 1 < count; i++) {
-      int x = ends[i];
-      const int end = ends[i + 1];
-      if (x >= end || hollow.has(x))
-        continue;
-      const bool in_hole = hole.has(x);
-      bool on_ray = false;
-      if (shape.rays != nullptr) {
-        const auto &[a, b] = sides;
-        const bool wide = shape.rays->is_wide(), through_a = a.is_through(x),
-                   through_b = b.is_through(x);
-        // Which of them counts: with more than half a turn one side that is right is enough
-        if ((!through_a && a.is_right(x) == wide) || (!through_b && b.is_right(x) == wide)) {
-          if (!wide)
-            continue;
-        } else {
-          on_ray = through_a || through_b;
-          if (!on_ray && wide)
-            continue;
-        }
-      }
-      if (all.has(x) && !in_hole && !on_ray) {
-        fill(line + x, end - x, color, thing.weight);
-        continue;
-      }
-      const auto weight_at = [&](int column) {
-        const float at = static_cast<float>(column) + 0.5f;
-        float covered = all.has(x) ? 1 : shape.all.part_at(at, middle);
-        if (in_hole)
-          covered -= std::min(shape.hole->part_at(at, middle), shape.most);
-        if (on_ray)
-          covered *= shape.rays->covered(at, middle);
-        return covered > 0 ? static_cast<uint32_t>(covered * part + 0.5f) : 0;
-      };
-      while (x < end) {
-        const uint32_t weight = weight_at(x);
-        // (as for a shape: along an edge it is the same for many. Not where the hole ends before
-        // all of a pixel is in it, as there is a hump then)
-        const int rest = std::min(end - x, 256);
-        if (!on_ray && !(in_hole && shape.most < 1) && rest >= 16 &&
-            weight_at(x + rest - 1) == weight && weight_at(x + rest / 2) == weight) {
-          if (weight > 0)
-            fill(line + x, rest, color, weight);
-          x += rest;
-          continue;
-        }
-        if (weight > 0)
-          line[x] = blend(over, line[x], weight);
-        x++;
-      }
+namespace {
+/// A line from one corner of a path to the next, with round ends.
+struct Stroke {
+  float x, y;                     ///< where it begins
+  float along_x, along_y, length; ///< its direction, a unit vector
+  float left, right, top, bottom; ///< what there may be some of it between
+  /// How far it goes to the right from one line of pixels to the next, and half of how many it goes
+  /// through in each. (One that is nearly level goes through all from its left to its right.)
+  float slope, wide;
+
+  void set(const Vector &from, const Vector &to, float reach) {
+    x = from.x();
+    y = from.y();
+    left = std::min(x, to.x()) - reach;
+    right = std::max(x, to.x()) + reach;
+    top = std::min(y, to.y()) - reach;
+    bottom = std::max(y, to.y()) + reach;
+    const Vector way = to - from;
+    // (one between two points that are the same goes to the right, and ends there)
+    const float squared = way.magnitude_squared();
+    const bool is_point = squared < 1e-6f;
+    const float inverse = is_point ? 0 : one_over_root(squared);
+    length = squared * inverse;
+    along_x = is_point ? 1 : way.x() * inverse;
+    along_y = way.y() * inverse;
+    slope = 0;
+    wide = 4 * kFarBeside;
+    if (std::abs(along_y) > 1e-3f) {
+      const float inverse_y = 1 / along_y;
+      slope = along_x * inverse_y;
+      wide = reach * std::abs(inverse_y);
     }
   }
-}
+
+  /// How far a pixel is from it.
+  ESPP_RENDER2D_INLINE float distance(float across, float down) const {
+    const float along = across * along_x + down * along_y,
+                beside = across * along_y - down * along_x,
+                beyond = along < 0 ? -along : along - length;
+    return beyond > 0 ? root(beside * beside + beyond * beyond) : std::abs(beside);
+  }
+};
 
 /// Lines from each corner to the next. Where two of them meet a pixel has as much as in the one
-/// that has more of it.
-void Renderer::draw_path(const Thing &thing, const Strip &strip) const {
-  const auto &path = *std::get_if<Outlined>(&thing.what);
-  constexpr int kAtOnce = 256; // pixels
-  const std::span<const Vector> corners(corners_.get() + path.first, path.count);
-  const float radius = path.radius, reach = radius + kSeen, part = static_cast<float>(thing.weight);
-  const uint32_t over = spread(path.color);
-  std::array<uint8_t, kAtOnce> weights;
-  const int last = std::min(thing.bottom, strip.end);
-  for (int y = std::max(thing.top, strip.first); y < last; y++) {
-    const float middle = static_cast<float>(y) + 0.5f;
-    for (int first = thing.left; first < thing.right; first += kAtOnce) {
-      const int end = std::min(first + kAtOnce, thing.right);
-      const float low = static_cast<float>(first), high = static_cast<float>(end);
-      int from = end, to = first; // where there is something
-      for (size_t i = 0; i + 1 < corners.size(); i++) {
-        const Vector &a = corners[i], &b = corners[i + 1];
-        if (middle < std::min(a.y(), b.y()) - reach || middle > std::max(a.y(), b.y()) + reach)
-          continue;
-        float left = std::max(std::min(a.x(), b.x()) - reach, low),
-              right = std::min(std::max(a.x(), b.x()) + reach, high);
-        if (!(left < right))
-          continue;
-        const Vector way = b - a;
-        // (one between two points that are the same goes to the right, and ends there)
-        const float squared = way.magnitude_squared();
-        const bool is_point = squared < 1e-6f;
-        const float inverse = is_point ? 0 : one_over_root(squared), length = squared * inverse,
-                    along_x = is_point ? 1 : way.x() * inverse, along_y = way.y() * inverse;
-        if (std::abs(along_y) > 1e-3f) { // the part of the line of pixels that it goes through
-          const float wide = reach / std::abs(along_y),
-                      at = a.x() + (middle - a.y()) * along_x / along_y;
-          left = std::max(left, at - wide);
-          right = std::min(right, at + wide);
-          if (!(left < right))
-            continue;
-        }
-        const int begin = first_pixel(left), stop = first_pixel(right);
-        if (begin >= stop)
-          continue;
-        // (there may be a gap to what there is so far)
-        if (from >= to) {
-          from = to = begin;
-        }
-        for (; from > begin; from--)
-          weights[static_cast<size_t>(from - 1 - first)] = 0;
-        for (; to < stop; to++)
-          weights[static_cast<size_t>(to - first)] = 0;
-        const float down = middle - a.y();
-        for (int x = begin; x < stop; x++) {
-          // How far it is from the line, and how far beyond its ends
-          const float across = static_cast<float>(x) + 0.5f - a.x(),
-                      along = across * along_x + down * along_y,
-                      beside = across * along_y - down * along_x,
-                      beyond = std::max({-along, along - length, 0.0f});
-          const float covered = 0.5f + radius - root(beside * beside + beyond * beyond);
-          if (covered <= 0)
-            continue;
-          uint8_t &weight = weights[static_cast<size_t>(x - first)];
-          weight = std::max(weight, static_cast<uint8_t>(std::min(covered, 1.0f) * part + 0.5f));
-        }
+/// that has more of it. (What it takes room for is not in it: an ESP32 takes several instructions
+/// to reach what is further than 1 KB away)
+class Path {
+public:
+  static constexpr size_t kMost = 32; ///< of those lines at once
+  static constexpr int kAtOnce = 256; ///< pixels
+
+  /// @param room For so many of them.
+  /// @param weights For so many pixels.
+  Path(std::span<const Vector> corners, float radius, uint16_t color, uint32_t weight, Stroke *room,
+       uint8_t *weights)
+      : strokes_(room)
+      , weights_(weights)
+      , corners_(corners.data())
+      , all_(corners.size() - 1)
+      , radius_(radius)
+      , part_(static_cast<float>(weight))
+      , over_(spread(color))
+      , color_(color) {}
+
+  /// Find those that go through some lines of the picture, as many as there is room for.
+  /// @param first, end These lines.
+  /// @return Whether that is all of them.
+  bool find(int first, int end) {
+    next_ = 0;
+    find_more(first, end);
+    return next_ == all_;
+  }
+  /// Whether there are so few that they could as well be those of more lines.
+  bool has_room() const { return count_ < kMost / 3; }
+
+  /// @param line The pixels of a line of the picture, for which find() has been called.
+  /// @param row Which one.
+  /// @param left, right Which of its pixels to look at.
+  /// @param is_split Whether find() has not found all of them, which can be if it is just this
+  /// line.
+  void draw(uint16_t *line, int row, int left, int right, bool is_split) {
+    for (int first = left; first < right; first += kAtOnce) {
+      const int end = std::min(first + kAtOnce, right);
+      Span there{end, first}; // where there is something
+      if (is_split)
+        find(row, row + 1);
+      add(there, row, first, end);
+      while (next_ != all_) {
+        find_more(row, row + 1);
+        add(there, row, first, end);
       }
-      uint16_t *const line = strip.line(y);
-      for (int x = from; x < to; x++) {
-        const uint32_t weight = weights[static_cast<size_t>(x - first)];
-        if (weight == kFull)
-          line[x] = path.color;
-        else if (weight > 0)
-          line[x] = blend(over, line[x], weight);
+      const uint8_t *weight = weights_ + (there.from - first);
+      for (int x = there.from; x < there.to; x++, weight++) {
+        if (*weight == kFull)
+          line[x] = color_;
+        else if (*weight > 0)
+          line[x] = blend(over_, line[x], *weight);
       }
     }
+  }
+
+private:
+  void find_more(int first, int end) {
+    const float reach = radius_ + kSeen, above = static_cast<float>(first) + 0.5f - reach,
+                below = static_cast<float>(end) - 0.5f + reach;
+    // Whether a corner is above all of that, -1, or below it, 1
+    const auto side = [above, below](const Vector &corner) {
+      return corner.y() < above ? -1 : corner.y() > below ? 1 : 0;
+    };
+    count_ = 0;
+    size_t next = next_;
+    for (int before = side(corners_[next]); next < all_; next++) {
+      const int after = side(corners_[next + 1]);
+      if (before * after <= 0) { // (most are above or below)
+        if (count_ == kMost)
+          break;
+        strokes_[count_++].set(corners_[next], corners_[next + 1], reach);
+      }
+      before = after;
+    }
+    next_ = next;
+  }
+
+  /// @param there What has a weight so far, and then what has one with those that were found.
+  ESPP_RENDER2D_NOINLINE void add(Span &there, int row, int first, int end) const {
+    const float middle = static_cast<float>(row) + 0.5f, low = static_cast<float>(first),
+                high = static_cast<float>(end), most = radius_ + 0.5f, part = part_;
+    const auto weight_of = [first, weights = weights_](int x) -> uint8_t & {
+      return weights[x - first];
+    };
+    auto [from, to] = there;
+    for (const Stroke *stroke = strokes_, *const last = stroke + count_; stroke != last; stroke++) {
+      if (middle < stroke->top || middle > stroke->bottom)
+        continue;
+      const float down = middle - stroke->y, at = stroke->x + down * stroke->slope;
+      const Span some = pixels_between(std::max(stroke->left, at - stroke->wide),
+                                       std::min(stroke->right, at + stroke->wide), low, high);
+      if (some.from >= some.to)
+        continue;
+      if (from >= to)
+        from = to = some.from;
+      // (there may be a gap to what there is so far)
+      for (; to < some.from; to++)
+        weight_of(to) = 0;
+      for (; from > some.to; from--)
+        weight_of(from - 1) = 0;
+      for (int x = some.from; x < some.to; x++) {
+        const float covered =
+            most - stroke->distance(static_cast<float>(x) + 0.5f - stroke->x, down);
+        int weight = covered > 0 ? static_cast<int>(std::min(covered, 1.0f) * part + 0.5f) : 0;
+        if (x >= from && x < to)
+          weight = std::max(int{weight_of(x)}, weight);
+        weight_of(x) = static_cast<uint8_t>(weight);
+      }
+      from = std::min(from, some.from);
+      to = std::max(to, some.to);
+    }
+    there = {from, to};
+  }
+
+  Stroke *strokes_;
+  uint8_t *weights_; ///< of some pixels of a line
+  const Vector *corners_;
+  size_t all_;                ///< how many there are
+  size_t next_{0}, count_{0}; ///< the first one that was not looked at, and how many were found
+  float radius_, part_;
+  uint32_t over_;
+  uint16_t color_;
+};
+} // namespace
+
+void Renderer::draw_path(const Thing &thing, const Strip &strip) const {
+  const auto &shape = *std::get_if<Outlined>(&thing.what);
+  std::array<Stroke, Path::kMost> room; // (neither is set to anything, as that takes time)
+  std::array<uint8_t, Path::kAtOnce> weights;
+  Path path({corners_.get() + shape.first, shape.count}, shape.radius, shape.color, thing.weight,
+            room.data(), weights.data());
+  const int last = std::min(thing.bottom, strip.end);
+  int lines = strip.end - strip.first; // at once, as many as there is room for all that is in them
+  for (int y = std::max(thing.top, strip.first), end = y; y < last; y = end) {
+    lines = std::min(lines, last - y);
+    bool is_all = path.find(y, y + lines);
+    while (!is_all && lines > 1) {
+      lines /= 2;
+      is_all = path.find(y, y + lines);
+    }
+    end = y + lines;
+    if (path.has_room())
+      lines *= 2;
+    for (int row = y; row < end; row++)
+      path.draw(strip.line(row), row, thing.left, thing.right, !is_all);
   }
 }
 
@@ -1926,64 +2321,13 @@ void Renderer::draw_area(const Thing &thing, const Area &area, const Strip &stri
   }
 }
 
-template <typename Shape>
-ESPP_RENDER2D_NOINLINE void Renderer::draw_outline(const Shape &outline, const Thing &thing,
-                                                   uint16_t color, const Lines &lines,
-                                                   const Strip &strip) {
-  const uint32_t over = spread(color);
-  const float part = static_cast<float>(thing.weight), low = static_cast<float>(thing.left),
-              high = static_cast<float>(thing.right);
-  for (int y = lines.first; y < lines.end; y++) {
-    const float middle = static_cast<float>(y) + 0.5f;
-    float left, right;
-    outline.some(middle, left, right);
-    left = std::max(left, low);
-    right = std::min(right, high);
-    if (!(left < right))
-      continue;
-    // Where there is some of it, and where all of a pixel is
-    const int first = first_pixel(left), end = first_pixel(right);
-    int full = end, full_end = end;
-    outline.all(middle, left, right);
-    left = std::max(left, low);
-    right = std::min(right, high);
-    if (left < right) {
-      full = std::clamp(first_pixel(left), first, end);
-      full_end = std::clamp(first_pixel(right), full, end);
-    }
-    uint16_t *const line = strip.line(y);
-    const auto weight_at = [&](int x) {
-      const float covered = outline.covered(static_cast<float>(x) + 0.5f, middle);
-      return covered > 0 ? static_cast<uint32_t>(std::min(covered, 1.0f) * part + 0.5f) : 0;
-    };
-    for (int x = first; x < end;) {
-      if (x == full && full < full_end) {
-        x = full_end;
-        continue;
-      }
-      const uint32_t weight = weight_at(x);
-      // Along the upper or lower edge of a box it is the same for many. It is so between two pixels
-      // if it is the same in the middle, as the shape has no hollows
-      const int all = std::min(x < full ? full - x : end - x, 256);
-      if (all >= 16 && weight_at(x + all - 1) == weight && weight_at(x + all / 2) == weight) {
-        if (weight > 0)
-          fill(line + x, all, color, weight);
-        x += all;
-        continue;
-      }
-      if (weight > 0)
-        line[x] = blend(over, line[x], weight);
-      x++;
-    }
-    fill(line + full, full_end - full, color, thing.weight);
-  }
-}
-
 void Renderer::draw_letters(const Thing &thing, const Strip &strip) const {
   const auto &text = *std::get_if<Letters>(&thing.what);
   const Font &font = text.font;
   const int size = text.size, letter_width = font.width * size, line_height = font.height * size;
   const int columns = std::min(font.width, 8);
+  const uint32_t seen = 0xff00U >> columns & 0xff;          // those bits of a line
+  const bool is_plain = size == 1 && thing.weight == kFull; // most are: a pixel for each
   const auto known = static_cast<int>(font.lines.size() / static_cast<size_t>(font.height));
   const int first = std::max(thing.top, strip.first), end = std::min(thing.bottom, strip.end);
   int x = text.x, y = text.y;
@@ -2000,6 +2344,14 @@ void Renderer::draw_letters(const Thing &thing, const Strip &strip) const {
           font.lines.data() + (number >= 0 && number < known ? number : 0) * font.height;
       for (int to = std::max(y, first); to < std::min(y + line_height, end); to++) {
         const uint32_t bits = lines[(to - y) / size];
+        if (is_plain && x >= thing.left && x + columns <= thing.right) {
+          uint16_t *pixel = strip.line(to) + x;
+          for (uint32_t rest = bits & seen; rest != 0; rest = rest << 1 & 0xff, pixel++) {
+            if ((rest & 0x80) != 0)
+              *pixel = text.color;
+          }
+          continue;
+        }
         for (int from = 0; from < columns;) {
           int count = 0;
           while (from + count < columns && (bits >> (7 - from - count) & 1) != 0)

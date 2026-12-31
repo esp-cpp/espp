@@ -78,12 +78,17 @@ struct Target {
   /// @param canvas Drawing surface for this strip.
   /// @param color Bracket color.
   void draw(const Canvas auto &canvas, uint16_t color) const {
+    const int length = std::max(arm, width), across = std::min(arm, width);
     for (int i : {-1, 1})
       for (int j : {-1, 1}) {
         // The outer edge of each arm is `radius` pixels from the center.
         const int x = center.x + i * radius, y = center.y + j * radius;
-        canvas.fill({i > 0 ? x - arm + 1 : x, j > 0 ? y - width + 1 : y, arm, width}, color);
-        canvas.fill({i > 0 ? x - width + 1 : x, j > 0 ? y - arm + 1 : y, width, arm}, color);
+        canvas.fill({i > 0 ? x - length + 1 : x, j > 0 ? y - across + 1 : y, length, across},
+                    color);
+        // and the other one begins after it, as with an opacity nothing should be drawn twice
+        canvas.fill({i > 0 ? x - across + 1 : x, j > 0 ? y - length + 1 : y + across, across,
+                     length - across},
+                    color);
       }
   }
 };
