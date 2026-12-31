@@ -385,12 +385,18 @@ would do, define `ESPP_RENDER3D_AS_ON_A_MICROCONTROLLER` for all that is compile
 
 `web/scene_lab.html` shows a model from a .glb or .gltf file as a small display does, pixel by pixel:
 turn it, pick the size of the display and of the textures, and read how much memory it takes, also
-while the file is read, and the C++ that draws the same picture. Its other tab is the room of the [crates example](./crates_example), with the same
+while the file is read, and the C++ that draws the same picture.
+
+Its second tab is the room of the [crates example](./crates_example), with the same
 simulation: put boxes, balls, capsules and the model in, tilt the room and throw balls, or stop the
-time, move things about and see how far they are apart and where they touch.
+time, move things about and see how far they are apart and where they touch. Switch the shadows, the dust and
+the fog on and off, turn the light off so that the balls are lamps, or make a thing of glass or of light. It shows
+the C++ for all of that, and which parts of a picture have to be sent to a display.
+
+The third one is for [render2d](../render2d#scene-lab).
 
 It is published with the other [web apps](https://esp-cpp.github.io/espp/apps/scene_lab.html). The
-loader, the renderer, the collisions and the simulation are the same C++ as on a microcontroller,
+loader, the renderers, the collisions and the simulation are the same C++ as on a microcontroller,
 compiled to WebAssembly by `console/build_wasm.sh` (with Emscripten), so to open the page from a
 checkout run that first.
 

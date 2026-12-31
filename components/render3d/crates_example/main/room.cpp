@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 using namespace crates;
 namespace render3d = espp::render3d;
@@ -14,7 +13,6 @@ constexpr size_t kWalls = 6;
 constexpr float kThroughTheRoom = 6; // is further than from the camera to its back wall, m
 constexpr float kFinger = 0.06f;     // how far beside something a finger may be, m
 const Vector kToLight = Vector(0.3f, 0.9f, 0.5f).normalized(); // from behind the one who looks
-constexpr float kSlowestHit = 1.2f;                            // that is seen, m/s
 
 float half_of_thinnest(const Body &body) {
   if (const auto *ball = std::get_if<espp::collision::Ball3<float>>(&body.shape))
@@ -63,85 +61,6 @@ constexpr std::array<uint16_t, Room::kBalls> kColors{color(230, 70, 60), color(7
 constexpr std::array<uint16_t, Room::kBalls> kGlows{color(255, 60, 40), color(40, 120, 255),
                                                     color(255, 190, 40), color(60, 255, 80)};
 
-/// Something round and soft in 64 x 64 pixels, two in a byte: how much of it there is, 0 to 15. It
-/// is the glow round a ball if these are colors, and a puff of dust if they say how opaque it is.
-constexpr int kSoftSize = 64;
-constexpr auto kSoft = [] {
-  std::array<uint8_t, kSoftSize * kSoftSize / 2> soft{};
-  // (in halves of a pixel. It goes on beyond the rim, but is less than 1 there)
-  constexpr int kMiddle = kSoftSize - 1, kNothing = kMiddle * kMiddle * 1348 / 1000;
-  for (int y = 0; y < kSoftSize; y++) {
-    for (int x = 0; x < kSoftSize; x++) {
-      const int right = 2 * x - kMiddle, down = 2 * y - kMiddle;
-      const int left = (kNothing - right * right - down * down) / 64, all = kNothing / 64;
-      // the most in the middle
-      const int much = left > 0 ? 15 * left * left / (all * all) : 0;
-      uint8_t &two = soft[static_cast<size_t>((y * kSoftSize + x) / 2)];
-      two = static_cast<uint8_t>(two | much << (x % 2 == 0 ? 4 : 0));
-    }
-  }
-  return soft;
-}();
-constexpr auto kGrays = [] {
-  std::array<uint16_t, 16> grays{};
-  for (int i = 0; i < 16; i++)
-    grays[static_cast<size_t>(i)] = color(i * 17, i * 17, i * 17);
-  return grays;
-}();
-constexpr auto kWhites = [] {
-  std::array<uint16_t, 16> whites{};
-  whites.fill(0xffff);
-  return whites;
-}();
-constexpr auto kOpacities = [] {
-  std::array<uint8_t, 16> opacities{};
-  for (int i = 0; i < 16; i++)
-    opacities[static_cast<size_t>(i)] = static_cast<uint8_t>(i * 17);
-  return opacities;
-}();
-constexpr render3d::Texture kGlowTexture{.log2_width = 6,
-                                         .log2_height = 6,
-                                         .indices = kSoft.data(),
-                                         .bits = 4,
-                                         .palette = {.colors = kGrays}},
-    kDustTexture{.log2_width = 6,
-                 .log2_height = 6,
-                 .indices = kSoft.data(),
-                 .bits = 4,
-                 .palette = {.colors = kWhites, .opacity = kOpacities}};
-
-/// One side of the room, seen from inside, of small squares.
-/// @param axis Which way it is from the middle of the room, and `side` is 1 or -1.
-void add_side(render3d::Shape &shape, size_t axis, float side) {
-  constexpr int kPieces = 6;
-  const size_t across = (axis + 1) % 3, up = (axis + 2) % 3;
-  const auto first = static_cast<uint16_t>(shape.vertices.size());
-  for (int j = 0; j <= kPieces; j++) {
-    for (int i = 0; i <= kPieces; i++) {
-      const float a = static_cast<float>(i) / kPieces, b = static_cast<float>(j) / kPieces;
-      // (on the sides along x it is y that goes across, and the bricks are to lie on each other)
-      render3d::Vertex vertex{.u = 3 * (axis == 0 ? b : a), .v = 3 * (1 - (axis == 0 ? a : b))};
-      vertex.position[axis] = side * kHalf[axis];
-      vertex.position[across] = (2 * a - 1) * kHalf[across];
-      vertex.position[up] = (2 * b - 1) * kHalf[up];
-      vertex.position = vertex.position + Vector(0, kHalf.y(), 0);
-      vertex.normal[axis] = -side;
-      shape.vertices.push_back(vertex);
-    }
-  }
-  for (int j = 0; j < kPieces; j++) {
-    for (int i = 0; i < kPieces; i++) {
-      const auto a = static_cast<uint16_t>(first + j * (kPieces + 1) + i),
-                 c = static_cast<uint16_t>(a + kPieces + 1);
-      const auto b = static_cast<uint16_t>(a + 1), d = static_cast<uint16_t>(c + 1);
-      // counter-clockwise from inside
-      if (side < 0)
-        shape.triangles.insert(shape.triangles.end(), {a, b, d, a, d, c});
-      else
-        shape.triangles.insert(shape.triangles.end(), {a, d, b, a, c, d});
-    }
-  }
-}
 } // namespace
 
 Room::Room()
@@ -206,29 +125,15 @@ Room::Room()
   for (size_t i = 0; i < 2; i++)
     room_meshes_[i] = render3d::Mesh::of(room_.vertices, inward_[i]);
   // and for the dark, without the side toward the camera, which is never seen
-  add_side(fine_room_[0], 0, -1);
-  add_side(fine_room_[0], 0, 1);
-  add_side(fine_room_[0], 2, -1);
-  add_side(fine_room_[1], 1, -1);
-  add_side(fine_room_[1], 1, 1);
+  add_side(fine_room_[0], kHalf, 0, -1);
+  add_side(fine_room_[0], kHalf, 0, 1);
+  add_side(fine_room_[0], kHalf, 2, -1);
+  add_side(fine_room_[1], kHalf, 1, -1);
+  add_side(fine_room_[1], kHalf, 1, 1);
   for (size_t i = 0; i < 2; i++)
     fine_room_meshes_[i] = fine_room_[i].mesh();
-  const Vector aside = kToLight.cross(Vector::unit_x()).normalized(),
-               beside = kToLight.cross(aside);
-  for (size_t i = 0; i < kBalls; i++) {
-    constexpr int kCorners = 16;
-    const float radius = world_.bodies()[kWalls + kCrates + i].reach;
-    for (int corner = 0; corner < kCorners; corner++) {
-      const float turn = 2 * std::numbers::pi_v<float> * static_cast<float>(corner) / kCorners;
-      discs_[i].vertices.push_back(
-          {.position = (aside * std::cos(turn) + beside * std::sin(turn)) * radius,
-           .normal = kToLight});
-      if (corner >= 2)
-        discs_[i].triangles.insert(
-            discs_[i].triangles.end(),
-            {uint16_t(0), static_cast<uint16_t>(corner - 1), static_cast<uint16_t>(corner)});
-    }
-  }
+  for (size_t i = 0; i < kBalls; i++)
+    discs_[i] = disc_toward(kToLight, world_.bodies()[kWalls + kCrates + i].reach);
   camera_ = render3d::Camera::looking(Vector(0, 1.45f, 3.3f), Vector(0, 1.0f, 0));
   camera_.field_of_view = 0.78f;
 }
@@ -260,124 +165,30 @@ void Room::draw(render3d::Renderer &renderer) const {
   const auto &walls = is_light_ ? room_meshes_ : fine_room_meshes_;
   renderer.draw(walls[0], {}, {.texture = &kBrickTexture, .lit = !is_light_});
   renderer.draw(walls[1], {}, {.texture = &kTileTexture, .lit = !is_light_});
-  draw_bits(renderer);
+  bits_.draw(renderer);
   if (is_light_) {
     draw_shadows(renderer);
     return;
   }
-  // The glow round the balls. (Each is a thing of its own, as it may be before the glass or behind)
   for (size_t i = 0; i < kBalls; i++) {
     const Body &ball = world_.bodies()[kWalls + kCrates + i];
-    const render3d::Sprite glow{.position = ball.position,
-                                .width = 4.48f * ball.reach,
-                                .height = 4.48f * ball.reach,
-                                .color = kGlows[i]};
-    renderer.draw_sprites(
-        {&glow, 1},
-        {.texture = &kGlowTexture, .lit = false, .blend = render3d::Blend::Add, .opacity = 0.5f});
+    draw_glow(renderer, ball.position, ball.reach, kGlows[i]);
   }
 }
 
 void Room::draw_shadows(render3d::Renderer &renderer) const {
-  // on the floor, and on the walls behind and at the left, which the light gets to
-  static const std::array<render3d::Shadow, 3> kOn{
-      {{.on = Vector(0, 0, 0), .normal = Vector(0, 1, 0), .opacity = 0.42f},
-       {.on = Vector(0, 0, -kHalf.z()), .normal = Vector(0, 0, 1), .opacity = 0.42f},
-       {.on = Vector(-kHalf.x(), 0, 0), .normal = Vector(1, 0, 0), .opacity = 0.42f}}};
   for (size_t i = 0; i < looks_.size(); i++) {
     const Body &body = world_.bodies()[looks_[i].body];
     const Frame frame = i < kCrates ? body.frame : Frame{.origin = body.position};
     const auto mesh = i < kCrates ? looks_[i].mesh : discs_[i - kCrates].mesh();
-    for (const auto &shadow : kOn) {
-      // (most of them are below the floor or behind a wall there, so nothing is seen of them)
-      const float toward = shadow.normal.dot(kToLight), reach = body.reach / toward;
-      const Vector place =
-          body.position - kToLight * (shadow.normal.dot(body.position - shadow.on) / toward);
-      if (place.y() > -reach && place.x() > -kHalf.x() - reach && place.z() > -kHalf.z() - reach)
-        renderer.draw_shadow(mesh, frame, shadow);
-    }
-  }
-}
-
-void Room::draw_bits(render3d::Renderer &renderer) const {
-  std::array<render3d::Sprite, 64> sprites;
-  size_t count = 0;
-  for (const Bit &bit : bits_) {
-    if (!bit.is_there())
-      continue;
-    const float share = bit.age / bit.life;
-    render3d::Sprite &sprite = sprites[count++];
-    sprite = {.position = bit.position, .color = bit.color};
-    if (is_light_) { // a puff of dust gets larger and thinner
-      sprite.width = sprite.height = bit.size * (1 + 2 * share);
-      sprite.opacity = 0.7f * (1 - share);
-    } else { // a spark is a line, as long as it flies in a moment
-      sprite.along = bit.velocity;
-      sprite.width = bit.size;
-      sprite.height = bit.size + 0.03f * bit.velocity.magnitude();
-      sprite.opacity = 1 - share * share;
-    }
-  }
-  const std::span<const render3d::Sprite> all(sprites.data(), count);
-  if (is_light_)
-    renderer.draw_sprites(all, {.texture = &kDustTexture, .blend = render3d::Blend::Mix});
-  else
-    renderer.draw_sprites(all, {.lit = false, .blend = render3d::Blend::Add});
-}
-
-float Room::any(float low, float high) {
-  last_number_ = last_number_ * 1664525U + 1013904223U;
-  return low + (high - low) * static_cast<float>(last_number_ >> 8) / 16777216.0f;
-}
-
-void Room::scatter(const World::Hit &hit) {
-  if (hit.speed < kSlowestHit)
-    return;
-  // away from what is larger, which is the first one
-  const float force = std::min(hit.speed, 6.0f);
-  const int count = static_cast<int>(is_light_ ? 1 + force : 3 + 3 * force);
-  // the color of a ball, or that of hot metal
-  const size_t first_ball = kWalls + kCrates;
-  const uint16_t of_it = hit.b >= first_ball   ? kGlows[hit.b - first_ball]
-                         : hit.a >= first_ball ? kGlows[hit.a - first_ball]
-                                               : color(255, 200, 110);
-  for (int i = 0; i < count; i++) {
-    const Vector way(any(-1, 1), any(-1, 1), any(-1, 1));
-    Bit &bit = bits_[next_bit_];
-    next_bit_ = (next_bit_ + 1) % bits_.size();
-    if (is_light_)
-      bit = {.position = hit.place + way * 0.06f,
-             .velocity = (way + hit.normal * 0.5f) * (0.08f * force),
-             .age = 0,
-             .life = any(0.5f, 0.9f),
-             .size = any(0.1f, 0.2f),
-             .color = color(225, 210, 185)};
-    else
-      bit = {.position = hit.place,
-             .velocity = (way + hit.normal * 0.8f) * (0.4f * force),
-             .age = 0,
-             .life = any(0.25f, 0.7f),
-             .size = 0.015f,
-             .color = of_it};
-  }
-}
-
-void Room::move_bits(float seconds) {
-  for (Bit &bit : bits_) {
-    if (!bit.is_there())
-      continue;
-    bit.age += seconds;
-    if (is_light_) // dust floats, and soon stays where it is
-      bit.velocity = bit.velocity * (1 / (1 + 3 * seconds));
-    else
-      bit.velocity = bit.velocity + world_.gravity * (0.6f * seconds);
-    bit.position = bit.position + bit.velocity * seconds;
+    for_each_shadow(
+        kHalf, kToLight, body.position, body.reach,
+        [&](const render3d::Shadow &shadow) { renderer.draw_shadow(mesh, frame, shadow); });
   }
 }
 
 void Room::set_light(bool on) {
-  if (on != is_light_)
-    bits_.fill({}); // sparks do not become dust
+  bits_.set_sparks(!on);
   is_light_ = on;
 }
 
@@ -453,7 +264,12 @@ void Room::step(float seconds) {
   if (held_)
     world_.pull = World::Pull{.body = held_->body, .to = place_of_held()};
   world_.step(seconds);
-  move_bits(seconds);
-  for (const World::Hit &hit : world_.hits())
-    scatter(hit);
+  bits_.move(seconds, world_.gravity);
+  for (const World::Hit &hit : world_.hits()) {
+    // the color of a ball, or that of hot metal
+    constexpr size_t kFirstBall = kWalls + kCrates;
+    bits_.scatter(hit, hit.b >= kFirstBall   ? kGlows[hit.b - kFirstBall]
+                       : hit.a >= kFirstBall ? kGlows[hit.a - kFirstBall]
+                                             : color(255, 200, 110));
+  }
 }

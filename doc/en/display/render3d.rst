@@ -29,7 +29,8 @@ each can go to the display as soon as it is done.
   one collides there as well.
 
 The **Scene Lab** web app (`scene_lab.html`, see :doc:`web_apps <../web_apps>`) draws with it in
-the browser: a model as a display shows it, and a room with things that fall and touch.
+the browser: a model as a display shows it, and a room with things that fall and touch, by day,
+in the dark or in fog.
 
 From Python (the `espp` package) all of this is in `espp.render3d`, and `picture()` gives
 all of the picture at once.

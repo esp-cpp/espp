@@ -15,9 +15,12 @@
 #include "render3d.hpp"
 #include "room.hpp"
 
+namespace render3d = espp::render3d;
+
 namespace {
 using crates::Room;
 using crates::Vector;
+using crates::World;
 constexpr int kWidth = 320, kHeight = 240;
 constexpr float kStep = 1 / 60.0f;
 
@@ -316,5 +319,92 @@ TEST_CASE("a ball that hits a wall makes sparks in the dark, and dust in the lig
     CHECK(after_a_throw(0.1f) == 0); // it is still on its way
     CHECK(after_a_throw(0.4f) > 20);
     CHECK(after_a_throw(6) == 0);
+  }
+}
+
+namespace {
+/// What there is to be seen of dust or sparks before a black background: how many pixels, how
+/// bright they are together in each color, and how far down they are in the mean.
+struct Seen {
+  int pixels{0};
+  std::array<double, 3> bright{};
+  double down{0};
+};
+Seen look_at(const crates::Bits &bits) {
+  render3d::Renderer renderer({.width = 320, .height = 240, .strip_height = 240, .background = 0});
+  std::vector<uint16_t> pixels(renderer.strip_pixels()), depths = pixels;
+  renderer.begin(render3d::Camera::looking(Vector(0, 0, 3), Vector(0, 0, 0)), {.ambient = 1});
+  bits.draw(renderer);
+  REQUIRE(renderer.render(0, pixels, depths));
+  Seen seen;
+  for (size_t i = 0; i < pixels.size(); i++) {
+    const std::array<int, 3> parts{pixels[i] >> 11, (pixels[i] >> 5 & 63) / 2, pixels[i] & 31};
+    if (pixels[i] == 0)
+      continue;
+    seen.pixels++;
+    seen.down += static_cast<double>(i / 320);
+    for (size_t c = 0; c < 3; c++)
+      seen.bright[c] += parts[c];
+  }
+  seen.down /= std::max(seen.pixels, 1);
+  return seen;
+}
+} // namespace
+
+TEST_CASE("dust floats and gets thinner, and sparks have a color and fall") {
+  const World::Hit hit{.normal = Vector(0, 1, 0), .speed = 4};
+  const Vector down(0, -9.81f, 0);
+  const uint16_t green = render3d::rgb565(40, 255, 60);
+  crates::Bits dust;
+  dust.scatter({.normal = Vector(0, 1, 0), .speed = 1}, green); // (that is not hard enough)
+  CHECK(look_at(dust).pixels == 0);
+  dust.scatter(hit, green);
+  const Seen first = look_at(dust);
+  CHECK(first.pixels > 100);
+  CHECK(first.bright[0] > first.bright[2]); // it is a little brown, whatever was hit
+  dust.move(0.3f, down);
+  const Seen later = look_at(dust);
+  CHECK(later.pixels > first.pixels);                                           // it gets larger,
+  CHECK(later.bright[0] / later.pixels < 0.7 * first.bright[0] / first.pixels); // and thinner,
+  CHECK(later.down < first.down + 5);                                           // and does not fall
+  dust.move(1, down);
+  CHECK(look_at(dust).pixels == 0);
+
+  crates::Bits sparks, floating;
+  for (crates::Bits *bits : {&sparks, &floating}) {
+    bits->set_sparks(true);
+    bits->scatter(hit, green);
+    bits->move(0.1f, bits == &sparks ? down : Vector());
+    bits->move(0.1f, bits == &sparks ? down : Vector());
+  }
+  const Seen bright = look_at(sparks);
+  CHECK(bright.pixels > 20);
+  CHECK(bright.bright[1] > 2 * bright.bright[0]);
+  CHECK(bright.bright[1] > 2 * bright.bright[2]);
+  CHECK(bright.down > look_at(floating).down + 3);
+  // when it gets light they are gone, and do not become dust
+  sparks.set_sparks(true);
+  CHECK(look_at(sparks).pixels == bright.pixels);
+  sparks.set_sparks(false);
+  CHECK(look_at(sparks).pixels == 0);
+}
+
+TEST_CASE("the shadows of something in a room") {
+  const Vector half(1.6f, 1.2f, 1.2f), to_light = Vector(0.4f, 0.8f, 0.6f).normalized();
+  const auto count = [&](const Vector &at, float reach) {
+    int found = 0;
+    crates::for_each_shadow(half, to_light, at, reach, [&](const render3d::Shadow &) { found++; });
+    return found;
+  };
+  CHECK(count(Vector(1, 0.2f, 1), 0.2f) == 1);       // on the floor
+  CHECK(count(Vector(1, 1.5f, -1.1f), 0.2f) == 1);   // on the wall behind
+  CHECK(count(Vector(-1.5f, 1.5f, 1), 0.2f) == 1);   // on that at the left
+  CHECK(count(Vector(-1.4f, 0.2f, -1), 0.25f) == 3); // and in the corner on all of them
+  // a disc for a ball: as large, and square to the light
+  const auto disc = crates::disc_toward(to_light, 0.3f);
+  CHECK(disc.triangles.size() == 3 * 14);
+  for (const auto &vertex : disc.vertices) {
+    CHECK(vertex.position.magnitude() == doctest::Approx(0.3f));
+    CHECK(std::abs(vertex.position.dot(to_light)) < 1e-6f);
   }
 }

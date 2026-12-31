@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 
+#include "effects.hpp"
 #include "render3d.hpp"
 #include "render3d_shapes.hpp"
 #include "world.hpp"
@@ -64,22 +65,7 @@ private:
 
   /// Which way a point of the picture is from the camera.
   Vector way_to(float x, float y) const;
-  /// What flies about for a moment after a hit: a spark, or a puff of dust.
-  struct Bit {
-    Vector position{}, velocity{};
-    float age{1}, life{0}; ///< s; it is there as long as it is younger than that
-    float size{0};
-    uint16_t color{0xffff};
-    bool is_there() const { return age < life; }
-  };
-
   void draw_shadows(espp::render3d::Renderer &renderer) const;
-  void draw_bits(espp::render3d::Renderer &renderer) const;
-  /// Make sparks or dust where something was hit.
-  void scatter(const World::Hit &hit);
-  void move_bits(float seconds);
-  /// Any number from `low` to `high`.
-  float any(float low, float high);
   /// The light of the balls in the dark.
   std::array<espp::render3d::Lamp, kBalls> glows() const;
   /// Where the middle of what is held is to be.
@@ -94,11 +80,9 @@ private:
   /// The same of small pieces, for the lamps: what is lit is worked out at the vertices.
   std::array<espp::render3d::Shape, 2> fine_room_{};
   std::array<espp::render3d::Mesh, 2> fine_room_meshes_{};
-  /// A disc that faces the light, for each ball: it has the same shadow, of far fewer triangles.
+  /// For the shadow of each ball.
   std::array<espp::render3d::Shape, kBalls> discs_{};
-  std::array<Bit, 64> bits_{};
-  size_t next_bit_{0};
-  uint32_t last_number_{1};
+  Bits bits_{};
   bool is_light_{true};
   espp::render3d::Camera camera_{};
   size_t next_ball_{0};

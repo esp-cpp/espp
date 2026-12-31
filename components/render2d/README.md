@@ -22,6 +22,7 @@ which of them nothing has changed, so that those need neither be made nor sent.
   - [On two cores](#on-two-cores)
   - [What it costs](#what-it-costs)
   - [What it does not do](#what-it-does-not-do)
+  - [Scene Lab](#scene-lab)
   - [Python](#python)
   - [Example](#example)
 
@@ -220,6 +221,16 @@ and 112 bytes for each thing there is room for (`Config::max_things`). `render()
 - **No outlines** of balls and boxes: draw a smaller one on top. No clipping to a part of the picture.
 - **It loads no files.** The [`png`](../png) component reads pictures.
 - **Only RGB565,** and what is half transparent has 32 steps.
+
+## Scene Lab
+
+In the browser the [Scene Lab](https://esp-cpp.github.io/espp/apps/scene_lab.html) (its tab "2D") draws with this
+component, compiled to WebAssembly. Play on the table of the [pinball example](./pinball_example), or put a scene
+together of images, shapes, texts and tiles, drag, turn and zoom it, and copy the C++ that draws the same picture. It
+marks the parts of each picture that have to be sent to the display, and tells how long that takes.
+
+It also turns pictures (PNG, JPEG, WebP) into an `Image`, as a header file for a program: up to 1024 pixels wide and
+high, with 65,536 colors, or with a palette of the 256 or 16 that do best for it. With a palette they can have soft edges.
 
 ## Python
 
