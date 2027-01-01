@@ -1,7 +1,25 @@
 GT911 Touch Controller
 **********************
 
-The `Gt911` class provides an interface to the GT911 touch controller.
+The GT911 is a touch controller for touchscreens. The `Gt911` class reads its
+touch points over I2C, and also whether the home button (if the panel has one)
+is pressed. It implements `ITouchDevice` from the `touch` component, the
+interface which the touch drivers of espp share. It talks to the chip through
+the `write` and `read` functions in its `Config`, so it is not tied to one I2C
+driver.
+
+Features:
+
+* `update()` asks the chip for new data and reads up to 5 touch points or the
+  state of the home button.
+* `touch_state()` returns all touch points of the last `update()`.
+* `get_num_touch_points()` and `get_touch_point()` return their number and the
+  first of them.
+* `get_home_button_state()` returns whether the home button is pressed.
+* The touch state is protected by a mutex, so one task can call `update()` while
+  another one reads the state.
+* Both I2C addresses of the chip can be used: `DEFAULT_ADDRESS_1` if its
+  interrupt pin is low at power-on, `DEFAULT_ADDRESS_2` if the pin is high.
 
 .. ------------------------------- Example -------------------------------------
 

@@ -7,10 +7,10 @@ from a physical button connected to an ESP32 GPIO pin.
 
 ### Hardware Required
 
-This example is designed to be run on an ESP32 board which has a digital button
-connected to GPIO2 of the ESP32, with the button having a hardware pull-down
-resistor so that its resting state is logic low and its active / pressed state
-is logic high.
+This example is designed to be run on an ESP32 board with two buttons: one on
+GPIO0, which is the boot button of most dev boards, and one on GPIO12. Both have to
+connect the pin to ground when they are pressed (active low), and need a pull-up
+resistor, as the example does not turn on the one in the chip.
 
 ### Build and Flash
 

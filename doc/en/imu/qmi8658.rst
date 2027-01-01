@@ -1,8 +1,19 @@
 QMI8658 6-Axis IMU
 *******************
 
-The `Qmi8658` component provides a driver for the QMI8658 6-Axis
-Inertial Measurement Units (IMUs).
+The `Qmi8658` component provides a driver for the QMI8658 6-axis inertial
+measurement unit (IMU): a 3-axis accelerometer and a 3-axis gyroscope, with a
+temperature sensor. It talks to the chip through the `write` and `read`
+functions in its `Config`.
+
+* `update()` reads the acceleration (in g), the angular rate (in °/s) and the
+  temperature (in °C); `get_accelerometer()`, `get_gyroscope()` and
+  `get_temperature()` return what was read last
+* The range and the output data rate of both sensors can be configured
+* A filter function of yours can compute the orientation at each `update()`:
+  `get_orientation()` (in radians) and `get_gravity_vector()`
+* Each sensor can be switched on or off: `set_accelerometer_enabled()`,
+  `set_gyroscope_enabled()`
 
 .. ------------------------------- Example -------------------------------------
 

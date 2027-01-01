@@ -5,7 +5,7 @@ url: "https://github.com/esp-cpp/espp/tree/main/components/usb_host"
 repository: "https://github.com/esp-cpp/espp.git"
 maintainers:
   - William Emfinger <waemfinger@gmail.com>
-documentation: "https://esp-cpp.github.io/espp/usb_host/usb_host.html"
+documentation: "https://esp-cpp.github.io/espp/buses/usb_host.html"
 examples:
   - path: example
   - path: tab5_example

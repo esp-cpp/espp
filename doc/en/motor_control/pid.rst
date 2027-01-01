@@ -5,10 +5,18 @@ PID
 ---
 
 The `PID` component provides a simple, thread-safe class representing a PID
-controller. It tracks how frequently its `update()` method is called and can
-have its gains change dynamically.
+controller. It measures the time between the calls of its `update()` method and
+can have its gains change dynamically.
 
-Code examples for the task API are provided in the `pid` example folder.
+- `update()` takes the error and returns the output. It measures the time since
+  its previous call, or uses the time you give it.
+- The output and the integrator are clamped to limits of their own, and the
+  integrator does not grow while the output is at a limit (no windup).
+- `change_gains()` changes gains and limits while the controller runs, and keeps
+  or clears its state.
+- `clear()` resets the state, `get_error()` and `get_integrator()` read it.
+
+Code examples for the PID API are provided in the `pid` example folder.
 
 .. ------------------------------- Example -------------------------------------
 

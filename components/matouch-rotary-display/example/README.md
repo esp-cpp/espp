@@ -1,12 +1,12 @@
 # Matouch-Rotary-Display Example
 
 This example shows how to use the `espp::MatouchRotaryDisplay` hardware
-abstraction component initialize the components on the [MaTouch Rotary Display](https://wiki.makerfabs.com/MaTouch_ESP32_S3_Rotary_IPS_Display_1.28_GC9A01.html).
+abstraction component to initialize the components on the [MaTouch Rotary Display](https://wiki.makerfabs.com/MaTouch_ESP32_S3_Rotary_IPS_Display_1.28_GC9A01.html).
 
-It initializes the touch, display, and t-keyboard subsystems. It reads the
-touchpad state and each time you touch the screen it uses LVGL to draw a circle
-where you touch. If you press the home button on the display, it will clear the
-circles.
+It initializes the display, the rotary encoder, the button and the touchpad. Each
+time you touch the screen it uses LVGL to draw a circle where you touch, and the
+label shows the count of the encoder. If you press the screen in and release it
+(or touch the button with the trash can), it clears the circles.
 
 https://github.com/esp-cpp/espp/assets/213467/4d88dd97-b23a-49d0-b6a2-2ee3b50a8f62
 

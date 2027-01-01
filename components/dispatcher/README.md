@@ -1,5 +1,7 @@
 # Dispatcher
 
+[![Badge](https://components.espressif.com/components/espp/dispatcher/badge.svg)](https://components.espressif.com/components/espp/dispatcher)
+
 `espp::Dispatcher` multiplexes several independent framed protocols over a
 single byte stream. It parses the `stream_frame` codec **once** and routes each
 complete frame to a per-module handler by the frame's `module` byte — so OTA,

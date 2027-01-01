@@ -1,7 +1,24 @@
 CST816 Touch Controller
 ***********************
 
-The `Cst816` class provides an interface to the CST816 touch controller.
+The CST816 is a touch controller for touchscreens. The `Cst816` class reads it
+over I2C and keeps the last touch state. It implements `ITouchDevice` from the
+`touch` component, the interface which the touch drivers of espp share. It talks
+to the chip through the `write` and `read` functions in its `Config`, so it is
+not tied to one I2C driver.
+
+Features:
+
+* `update()` reads the touch data from the chip. The driver reads one touch
+  point.
+* `get_touch_point()` and `get_num_touch_points()` return the coordinates and
+  the number of touches of the last `update()`.
+* `touch_state()` returns the same data as a `TouchState`, the type which all
+  touch drivers of espp use.
+* The touch state is protected by a mutex, so one task can call `update()` while
+  another one reads the state.
+* The I2C address can be set in `Config`. It is `DEFAULT_ADDRESS` if it is left
+  out.
 
 .. ------------------------------- Example -------------------------------------
 

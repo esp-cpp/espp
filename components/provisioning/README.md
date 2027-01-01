@@ -9,15 +9,66 @@ and save configuration through a mobile-friendly interface.
 
 ## Features
 
-- Creates temporary WiFi AP with configurable SSID and password
+- Creates temporary WiFi AP with configurable SSID and password (`ap_ssid`,
+  `ap_password`). Part of the MAC address can be appended to the SSID.
 - Embedded web server with responsive HTML interface
 - Network scanning with signal strength indication
 - Manual SSID entry option for hidden networks
 - Credential validation before saving (tests actual connection)
-- Manages stored credentials (view, delete, reconnect)
-- Automatic AP shutdown after successful provisioning
+- Manages stored credentials (view, delete, reconnect) of several networks
+- Automatic AP shutdown after the user has finished the setup
+  (`auto_shutdown_ap`)
 - NVS-based persistent storage
-- Callbacks for provisioning events
+- The `on_provisioned` callback gets the SSID and the password.
+- `start()`, `stop()`, `is_active()`, `is_provisioned()` (a connection was
+  successful) and `is_completed()` (the user finished the setup)
+
+## Usage
+
+```cpp
+#include <chrono>
+#include <thread>
+
+#include "nvs.hpp"
+#include "provisioning.hpp"
+
+// WiFi and the stored credentials need NVS
+std::error_code ec;
+espp::Nvs nvs;
+nvs.init(ec);
+if (ec) {
+  fmt::print("Failed to initialize NVS: {}\n", ec.message());
+  return;
+}
+
+espp::Provisioning provisioning({
+    .ap_ssid = "ESP-Prov",
+    .device_name = "My Device",
+    .on_provisioned =
+        [](const std::string &ssid, const std::string &password) {
+          fmt::print("Provisioned for the network '{}'\n", ssid);
+        },
+});
+if (!provisioning.start()) {
+  fmt::print("Failed to start provisioning\n");
+  return;
+}
+fmt::print("Connect to '{}' and open http://{}\n", provisioning.get_ap_ssid(),
+           provisioning.get_ip_address());
+
+while (!provisioning.is_completed()) {
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+}
+// returns when the web server and the access point are down
+provisioning.stop();
+```
+
+Without an `ap_password`, the access point is open. `on_provisioned` is called
+when the user clicks "Complete Setup" after a successful connection. It runs in
+the task of the web server: do not call `stop()` from it. The web server
+redirects unknown addresses to its page. For a captive portal, also run an
+`espp::DnsServer` which answers every query with the IP address of the access
+point, as the example does.
 
 ## Example
 

@@ -3,7 +3,7 @@
 [![Badge](https://components.espressif.com/components/espp/timer/badge.svg)](https://components.espressif.com/components/espp/timer)
 
 The `timer` component provides a few different types of timers to cover standard
-periodic execution as well as periodic / sporadic exectuion which requires
+periodic execution as well as periodic / sporadic execution which requires
 high-resolution timing.
 
 <!-- markdown-toc start - Don't edit this section. Run M-x markdown-toc-refresh-toc -->

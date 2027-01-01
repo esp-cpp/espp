@@ -25,6 +25,12 @@ This component includes:
 - ``HanAdrcFirstOrder`` for nonlinear first-order ADRC
 - ``HanAdrcSecondOrder`` for nonlinear second-order ADRC
 
+All five are thread-safe. ``update()`` takes the time since the previous call,
+in seconds. ``set_config()`` changes the tuning while the controller runs,
+``clear()`` starts again from a measurement, and ``get_state()`` returns the
+estimates of the observer. The controllers clamp their output to ``output_min``
+and ``output_max``.
+
 All five are in the `espp` Python package under the same names, each with its
 ``Config`` (keyword arguments only) and ``State``.
 

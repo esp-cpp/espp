@@ -1,5 +1,7 @@
 # ST7123 Touch Component
 
+[![Badge](https://components.espressif.com/components/espp/st7123touch/badge.svg)](https://components.espressif.com/components/espp/st7123touch)
+
 Driver for the touch controller integrated into the **Sitronix ST7123** TDDI
 (Touch and Display Driver Integration) chip. The newer **ST7121** TDDI
 integrates the same touch engine at the same address and speaks the same
@@ -71,3 +73,8 @@ touch.get_touch_point(&num, &x, &y);
 ## Dependencies
 
 - `espp/base_peripheral`
+
+## Example
+
+The [example](./example) looks for the touch controller on the I2C bus and polls
+it in a task, through the type-erased `espp::ITouchDriver`.

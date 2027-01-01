@@ -1,6 +1,6 @@
 # MCP23x17 Example
 
-This example shows how to communicate with an MCP23017 I2C digital I/O exapander
+This example shows how to communicate with an MCP23017 I2C digital I/O expander
 using the `espp::Mcp23x17` component.
 
 ## How to use example

@@ -1,8 +1,24 @@
 ICM20948 9-Axis IMU
 *******************
 
-The `Icm20948` component provides a driver for the ICM20948 9-Axis Inertial
-Measurement Unit (IMU).
+The `Icm20948` component provides a driver for the ICM20948 9-axis inertial
+measurement unit (IMU): a 3-axis accelerometer, a 3-axis gyroscope and a 3-axis
+magnetometer, with a temperature sensor. It talks to the chip through the
+`write` and `read` functions in its `Config`.
+
+* `update()` reads the acceleration (in g), the angular rate (in °/s), the
+  magnetic field (in µT) and the temperature (in °C); `get_accelerometer()`,
+  `get_gyroscope()`, `get_magnetometer()` and `get_temperature()` return what
+  was read last
+* The ranges, sample rate dividers, digital low pass filters and the mode of the
+  magnetometer can be configured
+* A filter function of yours can compute the orientation at each `update()`:
+  `get_orientation()` (in radians) and `get_gravity_vector()`
+* Sleep and low power modes: `sleep()`, `set_low_power_enabled()`,
+  `set_low_power_duty_cycle_mode()`
+
+It does not yet support enabling the chip's digital motion processor (DMP) to
+compute filtered quaternions. `start_fifo()` and `stop_fifo()` do nothing yet.
 
 .. ------------------------------- Example -------------------------------------
 

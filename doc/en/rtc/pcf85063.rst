@@ -1,9 +1,20 @@
 PCF85063
 ********
 
-The `Pcf85063` component provides a driver for the PCF85063 RTC chip.
+The `Pcf85063` component provides a driver for the PCF85063 real-time clock (RTC)
+and calendar chip. It talks to the chip over I2C, through the `write` and `read`
+functions in its `Config`.
 
 This component supports **std::tm based APIs** for easy portability and integration with standard C time functions.
+
+It supports:
+
+* setting and reading the date and time: `set_time()`, `get_time()`
+* an alarm on the minute, hour, day and weekday: `set_minute_alarm()`,
+  `set_hour_alarm()`, `set_day_alarm()`, `set_weekday_alarm()`,
+  `is_alarm_triggered()`, `clear_alarm()`
+* the timer: `set_timer_clock()`, `set_timer_value()`, `enable_timer()`
+* the clock output, from 1 Hz to 32.768 kHz: `set_clock_out_frequency()`
 
 .. ------------------------------- Example -------------------------------------
 

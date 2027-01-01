@@ -36,3 +36,8 @@ It is implemented with `espp::Task` workers and `std::condition_variable` synchr
   `RLIMIT_RTPRIO` allowance (and a spinning job can starve the system — see
   the `Config` docs); without permission the workers fall back gracefully to
   default scheduling with a one-time warning.
+
+## Example
+
+The [example](./example) is a set of tests that runs through the whole API, from
+one pool to several of them at a time.

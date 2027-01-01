@@ -8,6 +8,7 @@ maintainers:
 documentation: "https://esp-cpp.github.io/espp/motor_control/odrive_native.html"
 examples:
   - path: example
+  - path: usb_example
 tags:
   - cpp
   - Component

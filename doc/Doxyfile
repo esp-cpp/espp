@@ -615,6 +615,7 @@ INPUT = \
   $(PROJECT_PATH)/components/vl53l/include/vl53l5cx_protocol.hpp \
   $(PROJECT_PATH)/components/vl53l/include/vl53l5cx_service.hpp \
   $(PROJECT_PATH)/components/utils/include/bitmask_operators.hpp \
+  $(PROJECT_PATH)/components/utils/include/espp_chrono.hpp \
   $(PROJECT_PATH)/components/wifi/include/wifi.hpp \
   $(PROJECT_PATH)/components/wifi/include/wifi_base.hpp \
   $(PROJECT_PATH)/components/wifi/include/wifi_ap.hpp \

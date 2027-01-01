@@ -1,5 +1,7 @@
 # Stream Frame
 
+[![Badge](https://components.espressif.com/components/espp/stream_frame/badge.svg)](https://components.espressif.com/components/espp/stream_frame)
+
 A tiny, dependency-free wire-framing codec (v2): CRC-32-verified,
 length-delimited frames carrying a routing `module` id, a message/transaction
 `type`, and a `flags` byte (version + request/reply direction), plus an
@@ -87,3 +89,8 @@ against the same file. After a deliberate format change, regenerate it from
 ```
 <build>/components_stream_frame_test/stream_frame_host_test --no-skip -tc="generate the vectors file"
 ```
+
+## Example
+
+The [example](./example) builds two frames, feeds them to a `StreamParser` byte by
+byte, and logs what comes out. It needs no hardware.

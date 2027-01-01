@@ -1,9 +1,18 @@
 BM8563
 ******
 
-The `Bm8563` component provides a driver for the BM8563 RTC chip.
+The `Bm8563` component provides a driver for the BM8563 battery-backed real-time
+clock (RTC) chip. It talks to the chip over I2C, through the `write` and
+`write_then_read` functions in its `Config`.
 
 This component supports both **std::tm based APIs** for portability across different RTC chips, and **device-specific APIs** for backward compatibility and accessing chip-specific features.
+
+* `set_time()` and `get_time()` use the standard `std::tm`
+* `set_date_time()` and `get_date_time()` use the component's own `DateTime`;
+  there are functions for only the `Date` or only the `Time` as well
+* `Date`, `Time` and `DateTime` can be compared, and printed with libfmt
+
+The component has no functions for the alarm and the timer of the chip.
 
 .. ------------------------------- Example -------------------------------------
 

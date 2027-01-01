@@ -5,6 +5,7 @@ url: "https://github.com/esp-cpp/espp/tree/main/components/codec"
 repository: "git://github.com/esp-cpp/espp.git"
 maintainers:
   - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/audio/audio.html"
 # TODO: refactor this component and add docs for it
 # documentation: "https://esp-cpp.github.io/espp/codec.html"
 tags:

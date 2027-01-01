@@ -1,10 +1,25 @@
 AW9523 I/O Expander
-*********************
+*******************
 
-The `AW9523` I/O expander component allows the user to configure inputs,
-outputs, interrupts, etc. via a serial interface such as I2C. It also supports
-dimming control for LEDs attached to the expander's port pins, when those pins
-are configured into a special LED mode.
+The AW9523 is an I/O expander and LED driver with two ports of 8 pins each. The
+`Aw9523` class configures its inputs, outputs, interrupts, etc. via a serial
+interface such as I2C. It also supports dimming control for LEDs attached to the
+expander's port pins, when those pins are configured into a special LED mode. It
+talks to the chip through the `write` and `write_then_read` functions in its
+`Config`, so it is not tied to one I2C driver.
+
+Features:
+
+* `set_direction()` sets the direction of the pins (1 = input).
+* `get_pins()` reads one port, or both as a 16-bit value.
+* `output()` writes all output pins of a port. `set_pins()` and `clear_pins()`
+  change only the pins in the mask. `get_output()` reads back the outputs.
+* `configure_led()` selects the pins in LED mode (0 = LED, 1 = GPIO), and
+  `led()` sets the brightness of one of them, from 0 to 255.
+* `configure_global_control()` sets the maximum LED current (full, 75%, 50% or
+  25%) and makes the outputs of port 0 open-drain or push-pull.
+* `set_interrupt()` selects the pins which interrupt on change (0 = interrupt).
+  It is enabled for all pins unless the masks in `Config` say otherwise.
 
 .. ------------------------------- Example -------------------------------------
 

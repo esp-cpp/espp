@@ -14,7 +14,7 @@ various signal processing and state estimation tasks.
   - [Complementary Filter](#complementary-filter)
   - [Kalman Filter](#kalman-filter)
   - [Lowpass Filter](#lowpass-filter)
-  - [Madgiwck Filter](#madgiwck-filter)
+  - [Madgwick Filter](#madgwick-filter)
   - [Simple Lowpass Filter](#simple-lowpass-filter)
   - [SoS (Second-Order Sections) Filter](#sos-second-order-sections-filter)
   - [Transfer Function](#transfer-function)
@@ -25,7 +25,7 @@ various signal processing and state estimation tasks.
 
 ## Biquad Filter
 
-The `BiquadFilter` class provides an implementation of a [Digital Biequad
+The `BiquadFilter` class provides an implementation of a [Digital Biquad
 Filter](https://en.wikipedia.org/wiki/Digital_biquad_filter) with
 implementations for both the `Direct Form 1` and `Direct Form 2`.
 
@@ -57,12 +57,12 @@ the system. To get the current state estimate, call the `get_state` method.
 
 ## Lowpass Filter
 
-The `LowpassFilter` class provides an implementation of a digial lowpass
+The `LowpassFilter` class provides an implementation of a digital lowpass
 infinite impulse response (IIR) filter, which leverages the hardware
 acceleration provided by [esp-dsp](https://github.com/espressif/esp-dsp) and
 which leverages the vector instructions on the espressif processors.
 
-## Madgiwck Filter
+## Madgwick Filter
 
 The `MadgwickFilter` implements the Madgwick algorithm for orientation
 estimation using an IMU. The algorithm is based on the paper `An efficient

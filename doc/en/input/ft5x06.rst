@@ -2,8 +2,25 @@ FT5x06 Touch Controller
 ***********************
 
 The FT5x06 is a capacitive touch controller that supports up to 5 touch points.
-It also implements the shared `ITouchDevice` runtime interface so it can be
-used interchangeably with the other ESPP touch drivers.
+The `Ft5x06` class reads it over I2C and keeps the last touch state. It
+implements `ITouchDevice` from the `touch` component, the interface which the
+touch drivers of espp share, so it can be used interchangeably with the others.
+It talks to the chip through the `write` and `read_register` functions in its
+`Config`, so it is not tied to one I2C driver.
+
+Features:
+
+* `update()` reads the number of touch points and the coordinates of each of
+  them.
+* `touch_state()` returns all touch points of the last `update()`.
+* `get_num_touch_points()` and `get_touch_point()` return their number and the
+  first of them.
+* `read_gesture()` reads the gesture which the chip has detected: move up, down,
+  left or right, zoom in or zoom out.
+* The constructor writes the touch thresholds and the timing of the active and
+  monitor modes to the chip.
+* The touch state is protected by a mutex, so one task can call `update()` while
+  another one reads the state.
 
 .. ------------------------------- Example -------------------------------------
 

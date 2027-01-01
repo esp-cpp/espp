@@ -4,7 +4,17 @@ INA226 I2C Current/Power Monitor
 The `Ina226` class implements support for the Texas Instruments INA226 current
 and power monitor. It exposes helpers to configure averaging and conversion
 times, program calibration based on shunt resistance and desired current LSB,
-and read shunt voltage, bus voltage, current, and power.
+and read shunt voltage, bus voltage, current, and power. It talks to the chip
+over I2C, through the functions in its `Config`.
+
+* Values in volts, amps and watts: `bus_voltage_volts()`,
+  `shunt_voltage_volts()`, `current_amps()`, `power_watts()`
+* Averaging of 1 to 1024 samples, conversion times from 140 µs to 8.244 ms, and
+  operating mode (continuous, triggered or off): `configure()`
+* `calibrate()` for the shunt resistor and the resolution of the current
+* `conversion_ready()` says whether there is a new value. The values are 0 until
+  the first conversion is complete
+* Initialization checks the manufacturer and die IDs
 
 .. ------------------------------- Example -------------------------------------
 

@@ -3,11 +3,20 @@ DRV2605 Haptic Motor Driver
 
 The `DRV2605` haptic motor driver component allows the user to configure and
 play custom or preconfigured haptic feedback sequences via a serial interface
-such as I2C. It supports directly driving ECM (eccentric rotating mass) and LRA
+such as I2C. It supports directly driving ERM (eccentric rotating mass) and LRA
 (linear resonant actuator) type haptic motors. It also supports fully custom
 waveforms (e.g. via using the audio, pwm / analog functions) as well as a preset
 library of 123 different haptic waveforms which can be played in sequences of up
 to 8 waveforms.
+
+- `select_library()` selects a waveform library which fits to the motor.
+- `set_waveform()` fills the slots of a sequence, `start()` and `stop()` play
+  and stop it.
+- `set_mode()` selects what drives the motor: `start()`, a trigger, a PWM /
+  analog or audio signal on the IN pin, or real-time values over I2C.
+- `calibrate()` runs the automatic calibration for an ERM or an LRA motor.
+- `Drv2605Menu` is a menu for the `cli` component, to try all this on the
+  command line.
 
 .. ------------------------------- Example -------------------------------------
 

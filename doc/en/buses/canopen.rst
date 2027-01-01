@@ -39,6 +39,7 @@ arbitration, so ``send`` fails and the SDO reports ``io_error``.
 .. toctree::
 
    canopen_example
+   can_bridge_example
 
 USB to CAN bridge
 -----------------

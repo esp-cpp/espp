@@ -8,7 +8,7 @@ home button).
 
 ### Hardware Required
 
-LilyGo T-Deck orESP32-S3-BOX-3 (or any other ESP32 board with a GT911 touch controller)
+LilyGo T-Deck or ESP32-S3-BOX-3 (or any other ESP32 board with a GT911 touch controller)
 
 ### Configure
 

@@ -1,12 +1,12 @@
 # T-Dongle-S3 Example
 
 This example shows how to use the `espp::TDongleS3` hardware abstraction component
-initialize the components on the LilyGo T-Dongle-S3.
+to initialize the components on the LilyGo T-Dongle-S3.
 
-It initializes the touch, display, and t-keyboard subsystems. It reads the
-touchpad state and each time you touch the screen it uses LVGL to draw a circle
-where you touch. If you press the home button on the display, it will clear the
-circles.
+It initializes the LED, the display, the micro-SD card and the button. It uses LVGL
+to draw circles on the screen, one after the other in a ring, and clears them when
+there are enough of them. The color of the LED goes round through all hues. If you
+press the button, the display is rotated.
 
 https://github.com/esp-cpp/espp/assets/213467/15f57640-d3bc-4a40-932c-d9309337301f
 

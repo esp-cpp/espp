@@ -6,7 +6,7 @@ Display](https://wiki.seeedstudio.com/get_start_round_display/) when used with
 either the XIAO S3 or the QtPy ESP32S3.
 
 It initializes the touch and display subsystems. It reads the touchpad state and
-each time you touch the scren it uses LVGL to draw a circle where you touch.
+each time you touch the screen it uses LVGL to draw a circle where you touch.
 
 
 https://github.com/user-attachments/assets/4cac7882-2a79-4c7c-a139-d36e39322660

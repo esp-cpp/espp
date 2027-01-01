@@ -1,8 +1,25 @@
 ICM42607 6-Axis IMU
 *******************
 
-The `Icm42607` component provides a driver for the ICM42607 and ICM42670 6-Axis
-Inertial Measurement Units (IMUs).
+The `Icm42607` component provides a driver for the ICM42607 and ICM42670 6-axis
+inertial measurement units (IMUs): a 3-axis accelerometer and a 3-axis
+gyroscope, with a temperature sensor. It talks to the chip through the `write`
+and `read` functions in its `Config`.
+
+* `update()` reads the acceleration (in g), the angular rate (in °/s) and the
+  temperature (in °C); `get_accelerometer()`, `get_gyroscope()` and
+  `get_temperature()` return what was read last
+* The range, output data rate, filter bandwidth and power mode of each sensor
+  can be configured
+* `Config::axis_remap` turns the values, if the sensor is mounted another way
+  round than the device that it is in
+* A filter function of yours can compute the orientation at each `update()`:
+  `get_orientation()` (in radians) and `get_gravity_vector()`
+* `is_data_ready()`, and the two interrupt pins: `configure_interrupt_1()`,
+  `configure_interrupt_2()`
+
+It does not yet support enabling the chip's digital motion processor (DMP) to
+compute any advanced orientations or other data.
 
 .. ------------------------------- Example -------------------------------------
 

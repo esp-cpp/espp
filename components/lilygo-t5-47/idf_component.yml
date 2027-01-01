@@ -5,6 +5,7 @@ url: "https://github.com/esp-cpp/espp/tree/main/components/lilygo-t5-47"
 repository: "git://github.com/esp-cpp/espp.git"
 maintainers:
   - William Emfinger <waemfinger@gmail.com>
+documentation: "https://esp-cpp.github.io/espp/dev_boards/lilygo/lilygo_t5_47.html"
 examples:
   - path: example
 tags:
