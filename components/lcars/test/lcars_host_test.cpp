@@ -9,6 +9,7 @@
 
 #include "lcars.hpp"
 #include "render2d_canvas.hpp"
+#include "render2d_fonts.hpp"
 
 namespace {
 using namespace espp::lcars;
@@ -44,7 +45,8 @@ std::vector<uint16_t> draw_pixels(const Screen &screen, const Status &status, bo
 TEST_CASE("invalid configurations neither dispatch nor draw") {
   constexpr Screen::Page duplicate[] = {kPages[0], kPages[0]};
   for (auto config :
-       {Screen::Config{}, Screen::Config{.width = 191, .pages = kPages},
+       {Screen::Config{}, Screen::Config{.pages = kPages, .font = {}},
+        Screen::Config{.width = 191, .pages = kPages},
         Screen::Config{.height = 127, .pages = kPages},
         Screen::Config{.width = 32768, .pages = kPages},
         Screen::Config{.height = 32768, .pages = kPages}, Screen::Config{.pages = duplicate}}) {
@@ -150,6 +152,141 @@ TEST_CASE("truncated readings and centered badges end in two dots on both canvas
       CHECK(picture({.badge = "1234567890"}) == picture({.badge = "1234567.."}));
       CHECK(picture({.badge = "123456789"}) != picture({.badge = "1234567.."}));
     }
+  }
+}
+
+TEST_CASE("a proportional face changes labels without moving the controls") {
+  Screen standard({.pages = kPages});
+  Screen custom({.pages = kPages, .font = kFont16});
+  REQUIRE(custom.is_valid());
+  for (bool smooth : {false, true}) {
+    Status state{.badge = "SCI",
+                 .message = "23 \xc2\xb0"
+                            "C",
+                 .tag = "HOLD"};
+    const auto pixels = draw_pixels(custom, state, smooth);
+    CHECK(pixels != draw_pixels(standard, state, smooth));
+    state.message = "23  C";
+    CHECK(pixels != draw_pixels(custom, state, smooth));
+    Screen tall({.pages = kPages, .font = kDigits48});
+    CHECK(draw_pixels(tall, state, smooth) == draw_pixels(standard, state, smooth));
+  }
+  for (int x = 0; x < 240; ++x)
+    CHECK(custom.hit_test(x, 205) == standard.hit_test(x, 205));
+  CHECK(custom.tap(175, 205) == Action::Save);
+}
+
+TEST_CASE("a label that is too long is shown whole in a smaller font if that has its letters") {
+  const Screen standard({.pages = kPages}), custom({.pages = kPages, .font = kFont16});
+  // Only the message differs, as nothing else of the footer has letters but for the arrows.
+  const auto footer = [&](const Screen &screen, std::string_view message, bool smooth) {
+    const Status state{.message = message, .action = Visibility::Hidden};
+    auto pixels = draw_pixels(screen, state, smooth);
+    const auto area = screen.layout(state).message;
+    for (int y = 0; y < 240; ++y)
+      std::fill_n(pixels.begin() + y * 240, y < area.y ? 240 : area.x, uint16_t{0});
+    return pixels;
+  };
+  for (bool smooth : {false, true}) {
+    // 20 letters fit in the panel font, and 28 in the small one. Both are as with the default font.
+    for (const char *message : {"WARNING: MMMM 87 % M", "WARNING: MMMM 87 % MMMMMMMM"})
+      CHECK(footer(custom, message, smooth) == footer(standard, message, smooth));
+    // What comes after a line break changes nothing.
+    for (const auto *screen : {&standard, &custom})
+      CHECK(footer(*screen, "A\nBBBBBB", smooth) ==
+            footer(*screen, "A\n" + std::string(100, 'B'), smooth));
+  }
+}
+
+TEST_CASE("a narrow header keeps both POWER and HOLD") {
+  const Screen::Page pages[] = {{Page::Sensor, "POWER"}};
+  const Screen panel({.width = 192, .pages = pages});
+  const Screen custom({.width = 192, .pages = pages, .font = kFont16});
+  for (bool smooth : {false, true}) {
+    const auto expected = draw_pixels(panel, {.tag = "HOLD"}, smooth);
+    const auto actual = draw_pixels(custom, {.tag = "HOLD"}, smooth);
+    CHECK(std::equal(actual.begin(), actual.begin() + 18 * 192, expected.begin()));
+  }
+}
+
+TEST_CASE("truncation reserves both dots and keeps whole UTF-8 letters") {
+  Screen screen({.width = 192, .pages = kPages, .font = kFont16});
+  const int width = screen.layout().message.width - 8;
+  const std::string micro = "\xc2\xb5";
+  REQUIRE(kFont16.letter(0xb5).width > 0);
+  std::string prefix;
+  while (kFont16.size_of(prefix + micro + "..").x() <= width)
+    prefix += micro;
+  REQUIRE_FALSE(prefix.empty());
+  const auto expected = prefix + "..";
+  const auto text = prefix + micro + "WWWW";
+  for (bool smooth : {false, true})
+    CHECK(draw_pixels(screen, {.message = text}, smooth) ==
+          draw_pixels(screen, {.message = expected}, smooth));
+}
+
+TEST_CASE("a face without punctuation cannot hide controls or truncation") {
+  constexpr uint8_t blank[8]{};
+  constexpr Glyph glyphs[] = {{.advance = 8}};
+  // These fonts substitute a blank for every symbol, including the arrows and dots.
+  const Font fixed{.lines = blank, .width = 8, .height = 8};
+  const Font late{.lines = blank, .width = 8, .height = 8, .first = 'A'};
+  const Font proportional{.lines = blank, .height = 8, .glyphs = glyphs};
+  const Screen standard({.pages = kPages});
+  const auto footer = standard.layout().message;
+  for (const auto &font : {fixed, late, proportional}) {
+    const Screen screen({.pages = kPages, .font = font});
+    for (bool smooth : {false, true}) {
+      const auto original = draw_pixels(standard, {}, smooth);
+      const auto empty = draw_pixels(screen, {}, smooth);
+      for (int y = footer.y; y < 240; ++y) {
+        const auto first = y * 240;
+        CHECK(std::equal(empty.begin() + first, empty.begin() + first + footer.x,
+                         original.begin() + first));
+      }
+      const auto truncated = draw_pixels(screen, {.message = "12345678901234567890"}, smooth);
+      CHECK(truncated != empty);
+    }
+  }
+}
+
+TEST_CASE("a tall message clears the rule and a line break cannot spill onto it") {
+  std::array<uint8_t, 95 * 28> rows{};
+  rows.fill(0xff);
+  const Font tall{.lines = rows, .width = 8, .height = 28};
+  for (const auto &font : {tall, kFont16, kPanelFont}) {
+    const Screen screen({.pages = kPages, .font = font});
+    for (bool smooth : {false, true}) {
+      const auto blank = draw_pixels(screen, {}, smooth);
+      const auto text = draw_pixels(screen, {.message = "A\nBBBBBB"}, smooth);
+      CHECK(text == draw_pixels(screen, {.message = "A.."}, smooth));
+      CHECK(text != blank);
+      CHECK(std::equal(text.end() - 7 * 240, text.end(), blank.end() - 7 * 240));
+    }
+  }
+}
+
+TEST_CASE("changing only the font invalidates the affected strips once") {
+  const Screen first({.pages = kPages});
+  const Screen second({.pages = kPages, .font = kFont16});
+  Renderer renderer({.width = 240, .height = 240, .strip_height = 8});
+  const Status state{.badge = "SIM", .message = "3 RETURNS", .tag = "HOLD"};
+  std::vector<uint16_t> pixels(240 * 240);
+  for (const auto *screen : {&first, &second, &second, &first}) {
+    renderer.begin();
+    screen->draw_frame(RendererCanvas(renderer), state);
+    REQUIRE(renderer.counts().left_out == 0);
+    const auto expected = draw_pixels(*screen, state, true);
+    const bool same = pixels == expected;
+    bool changed = false;
+    for (size_t i = 0; i < renderer.strips(); ++i) {
+      if (!renderer.has_changed(i))
+        continue;
+      changed = true;
+      REQUIRE(renderer.render(i, std::span(pixels).subspan(i * 240 * 8, 240 * 8)));
+    }
+    CHECK(changed == !same);
+    CHECK(pixels == expected);
   }
 }
 
