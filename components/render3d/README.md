@@ -124,8 +124,9 @@ renderer.draw(beam, frame, {.texture = &rays, .lit = false, .blend = Blend::Add}
   A thing counts as far away as its middle is. So where two of them go through each other, or one is inside another one,
   the wrong one may be on top. Within a thing its far side comes first, so a closed one without hollows is always right.
   Of a sheet that lies in folds and is seen from both sides, make several things.
-- **To make a thing brighter,** when it is touched or hit, draw it with `lit = false`. (Drawn once more with `Blend::Add` it
-  is not seen, as it is not in front of itself.)
+- **What lies on something is seen on it:** footprints in the snow, a sign on a wall, a puddle. Such a thing counts as 1/800 nearer
+  than it is, so it need not be above what it lies on.
+- **To make a thing brighter,** when it is touched or hit, draw it once more with `Blend::Add`, or with `lit = false`.
 - **They hide nothing,** also not each other.
 
 In the picture above one of the crates is of glass, and the glow round the balls is of four [sprites](#sprites) with a texture

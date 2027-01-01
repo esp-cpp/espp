@@ -86,6 +86,10 @@ constexpr float kFarBeside = 4096;
 constexpr int kDepthShift = 11;
 static_assert((std::bit_cast<uint32_t>(1.0f) >> kDepthShift & 0xffff) == 0xf000);
 static_assert((std::bit_cast<uint32_t>(1.0f / 16384) >> kDepthShift & 0xffff) == 0x1000);
+/// How much nearer something that can be seen through is than what it lies on: by 5 to 10 of the
+/// steps of a depth. Of them one is for how each of the two is rounded, two are for
+/// make_ready_for_shadows() and the mark of one, and two are what draw_over() asks for.
+constexpr float kNearer = 1 + 5.0f / 4096;
 
 /// The bits of a float. (On an ESP32 GCC goes through memory for it otherwise.)
 inline int32_t bits(float v) {
@@ -2061,10 +2065,17 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     const float ab = at_b - at_a, ac = at_c - at_a;
     return Slope{at_a, ab * b_right + rounded(ac * c_right), ab * b_down + rounded(ac * c_down)};
   };
-  const Slope inverse = slope(a->inverse, b->inverse, c->inverse);
-  const auto [furthest, nearest] = std::minmax({a->inverse, b->inverse, c->inverse});
-
   const bool textured = batch.bits > 0, blended = batch.blend != Blend::Cover;
+  const bool is_shadow = batch.kind == Batch::Kind::Shadow;
+  // What can be seen through is a hair nearer than it is, so it is seen where it lies on something:
+  // a footprint, or a thing that is drawn once more to make it brighter. (Its texture is divided by
+  // the same, so that stays where it is)
+  const float nearer = blended && !is_shadow ? kNearer : 1;
+  const std::array<float, 3> inverses{a->inverse * nearer, b->inverse * nearer,
+                                      c->inverse * nearer};
+  const Slope inverse = slope(inverses[0], inverses[1], inverses[2]);
+  const auto [furthest, nearest] = std::minmax({inverses[0], inverses[1], inverses[2]});
+
   // (then each color of a palette can be more or less opaque)
   const bool soft = blended && batch.transparent && batch.bits < 16;
   Surface surface{.inverse = inverse, .furthest = furthest, .nearest = nearest};
@@ -2101,10 +2112,10 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     const auto part = [](float value, float first, float fixed) {
       return std::min((value - first) * fixed, kMostFixed);
     };
-    surface.u = slope(part(a->u, u0, kU) * a->inverse, part(b->u, u0, kU) * b->inverse,
-                      part(c->u, u0, kU) * c->inverse);
-    surface.v = slope(part(a->v, v0, kV) * a->inverse, part(b->v, v0, kV) * b->inverse,
-                      part(c->v, v0, kV) * c->inverse);
+    surface.u = slope(part(a->u, u0, kU) * inverses[0], part(b->u, u0, kU) * inverses[1],
+                      part(c->u, u0, kU) * inverses[2]);
+    surface.v = slope(part(a->v, v0, kV) * inverses[0], part(b->v, v0, kV) * inverses[1],
+                      part(c->v, v0, kV) * inverses[2]);
   }
 
   // how bright, or the color
@@ -2198,7 +2209,7 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     surface.weight = a->shade[3];
     surface.soft = soft;
     surface.is_even = !textured && !shaded;
-    surface.is_shadow = batch.kind == Batch::Kind::Shadow;
+    surface.is_shadow = is_shadow;
     if (foggy_) {
       surface.fog = clearer_.data();
       surface.fog_color = batch.blend == Blend::Mix ? fog_.color : 0; // (it takes away from light)
