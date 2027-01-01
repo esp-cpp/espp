@@ -181,9 +181,14 @@ extern "C" void app_main(void) {
     if (have_battery && now - last_battery >= 5s) {
       last_battery = now;
       std::error_code ec;
+      // each call sets or clears the error code, so stop at the first error
       auto mv = board.battery()->get_voltage_mv(ec);
-      auto soc = board.battery()->get_state_of_charge(ec);
-      auto ma = board.battery()->get_current_ma(ec);
+      decltype(board.battery()->get_state_of_charge(ec)) soc{};
+      decltype(board.battery()->get_current_ma(ec)) ma{};
+      if (!ec)
+        soc = board.battery()->get_state_of_charge(ec);
+      if (!ec)
+        ma = board.battery()->get_current_ma(ec);
       if (!ec) {
         snprintf(buf, sizeof(buf), "Battery: %.2f V  %d%%  %d mA", mv / 1000.0f, soc, ma);
         gui.set_battery(buf);

@@ -215,6 +215,10 @@ public:
   }
 
   /// @brief Enable the timer.
+  /// @details It counts down from the value of set_timer_value() with the clock of
+  ///          set_timer_clock(), again and again. At the end of each period the
+  ///          flag of is_timer_expired() is set. See enable_timer_interrupt() for
+  ///          the INT pin.
   /// @param enable Whether to enable the timer.
   /// @param ec The error code to set if an error occurs.
   /// @return True if the timer was enabled/disabled successfully, false otherwise.
@@ -225,6 +229,42 @@ public:
     } else {
       clear_bits_in_register(static_cast<uint8_t>(Register::TIMER_MODE), 0x04, ec);
     }
+    return !ec;
+  }
+
+  /// @brief Enable the interrupt of the timer, which is a signal at the INT pin.
+  /// @param enable Whether to enable the interrupt.
+  /// @param pulse If true, each period of the timer gives a pulse at the pin. If
+  ///              false, the pin stays low from the end of a period until
+  ///              clear_timer_flag() is called.
+  /// @param ec The error code to set if an error occurs.
+  /// @return True if the interrupt was enabled/disabled successfully, false otherwise.
+  bool enable_timer_interrupt(bool enable, bool pulse, std::error_code &ec) {
+    std::lock_guard<std::recursive_mutex> lock(base_mutex_);
+    // TIE is bit 1, TI_TP is bit 0
+    uint8_t data = (enable ? 0x02 : 0x00) | (pulse ? 0x01 : 0x00);
+    set_bits_in_register_by_mask(static_cast<uint8_t>(Register::TIMER_MODE), 0x03, data, ec);
+    return !ec;
+  }
+
+  /// @brief Check if a period of the timer has ended since the flag was cleared.
+  /// @param ec The error code to set if an error occurs.
+  /// @return True if the timer has expired, false otherwise.
+  bool is_timer_expired(std::error_code &ec) {
+    std::lock_guard<std::recursive_mutex> lock(base_mutex_);
+    uint8_t data = read_u8_from_register(static_cast<uint8_t>(Register::CONTROL_2), ec);
+    if (ec) {
+      return false;
+    }
+    return data & 0x08;
+  }
+
+  /// @brief Clear the timer flag.
+  /// @param ec The error code to set if an error occurs.
+  /// @return True if the flag was cleared successfully, false otherwise.
+  bool clear_timer_flag(std::error_code &ec) {
+    std::lock_guard<std::recursive_mutex> lock(base_mutex_);
+    clear_bits_in_register(static_cast<uint8_t>(Register::CONTROL_2), 0x08, ec);
     return !ec;
   }
 
@@ -239,6 +279,8 @@ public:
   }
 
   /// @brief Set the timer clock frequency.
+  /// @note This does not enable the interrupt of the timer, see
+  ///       enable_timer_interrupt().
   /// @param freq The frequency to set the timer clock to.
   /// @param ec The error code to set if an error occurs.
   /// @return True if the timer clock was set successfully, false otherwise.

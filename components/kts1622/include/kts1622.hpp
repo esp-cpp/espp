@@ -741,8 +741,8 @@ protected:
     PULL_UP_DOWN_SEL0 = 0x48, ///< Pull-up/down select for Port 0 (1=up, 0=down, default=1)
     PULL_UP_DOWN_SEL1 = 0x49, ///< Pull-up/down select for Port 1 (1=up, 0=down, default=1)
 
-    INT_MASK0 = 0x4A,   ///< Interrupt mask for Port 0 (1=disable, 0=enable, default=0)
-    INT_MASK1 = 0x4B,   ///< Interrupt mask for Port 1 (1=disable, 0=enable, default=0)
+    INT_MASK0 = 0x4A,   ///< Interrupt mask for Port 0 (1=disable, 0=enable, default=1)
+    INT_MASK1 = 0x4B,   ///< Interrupt mask for Port 1 (1=disable, 0=enable, default=1)
     INT_STATUS0 = 0x4C, ///< Interrupt status for Port 0 (1=triggered, 0=not triggered, default=0)
     INT_STATUS1 = 0x4D, ///< Interrupt status for Port 1 (1=triggered, 0=not triggered, default=0)
 
@@ -751,10 +751,10 @@ protected:
     OUT_CFG =
         0x4F, ///< Output configuration for Port 0 and Port 1 (0=push-pull, 1=open-drain, default=0)
 
-    INT_EDGE0A = 0x50, ///< Interrupt edge for Port 0A (1=rising, 0=falling, default=0)
-    INT_EDGE0B = 0x51, ///< Interrupt edge for Port 0B (1=rising, 0=falling, default=0)
-    INT_EDGE1A = 0x52, ///< Interrupt edge for Port 1A (1=rising, 0=falling, default=0)
-    INT_EDGE1B = 0x53, ///< Interrupt edge for Port 1B (1=rising, 0=falling, default=0)
+    INT_EDGE0A = 0x50, ///< InterruptType of the pins 0 - 3 of Port 0, two bits each (default=0)
+    INT_EDGE0B = 0x51, ///< InterruptType of the pins 4 - 7 of Port 0, two bits each (default=0)
+    INT_EDGE1A = 0x52, ///< InterruptType of the pins 0 - 3 of Port 1, two bits each (default=0)
+    INT_EDGE1B = 0x53, ///< InterruptType of the pins 4 - 7 of Port 1, two bits each (default=0)
     INT_CLEAR0 = 0x54, ///< Clear interrupt for Port 0 (write 1 to clear)
     INT_CLEAR1 = 0x55, ///< Clear interrupt for Port 1 (write 1 to clear)
 

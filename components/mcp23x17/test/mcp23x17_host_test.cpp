@@ -35,3 +35,18 @@ TEST_CASE("an interrupt on change compares a pin with what it was, also after on
     CHECK(!ec);
   }
 }
+
+TEST_CASE("it can be set up without a function to read, if all pins are outputs") {
+  espp::test::FakeI2cBus bus;
+  auto &chip = bus.add_device(Mcp23x17::DEFAULT_ADDRESS);
+  Mcp23x17 expander({.port_0_direction_mask = 0,
+                     .port_1_direction_mask = 0,
+                     .write = bus.write_fn(),
+                     .read_register = nullptr,
+                     .auto_init = false,
+                     .log_level = espp::Logger::Verbosity::NONE});
+  std::error_code ec;
+  expander.initialize(ec);
+  CHECK(!ec);
+  CHECK(chip.u8(0x00) == 0); // IODIRA
+}

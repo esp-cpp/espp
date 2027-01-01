@@ -142,9 +142,9 @@ public:
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
     // compare the pins with what they were before, and not with DEFVAL, as
     // set_interrupt_on_value() may have set them up (the chip keeps that as long
-    // as it has power)
+    // as it has power). All pins of the port, as GPINTEN is written for all too
     auto addr = port == Port::PORT0 ? Registers::INTCONA : Registers::INTCONB;
-    clear_bits_in_register((uint8_t)addr, mask, ec);
+    write_u8_to_register((uint8_t)addr, 0, ec);
     if (ec) {
       logger_.error("Failed to set pin interrupt on change: {}", ec.message());
       return;

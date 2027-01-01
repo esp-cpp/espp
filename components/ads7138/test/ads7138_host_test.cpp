@@ -1,5 +1,5 @@
 // Host tests for espp::Ads7138 against a fake I2C bus: the thresholds and the
-// ALERT pin. Register addresses and bits are those of the data sheet (SBAS929).
+// ALERT pin. Register addresses and bits are those of the data sheet (SBAS976).
 //
 //   ./run_host_tests.sh ads7138
 

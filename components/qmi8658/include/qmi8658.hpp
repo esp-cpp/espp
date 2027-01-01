@@ -144,8 +144,10 @@ public:
   /// Reset the device
   /// @param ec The error code to set if an error occurs
   /// @return True if the device was reset successfully, false otherwise
-  /// @note This waits until the device is ready again. Its sensors are off
-  ///       then and its settings are the default ones, so call init() next.
+  /// @note This waits for 20 ms, after which a QMI8658A is ready again. The data
+  ///       sheet of the QMI8658C gives up to 1.75 s for it, so wait longer with
+  ///       that one. The sensors are off then and the settings are the default
+  ///       ones, so call init() next.
   bool reset(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
     static constexpr uint8_t RESET_COMMAND = 0xB0;
@@ -153,7 +155,7 @@ public:
     if (ec) {
       return false;
     }
-    // the data sheet gives 15 ms at the most
+    // the data sheet of the QMI8658A gives 15 ms at the most
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     return true;
   }

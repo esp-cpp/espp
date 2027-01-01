@@ -18,7 +18,9 @@ it is not tied to one I2C driver.
   disabled: `set_minute_alarm()`, `set_hour_alarm()`, `set_day_alarm()`,
   `set_weekday_alarm()`
 * Poll and clear the alarm: `is_alarm_triggered()`, `clear_alarm()`
-* Timer: `set_timer_clock()`, `set_timer_value()`, `enable_timer()`
+* Timer, with a flag and a signal at the INT pin: `set_timer_clock()`,
+  `set_timer_value()`, `enable_timer()`, `enable_timer_interrupt()`,
+  `is_timer_expired()`, `clear_timer_flag()`
 * Clock output from 1 Hz to 32.768 kHz, or none: `set_clock_out_frequency()`
 
 ## Usage
