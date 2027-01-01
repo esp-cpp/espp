@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -109,6 +110,60 @@ TEST_CASE("a function of the queue can stop it, and it can be started while that
     queue.add_function([&]() { count++; });
     CHECK(comes_true([&] { return count == i; }));
     CHECK(queue.is_running());
+  }
+}
+
+TEST_CASE("no other function runs after one that stops the queue, until it is started") {
+  RunQueue queue(config(false));
+  std::atomic<int> count{0};
+  std::atomic<bool> stopped{false};
+  queue.add_function([&]() {
+    queue.stop();
+    stopped = true;
+  });
+  for (int i = 0; i < 5; i++)
+    queue.add_function([&]() { count++; });
+  queue.start();
+  CHECK(comes_true([&] { return stopped == true; }));
+  std::this_thread::sleep_for(50ms);
+  CHECK(count == 0);
+  CHECK(!queue.is_running());
+  CHECK(queue.queue_size() == 5);
+  queue.start();
+  CHECK(comes_true([&] { return count == 5; }));
+}
+
+TEST_CASE("what a function has captured can use the queue when it goes") {
+  struct Captured {
+    RunQueue &queue;
+    bool stop;
+    std::atomic<int> &gone;
+    ~Captured() {
+      queue.queue_size();
+      queue.is_running();
+      if (stop)
+        queue.stop();
+      gone++;
+    }
+  };
+  std::atomic<int> gone{0};
+  RunQueue queue(config(false));
+  const auto add = [&](bool stop) {
+    auto captured = std::make_shared<Captured>(queue, stop, gone);
+    return queue.add_function([captured]() {});
+  };
+  add(false);
+  const auto id = add(false);
+  CHECK(queue.remove_function(id));
+  CHECK(gone == 1);
+  queue.clear_queue();
+  CHECK(gone == 2);
+  for (int i = 0; i < 100; i++) {
+    queue.start();
+    add(true); // stops it from within
+    queue.stop();
+    queue.clear_queue();
+    CHECK(gone == 3 + i);
   }
 }
 

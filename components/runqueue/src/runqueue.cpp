@@ -95,6 +95,9 @@ bool RunQueue::remove_function(RunQueue::Id id) {
     logger_.debug("Cannot remove function with id: {}, it is invalid", id);
     return false;
   }
+  // declared before the lock, so that it is destroyed without it: what the function has
+  // captured may call this object then
+  decltype(priority_function_queue_)::node_type removed;
   std::unique_lock lock(queue_mutex_);
   // return false if the function is the one currently running, as we cannot
   // remove the running function
@@ -106,7 +109,7 @@ bool RunQueue::remove_function(RunQueue::Id id) {
   auto it = std::find_if(priority_function_queue_.begin(), priority_function_queue_.end(),
                          [&](const auto &pf) { return pf.id == id; });
   if (it != priority_function_queue_.end()) {
-    priority_function_queue_.erase(it);
+    removed = priority_function_queue_.extract(it);
     return true;
   }
   logger_.debug("Function with id: {} not found in queue", id);
@@ -134,8 +137,9 @@ bool RunQueue::is_function_queued(RunQueue::Id id) {
 
 void RunQueue::clear_queue() {
   logger_.debug("Clearing queue");
+  decltype(priority_function_queue_) removed; // destroyed without the lock, see above
   std::unique_lock lock(queue_mutex_);
-  priority_function_queue_.clear();
+  removed.swap(priority_function_queue_);
 }
 
 std::vector<RunQueue::Id> RunQueue::get_queued_ids(bool include_running) {
@@ -170,8 +174,8 @@ bool RunQueue::manage_queue() {
   PriorityFunction highest_priority_function;
   {
     std::unique_lock lock(queue_mutex_);
-    if (priority_function_queue_.empty()) {
-      // there are no functions in the queue, so return false
+    if (stop_requested_ || priority_function_queue_.empty()) {
+      // there is nothing to run, so return false
       return false;
     }
     // store the function to run. rbegin() is the highest priority function
@@ -187,6 +191,8 @@ bool RunQueue::manage_queue() {
   // run the function
   function_task_ = espp::Task::get_current_id();
   highest_priority_function.function();
+  // what it has captured goes now, as a part of it: this may call stop() too
+  highest_priority_function.function = nullptr;
   function_task_ = espp::Task::task_id_t{};
 
   // clear the running id

@@ -49,6 +49,10 @@ namespace espp {
 ///          blocking on each other, and all functions in the queue must return
 ///          (they cannot be infinite loops).
 ///
+/// \warning stop() waits for the function that is running. So a function must not stop
+///          another RunQueue whose functions may stop this one, or wait for it: they
+///          would wait for each other.
+///
 /// \warning Functions take a long time to run may delay or prevent the
 ///          execution of other functions in the queue. For this reason it's
 ///          recommended to try to keep the functions as short-lived as
