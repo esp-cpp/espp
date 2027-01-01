@@ -342,6 +342,8 @@ float TDongleS3::brightness() const {
 }
 
 size_t TDongleS3::rotated_display_width() const {
+  // LVGL gets the panel as it is without a rotation: lcd_height_ wide and lcd_width_
+  // high (see initialize_display())
   // Rotation of the BSP's own display, not lv_display_get_default() (an app
   // may create another LVGL display and make it the default); before
   // initialize_display(), the rotation it will be created with.
@@ -350,15 +352,17 @@ size_t TDongleS3::rotated_display_width() const {
   switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
-    return lcd_height_;
+    return lcd_width_;
   case LV_DISPLAY_ROTATION_0:
   case LV_DISPLAY_ROTATION_180:
   default:
-    return lcd_width_;
+    return lcd_height_;
   }
 }
 
 size_t TDongleS3::rotated_display_height() const {
+  // LVGL gets the panel as it is without a rotation: lcd_height_ wide and lcd_width_
+  // high (see initialize_display())
   // Rotation of the BSP's own display, not lv_display_get_default() (an app
   // may create another LVGL display and make it the default); before
   // initialize_display(), the rotation it will be created with.
@@ -367,10 +371,10 @@ size_t TDongleS3::rotated_display_height() const {
   switch (rot) {
   case LV_DISPLAY_ROTATION_90:
   case LV_DISPLAY_ROTATION_270:
-    return lcd_width_;
+    return lcd_height_;
   case LV_DISPLAY_ROTATION_0:
   case LV_DISPLAY_ROTATION_180:
   default:
-    return lcd_height_;
+    return lcd_width_;
   }
 }

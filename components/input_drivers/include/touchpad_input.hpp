@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
+#include <utility>
 
 #include "lvgl.h"
 #include "sdkconfig.h"
@@ -91,16 +93,14 @@ protected:
   }
 
   void touchpad_read_impl(lv_indev_data_t *data) {
-    uint8_t num_touch_points, home_button_state;
-    uint16_t x, y;
+    uint8_t num_touch_points = 0, home_button_state = 0;
+    uint16_t x = 0, y = 0;
     if (!touchpad_read_) {
       logger_.error("Invalid touchpad_read function!");
       return;
     }
     touchpad_read_(&num_touch_points, &x, &y, &home_button_state);
-    if (home_button_state) {
-      home_button_pressed_ = true;
-    }
+    home_button_pressed_ = home_button_state != 0;
     data->state = (num_touch_points > 0) ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     if (num_touch_points > 0) {
       if (swap_xy_) {

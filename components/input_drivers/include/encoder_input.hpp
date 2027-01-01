@@ -1,7 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <functional>
+#include <limits>
 
 #include "lvgl.h"
 #include "sdkconfig.h"
@@ -11,11 +14,23 @@
 namespace espp {
 /**
  *  @brief Light wrapper around LVGL input device driver, specifically
- *         designed for encoders with optional home buttons.
+ *         designed for encoders with a button.
+ *  @details LVGL moves the focus between the objects of a group with an encoder,
+ *           and its button clicks the one that has it. So make a group, add the
+ *           objects to it, and give it to the encoder:
+ *           <tt>lv_indev_set_group(input.get_encoder_input_device(), group)</tt>.
  */
 class EncoderInput : public BaseComponent {
 public:
-  typedef std::function<void(int *enc_diff, bool button_pressed)> read_fn;
+  /**
+   * @brief Function prototype for getting the latest input data from the
+   *        encoder.
+   * @param enc_diff How many steps the encoder has moved since the last call,
+   *                 with the direction as the sign (pointer to data to be filled).
+   * @param button_pressed Whether the button is pressed (pointer to data to be
+   *                       filled).
+   */
+  typedef std::function<void(int *enc_diff, bool *button_pressed)> read_fn;
 
   /**
    *  @brief Configuration structure, containing the read function for the
@@ -63,32 +78,31 @@ public:
   lv_indev_t *get_button_input_device() { return indev_button_; }
 
 protected:
-  static void encoder_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
-    EncoderInput *ei = (EncoderInput *)drv->user_data;
+  static void encoder_read(lv_indev_t *drv, lv_indev_data_t *data) {
+    EncoderInput *ei = (EncoderInput *)lv_indev_get_user_data(drv);
     if (ei) {
       ei->encoder_read_impl(data);
     }
   }
 
   void encoder_read_impl(lv_indev_data_t *data) {
-    int enc_diff;
-    bool button_pressed;
     if (!read_) {
       logger_.error("Invalid read function!");
       return;
     }
+    int enc_diff = 0;
+    bool button_pressed = false;
     read_(&enc_diff, &button_pressed);
-    if (button_pressed) {
-      button_pressed_ = true;
-    }
-    data->state = (button_pressed) ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
-    data->enc_diff = enc_diff;
+    button_pressed_ = button_pressed;
+    data->state = button_pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    data->enc_diff = static_cast<int16_t>(std::clamp<int>(
+        enc_diff, std::numeric_limits<int16_t>::min(), std::numeric_limits<int16_t>::max()));
   }
 
-  static void button_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
-    EncoderInput *ei = (EncoderInput *)drv->user_data;
+  static void button_read(lv_indev_t *drv, lv_indev_data_t *data) {
+    const EncoderInput *ei = (const EncoderInput *)lv_indev_get_user_data(drv);
     if (ei) {
-      ei->home_button_read_impl(data);
+      ei->button_read_impl(data);
     }
   }
 
@@ -97,35 +111,30 @@ protected:
   }
 
   void init() {
-    using namespace std::placeholders;
     logger_.info("Add encoder input device to LVGL");
-    lv_indev_drv_init(&indev_drv_enc_);
-    indev_drv_enc_.type = LV_INDEV_TYPE_POINTER;
-    indev_drv_enc_.read_cb = &EncoderInput::encoder_read;
-    indev_drv_enc_.user_data = (void *)this;
-    indev_encoder_ = lv_indev_drv_register(&indev_drv_enc_);
+    indev_encoder_ = lv_indev_create();
     if (!indev_encoder_) {
       logger_.error("Failed to register encoder input device!");
       return;
     }
+    lv_indev_set_type(indev_encoder_, LV_INDEV_TYPE_ENCODER);
+    lv_indev_set_read_cb(indev_encoder_, &EncoderInput::encoder_read);
+    lv_indev_set_user_data(indev_encoder_, (void *)this);
 
     logger_.info("Add button input to LVGL");
-    lv_indev_drv_init(&indev_drv_btn_);
-    indev_drv_btn_.type = LV_INDEV_TYPE_BUTTON;
-    indev_drv_btn_.read_cb = &EncoderInput::button_read;
-    indev_drv_btn_.user_data = (void *)this;
-    indev_button_ = lv_indev_drv_register(&indev_drv_btn_);
+    indev_button_ = lv_indev_create();
     if (!indev_button_) {
       logger_.error("Failed to register button input device!");
       return;
     }
+    lv_indev_set_type(indev_button_, LV_INDEV_TYPE_BUTTON);
+    lv_indev_set_read_cb(indev_button_, &EncoderInput::button_read);
+    lv_indev_set_user_data(indev_button_, (void *)this);
   }
 
-  encoder_read_fn encoder_read_;
+  read_fn read_;
   std::atomic<bool> button_pressed_{false};
-  lv_indev_drv_t indev_drv_enc_;
-  lv_indev_t *indev_encoder_;
-  lv_indev_drv_t indev_drv_btn_;
-  lv_indev_t *indev_button_;
+  lv_indev_t *indev_encoder_{nullptr};
+  lv_indev_t *indev_button_{nullptr};
 };
 } // namespace espp

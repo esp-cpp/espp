@@ -12,6 +12,7 @@
 #include "abi_encoder.hpp"
 #include "base_component.hpp"
 #include "cst816.hpp"
+#include "encoder_input.hpp" // to use the encoder in LVGL
 #include "gc9a01.hpp"
 #include "i2c.hpp"
 #include "interrupt.hpp"
