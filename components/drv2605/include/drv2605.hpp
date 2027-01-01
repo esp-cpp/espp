@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <thread>
 
 #include "base_peripheral.hpp"
@@ -246,6 +247,9 @@ public:
     set_bits_in_register_by_mask((uint8_t)Register::MODE, MODE_MASK, (uint8_t)mode, ec);
     if (!ec) {
       mode_ = mode; // update the current mode
+      if (mode != Mode::AUTOCAL) {
+        mode_after_calibration_.reset();
+      }
     } else {
       logger_.error("Failed to set mode: {}", ec.message());
     }
@@ -644,7 +648,10 @@ protected:
   template <typename Configure>
   bool auto_calibrate(const Configure &configure, CalibratedData &cal_data_out,
                       std::error_code &ec) {
-    const Mode previous_mode = mode_;
+    // (if the mode could not be set back after the last calibration, it is still the one
+    // from before that)
+    const Mode previous_mode = mode_after_calibration_.value_or(mode_);
+    mode_after_calibration_ = previous_mode;
     ec.clear();
 
     // 1. put into auto-calibration mode
@@ -666,6 +673,8 @@ protected:
       if (success)
         ec = mode_ec;
       success = false;
+    } else {
+      mode_after_calibration_.reset();
     }
     return success;
   }
@@ -770,6 +779,7 @@ protected:
 
   std::atomic<MotorType> motor_type_;
   std::atomic<Mode> mode_{Mode::INTTRIG};
+  std::optional<Mode> mode_after_calibration_; ///< While it is not set back to that yet
 };
 } // namespace espp
 

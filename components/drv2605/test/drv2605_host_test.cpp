@@ -165,6 +165,29 @@ TEST_CASE("a chip that does not come to an end, or is gone, does not block for g
   CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(20));
 }
 
+TEST_CASE("the mode from before comes back with the next calibration, if the bus failed") {
+  Chip chip;
+  auto driver = chip.make(Driver::MotorType::LRA);
+  std::error_code ec;
+  REQUIRE(driver.set_mode(Driver::Mode::REALTIME, ec));
+  // the chip is gone once it is calibrating, and then comes back
+  auto on_write = chip.registers.on_write;
+  chip.registers.on_write = [&](espp::test::FakeI2cDevice &, uint32_t address,
+                                std::span<const uint8_t> data) {
+    if (address == GO && data[0] == 1)
+      chip.bus.fail_next(1000000);
+  };
+  Driver::CalibratedData result{};
+  CHECK_FALSE(driver.calibrate(lra_settings(), result, ec));
+  CHECK(chip.mode() == AUTOCAL);
+  chip.registers.on_write = on_write;
+  while (!chip.bus.probe(Driver::DEFAULT_ADDRESS)) {
+  }
+  chip.registers.set_u8(GO, 0);
+  CHECK(driver.calibrate(lra_settings(), result, ec));
+  CHECK(chip.mode() == REALTIME);
+}
+
 TEST_CASE("there are eight slots for waveforms, and the register behind them starts to play") {
   Chip chip;
   auto driver = chip.make(Driver::MotorType::LRA);
