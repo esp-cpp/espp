@@ -97,19 +97,22 @@ public:
    */
   ~BldcDriver() {
     disable();
-    // (the fault detector only exists with a fault pin: only delete what was created)
-    for (auto &gen : generators_) {
-      if (gen)
-        mcpwm_del_generator(gen);
-    }
-    // ESP-IDF before 5.4 leaves the pins with a pull-up, which could switch gates on
-    for (auto pin : {gpio_ah_, gpio_al_, gpio_bh_, gpio_bl_, gpio_ch_, gpio_cl_}) {
-      gpio_set_pull_mode(pin, GPIO_PULLDOWN_ONLY);
+    const std::array<gpio_num_t, 6> pins{gpio_ah_, gpio_al_, gpio_bh_,
+                                         gpio_bl_, gpio_ch_, gpio_cl_};
+    for (size_t i = 0; i < generators_.size(); i++) {
+      if (generators_[i])
+        mcpwm_del_generator(generators_[i]);
+      // Some versions of ESP-IDF before 5.4 leave the pin as an output of the MCPWM, and
+      // others with a pull-up, which could switch the gate on. One pin after the other, so
+      // that it is never both of a phase
+      gpio_set_direction(pins[i], GPIO_MODE_INPUT);
+      gpio_set_pull_mode(pins[i], GPIO_PULLDOWN_ONLY);
     }
     for (auto &comp : comparators_) {
       if (comp)
         mcpwm_del_comparator(comp);
     }
+    // (it only exists with a fault pin)
     if (fault_handle_)
       mcpwm_del_fault(fault_handle_);
     for (auto &fault : soft_faults_) {
@@ -445,6 +448,9 @@ protected:
         timer_ = nullptr;
       }
       used_groups_ &= ~bit;
+    }
+    if (err != ESP_OK) {
+      logger_.error("There is no MCPWM group that has a timer and three operators free");
     }
     ESP_ERROR_CHECK(err);
   }
