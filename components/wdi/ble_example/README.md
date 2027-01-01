@@ -16,7 +16,7 @@ user, on a chair that you control.
 ### Hardware Required
 
 An ESP32-S3 board, and a WDI host to connect to it: a second ESP32-S3 with the
-[ble_central_example](../ble_central_example).
+[ble_central_example](https://github.com/esp-cpp/espp/tree/main/components/wdi/ble_central_example).
 
 ### Build and Flash
 

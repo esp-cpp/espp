@@ -42,17 +42,19 @@ auto work = [&logger](const char *name) {
 };
 
 espp::RunQueue runqueue({
+    .auto_start = false, // to fill the queue first
     .task_config = {.name = "runqueue", .stack_size_bytes = 4096, .priority = 5},
 });
 
-// runs right away, since the queue is empty
-runqueue.add_function([&]() { work("first"); });
-// these wait for it, then the one with the higher priority runs
 auto low_id = runqueue.add_function([&]() { work("low"); }, espp::RunQueue::MIN_PRIORITY);
 runqueue.add_function([&]() { work("high"); }, espp::RunQueue::MAX_PRIORITY);
-
-logger.info("queued: {}, waiting: {}", runqueue.queue_size(),
+logger.info("queued: {}, low waits: {}", runqueue.queue_size(),
             runqueue.is_function_queued(low_id));
+
+// "high" runs first, although it was added last
+runqueue.start();
+// functions can be added at any time
+runqueue.add_function([&]() { work("later"); });
 std::this_thread::sleep_for(1s);
 ```
 

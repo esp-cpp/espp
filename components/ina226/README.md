@@ -48,6 +48,10 @@ espp::Ina226 ina({.current_lsb = 0.001f,         // 1 mA per bit
 while (!ina.conversion_ready(ec) && !ec) {
   std::this_thread::sleep_for(std::chrono::milliseconds(5));
 }
+if (ec) {
+  fmt::print("Could not read the INA226: {}\n", ec.message());
+  return;
+}
 
 float volts = ina.bus_voltage_volts(ec);
 if (!ec) {

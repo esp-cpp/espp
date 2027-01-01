@@ -15,7 +15,7 @@ real chair has to stop.
 ### Hardware Required
 
 An ESP32-S3 board with its native USB port as the host, and a WDI accessory on it: a
-second ESP32-S3 with the [usb_example](../usb_example). The port has to supply the
+second ESP32-S3 with the [usb_example](https://github.com/esp-cpp/espp/tree/main/components/wdi/usb_example). The port has to supply the
 accessory with 5 V (VBUS), or a self-powered hub between the two has to.
 
 The native USB port is taken by the host, so the log goes to UART0. Use a board with a

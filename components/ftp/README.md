@@ -69,6 +69,9 @@ espp::WifiSta wifi_sta({
     .num_connect_retries = 5,
     .on_got_ip =
         [&](ip_event_got_ip_t *eventdata) {
+          if (got_ip) {
+            return; // connected again: the server may be using the address
+          }
           ip_address = fmt::format("{}.{}.{}.{}", IP2STR(&eventdata->ip_info.ip));
           got_ip = true;
         },
@@ -92,6 +95,11 @@ while (true) {
 
 The IP address is the one which the server tells its clients for passive
 connections; it listens on all network interfaces.
+
+The partition table of your project needs a partition for the file system, with
+the label which is set in menuconfig (`littlefs` by default), or
+`FileSystem::get()` aborts. The
+[partitions.csv](./example/partitions.csv) of the example has one.
 
 ## Example
 

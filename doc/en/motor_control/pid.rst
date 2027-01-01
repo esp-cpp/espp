@@ -4,9 +4,9 @@ PID APIs
 PID
 ---
 
-The `PID` component provides a simple, thread-safe class representing a PID
-controller. It measures the time between the calls of its `update()` method and
-can have its gains change dynamically.
+The `PID` component provides a simple class representing a PID controller. It
+measures the time between the calls of its `update()` method, which one task has
+to make, and can have its gains changed dynamically, also from other tasks.
 
 - `update()` takes the error and returns the output. It measures the time since
   its previous call, or uses the time you give it.

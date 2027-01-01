@@ -47,7 +47,10 @@ logger.info("{} of {} are free", fs.human_readable(fs.get_free_space()),
 
 std::error_code ec;
 const std::filesystem::path sandbox = fs.get_root_path() / "sandbox";
-std::filesystem::create_directory(sandbox, ec);
+if (!std::filesystem::create_directory(sandbox, ec)) {
+  logger.error("{} could not be created, or is there already", sandbox.string());
+  return;
+}
 {
   std::ofstream ofs(sandbox / "hello.txt");
   ofs << "Hello World!";

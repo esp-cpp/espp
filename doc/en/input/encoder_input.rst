@@ -6,6 +6,11 @@ device driver - specifically designed for encoders, which have a single
 incremental input and a single button. The `EncoderInput` class gets the state
 of the encoder from a function which you provide.
 
+.. note::
+
+   ``encoder_input.hpp`` does not compile at the moment: it was written for LVGL 8, and espp uses
+   LVGL 9.
+
 Features:
 
 * The `read` function in `Config` supplies how far the encoder has moved and

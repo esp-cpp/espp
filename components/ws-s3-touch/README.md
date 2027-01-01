@@ -68,7 +68,11 @@ bsp.initialize_touch([](const auto &data) {
 // read the time and the acceleration (in g)
 std::error_code ec;
 auto time = bsp.rtc()->get_time(ec);
-fmt::print("It is {:02d}:{:02d}\n", time.tm_hour, time.tm_min);
+if (ec) {
+  fmt::print("The clock is not set: {}\n", ec.message());
+} else {
+  fmt::print("It is {:02d}:{:02d}\n", time.tm_hour, time.tm_min);
+}
 constexpr float dt = 0.01f; // the time step in s, for an orientation filter
 if (bsp.imu()->update(dt, ec)) {
   auto accel = bsp.imu()->get_accelerometer();

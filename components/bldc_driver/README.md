@@ -35,6 +35,7 @@ It is designed to be used by the `espp::BldcMotor` class. Code examples for the
 ```cpp
 #include "bldc_driver.hpp"
 
+// the pins of a board with an ESP32-S3: use those of your board
 espp::BldcDriver driver({
     .gpio_a_h = 1,
     .gpio_a_l = 2,

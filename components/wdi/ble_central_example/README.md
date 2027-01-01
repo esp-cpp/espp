@@ -16,7 +16,7 @@ chair has to stop.
 ### Hardware Required
 
 An ESP32-S3 board, and a WDI accessory: a second ESP32-S3 with the
-[ble_example](../ble_example).
+[ble_example](https://github.com/esp-cpp/espp/tree/main/components/wdi/ble_example).
 
 ### Build and Flash
 

@@ -61,9 +61,17 @@ nvs.init(ec);
 // read a value, or store the default if it is not there yet
 uint8_t counter = 0;
 nvs.get_or_set_var("system", "reset_counter", counter, counter, ec);
+if (ec) {
+  fmt::print("could not read the counter: {}\n", ec.message());
+  return;
+}
 fmt::print("reset counter: {}\n", counter);
 counter++;
 nvs.set_var("system", "reset_counter", counter, ec);
+if (ec) {
+  fmt::print("could not save the counter: {}\n", ec.message());
+  return;
+}
 
 // several values in one namespace: one handle, one commit
 espp::NvsHandle settings = nvs.get_handle("settings", ec);

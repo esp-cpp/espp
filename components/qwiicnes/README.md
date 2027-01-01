@@ -62,7 +62,8 @@ Call `update()` regularly: `get_button_state()` and `is_pressed(button)` only
 return what the last call has read. The functions from
 `make_i2c_addressed_write()` and `make_i2c_addressed_read_register()` belong to
 one device on the bus, so after `update_address()` they still use the old
-address: add a new device with the new address.
+address: add a device with the new address to the bus, and make a new `QwiicNes`
+with the functions of that one.
 
 ## Example
 

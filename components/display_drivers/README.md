@@ -81,7 +81,12 @@ static espp::St7789 driver(espp::display_drivers::Config{
     .panel_io = &panel_io,
     .write_command = nullptr, .lcd_send_lines = nullptr,
     .reset_pin = GPIO_NUM_48, .data_command_pin = GPIO_NUM_4,
-    .invert_colors = true, .mirror_x = true, .mirror_y = true});
+    .invert_colors = true, .swap_color_order = true,
+    .mirror_x = true, .mirror_y = true});
+if (!panel_io.initialized()) {
+  fmt::print("Could not add the display to the SPI bus\n");
+  return;
+}
 driver.initialize();
 
 static Display display(

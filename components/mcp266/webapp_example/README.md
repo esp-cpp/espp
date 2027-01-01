@@ -11,7 +11,7 @@ connects over native USB and can
 - **view** live per-axis status — position, velocity, DS402 state, target-reached
   — plus device telemetry (battery voltage, temperature).
 
-Unlike the [CAN bridge](../../canopen/can_bridge_example) (which forwards raw CAN
+Unlike the [CAN bridge](https://github.com/esp-cpp/espp/tree/main/components/canopen/can_bridge_example) (which forwards raw CAN
 and runs CANopen in the browser), this example runs the `espp::Mcp266` driver
 **on the device** and exposes a small high-level protocol (see
 `main/mcp266_protocol.hpp`, dispatcher **module id 6**), so the web app needs no

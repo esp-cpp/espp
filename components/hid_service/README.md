@@ -28,6 +28,9 @@ services.
 ## Usage
 
 ```cpp
+#include <chrono>
+#include <thread>
+
 #include "ble_gatt_server.hpp"
 #include "hid-rp-gamepad.hpp"
 #include "hid_service.hpp"
@@ -60,9 +63,16 @@ adv_data.setPartialServices16({hid_service.uuid()});
 ble_gatt_server.set_advertisement_data(adv_data);
 ble_gatt_server.start_advertising();
 
-// press the first button; call this when a host is connected
-gamepad.set_button(1, true);
-input_report->notify(gamepad.get_report());
+// press and release the first button once a second, while a host is connected
+bool pressed = false;
+while (true) {
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  if (ble_gatt_server.is_connected()) {
+    pressed = !pressed;
+    gamepad.set_button(1, pressed);
+    input_report->notify(gamepad.get_report());
+  }
+}
 ```
 
 Create all reports before `BleGattServer::start()`, which also starts the

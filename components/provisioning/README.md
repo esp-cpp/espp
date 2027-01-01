@@ -43,6 +43,7 @@ if (ec) {
 
 espp::Provisioning provisioning({
     .ap_ssid = "ESP-Prov",
+    .ap_password = "change me", // at least 8 characters, best a different one for each device
     .device_name = "My Device",
     .on_provisioned =
         [](const std::string &ssid, const std::string &password) {
@@ -63,7 +64,9 @@ while (!provisioning.is_completed()) {
 provisioning.stop();
 ```
 
-Without an `ap_password`, the access point is open. `on_provisioned` is called
+The page is not encrypted (HTTP), so only the password of the access point keeps
+others from reading the credentials on their way. Without an `ap_password`, the
+access point is open. `on_provisioned` is called
 when the user clicks "Complete Setup" after a successful connection. It runs in
 the task of the web server: do not call `stop()` from it. The web server
 redirects unknown addresses to its page. For a captive portal, also run an

@@ -16,7 +16,7 @@ user, on a chair that you control.
 ### Hardware Required
 
 An ESP32-S3 board with its native USB port connected to a WDI host: a second ESP32-S3
-with the [usb_host_example](../usb_host_example).
+with the [usb_host_example](https://github.com/esp-cpp/espp/tree/main/components/wdi/usb_host_example).
 
 The native USB port is the HID device here, so the log goes to UART0. Use a board with a
 USB-to-UART bridge, or an adapter, to see it.

@@ -2,11 +2,11 @@
 
 [![Badge](https://components.espressif.com/components/espp/pid/badge.svg)](https://components.espressif.com/components/espp/pid)
 
-The `PID` component provides a simple, thread-safe class representing a PID
-controller. You give it the error, which is the difference between the value you
-want and the one you measure, and it returns the output for your actuator. It
-measures the time between the calls of its `update()` method, so the gains do
-not depend on how often it is called, and the gains can be changed while it
+The `PID` component provides a simple class representing a PID controller. You
+give it the error, which is the difference between the value you want and the
+one you measure, and it returns the output for your actuator. It measures the
+time between the calls of its `update()` method, so the gains do not depend on
+how often it is called, and the gains can be changed from another task while it
 runs.
 
 ## Features
@@ -61,7 +61,9 @@ pid.change_gains(config, false);
 
 The first call of `update(error)` has no earlier one to measure from, so its
 output has no integral and no derivative part. Do not mix `update(error)` and
-`update(error, dt)` on one controller.
+`update(error, dt)` on one controller, and call `update(error)` from one task
+only: the time of the previous call is not protected. Gains and state can be
+changed and read from other tasks.
 
 ## Example
 
