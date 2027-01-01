@@ -39,7 +39,10 @@ Ping::SessionPtr Ping::start_session(std::error_code &ec) {
       std::lock_guard<std::mutex> clk(config_mutex_);
       on_session_start = config_.callbacks.on_session_start;
     }
-    if (on_session_start)
+    // under the same lock as the other callbacks, so that stop() waits for it, or keeps
+    // it from being called
+    std::lock_guard<std::recursive_mutex> lock(session->mutex);
+    if (on_session_start && session->owner)
       on_session_start();
   }
 
@@ -52,13 +55,14 @@ Ping::SessionPtr Ping::start_session(std::error_code &ec) {
   if (session && stop_requested_) {
     ec = std::make_error_code(std::errc::operation_canceled);
   } else if (session) {
+    // the argument belongs to the task of the session from here on: see on_ping_end()
+    auto *argument = session_argument_.release();
     esp_err_t err = esp_ping_start(handle_);
     if (err == ESP_OK) {
-      // it belongs to the task of the session now: see on_ping_end()
-      [[maybe_unused]] auto argument = session_argument_.release();
       ec.clear();
       return session;
     }
+    session_argument_.reset(argument); // there is no such task
     logger_.error("esp_ping_start failed: {}", (int)err);
     ec = std::make_error_code(std::errc::io_error);
   }
@@ -113,6 +117,9 @@ void Ping::stop() {
   bool was_started = false;
   {
     std::lock_guard<std::mutex> slk(state_mutex_);
+    if (session_ != session) {
+      return; // start_session() saw stop_requested_ first, and has not started it
+    }
     was_started = !session_argument_;
     if (was_started) {
       // its task ends after the current request and the interval. It calls

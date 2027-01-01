@@ -334,6 +334,31 @@ TEST_CASE("nobody goes on while a callback that stops the session is running") {
   CHECK(all_tasks_gone());
 }
 
+TEST_CASE("stop() waits for on_session_start, too, and the session does not start") {
+  std::atomic<bool> in_start{false}, replied{false};
+  Ping ping(
+      {.session = session_of(0, 5),
+       .callbacks = {.on_session_start =
+                         [&] {
+                           in_start = true;
+                           std::this_thread::sleep_for(50ms);
+                           in_start = false;
+                         },
+                     .on_reply = [&](uint32_t, uint32_t, uint32_t, uint32_t) { replied = true; }}});
+  std::thread other([&] {
+    std::error_code ec;
+    CHECK(!ping.run(ec));
+    CHECK(ec == std::errc::operation_canceled);
+  });
+  CHECK(comes_true([&] { return in_start == true; }));
+  ping.stop();
+  CHECK(!in_start);
+  other.join();
+  CHECK(!ping.is_running());
+  CHECK(!replied);
+  CHECK(all_tasks_gone());
+}
+
 TEST_CASE("run() waits for its own session, and not for the next one") {
   Ping ping({.session = session_of(0, 5)});
   std::atomic<bool> returned{false};
