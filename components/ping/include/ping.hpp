@@ -146,7 +146,8 @@ public:
    *          it waits for its end. After that none is called any more. It can also
    *          be called from a callback.
    * @note Do not hold a lock that one of the callbacks takes, for example the one
-   *       of a display, while calling this: they would wait for each other.
+   *       of a display, while calling this: they would wait for each other. So
+   *       would the callbacks of two Ping objects that stop each other.
    */
   void stop();
 
@@ -333,8 +334,9 @@ private:
   mutable std::mutex state_mutex_; ///< never held while a callback is called
   std::condition_variable state_cv_;
   bool session_active_{false};
-  bool stop_requested_{false}; ///< while there is no session_ yet
-  SessionPtr session_;         ///< the active one, or the last one
+  bool stop_requested_{false};                ///< while there is no session_ yet
+  SessionPtr session_;                        ///< the active one, or the last one
+  std::vector<SessionPtr> previous_sessions_; ///< those before it whose tasks still exist
   /// What esp_ping gets of it. Once it is started on_ping_end() deletes it, and this is empty.
   std::unique_ptr<SessionPtr> session_argument_;
   esp_ping_handle_t handle_{nullptr};

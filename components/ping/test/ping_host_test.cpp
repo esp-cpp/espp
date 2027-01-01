@@ -359,6 +359,76 @@ TEST_CASE("stop() waits for on_session_start, too, and the session does not star
   CHECK(all_tasks_gone());
 }
 
+TEST_CASE("a stop() before there is a session keeps it from starting") {
+  // run() looks for the host first, and creates the session then
+  int late = 0, cancelled = 0;
+  for (int i = 0; i < 300; i++) {
+    std::atomic<bool> stopped{false}, called_late{false};
+    std::atomic<int> starts{0};
+    Ping ping({.session = session_of(1), .callbacks = {.on_session_start = [&] {
+                                           starts++;
+                                           if (stopped)
+                                             called_late = true;
+                                         }}});
+    std::thread other([&] {
+      std::error_code ec;
+      if (!ping.run(ec))
+        cancelled++;
+    });
+    while (!ping.is_running() && !starts) {
+    }
+    ping.stop();
+    stopped = true;
+    other.join();
+    late += called_late;
+  }
+  CHECK(late == 0);
+  CHECK(cancelled > 0);
+  CHECK(all_tasks_gone());
+}
+
+TEST_CASE("the task of a session goes when it has ended, and not only with the object") {
+  std::atomic<int> ends{0};
+  for (const bool stop : {false, true}) {
+    Ping *self = nullptr;
+    Ping ping({.session = session_of(2), .callbacks = {.on_end = [&](const Ping::Stats &) {
+                                           if (stop)
+                                             self->stop(); // there is nothing to stop
+                                           ends++;
+                                         }}});
+    self = &ping;
+    const int before = ends;
+    std::error_code ec;
+    CHECK(ping.run_async(ec));
+    CHECK(comes_true([&] { return ends > before; }));
+    CHECK(all_tasks_gone());
+  }
+}
+
+TEST_CASE("the destructor waits for a callback of the session before the last one") {
+  std::atomic<bool> first{true}, running{false};
+  Ping *self = nullptr;
+  {
+    Ping ping({.session = session_of(0),
+               .callbacks = {.on_reply = [&](uint32_t, uint32_t, uint32_t, uint32_t) {
+                 if (!first)
+                   return;
+                 running = true;
+                 self->stop();
+                 first = false;
+                 std::this_thread::sleep_for(50ms);
+                 running = false;
+               }}});
+    self = &ping;
+    std::error_code ec;
+    CHECK(ping.run_async(ec));
+    CHECK(comes_true([&] { return first == false; }));
+    CHECK(ping.run(session_of(1), ec));
+  }
+  CHECK(!running);
+  CHECK(all_tasks_gone());
+}
+
 TEST_CASE("run() waits for its own session, and not for the next one") {
   Ping ping({.session = session_of(0, 5)});
   std::atomic<bool> returned{false};

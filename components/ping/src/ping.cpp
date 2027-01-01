@@ -7,7 +7,19 @@ Ping::Ping(const Config &config)
   config_ = config;
 }
 
-Ping::~Ping() { stop(); }
+Ping::~Ping() {
+  stop();
+  // a callback that has stopped its session may still be running, also if another
+  // session was started since
+  std::vector<SessionPtr> sessions;
+  {
+    std::lock_guard<std::mutex> slk(state_mutex_);
+    sessions.swap(previous_sessions_);
+  }
+  for (const auto &session : sessions) {
+    std::lock_guard<std::recursive_mutex> lock(session->mutex);
+  }
+}
 
 bool Ping::run(std::error_code &ec) { return run_sync(ec); }
 
@@ -22,8 +34,16 @@ Ping::SessionPtr Ping::start_session(std::error_code &ec) {
     }
     session_active_ = true;
     stop_requested_ = false;
+    // keep the last one as long as its task has it: see the destructor
+    std::erase_if(previous_sessions_, [](const SessionPtr &previous) {
+      if (previous.use_count() > 1)
+        return false;
+      std::lock_guard<std::recursive_mutex> lock(previous->mutex); // (nobody else has it)
+      return true;
+    });
+    if (session_)
+      previous_sessions_.push_back(std::move(session_));
     session_.reset();
-    delete_handle(); // of a session that has ended
   }
   // reset the stats
   {
@@ -42,7 +62,13 @@ Ping::SessionPtr Ping::start_session(std::error_code &ec) {
     // under the same lock as the other callbacks, so that stop() waits for it, or keeps
     // it from being called
     std::lock_guard<std::recursive_mutex> lock(session->mutex);
-    if (on_session_start && session->owner)
+    bool stopped = session->owner == nullptr;
+    {
+      // by a stop() that came before there was a session
+      std::lock_guard<std::mutex> slk(state_mutex_);
+      stopped = stopped || stop_requested_;
+    }
+    if (on_session_start && !stopped)
       on_session_start();
   }
 
@@ -82,8 +108,6 @@ bool Ping::run_sync(std::error_code &ec) {
     std::unique_lock<std::mutex> slk(state_mutex_);
     // (another task can have stopped it, and have started the next one)
     state_cv_.wait(slk, [&] { return !session_active_ || session_ != session; });
-    if (!session_active_)
-      delete_handle();
   }
   // a callback that has stopped it may still be running
   std::lock_guard<std::recursive_mutex> lock(session->mutex);
@@ -105,12 +129,7 @@ void Ping::stop() {
   // the destructor must not return while on_end is running.
   std::lock_guard<std::recursive_mutex> lock(session->mutex);
   if (session->ended || !session->owner) {
-    // it has ended by itself, or was stopped. If this is called from on_end it is the
-    // active one until that returns
-    std::lock_guard<std::mutex> slk(state_mutex_);
-    if (!session_active_)
-      delete_handle();
-    return;
+    return; // it has ended by itself, or was stopped. (This may be called from on_end)
   }
   // from here on its callbacks do nothing
   session->owner = nullptr;
@@ -468,6 +487,7 @@ void Ping::handle_end() {
   // on_ping_end() has: a run_sync() or a destructor that waits for it may go on then,
   // and this runs in the esp_ping task.
   std::lock_guard<std::mutex> slk(state_mutex_);
+  delete_handle();
   session_active_ = false;
   state_cv_.notify_all();
 }
