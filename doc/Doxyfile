@@ -190,6 +190,8 @@ EXAMPLE_PATH = \
   $(PROJECT_PATH)/components/qmi8658/example/main/qmi8658_example.cpp \
   $(PROJECT_PATH)/components/qwiicnes/example/main/qwiicnes_example.cpp \
   $(PROJECT_PATH)/components/remote_debug/example/main/remote_debug_example.cpp \
+  $(PROJECT_PATH)/components/lcars/example/main/lcars_example.cpp \
+  $(PROJECT_PATH)/components/lcars/console_example/main/console_example.cpp \
   $(PROJECT_PATH)/components/render2d/example/main/render2d_example.cpp \
   $(PROJECT_PATH)/components/render2d/instruments_example/main/instruments_example.cpp \
   $(PROJECT_PATH)/components/render2d/widgets_example/main/widgets_example.cpp \
@@ -510,6 +512,7 @@ INPUT = \
   $(PROJECT_PATH)/components/qtpy/include/qtpy.hpp \
   $(PROJECT_PATH)/components/qwiicnes/include/qwiicnes.hpp \
   $(PROJECT_PATH)/components/remote_debug/include/remote_debug.hpp \
+  $(PROJECT_PATH)/components/lcars/include/lcars.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_canvas.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_font.hpp \
