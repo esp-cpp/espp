@@ -16,6 +16,13 @@ provided by the esp-idf is to allow the use of the RMT peripheral with c++
 functions (such as with bound functions, functionals, etc.). It also provides a
 simpler wrapper / interface to the user.
 
+- `transmit()` sends a buffer and waits until it has been sent. Receiving is not
+  supported.
+- `set_encoder()` sets the encoder, which turns the data into pulses.
+- Both can be called from several threads.
+- The timings for WS2812 and SK6805 LEDs are included. To drive LEDs, see the
+  `Neopixel` class, which uses them.
+
 .. ------------------------------- Example -------------------------------------
 
 .. toctree::

@@ -1,5 +1,7 @@
 # LilyGo T5 4.7" (ESP32-S3) E-Paper BSP
 
+[![Badge](https://components.espressif.com/components/espp/lilygo-t5-47/badge.svg)](https://components.espressif.com/components/espp/lilygo-t5-47)
+
 Board Support Package for the [LilyGo T5 4.7 inch ESP32-S3
 e-paper](https://www.lilygo.cc/products/t5-4-7-inch-e-paper-v2-3) board.
 

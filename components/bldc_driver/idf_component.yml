@@ -1,6 +1,6 @@
 ## IDF Component Manager Manifest File
 license: "MIT"
-description: "BLDC Motor Drvier component for ESP-IDF"
+description: "BLDC Motor Driver component for ESP-IDF"
 url: "https://github.com/esp-cpp/espp/tree/main/components/bldc_driver"
 repository: "git://github.com/esp-cpp/espp.git"
 maintainers:

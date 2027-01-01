@@ -72,6 +72,7 @@ install them every boot along with ``configure_position_loop()``.
 .. toctree::
 
    mcp266_example.md
+   mcp266_webapp_example.md
 
 .. ---------------------------- API Reference ----------------------------------
 

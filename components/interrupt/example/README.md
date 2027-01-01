@@ -8,7 +8,7 @@ interrupts for one or more GPIO pins.
 ### Hardware Required
 
 This example is designed to be run on an ESP32 board which has a digital button
-connected to GPIO0 (which is the boot pin and has a button atached on most dev
+connected to GPIO0 (which is the boot pin and has a button attached on most dev
 boards). Additionally, the example assumes an input on GPIO12.
 
 ### Build and Flash

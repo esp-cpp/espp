@@ -1,5 +1,7 @@
 # Telemetry
 
+[![Badge](https://components.espressif.com/components/espp/telemetry/badge.svg)](https://components.espressif.com/components/espp/telemetry)
+
 The `telemetry` component pairs a firmware-side `espp::Telemetry` emitter with a
 self-contained browser **Serial Plotter** web app that reads data and plots it
 efficiently — modeled on

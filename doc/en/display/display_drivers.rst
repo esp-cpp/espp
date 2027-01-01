@@ -30,6 +30,7 @@ API Reference
 .. include-build-file:: inc/gc9a01.inc
 .. include-build-file:: inc/ili9341.inc
 .. include-build-file:: inc/ili9881.inc
+.. include-build-file:: inc/jd9365.inc
 .. include-build-file:: inc/sh8601.inc
 .. include-build-file:: inc/spi_panel_io.inc
 .. include-build-file:: inc/ssd1351.inc

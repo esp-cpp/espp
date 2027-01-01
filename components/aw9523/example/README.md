@@ -12,7 +12,7 @@ chips.
 ### Hardware Required
 
 This example requires a connection (via I2C) to a dev board which has an AW9523.
-To that chip should be attached some digial inputs (such as buttons) as well as
+To that chip should be attached some digital inputs (such as buttons) as well as
 an RGB LED.
 
 ### Build and Flash

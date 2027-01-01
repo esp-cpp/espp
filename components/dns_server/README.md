@@ -1,5 +1,7 @@
 # DNS Server
 
+[![Badge](https://components.espressif.com/components/espp/dns_server/badge.svg)](https://components.espressif.com/components/espp/dns_server)
+
 Simple DNS server component for implementing captive portals on ESP32 devices.
 
 ## Features
@@ -65,3 +67,8 @@ This component is designed to work seamlessly with the `espp::Provisioning` comp
 - Only responds to A record queries (IPv4)
 - Does not support AAAA records (IPv6)
 - Minimal DNS implementation focused on captive portal use case
+
+## Example
+
+The [example](./example) answers every query with one IP address, as a captive
+portal does, and runs on any ESP32.

@@ -1,6 +1,6 @@
 ## IDF Component Manager Manifest File
 license: "MIT"
-description: "TL2528 I2C ADC Expander component for ESP-IDF"
+description: "TLA2528 I2C ADC Expander component for ESP-IDF"
 url: "https://github.com/esp-cpp/espp/tree/main/components/tla2528"
 repository: "git://github.com/esp-cpp/espp.git"
 maintainers:

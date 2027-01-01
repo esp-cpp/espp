@@ -1,5 +1,7 @@
 # WDI (Wheelchair Digital Interface) Component
 
+[![Badge](https://components.espressif.com/components/espp/wdi/badge.svg)](https://components.espressif.com/components/espp/wdi)
+
 `espp::wdi` implements the [Open-Mobility-Hub **Wheelchair HID**
 specification](https://open-mobility-hub.github.io/wheelchair-digital-interface/)
 (v3.2) — a standard bidirectional interface between a powered wheelchair and an

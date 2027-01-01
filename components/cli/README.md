@@ -3,7 +3,7 @@
 [![Badge](https://components.espressif.com/components/espp/cli/badge.svg)](https://components.espressif.com/components/espp/cli)
 
 The `cli.hpp` header provides a convenience include / wrapper around
-`daniele77/cli <https://github.com/daniele77/cli>`_. It also exposes `cli`'s
+[daniele77/cli](https://github.com/daniele77/cli). It also exposes `cli`'s
 include folder, so including `"cli.hpp"` is completely equivalent to including
 `<cli/cli.h>` - but you can additionally include other files from
 `<cli/>`. It also provides a few conveniences:
@@ -38,11 +38,11 @@ The `Cli` and associated `LineInput` classes support:
   *   ctrl+f (move the cursor forward one character)
   *   ctrl+l (clear the screen)
 
-Please see the documentation for the `cli submodule
-<https://github.com/daniele77/cli>`_ if you have any questions about usage
-beyond the examples provided here.
+Please see the documentation for the [cli
+submodule](https://github.com/daniele77/cli) if you have any questions about
+usage beyond the examples provided here.
 
-# Example
+## Example
 
 The [example](./example) shows how to use the `Cli` component to setup and run a
 command line interface (CLI) on the ESP.

@@ -1,5 +1,7 @@
 # Switch 2 Pro Controller (BLE)
 
+[![Badge](https://components.espressif.com/components/espp/switch2_pro/badge.svg)](https://components.espressif.com/components/espp/switch2_pro)
+
 Emulate a **Nintendo Switch 2 Pro Controller over BLE** so a real Switch 2
 console accepts it as a native controller — including waking the console from
 sleep. Built on `espp::BleGattServer` (NimBLE).

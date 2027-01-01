@@ -1,5 +1,7 @@
 # CDR (Common Data Representation)
 
+[![Badge](https://components.espressif.com/components/espp/cdr/badge.svg)](https://components.espressif.com/components/espp/cdr)
+
 Reflection-driven CDR/XCDR serialization for plain C++ structs — no IDL
 compiler, no hand-written read/write call sequences. The compiler generates
 the serialization code from the struct definition itself (the same usability

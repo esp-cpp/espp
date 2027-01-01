@@ -2,7 +2,20 @@ LP5817 RGB LED Driver
 *********************
 
 The `LP5817` RGB LED driver component allows control of 3 LED channels via I2C
-with 8-bit brightness and programmable fade (ramp) timing.
+with 8-bit brightness and programmable fade (ramp) timing. It talks to the chip
+through the `write` and `write_then_read` functions in its `Config`, so it is
+not tied to one I2C driver.
+
+- An 8-bit current and an 8-bit PWM value per channel: `set_dot_current()` (also
+  named `set_brightness()`) and `set_manual_pwm()`, or `set_rgb()` and
+  `set_rgb_pwm()` for all three.
+- A maximum current for all channels, 25.5 mA or 51 mA: `set_max_current()`.
+- Fade times from 50 ms to 8 s: `set_fade_time()` and `set_fade_enable()`.
+- Linear or exponential dimming: `set_exponential_dimming_enable()`.
+- Flags for a power-on reset and a thermal shutdown: `is_por_flag_set()` and
+  `is_tsd_flag_set()`.
+- Settings such as the fade time and the maximum current take effect with
+  `update()`.
 
 .. ------------------------------- Example -------------------------------------
 

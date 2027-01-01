@@ -35,7 +35,7 @@ other devices can connect.
 
 ## WiFi Station (STA)
 
-The WiFi station enables the ESP to scan for and connect to an exising WiFi
+The WiFi station enables the ESP to scan for and connect to an existing WiFi
 access point.
 
 ## Example

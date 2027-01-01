@@ -128,3 +128,8 @@ CONFIG_ETH_ENABLED=y
 CONFIG_ETH_USE_ESP32_EMAC=y
 CONFIG_ETH_PHY_ENABLE_IP101=y
 ```
+
+## Example
+
+The [example](./example) brings up the Ethernet interface with the
+`espp::Esp32EthernetKit` BSP and prints the IP address that it gets.

@@ -47,6 +47,10 @@ Complete **all** of the following steps (in alphabetical order where required):
 - Create the full directory structure above under `components/<name>/`
 - `CMakeLists.txt`: use `idf_component_register(INCLUDE_DIRS "include" SRC_DIRS "src" REQUIRES ...)`
 - `idf_component.yml`: include license, description, url, repository, maintainers, documentation, examples, tags, and dependencies
+- `README.md`: below the title goes the badge of the component registry (`<name>` is the folder's name, as it is). Then say what it is for, its features, a short usage snippet that compiles, and a link to the example:
+  ```
+  [![Badge](https://components.espressif.com/components/espp/<name>/badge.svg)](https://components.espressif.com/components/espp/<name>)
+  ```
 - `example/CMakeLists.txt`: set `EXTRA_COMPONENT_DIRS` to `"../../../components/"` and list required components
 
 ### 2. Documentation — `doc/Doxyfile`

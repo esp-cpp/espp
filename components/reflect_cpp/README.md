@@ -1,5 +1,7 @@
 # reflect_cpp
 
+[![Badge](https://components.espressif.com/components/espp/reflect_cpp/badge.svg)](https://components.espressif.com/components/espp/reflect_cpp)
+
 Vendors [getml/reflect-cpp](https://github.com/getml/reflect-cpp) (pinned to
 `v0.25.0` as a git submodule under `detail/`) so espp components can use
 compile-time reflection over plain aggregate structs — field iteration in

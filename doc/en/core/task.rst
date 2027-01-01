@@ -9,7 +9,7 @@ some additional configuration of stack size, priority, and core affinity for
 FreeRTOS / ESP, as well as providing a callback API which enables interruptible
 sleeps and termination of the task.
 
-It also supports firing off syncrhonous (blocking) and asynchronous
+It also supports firing off synchronous (blocking) and asynchronous
 (non-blocking) functions in separate threads, with the option of configuring the
 core id and other esp-specific paramters.
 

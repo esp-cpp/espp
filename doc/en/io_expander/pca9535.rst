@@ -1,13 +1,22 @@
 PCA9535 / PCA9555 I/O Expander
 ******************************
 
-The `PCA9535` (and the register-identical `PCA9555`) is a 16-bit I2C GPIO
-expander with two 8-bit ports. Each pin can be configured as an input or an
-output, with optional input polarity inversion. The `PCA9535` additionally
-provides an open-drain interrupt output.
+The PCA9535 and the PCA9555 are 16-bit GPIO expanders with two ports of 8 pins
+each. They share an identical register map, so a single `espp::Pca9535` driver
+covers both parts. It configures inputs, outputs, input polarity inversion, etc.
+via the I2C interface. It talks to the chip through the `write` and
+`read_register` functions in its `Config`, so it is not tied to one I2C driver.
 
-The `espp::Pca9535` component allows the user to read the input pins, drive the
-output pins, and configure per-port direction and polarity over I2C.
+Features:
+
+* `set_direction()` sets the direction of the pins of a port (1 = input, 0 =
+  output), `get_direction()` reads it back.
+* `get_pins()` reads one port, or both as a 16-bit value.
+* `set_pins()` writes all output pins of a port, `get_output()` reads the
+  outputs back.
+* `set_polarity_inversion()` inverts the value of inputs.
+* The direction and the polarity of both ports can be set in `Config`. All pins
+  are inputs by default.
 
 .. ------------------------------- Example -------------------------------------
 

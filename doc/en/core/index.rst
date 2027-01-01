@@ -20,3 +20,4 @@ the command-line interface.
    logger
    monitor
    cli
+   utils

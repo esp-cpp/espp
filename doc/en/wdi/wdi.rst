@@ -62,19 +62,13 @@ semantics — a lost link must drop to a safe, stopped state.
 
 .. toctree::
 
-   ../../../components/wdi/README.md
+   wdi_ble_example
+   wdi_usb_example
+   wdi_ble_central_example
+   wdi_usb_host_example
 
-Examples
-========
-
-- ``components/wdi/ble_example`` — the **device** role over BLE (advertises the
-  WDI service and drives a wheelchair).
-- ``components/wdi/usb_example`` — the **device** role over USB (enumerates as a
-  WDI HID device).
-- ``components/wdi/ble_central_example`` — the **host** role over BLE (scans for
-  and connects to a WDI peripheral).
-- ``components/wdi/usb_host_example`` — the **host** role over USB (enumerates a
-  WDI HID device from the host side).
+The first two are the **device** role (the accessory), over BLE and over USB, and the
+other two the **host** role (the wheelchair).
 
 .. ---------------------------- API Reference ----------------------------------
 

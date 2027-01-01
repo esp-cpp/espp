@@ -1,7 +1,7 @@
 WiFi Station (STA)
 ******************
 
-The WiFi station enables the ESP to scan for and connect to an exising WiFi
+The WiFi station enables the ESP to scan for and connect to an existing WiFi
 access point.
 
 There is an associated menu class `espp::WifiStaMenu` which provides methods to
