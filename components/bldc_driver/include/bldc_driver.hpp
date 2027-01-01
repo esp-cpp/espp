@@ -4,12 +4,15 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <functional>
+#include <mutex>
 
 #include "driver/gpio.h"
 #include "driver/mcpwm_prelude.h"
 #include "esp_idf_version.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #ifndef ESP_IDF_VERSION_VAL
 #define ESP_IDF_VERSION_VAL(major, minor, patch) (((major) << 16) | ((minor) << 8) | (patch))
 #endif
@@ -115,6 +118,7 @@ public:
     }
     if (timer_)
       mcpwm_del_timer(timer_);
+    used_groups_ &= ~(1U << group_id_);
   }
 
   /**
@@ -123,6 +127,7 @@ public:
    *        that were set last.
    */
   void enable() {
+    std::lock_guard<std::recursive_mutex> lock(enable_mutex_);
     if (enabled_) {
       return;
     }
@@ -150,30 +155,38 @@ public:
    * @details With the high side and the low side of each phase off, no current
    *          is driven through the motor and it coasts. It is not braked.
    * @note This blocks for a little more than one PWM period (60 us), after which
-   *       the gates are low.
+   *       the gates are low. For that time no other task runs on this core. It also
+   *       waits while another task is in enable(), disable() or
+   *       register_pwm_sample_callback(). Not for interrupts.
    */
   void disable() {
+    std::lock_guard<std::recursive_mutex> lock(enable_mutex_);
     if (!enabled_) {
       return;
     }
     if (gpio_en_ >= 0) {
       gpio_set_level((gpio_num_t)gpio_en_, 0);
     }
+    // No other task may take the core before the gates are low for good: until then
+    // they can be as they were at any moment of the period, such as one side fully on
+    vTaskSuspendAll();
     // Stopping the timer is not enough: the gates would stay as they are at that
     // moment, and always with one side of each phase on
-    force_gates_low();
-    logger_.info("Disabling");
+    auto err = force_gates_low();
     mcpwm_timer_start_stop(timer_, MCPWM_TIMER_STOP_FULL);
-    // It stops within a period, in which a new one may have begun. (This does not use
-    // esp_rom_delay_us(): that counts cycles of the core, and so can end too early if
-    // the task moves to the other core.)
+    // It stops within a period, in which a new one may have begun
     static constexpr auto PERIOD = std::chrono::microseconds(1000000 / FREQUENCY_HZ);
     const auto end = std::chrono::steady_clock::now() + PERIOD + std::chrono::microseconds(10);
     while (std::chrono::steady_clock::now() < end) {
     }
-    force_gates_low(); // and this stays
+    err = force_gates_low(); // and this stays
+    xTaskResumeAll();
     mcpwm_timer_disable(timer_);
     enabled_ = false;
+    if (err != ESP_OK) {
+      logger_.error("Failed to force the gates low: {}", esp_err_to_name(err));
+    }
+    logger_.info("Disabled");
   }
 
   /**
@@ -235,7 +248,9 @@ public:
     }
     // the ESP-IDF MCPWM API requires the timer to be in the init (disabled)
     // state to register event callbacks, so disable it if necessary and
-    // re-enable afterwards.
+    // re-enable afterwards. (A disable() of another task waits for that, and so is not
+    // undone by it.)
+    std::lock_guard<std::recursive_mutex> lock(enable_mutex_);
     bool was_enabled = enabled_;
     if (was_enabled) {
       disable();
@@ -371,7 +386,9 @@ public:
   }
 
 protected:
-  static int GROUP_ID;
+  // The groups of the MCPWM peripheral that other objects of this class have: each one
+  // needs all operators of a group
+  static std::atomic<uint32_t> used_groups_;
 
   // ISR trampoline for the MCPWM timer "full" (TEP) event. Runs in interrupt
   // context and forwards to the user-registered PWM sample callback (if any).
@@ -379,12 +396,14 @@ protected:
   static bool on_timer_full(mcpwm_timer_handle_t, const mcpwm_timer_event_data_t *, void *user_ctx);
 
   void init(const Config &config) {
-#if defined(SOC_MCPWM_GROUPS)
-    if (GROUP_ID >= SOC_MCPWM_GROUPS) {
-      GROUP_ID = 0;
-      logger_.error("Exceeded max number of MCPWM groups ({}), resetting to 0", SOC_MCPWM_GROUPS);
-    }
-#endif
+    // take the first free group. If there is none, creating the timer fails
+    uint32_t used = used_groups_;
+    do {
+      group_id_ = 0;
+      while (used & (1U << group_id_)) {
+        group_id_++;
+      }
+    } while (!used_groups_.compare_exchange_weak(used, used | (1U << group_id_)));
     configure_enable_gpio();
     configure_timer(config.intr_priority);
     configure_operators();
@@ -392,8 +411,7 @@ protected:
     configure_comparators();
     configure_generators();
     configure_soft_faults();
-    force_gates_low(); // until enable()
-    GROUP_ID++;
+    ESP_ERROR_CHECK(force_gates_low()); // until enable()
     enable();
   }
 
@@ -411,10 +429,10 @@ protected:
   }
 
   void configure_timer(int intr_priority) {
-    logger_.info("Create MCPWM timer, group: {}", GROUP_ID);
+    logger_.info("Create MCPWM timer, group: {}", group_id_);
     mcpwm_timer_config_t timer_config;
     memset(&timer_config, 0, sizeof(timer_config));
-    timer_config.group_id = GROUP_ID;
+    timer_config.group_id = group_id_;
     timer_config.clk_src = MCPWM_TIMER_CLK_SRC_DEFAULT;
     timer_config.resolution_hz = TIMER_RESOLUTION_HZ;
     timer_config.count_mode = MCPWM_TIMER_COUNT_MODE_UP_DOWN;
@@ -438,10 +456,10 @@ protected:
   }
 
   void configure_operators() {
-    logger_.info("Create MCPWM operator, group: {}", GROUP_ID);
+    logger_.info("Create MCPWM operator, group: {}", group_id_);
     mcpwm_operator_config_t operator_config;
     memset(&operator_config, 0, sizeof(operator_config));
-    operator_config.group_id = GROUP_ID;
+    operator_config.group_id = group_id_;
     for (int i = 0; i < 3; i++) {
       ESP_ERROR_CHECK(mcpwm_new_operator(&operator_config, &operators_[i]));
     }
@@ -456,11 +474,11 @@ protected:
     if (gpio_fault_ < 0) {
       return;
     }
-    logger_.info("Create fault detector, group: {}", GROUP_ID);
+    logger_.info("Create fault detector, group: {}", group_id_);
     mcpwm_gpio_fault_config_t gpio_fault_config{};
     memset(&gpio_fault_config, 0, sizeof(gpio_fault_config));
     gpio_fault_config.gpio_num = (gpio_num_t)gpio_fault_;
-    gpio_fault_config.group_id = GROUP_ID;
+    gpio_fault_config.group_id = group_id_;
     gpio_fault_config.flags.active_level = 1; // high level means fault, refer to TMC6300 datasheet
 #if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)
     gpio_fault_config.flags.pull_down = true;    // internally pull down
@@ -490,9 +508,9 @@ protected:
 
   // The faults with which force_gates_low() works, one for each phase.
   //
-  // They are cycle by cycle (CBC) as the one of the fault pin, and not one-shot (OST):
-  // when ESP-IDF clears a one-shot fault it leaves the bit for that set, and then the
-  // chip does not react to a CBC fault of the same operator any more.
+  // They last until the next period (cycle by cycle, CBC), as the one of the fault pin,
+  // and are not one-shot faults (OST). ESP-IDF leaves a bit set after it has cleared a
+  // one-shot fault, and then the chip ignores the CBC faults of the same operator.
   void configure_soft_faults() {
     for (size_t i = 0; i < operators_.size(); i++) {
       mcpwm_soft_fault_config_t fault_config;
@@ -511,13 +529,16 @@ protected:
   // Force both gates of each phase low, behind the dead time stage which makes the low
   // side the opposite of the high side. This lasts until the timer begins a new period:
   // for good if it does not run.
-  void force_gates_low() {
+  // (This does not log, as no other task can run while disable() calls it.)
+  esp_err_t force_gates_low() {
+    esp_err_t result = ESP_OK;
     for (auto &fault : soft_faults_) {
       auto err = mcpwm_soft_fault_activate(fault);
       if (err != ESP_OK) {
-        logger_.error("Failed to force the gates low: {}", esp_err_to_name(err));
+        result = err;
       }
     }
+    return result;
   }
 
   void configure_comparators() {
@@ -616,6 +637,8 @@ protected:
   std::atomic<float> power_supply_voltage_;
   std::atomic<float> limit_voltage_;
   uint64_t dead_zone_ns_;
+  int group_id_{0};
+  std::recursive_mutex enable_mutex_; // held while the driver is enabled or disabled
   std::atomic<bool> enabled_{false};
   mcpwm_timer_handle_t timer_{nullptr};
   std::array<mcpwm_oper_handle_t, 3> operators_{};

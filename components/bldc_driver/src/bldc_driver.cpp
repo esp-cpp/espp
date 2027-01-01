@@ -2,7 +2,7 @@
 
 #include "esp_attr.h"
 
-int espp::BldcDriver::GROUP_ID = 0;
+std::atomic<uint32_t> espp::BldcDriver::used_groups_{0};
 
 bool IRAM_ATTR espp::BldcDriver::on_timer_full(mcpwm_timer_handle_t,
                                                const mcpwm_timer_event_data_t *, void *user_ctx) {
