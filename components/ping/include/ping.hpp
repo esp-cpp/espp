@@ -62,10 +62,10 @@ public:
    */
   struct Callbacks {
     session_start_cb_t
-        on_session_start;    ///< Called right before the first probe is sent (optional).
-    reply_cb_t on_reply;     ///< Called for each successful reply.
-    timeout_cb_t on_timeout; ///< Called when a probe times out. One call per timed out probe.
-    end_cb_t on_end;         ///< Called at session end with summary statistics.
+        on_session_start{};    ///< Called right before the first probe is sent (optional).
+    reply_cb_t on_reply{};     ///< Called for each successful reply.
+    timeout_cb_t on_timeout{}; ///< Called when a probe times out. One call per timed out probe.
+    end_cb_t on_end{};         ///< Called at session end with summary statistics.
   };
 
   /**
@@ -73,7 +73,7 @@ public:
    */
   struct SessionConfig {
     std::string target_host;      ///< Hostname or dotted-quad IPv4 address
-    size_t task_stack_size{4096}; ///< Stack size for the ping task
+    size_t task_stack_size{6144}; ///< Stack size for the ping task, which runs the callbacks
     uint32_t count{5};            ///< Number of echo requests to send (0 = until stop() is called)
     uint32_t interval_ms{1000};   ///< Interval between requests in milliseconds
     uint32_t timeout_ms{1000};    ///< Per-request timeout in milliseconds
@@ -144,7 +144,10 @@ public:
    *          last request, or for the interval after it. If the session was
    *          started, on_end is called from here. If another callback is running,
    *          it waits for its end. After that none is called any more. It can also
-   *          be called from a callback.
+   *          be called from a callback. While this waits no session can be started,
+   *          also not by that callback: run() fails with operation_canceled. If it is
+   *          called while run() looks for the host, is_running() stays true until that
+   *          is done.
    * @note Do not hold a lock that one of the callbacks takes, for example the one
    *       of a display, while calling this: they would wait for each other. So
    *       would the callbacks of two Ping objects that stop each other.
@@ -316,6 +319,7 @@ private:
   void handle_end();
 
   SessionPtr start_session(std::error_code &ec);
+  void stop_session();
   SessionPtr create_session(std::error_code &ec);
   void delete_handle();
   void finish_stats();
@@ -334,8 +338,9 @@ private:
   mutable std::mutex state_mutex_; ///< never held while a callback is called
   std::condition_variable state_cv_;
   bool session_active_{false};
-  bool stop_requested_{false};                ///< while there is no session_ yet
-  SessionPtr session_;                        ///< the active one, or the last one
+  bool stop_requested_{false}; ///< while there is no session_ yet
+  int stopping_{0};            ///< calls of stop() that wait: no session can start then
+  SessionPtr session_;         ///< the active one, or the last one
   std::vector<SessionPtr> previous_sessions_; ///< those before it whose tasks still exist
   /// What esp_ping gets of it. Once it is started on_ping_end() deletes it, and this is empty.
   std::unique_ptr<SessionPtr> session_argument_;

@@ -429,6 +429,46 @@ TEST_CASE("the destructor waits for a callback of the session before the last on
   CHECK(all_tasks_gone());
 }
 
+TEST_CASE("a callback cannot go on with the next session behind a stop() or the destructor") {
+  for (int i = 0; i < 200; i++) {
+    std::atomic<int> sessions{1}, calls_after{0};
+    std::atomic<bool> gone{false};
+    Ping *self = nullptr;
+    auto ping = std::make_unique<Ping>(
+        Ping::Config{.session = session_of(0, 1),
+                     .callbacks = {.on_reply = [&](uint32_t, uint32_t, uint32_t, uint32_t) {
+                       if (gone) {
+                         calls_after++;
+                         return;
+                       }
+                       self->stop();
+                       std::this_thread::sleep_for(std::chrono::microseconds(50));
+                       std::error_code ec;
+                       if (self->run_async(ec))
+                         sessions++;
+                     }}});
+    self = ping.get();
+    std::error_code ec;
+    CHECK(ping->run_async(ec));
+    CHECK(comes_true([&] { return sessions > 2; }));
+    std::this_thread::sleep_for(std::chrono::microseconds(i * 7));
+    if (i % 2) {
+      ping.reset();
+    } else {
+      ping->stop();
+    }
+    gone = true;
+    std::this_thread::sleep_for(3ms);
+    CHECK(calls_after == 0);
+    if (ping) {
+      // (one that was being created meanwhile is given up)
+      CHECK(comes_true([&] { return !ping->is_running(); }));
+      CHECK(ping->run(session_of(1), ec)); // it can be used again
+    }
+  }
+  CHECK(all_tasks_gone());
+}
+
 TEST_CASE("run() waits for its own session, and not for the next one") {
   Ping ping({.session = session_of(0, 5)});
   std::atomic<bool> returned{false};

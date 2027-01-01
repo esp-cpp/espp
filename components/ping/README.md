@@ -51,6 +51,8 @@ if (!ping.run(ec)) {
 The callbacks run in the task of the ping session. They can use the object, and
 also stop the session. With a `count` of 0 it goes on until `stop()` is called,
 which ends it at once: `on_end` is called from there, and no callback after it.
+A callback that prints needs about 4 KB of stack, and more for other things: see
+`task_stack_size`.
 
 ## Example
 

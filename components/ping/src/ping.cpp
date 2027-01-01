@@ -8,6 +8,11 @@ Ping::Ping(const Config &config)
 }
 
 Ping::~Ping() {
+  {
+    // for good: no callback may start a session any more
+    std::lock_guard<std::mutex> slk(state_mutex_);
+    stopping_++;
+  }
   stop();
   // a callback that has stopped its session may still be running, also if another
   // session was started since
@@ -30,6 +35,10 @@ Ping::SessionPtr Ping::start_session(std::error_code &ec) {
     std::lock_guard<std::mutex> slk(state_mutex_);
     if (session_active_) {
       ec = std::make_error_code(std::errc::device_or_resource_busy);
+      return nullptr;
+    }
+    if (stopping_ > 0) {
+      ec = std::make_error_code(std::errc::operation_canceled);
       return nullptr;
     }
     session_active_ = true;
@@ -116,6 +125,18 @@ bool Ping::run_sync(std::error_code &ec) {
 }
 
 void Ping::stop() {
+  {
+    // A callback that this waits for may have stopped its session, and be about to start
+    // the next one. That must not happen behind the back of this
+    std::lock_guard<std::mutex> slk(state_mutex_);
+    stopping_++;
+  }
+  stop_session();
+  std::lock_guard<std::mutex> slk(state_mutex_);
+  stopping_--;
+}
+
+void Ping::stop_session() {
   SessionPtr session;
   {
     std::lock_guard<std::mutex> slk(state_mutex_);
