@@ -98,7 +98,8 @@ public:
   explicit Ping(const Config &config);
 
   /**
-   * @brief Destructor cleans up any active session.
+   * @brief Destructor, which stops an active session: see stop(), also for what
+   *        it waits for. It must not run in a callback.
    */
   ~Ping();
 
@@ -144,6 +145,8 @@ public:
    *          started, on_end is called from here. If another callback is running,
    *          it waits for its end. After that none is called any more. It can also
    *          be called from a callback.
+   * @note Do not hold a lock that one of the callbacks takes, for example the one
+   *       of a display, while calling this: they would wait for each other.
    */
   void stop();
 
@@ -296,9 +299,10 @@ private:
   // stopped, and this object too, by a timeout and an interval. So it does not get
   // `this`, but something that knows whether it still counts.
   struct Session {
-    std::recursive_mutex mutex; ///< held while a callback runs, which may call stop()
-    Ping *owner{nullptr};       ///< or none, once the session was stopped
-    bool ended{false};          ///< by itself: on_end was called for it, or is being called
+    std::recursive_mutex
+        mutex;            ///< held while a callback runs, which may call stop(), and by stop()
+    Ping *owner{nullptr}; ///< or none, once the session was stopped
+    bool ended{false};    ///< by itself: on_end was called for it, or is being called
   };
   using SessionPtr = std::shared_ptr<Session>;
 
@@ -310,6 +314,7 @@ private:
   void handle_timeout(void *h);
   void handle_end();
 
+  SessionPtr start_session(std::error_code &ec);
   SessionPtr create_session(std::error_code &ec);
   void delete_handle();
   void finish_stats();
@@ -329,7 +334,7 @@ private:
   std::condition_variable state_cv_;
   bool session_active_{false};
   bool stop_requested_{false}; ///< while there is no session_ yet
-  SessionPtr session_;         ///< the active one
+  SessionPtr session_;         ///< the active one, or the last one
   /// What esp_ping gets of it. Once it is started on_ping_end() deletes it, and this is empty.
   std::unique_ptr<SessionPtr> session_argument_;
   esp_ping_handle_t handle_{nullptr};

@@ -11,15 +11,18 @@ Ping::~Ping() { stop(); }
 
 bool Ping::run(std::error_code &ec) { return run_sync(ec); }
 
-bool Ping::run_async(std::error_code &ec) {
+bool Ping::run_async(std::error_code &ec) { return start_session(ec) != nullptr; }
+
+Ping::SessionPtr Ping::start_session(std::error_code &ec) {
   {
     std::lock_guard<std::mutex> slk(state_mutex_);
     if (session_active_) {
       ec = std::make_error_code(std::errc::device_or_resource_busy);
-      return false;
+      return nullptr;
     }
     session_active_ = true;
     stop_requested_ = false;
+    session_.reset();
     delete_handle(); // of a session that has ended
   }
   // reset the stats
@@ -41,10 +44,10 @@ bool Ping::run_async(std::error_code &ec) {
   }
 
   std::lock_guard<std::mutex> slk(state_mutex_);
-  if (session && session_ != session) {
+  if (session && (session_ != session || !session_argument_)) {
     // the callback, or another task, has stopped it
     ec = std::make_error_code(std::errc::operation_canceled);
-    return false;
+    return nullptr;
   }
   if (session && stop_requested_) {
     ec = std::make_error_code(std::errc::operation_canceled);
@@ -54,7 +57,7 @@ bool Ping::run_async(std::error_code &ec) {
       // it belongs to the task of the session now: see on_ping_end()
       [[maybe_unused]] auto argument = session_argument_.release();
       ec.clear();
-      return true;
+      return session;
     }
     logger_.error("esp_ping_start failed: {}", (int)err);
     ec = std::make_error_code(std::errc::io_error);
@@ -64,15 +67,22 @@ bool Ping::run_async(std::error_code &ec) {
   delete_handle();
   session_active_ = false;
   state_cv_.notify_all();
-  return false;
+  return nullptr;
 }
 
 bool Ping::run_sync(std::error_code &ec) {
-  if (!run_async(ec))
+  const SessionPtr session = start_session(ec);
+  if (!session)
     return false;
-  std::unique_lock<std::mutex> slk(state_mutex_);
-  state_cv_.wait(slk, [&] { return !session_active_; });
-  delete_handle();
+  {
+    std::unique_lock<std::mutex> slk(state_mutex_);
+    // (another task can have stopped it, and have started the next one)
+    state_cv_.wait(slk, [&] { return !session_active_ || session_ != session; });
+    if (!session_active_)
+      delete_handle();
+  }
+  // a callback that has stopped it may still be running
+  std::lock_guard<std::recursive_mutex> lock(session->mutex);
   ec.clear();
   return true;
 }
@@ -83,30 +93,26 @@ void Ping::stop() {
     std::lock_guard<std::mutex> slk(state_mutex_);
     session = session_;
     stop_requested_ = true; // for one that is being created
-    if (!session && !session_active_)
-      delete_handle(); // of a session that has ended
   }
   if (!session)
     return;
-  bool has_ended = false;
-  {
-    // from here on its callbacks do nothing. This waits for one that runs, unless it
-    // is the one that calls this
-    std::lock_guard<std::recursive_mutex> lock(session->mutex);
-    has_ended = session->ended;
-    if (!has_ended)
-      session->owner = nullptr;
+  // This waits for a callback that runs, and for another stop(), unless it is called
+  // from there. It is held until the end, so that the next one waits for this one:
+  // the destructor must not return while on_end is running.
+  std::lock_guard<std::recursive_mutex> lock(session->mutex);
+  if (session->ended || !session->owner) {
+    // it has ended by itself, or was stopped. If this is called from on_end it is the
+    // active one until that returns
+    std::lock_guard<std::mutex> slk(state_mutex_);
+    if (!session_active_)
+      delete_handle();
+    return;
   }
+  // from here on its callbacks do nothing
+  session->owner = nullptr;
   bool was_started = false;
   {
     std::lock_guard<std::mutex> slk(state_mutex_);
-    if (has_ended || session_ != session) {
-      // it has ended by itself meanwhile, or this is called from its on_end, or another
-      // task stops it too
-      if (!session_active_)
-        delete_handle();
-      return;
-    }
     was_started = !session_argument_;
     if (was_started) {
       // its task ends after the current request and the interval. It calls
@@ -114,7 +120,6 @@ void Ping::stop() {
       esp_ping_stop(handle_);
     }
     session_argument_.reset();
-    session_.reset();
     delete_handle();
   }
   if (was_started) {
@@ -223,6 +228,11 @@ std::unique_ptr<cli::Menu> Ping::Menu::get(std::string_view name, std::string_vi
       [this](std::ostream &out, const std::string &host) {
         std::error_code ec;
         ping_.get().set_target_host(host);
+        if (ping_.get().get_count() == 0) {
+          // this waits for the end, so that nobody could enter a command to stop it
+          out << "The count is 0, which has no end. Set another one first.\n";
+          return;
+        }
         bool ok = ping_.get().run_sync(ec);
         if (!ok || ec) {
           out << "Ping failed\n";
@@ -447,11 +457,10 @@ void Ping::handle_end() {
   }
   if (on_end)
     on_end(get_stats());
-  // IMPORTANT: do NOT touch any member after this. It runs in the esp_ping task, and a
-  // run_sync() that waits may destroy this object as soon as it has the lock. That is
-  // also why it is notified while the lock is held.
+  // IMPORTANT: do NOT touch any member once the lock of the session is gone, which
+  // on_ping_end() has: a run_sync() or a destructor that waits for it may go on then,
+  // and this runs in the esp_ping task.
   std::lock_guard<std::mutex> slk(state_mutex_);
-  session_.reset();
   session_active_ = false;
   state_cv_.notify_all();
 }

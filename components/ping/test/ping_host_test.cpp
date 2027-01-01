@@ -300,6 +300,59 @@ TEST_CASE("the callbacks can use the object, and stop it") {
   CHECK(all_tasks_gone());
 }
 
+TEST_CASE("nobody goes on while a callback that stops the session is running") {
+  std::atomic<bool> in_end{false}, in_reply{false};
+  Ping *self = nullptr;
+  Ping::Config config{.session = session_of(0, 5)};
+  config.callbacks.on_reply = [&](uint32_t, uint32_t, uint32_t, uint32_t) {
+    in_reply = true;
+    self->stop();
+    std::this_thread::sleep_for(30ms);
+    in_reply = false;
+  };
+  config.callbacks.on_end = [&](const Ping::Stats &) {
+    in_end = true;
+    std::this_thread::sleep_for(30ms);
+    in_end = false;
+  };
+  auto ping = std::make_unique<Ping>(config);
+  self = ping.get();
+  std::error_code ec;
+  SUBCASE("run()") { CHECK(ping->run(ec)); }
+  SUBCASE("stop()") {
+    CHECK(ping->run_async(ec));
+    CHECK(comes_true([&] { return in_end == true; }));
+    ping->stop();
+  }
+  SUBCASE("the destructor") {
+    CHECK(ping->run_async(ec));
+    CHECK(comes_true([&] { return in_end == true; }));
+    ping.reset();
+  }
+  CHECK(!in_end);
+  CHECK(!in_reply);
+  CHECK(all_tasks_gone());
+}
+
+TEST_CASE("run() waits for its own session, and not for the next one") {
+  Ping ping({.session = session_of(0, 5)});
+  std::atomic<bool> returned{false};
+  std::thread other([&] {
+    std::error_code ec;
+    CHECK(ping.run(ec));
+    returned = true;
+  });
+  CHECK(comes_true([&] { return ping.get_stats().received > 0; }));
+  ping.stop();
+  std::error_code ec;
+  CHECK(ping.run_async(ec));
+  CHECK(comes_true([&] { return returned == true; }));
+  CHECK(ping.is_running());
+  ping.stop();
+  other.join();
+  CHECK(all_tasks_gone());
+}
+
 TEST_CASE("a host that there is not is an error") {
   Ping ping({.session = {.target_host = ""}});
   std::error_code ec;
