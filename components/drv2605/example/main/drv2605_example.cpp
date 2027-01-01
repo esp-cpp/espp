@@ -73,15 +73,19 @@ extern "C" void app_main(void) {
 
     // do the calibration for the LRA motor
     Driver::LraCalibrationSettings lra_calibration_settings{};
-    lra_calibration_settings.rated_voltage = 255;
-    lra_calibration_settings.overdrive_clamp = 255;
+    // These have to fit your motor (see Driver::BaseCalibrationSettings). They are for
+    // about 1 V RMS, with peaks up to 1.5 V.
+    lra_calibration_settings.rated_voltage = 40;
+    lra_calibration_settings.overdrive_clamp = 68;
     lra_calibration_settings.drive_time = Driver::lra_freq_to_drive_time(200.0f);
     Driver::CalibratedData calibrated_data;
     if (!drv2605.calibrate(lra_calibration_settings, calibrated_data, ec)) {
+      // e.g. if the voltages do not fit the motor. The waveforms can be played anyway,
+      // with the values for the calibration that the chip has from before
       logger.error("calibration failed: {}", ec.message());
-      return;
+    } else {
+      logger.info("calibration complete: {}", calibrated_data);
     }
-    logger.info("calibration complete: {}", calibrated_data);
 
     // make the task which will cycle through all the waveforms
     auto task_fn = [&drv2605](std::mutex &m, std::condition_variable &cv) {

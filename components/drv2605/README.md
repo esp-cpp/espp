@@ -73,7 +73,9 @@ haptics.start(ec);
 
 `start()` does not wait for the end of the sequence. `calibrate()` moves the
 motor and waits until the chip is done, for up to 1.2 seconds. It returns false
-if the result did not converge. `Waveform` has names for some of the waveforms only;
+if the result did not converge, which happens if the voltages in the settings do
+not fit the motor or the supply. The comment of `BaseCalibrationSettings` says how
+to get them from the ratings of a motor. `Waveform` has names for some of the waveforms only;
 cast a number from 1 to 123 to it for the others.
 
 ## Example

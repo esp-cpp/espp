@@ -116,6 +116,13 @@ public:
 
   /**
    * @brief Calibration Routine Settings structure for the DRV2605.
+   * @details The two voltages have to fit the motor, and the supply of the chip: with
+   *          ones that the motor cannot reach the calibration fails. From the data
+   *          sheet, for an LRA with the resonance frequency f in Hz and a sample_time
+   *          of 3:
+   *            - rated_voltage = V_rms * sqrt(1 - 0.0015 * f) / 0.02071
+   *            - overdrive_clamp = V_peak / 0.02196
+   *          and for an ERM rated_voltage = V / 0.02133.
    */
   struct BaseCalibrationSettings {
     uint8_t fb_brake_factor : 3 = 2; /**< Feedback brake factor, 0-7. */
@@ -388,7 +395,8 @@ public:
    *       up to 1.2 seconds (see BaseCalibrationSettings::auto_cal_time).
    * @param cal_conf The calibration settings to use.
    * @param cal_data_out The structure to store the calibration data.
-   * @param ec Error code to set if there is an error.
+   * @param ec Error code to set if there is an error. It is
+   *         std::errc::result_out_of_range if the calibration did not converge.
    * @return true if the calibration was successful, false if there was an
    *         error.
    */
@@ -417,7 +425,8 @@ public:
    *       up to 1.2 seconds (see BaseCalibrationSettings::auto_cal_time).
    * @param cal_conf The calibration settings to use.
    * @param cal_data_out The structure to store the calibration data.
-   * @param ec Error code to set if there is an error.
+   * @param ec Error code to set if there is an error. It is
+   *         std::errc::result_out_of_range if the calibration did not converge.
    * @return true if the calibration was successful, false if there was an
    *         error.
    */
@@ -702,7 +711,7 @@ protected:
     static constexpr uint8_t DIAG_RESULT_BIT_MASK = 0x08; // bit 3
     if (status & DIAG_RESULT_BIT_MASK) {
       logger_.error("Calibration failed, the result did not converge (STATUS = {:#04x})", status);
-      ec = std::make_error_code(std::errc::operation_not_permitted);
+      ec = std::make_error_code(std::errc::result_out_of_range);
       return false;
     }
     logger_.info("Calibration completed successfully");

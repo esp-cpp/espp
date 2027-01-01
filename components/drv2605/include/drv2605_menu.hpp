@@ -49,7 +49,19 @@ public:
           }
           calibrate(out, lra_freq);
         },
-        "Calibrate the LRA with the specified frequency in Hz.");
+        "Calibrate the LRA with the specified frequency in Hz, for about 1 V RMS.");
+    menu->Insert(
+        "calibrate", {"LRA frequency (Hz)", "rated voltage (0-255)", "overdrive clamp (0-255)"},
+        [this](std::ostream &out, float lra_freq, uint8_t rated_voltage,
+               uint8_t overdrive_clamp) -> void {
+          if (lra_freq <= 0) {
+            out << "Invalid frequency. Must be greater than 0.\n";
+            return;
+          }
+          calibrate(out, lra_freq, rated_voltage, overdrive_clamp);
+        },
+        "Calibrate the LRA with the specified frequency in Hz and the values of the registers for "
+        "the voltages.");
 
     // set the mode
     menu->Insert(
@@ -149,17 +161,24 @@ public:
   /// @brief Calibrate the LRA with the specified frequency.
   /// @param out The output stream to write messages to.
   /// @param lra_freq The frequency to calibrate the LRA at, in Hz.
-  /// @note This will set the rated voltage to 255 and the overdrive clamp to 255.
-  void calibrate(std::ostream &out, float lra_freq) {
+  /// @param rated_voltage The rated voltage. The default is for about 1 V RMS.
+  /// @param overdrive_clamp The overdrive clamp. The default is for a peak of 1.5 V.
+  /// @see Drv2605::BaseCalibrationSettings for the values of the two voltages.
+  void calibrate(std::ostream &out, float lra_freq, uint8_t rated_voltage = 40,
+                 uint8_t overdrive_clamp = 68) {
     for (auto &driver : drivers_) {
       std::error_code ec;
       Driver::LraCalibrationSettings lra_calibration_settings{};
-      lra_calibration_settings.rated_voltage = 255;
-      lra_calibration_settings.overdrive_clamp = 255;
+      lra_calibration_settings.rated_voltage = rated_voltage;
+      lra_calibration_settings.overdrive_clamp = overdrive_clamp;
       lra_calibration_settings.drive_time = Driver::lra_freq_to_drive_time(lra_freq);
       Driver::CalibratedData calibrated_data;
       if (!driver->calibrate(lra_calibration_settings, calibrated_data, ec)) {
-        out << "Error calibrating LRA: " << ec.message() << "\n";
+        out << "Error calibrating LRA: "
+            << (ec == std::errc::result_out_of_range
+                    ? "no result with these voltages and this frequency"
+                    : ec.message())
+            << "\n";
       } else {
         out << "LRA calibrated successfully.\n";
       }

@@ -111,7 +111,7 @@ TEST_CASE("one that does not converge is an error") {
   REQUIRE(driver.set_mode(Driver::Mode::REALTIME, ec));
   Driver::CalibratedData result{};
   CHECK_FALSE(driver.calibrate(lra_settings(), result, ec));
-  CHECK(ec);
+  CHECK(ec == std::errc::result_out_of_range);
   CHECK(chip.calibrations == 1);
   CHECK(int(result.a_cal_bemf) == 0); // not touched
   CHECK(chip.mode() == REALTIME);
