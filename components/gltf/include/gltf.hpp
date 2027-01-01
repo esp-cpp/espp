@@ -95,8 +95,11 @@ using PictureFunction = std::function<bool(std::span<const uint8_t> file,
  * materials, and makes render3d::Mesh and render3d::Material of them. Those look at what the model
  * holds, so it has to stay where it is as long as they are used. The file is not needed any more.
  *
- * What render3d can do is what counts, so a texture becomes one of a power of two pixels each way,
- * and what is less than half opaque is left out of it. There are no skins and animations.
+ * What render3d can do is what counts, so a texture becomes one of a power of two pixels each way.
+ * What can be seen through has a render3d::Blend::Mix. Where that is only a part of something, such
+ * as the windows of a car, it is a part of its own. But what is only cut out hides what is behind
+ * it, whatever the file says, and is left out where it is less than half opaque. There are no skins
+ * and animations.
  *
  * What it is given can be anything: a damaged file is told as one, and does no harm. Nor does one
  * that there is not enough memory for. It takes 2 to 3 KB of stack.
@@ -115,7 +118,7 @@ public:
     /// quarter of the memory then. (Where fewer do as well, or a palette would not make it smaller,
     /// it has those.) To make it takes some time, and for a moment more memory than the texture has
     /// with 16 bits: 12 KB and 4 bytes for each of its colors, or the new pixels beside the old
-    /// ones.
+    /// ones. A texture that can be seen through in part always has one, of 256 colors also with 16.
     int texture_bits{16};
     float scale{1}; ///< how much larger it is than in the file; below 0 mirrors it, 0 is no size
     bool to_middle{false}; ///< whether to put its middle at its origin, wherever it is in the file
@@ -186,10 +189,13 @@ public:
   /// @return Whether any of it is to be seen.
   bool draw(render3d::Renderer &renderer, const render3d::Frame &frame) const;
 
-  /// @brief Put its shadow into a picture. All of its pieces throw one, and all are as dark.
+  /// @brief Put its shadow into a picture. All of its pieces throw one, which is as dark as they
+  /// are opaque. (Of a picture on one that can be seen through that is its mean: the shadow of
+  /// smoke is a faint one all over it.)
   /// @param renderer The renderer, after its begin().
   /// @param frame Where the model is.
-  /// @param shadow What it falls on, and how dark it is. What is seen from both sides in the file
+  /// @param shadow What it falls on, and how dark that of an opaque piece is. What is seen from
+  /// both sides in the file
   ///        throws one from both as well.
   /// @return Whether any of it is to be seen.
   bool draw_shadow(render3d::Renderer &renderer, const render3d::Frame &frame,
@@ -204,10 +210,13 @@ private:
     detail::Buffer<uint16_t> triangles{};
     detail::Buffer<uint32_t> many_triangles{}; ///< or these, if there are more than 65536 vertices
     detail::Buffer<uint16_t> colors{};
+    float there{1}; ///< how much of it there is, by its texture, if something can be seen through
   };
   struct Picture {
     detail::Buffer<uint16_t> texels{}; ///< or the colors of a palette
     detail::Buffer<uint8_t> indices{};
+    detail::Buffer<uint8_t> opacity{}; ///< of the colors of a palette, if some are there in part
+    float opacity_of_all{1};
     render3d::Texture texture{};
   };
 

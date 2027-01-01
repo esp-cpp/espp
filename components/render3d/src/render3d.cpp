@@ -263,9 +263,14 @@ Blend blend_of(const Material &material, bool all_of_it) {
                                                                          : material.blend;
 }
 
-/// How much nearer a shadow is than what it falls on: 5 to 10 steps of a depth, so that it is in
-/// front of that however its depths are rounded.
-constexpr float kRaised = 1 + 5 / 4096.0f;
+/// How much nearer something is that is to be mixed or added than what it lies on, where nothing
+/// can be seen through it: 2 to 4 steps of a depth. Both depths are rounded, so it is in front of
+/// that by one. (But for a pixel now and then where they are seen at a flat angle)
+constexpr float kRaised = 1 + 2 / 4096.0f;
+/// And how much where something can be seen through it, and a shadow than what it falls on: 7 to 14
+/// steps. So they are in front of that one as well, as draw_over() asks for two, and depths get up
+/// to two more by make_ready_for_shadows() and the mark of one.
+constexpr float kRaisedOver = 1 + 7 / 4096.0f;
 /// The least that the light has to come from above for a shadow: from there on it is 20 times as
 /// long as what throws it.
 constexpr float kLowestLight = 0.05f;
@@ -560,7 +565,8 @@ void Renderer::add_look(Checksum &sum, const Drawing &drawing) {
           (batch.transparent ? 1U << 18 : 0U) | uint32_t{batch.log2_width} << 19 |
           uint32_t{batch.log2_height} << 23 | uint32_t{batch.bits} << 27);
   sum.add(static_cast<uint32_t>(batch.kind) | (material.lit ? 4U : 0U) |
-          (material.two_sided ? 8U : 0U) | (drawing.colored ? 16U : 0U));
+          (material.two_sided ? 8U : 0U) | (drawing.colored ? 16U : 0U) |
+          (batch.is_raised ? 32U : 0U));
   if (batch.bits == 0)
     return;
   if (batch.indices == nullptr) {
@@ -718,6 +724,7 @@ bool Renderer::draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &s
   // before all others that can be seen through, as if it were the furthest of them
   batch->nearest = std::numeric_limits<float>::max();
   batch->kind = Batch::Kind::Shadow;
+  batch->is_raised = false; // (each of its corners is: see project())
   const Vector up_in_mesh = frame.turn_to_body(up);
   const Drawing drawing{.mesh = mesh,
                         .material = material,
@@ -897,6 +904,9 @@ Renderer::Batch *Renderer::new_batch(const Material &material, Blend blend) {
     return nullptr;
   Batch &batch = batches_[batches_used_];
   batch = {.blend = blend, .triangles = static_cast<uint32_t>(triangles_used_)};
+  // What is to be mixed or added is seen where it lies on something: a footprint, or the thing
+  // itself once more, to make it brighter. That is so as well where nothing can be seen through it.
+  batch.is_raised = material.blend != Blend::Cover;
   if (material.texture == nullptr || !material.texture->is_valid())
     return &batch;
   const Texture &texture = *material.texture;
@@ -1088,7 +1098,7 @@ Renderer::Point Renderer::project(const Drawing &drawing, const Corner &from,
     return point;
   locate(point, from.at, most_beside);
   if (drawing.is_shadow)
-    point.inverse *= kRaised;
+    point.inverse *= kRaisedOver;
   return point;
 }
 
@@ -2061,10 +2071,16 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     const float ab = at_b - at_a, ac = at_c - at_a;
     return Slope{at_a, ab * b_right + rounded(ac * c_right), ab * b_down + rounded(ac * c_down)};
   };
-  const Slope inverse = slope(a->inverse, b->inverse, c->inverse);
-  const auto [furthest, nearest] = std::minmax({a->inverse, b->inverse, c->inverse});
-
   const bool textured = batch.bits > 0, blended = batch.blend != Blend::Cover;
+  const bool is_shadow = batch.kind == Batch::Kind::Shadow;
+  // Something may be a hair nearer than it is, so that it is seen where it lies on another thing.
+  // (Its texture is divided by the same, so that stays where it is)
+  const float nearer = !batch.is_raised ? 1 : blended ? kRaisedOver : kRaised;
+  const std::array<float, 3> inverses{a->inverse * nearer, b->inverse * nearer,
+                                      c->inverse * nearer};
+  const Slope inverse = slope(inverses[0], inverses[1], inverses[2]);
+  const auto [furthest, nearest] = std::minmax({inverses[0], inverses[1], inverses[2]});
+
   // (then each color of a palette can be more or less opaque)
   const bool soft = blended && batch.transparent && batch.bits < 16;
   Surface surface{.inverse = inverse, .furthest = furthest, .nearest = nearest};
@@ -2101,10 +2117,10 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     const auto part = [](float value, float first, float fixed) {
       return std::min((value - first) * fixed, kMostFixed);
     };
-    surface.u = slope(part(a->u, u0, kU) * a->inverse, part(b->u, u0, kU) * b->inverse,
-                      part(c->u, u0, kU) * c->inverse);
-    surface.v = slope(part(a->v, v0, kV) * a->inverse, part(b->v, v0, kV) * b->inverse,
-                      part(c->v, v0, kV) * c->inverse);
+    surface.u = slope(part(a->u, u0, kU) * inverses[0], part(b->u, u0, kU) * inverses[1],
+                      part(c->u, u0, kU) * inverses[2]);
+    surface.v = slope(part(a->v, v0, kV) * inverses[0], part(b->v, v0, kV) * inverses[1],
+                      part(c->v, v0, kV) * inverses[2]);
   }
 
   // how bright, or the color
@@ -2198,7 +2214,7 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
     surface.weight = a->shade[3];
     surface.soft = soft;
     surface.is_even = !textured && !shaded;
-    surface.is_shadow = batch.kind == Batch::Kind::Shadow;
+    surface.is_shadow = is_shadow;
     if (foggy_) {
       surface.fog = clearer_.data();
       surface.fog_color = batch.blend == Blend::Mix ? fog_.color : 0; // (it takes away from light)

@@ -14,6 +14,7 @@ component draws.
 - [glTF Component](#gltf-component)
   - [A model](#a-model)
   - [What becomes of it](#what-becomes-of-it)
+  - [What can be seen through](#what-can-be-seen-through)
   - [Textures with a palette](#textures-with-a-palette)
   - [What it does not read](#what-it-does-not-read)
   - [What it costs](#what-it-costs)
@@ -55,14 +56,45 @@ it may take at all.
 - **Textures** become ones of a power of two pixels each way, and no more than
   `Config::largest_texture`, by the mean of the pixels. 64 or 128 is plenty on a small display.
   With `Config::texture_bits` of 8 or 4 [each has a palette](#textures-with-a-palette).
-  Where a material is not opaque, what is less than half so is a hole, or less than its
-  `alphaCutoff`.
+  Where a material has an `alphaMode` of `MASK`, what is less opaque than its `alphaCutoff` is a hole.
+- **Glass, smoke and glows**, which have an `alphaMode` of `BLEND`, [can be seen through](#what-can-be-seen-through).
 - **Pictures** can be in the file or beside it. PNG is read by the [`png`](../png) component. For
   others, such as JPEG, WebP, or a PNG that is interlaced, give it a function
   (`Config::decode_picture`).
 - **Colors** are those of the material, or of each vertex where there is no texture. The file gives
   them as amounts of light, and they become what a display takes.
 - **`KHR_materials_unlit`**, `KHR_texture_transform` and `KHR_mesh_quantization` are known.
+
+## What can be seen through
+
+A material with an `alphaMode` of `BLEND` is drawn with `render3d::Blend::Mix`, and `Material::opacity` is how opaque its
+color is in the file. [Such things](../render3d#glass-smoke-and-fire) are drawn after all others, the furthest first, and hide
+nothing. Where its picture is there only in part, as a pane in a frame or a glow is, each color of the texture has an opacity of
+its own. Only a palette can have that, so such a texture has one of 256 colors also with 16 `texture_bits`, and of 16 with 4.
+
+![A car with windows, a lamp, smoke, footprints in the snow, a block of ice and a tree](./pictures/glass.png)
+
+Many files say `BLEND` of what hides what is behind it, and that stays so, as it is right from every side then, and drawn in
+half the time:
+
+- **What is cut out:** leaves, a fence, letters. Only the edges of its picture are there in part, and they are steep: from one
+  pixel to the next there is a lot more of it or less. Such a thing has holes where its picture is less than half there.
+- **The body of a car,** of which only the windows are glass. Each triangle is looked at, and those with no glass on them
+  become a part of their own. (The edges of what is solid are no glass. But hair or rough water is, where the same picture has glass.)
+
+So glass is what is there in part over at least 6 pixels of the texture each way (or an eighth of one that is smaller than 48), and
+gets more or less by no more than a tenth from one to the next. Or nearly all of the picture is there only in part, however rough
+it is, as frosted glass is. For small windows take a `largest_texture` in which they are as large.
+
+If you want it another way, draw the parts yourself:
+
+```cpp
+for (const auto &part : model.parts()) {
+  render3d::Material look = part.material;
+  look.blend = render3d::Blend::Cover; // nothing can be seen through: what is less than half there is a hole
+  renderer.draw(part.mesh, frame, look);
+}
+```
 
 ## Textures with a palette
 
@@ -84,7 +116,9 @@ A texture that has no more colors than that stays as it is, and one for which fe
 
 It takes 10 to 20 ms more to load one of 128 x 128. To find its colors takes 12 KB and 4 bytes for each of them, and then
 the new pixels are beside the old ones for a moment. For most textures of 128 x 128 that is no more than what it takes to
-decode the picture. A larger one, or one with very many colors, can need more memory for that than with 16 bits.
+decode the picture. A larger one, or one with very many colors, can need more memory for that than with 16 bits. For one that
+can be seen through in part it is up to 5 bytes for each pixel, and less where pixels beside each other are the same. One of
+64 x 64 takes 10 to 30 ms more then.
 
 ## What it does not read
 
@@ -114,7 +148,7 @@ Measured on an ESP32-S3-BOX-3 at 240 MHz, built with `-O2`:
 | the same, with palettes of 256 colors | 174 KB | 628 | 10 of 256 x 256 | 0.8 s | 367 KB | 537 KB |
 
 `load_file()` needs as much more as the file has while it reads it. Reading takes 2 to 3 KB of stack.
-**Flash:** 61 KB with `png`.
+**Flash:** 72 KB with `png`.
 
 It uses [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) for the text of the file, with
 [fixes](https://github.com/esp-cpp/cgltf/tree/espp) for when there is no memory left and for

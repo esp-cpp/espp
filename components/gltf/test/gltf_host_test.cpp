@@ -8,13 +8,17 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
 #include <numbers>
+#include <numeric>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string>
 #include <vector>
@@ -469,16 +473,37 @@ TEST_CASE("materials") {
   CHECK(!material_of("\"extensions\":{\"KHR_materials_unlit\":{}}").lit);
   CHECK(material_of(R"("pbrMetallicRoughness":{"baseColorFactor":[1,0.2158605,0,1]})").color ==
         render3d::rgb565(255, 128, 0));
-  CHECK(material_of(R"("alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.6]})")
-            .color == 0xffff);
-  // what is hardly there is not
-  Model model;
-  CHECK(
-      model.load(file.glb(
-          one_mesh(attribute("POSITION", points), ",\"material\":0") +
-          R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.3]}}])")) ==
-      Result::Empty);
-  CHECK(model.parts().empty());
+
+  // how much of it there is counts only where the file says so
+  const auto of_opacity = [&](const std::string &mode, const std::string &opacity) {
+    return mode + R"("pbrMetallicRoughness":{"baseColorFactor":[1,0,1,)" + opacity + "]}";
+  };
+  for (const char *opacity : {"0.6", "0.3", "0.02"}) {
+    CAPTURE(opacity);
+    const auto glass = material_of(of_opacity(R"("alphaMode":"BLEND",)", opacity));
+    CHECK(glass.blend == render3d::Blend::Mix);
+    CHECK(glass.opacity == doctest::Approx(std::atof(opacity)));
+    CHECK(glass.color == 0xf81f);
+  }
+  for (const std::string &opaque :
+       {of_opacity(R"("alphaMode":"BLEND",)", "1"), of_opacity(R"("alphaMode":"BLEND",)", "7"),
+        std::string(R"("alphaMode":"BLEND")"), of_opacity("", "0.3"),
+        of_opacity(R"("alphaMode":"MASK",)", "0.6")}) {
+    CAPTURE(opaque);
+    CHECK(material_of(opaque).blend == render3d::Blend::Cover);
+    CHECK(material_of(opaque).opacity == 1);
+  }
+  // what is not there at all is left out, but there is nothing wrong with it
+  for (const std::string &gone :
+       {of_opacity(R"("alphaMode":"BLEND",)", "0"), of_opacity(R"("alphaMode":"BLEND",)", "-1"),
+        of_opacity(R"("alphaMode":"MASK",)", "0.3")}) {
+    CAPTURE(gone);
+    Model model;
+    CHECK(model.load(file.glb(one_mesh(attribute("POSITION", points), ",\"material\":0") +
+                              ",\"materials\":[{" + gone + "}]")) == Result::Empty);
+    CHECK(model.parts().empty());
+    CHECK(model.counts().left_out == 0);
+  }
 }
 
 TEST_CASE("textures of a power of two stay as they are") {
@@ -531,7 +556,7 @@ TEST_CASE("textures of a power of two stay as they are") {
   CHECK(holes("},\"alphaMode\":\"MASK\"") == 1);
   CHECK(holes("},\"alphaMode\":\"MASK\",\"alphaCutoff\":0.2") == 0);
   CHECK(holes("},\"alphaMode\":\"MASK\",\"alphaCutoff\":0.9") == 2);
-  CHECK(holes(",\"baseColorFactor\":[1,1,1,0.5]},\"alphaMode\":\"BLEND\"") == 2);
+  CHECK(holes(",\"baseColorFactor\":[1,1,1,0.5]},\"alphaMode\":\"MASK\"") == 2);
   // 127 of 255 is less than half, and 128 is not; above 1 there is nothing left
   REQUIRE(model.load(textured(png_of(2, 1, {{9, 9, 9, 127}, {9, 9, 9, 128}}),
                               "},\"alphaMode\":\"MASK\"")) == Result::Good);
@@ -745,6 +770,1096 @@ TEST_CASE("textures with a palette") {
     CHECK(model.load(gray, {.texture_bits = bits}) == Result::Good);
 }
 
+namespace {
+const std::string kBlend = "},\"alphaMode\":\"BLEND\"";
+/// A picture, of what each of its pixels is.
+Bytes picture_from(int width, int height, const auto &pixel) {
+  std::vector<Pixel> pixels;
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++)
+      pixels.push_back(pixel(x, y));
+  }
+  return png_of(width, height, pixels);
+}
+/// How opaque each pixel of a texture is drawn, in 32 parts.
+std::vector<int> opacity_of(const render3d::Material &material) {
+  const render3d::Texture &texture = *material.texture;
+  std::vector<int> all(static_cast<size_t>(texture.width() * texture.height()), 32);
+  if (texture.texels != nullptr) {
+    for (size_t i = 0; i < all.size(); i++)
+      all[i] = texture.texels[i] == texture.transparent ? 0 : 32;
+    return all;
+  }
+  const auto &opacity = texture.palette.opacity;
+  for (size_t i = 0; i < all.size(); i++) {
+    const size_t index = texture.bits == 8 ? texture.indices[i]
+                         : i % 2 == 0      ? texture.indices[i / 2] >> 4
+                                           : texture.indices[i / 2] & 15;
+    all[i] = index < opacity.size() ? (opacity[index] + 4) / 8 : 32;
+  }
+  return all;
+}
+} // namespace
+
+TEST_CASE("what is only cut out is no glass, whatever the file says") {
+  // A disc, a ring and letters, or whatever, with soft edges of up to some pixels
+  const auto disc = [](int size, float edge) {
+    return picture_from(size, size, [&](int x, int y) {
+      const float half = static_cast<float>(size) / 2, dx = static_cast<float>(x) + 0.5f - half,
+                  dy = static_cast<float>(y) + 0.5f - half;
+      const float inside = 0.8f * half - std::sqrt(dx * dx + dy * dy);
+      const float there = std::clamp(inside / edge + 0.5f, 0.0f, 1.0f);
+      return Pixel{200, static_cast<uint8_t>(x), 0, static_cast<uint8_t>(there * 255)};
+    });
+  };
+  for (const int size : {64, 128, 200, 512}) {
+    for (const int largest : {64, 128}) {
+      for (const int bits : {16, 8}) {
+        CAPTURE(size);
+        CAPTURE(largest);
+        CAPTURE(bits);
+        const Model::Config config{.largest_texture = largest, .texture_bits = bits};
+        // (what is as wide as a pixel of the texture is no edge)
+        const float edge = std::max(2.5f, 0.7f * static_cast<float>(size) / float(largest));
+        const Bytes picture = disc(size, edge);
+        Model model, cut;
+        REQUIRE(model.load(textured(picture, kBlend), config) == Result::Good);
+        REQUIRE(cut.load(textured(picture, "},\"alphaMode\":\"MASK\""), config) == Result::Good);
+        const auto &material = model.parts()[0].material;
+        CHECK(material.blend == render3d::Blend::Cover);
+        CHECK(material.opacity == 1);
+        CHECK(seen_on(*material.texture) == seen_on(*cut.parts()[0].material.texture));
+        CHECK(model.counts().bytes == cut.counts().bytes);
+        // the same as a whole is still glass, and that is no matter of its texture
+        REQUIRE(model.load(textured(picture, ",\"baseColorFactor\":[1,1,1,0.25]" + kBlend),
+                           config) == Result::Good);
+        CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+        CHECK(model.parts()[0].material.opacity == 0.25f);
+        CHECK(seen_on(*model.parts()[0].material.texture) ==
+              seen_on(*cut.parts()[0].material.texture));
+      }
+    }
+  }
+  // a wide edge is a soft one
+  Model soft;
+  REQUIRE(soft.load(textured(disc(128, 20), kBlend)) == Result::Good);
+  CHECK(soft.parts().size() == 1);
+  CHECK(soft.parts()[0].material.blend == render3d::Blend::Mix);
+  // as is a small patch somewhere, but not one that is hardly so
+  const auto is_soft = [&](const Bytes &picture, int largest = 64) {
+    Model model;
+    REQUIRE(model.load(textured(picture, kBlend), {.largest_texture = largest}) == Result::Good);
+    const bool any = std::ranges::any_of(model.parts(), [](const auto &part) {
+      return part.material.blend == render3d::Blend::Mix;
+    });
+    CHECK(any == (model.parts()[0].material.texture->texels == nullptr));
+    return any;
+  };
+  const auto patch = [](int size, int wide, int high, uint8_t there, int at = 16) {
+    return picture_from(size, size, [&](int x, int y) {
+      const bool in_it = x >= at && x < at + wide && y >= at && y < at + high;
+      return Pixel{9, 99, 199, in_it ? there : uint8_t(y % 3 == 0 ? 0 : 255)};
+    });
+  };
+  CHECK(is_soft(patch(64, 6, 6, 128)));
+  CHECK(is_soft(patch(64, 6, 6, 128, 58))); // (up to the last one)
+  CHECK(is_soft(patch(64, 6, 6, 128, 0)));
+  CHECK(is_soft(patch(64, 6, 6, 16)));
+  CHECK(is_soft(patch(64, 6, 6, 239)));
+  CHECK(!is_soft(patch(64, 5, 64, 128)));
+  CHECK(!is_soft(patch(64, 64, 5, 128)));
+  CHECK(!is_soft(patch(64, 30, 30, 15)));
+  CHECK(!is_soft(patch(64, 30, 30, 240)));
+  // (also where it begins further down in each column, and where there is nothing else)
+  REQUIRE(soft.load(textured(
+              picture_from(64, 64,
+                           [](int x, int y) {
+                             return Pixel{9, 99, 199, uint8_t(y >= x && y < x + 13 ? 128 : 0)};
+                           }),
+              kBlend)) == Result::Good);
+  CHECK(soft.parts().size() == 1); // (also those of its triangles on which there is nothing)
+  CHECK(soft.parts()[0].material.blend == render3d::Blend::Mix);
+  // in a large picture it is as many pixels of the texture
+  CHECK(is_soft(patch(512, 48, 48, 128)));
+  CHECK(!is_soft(patch(512, 40, 48, 128)));
+  CHECK(!is_soft(patch(512, 48, 40, 128)));
+  CHECK(is_soft(patch(512, 12, 12, 128), 256));
+  // (but what is half there only as it is of many small things is not soft)
+  CHECK(!is_soft(picture_from(512, 512, [](int x, int) {
+    return Pixel{9, 99, 199, static_cast<uint8_t>(x % 4 == 0 ? 255 : x % 4 == 1 ? 128 : 0)};
+  })));
+  // and of a small one it is an eighth of it
+  CHECK(is_soft(patch(16, 2, 2, 128, 9)));
+  CHECK(!is_soft(patch(16, 1, 6, 128, 9)));
+  CHECK(is_soft(patch(8, 1, 1, 128, 3)));
+  // What gets more or less is soft if that is slow: up to 24 of 255 from one pixel to the next, or
+  // more in a small picture, either way
+  for (const bool down : {false, true}) {
+    CAPTURE(down);
+    const auto ramp = [&](int size, int by) {
+      return picture_from(size, size, [&](int x, int y) {
+        const int there = by * ((down ? y : x) - 2);
+        return Pixel{9, 99, 199, static_cast<uint8_t>(std::clamp(there, 0, 255))};
+      });
+    };
+    CHECK(is_soft(ramp(64, 5)));
+    CHECK(is_soft(ramp(64, 24)));
+    CHECK(!is_soft(ramp(64, 25)));
+    CHECK(is_soft(ramp(16, 48)));
+    CHECK(!is_soft(ramp(16, 128)));
+  }
+  // where there is nothing at all there is no glass either
+  CHECK(!is_soft(picture_from(32, 32, [](int, int) { return Pixel{9, 99, 199, 0}; })));
+  CHECK(!is_soft(picture_from(32, 32, [](int x, int) {
+    return Pixel{9, 99, 199, static_cast<uint8_t>(x % 16)};
+  })));
+  // glass can be dirty
+  std::mt19937 random(3);
+  CHECK(is_soft(picture_from(64, 64, [&](int x, int) {
+    return Pixel{9, 99, 199, static_cast<uint8_t>(x < 8 ? 255 : 80 + random() % 60)};
+  })));
+}
+
+TEST_CASE("leaves with blurred edges are no glass") {
+  // (where some of them meet there are larger parts of it that are there only in part)
+  std::mt19937 random(4);
+  const auto any = [&](float low, float high) {
+    return std::uniform_real_distribution<float>(low, high)(random);
+  };
+  constexpr int kSize = 128;
+  for (int run = 0; run < 12; run++) {
+    CAPTURE(run);
+    std::vector<float> there(kSize * kSize);
+    for (int leaf = 0; leaf < 60; leaf++) {
+      const float turn = any(0, 6.2832f), x = any(0, kSize), y = any(0, kSize), longer = any(6, 16),
+                  c = std::cos(turn), s = std::sin(turn);
+      for (int i = 0; i < kSize * kSize; i++) {
+        const float dx = static_cast<float>(i % kSize) - x, dy = static_cast<float>(i / kSize) - y,
+                    along = (dx * c + dy * s) / longer, across = (dy * c - dx * s) / longer * 3;
+        if (along * along + across * across < 1)
+          there[static_cast<size_t>(i)] = 1;
+      }
+    }
+    // a pixel is the mean of it and those beside it
+    const std::vector<float> before = there;
+    for (int y = 1; y + 1 < kSize; y++) {
+      for (int x = 1; x + 1 < kSize; x++) {
+        float sum = 0;
+        for (int k = 0; k < 9; k++)
+          sum += before[static_cast<size_t>((y + k / 3 - 1) * kSize + x + k % 3 - 1)];
+        there[static_cast<size_t>(y * kSize + x)] = sum / 9;
+      }
+    }
+    Model model;
+    REQUIRE(model.load(textured(
+                picture_from(
+                    kSize, kSize,
+                    [&](int x, int y) {
+                      const float is = there[static_cast<size_t>(y * kSize + x)];
+                      return Pixel{uint8_t(x), 150, uint8_t(y), static_cast<uint8_t>(is * 255)};
+                    }),
+                kBlend)) == Result::Good);
+    REQUIRE(model.parts().size() == 1);
+    CHECK(model.parts()[0].material.blend == render3d::Blend::Cover);
+    // (then there is no glass on it however many triangles it is of)
+    CHECK(model.parts()[0].material.texture->texels != nullptr);
+  }
+}
+
+TEST_CASE("only the windows of a car can be seen through") {
+  // The left half of the picture is its body, and the right one has glass at the top and a hole at
+  // the bottom. Each triangle is somewhere on it, and here and there two have corners in common
+  const Bytes picture = picture_from(64, 64, [](int x, int y) {
+    return Pixel{uint8_t(4 * x), uint8_t(4 * y), 90,
+                 x < 32   ? uint8_t(255)
+                 : y < 32 ? uint8_t(100 + x)
+                          : uint8_t(0)};
+  });
+  std::mt19937 random(12);
+  const auto any = [&](float low, float high) {
+    return std::uniform_real_distribution<float>(low, high)(random);
+  };
+  const auto below = [&](size_t count) { return static_cast<size_t>(random() % count); };
+  size_t solid_ones = 0, clear_ones = 0;
+  for (int run = 0; run < 150; run++) {
+    CAPTURE(run);
+    std::vector<V> points;
+    std::vector<float> places, normals;
+    std::vector<uint16_t> corners;
+    enum { Body, Glass, Hole };
+    std::vector<int> kinds; // of each triangle
+    const size_t count = 1 + below(40);
+    const bool only_one = below(5) == 0;
+    const int one = static_cast<int>(below(3));
+    for (size_t i = 0; i < count; i++) {
+      const int kind = only_one ? one : static_cast<int>(below(3));
+      const bool shares = i > 0 && kinds.back() == kind && below(2) == 0;
+      kinds.push_back(kind);
+      // (up to some whole textures further on it is the same)
+      const float left = kind == Body ? 0.02f : 0.52f, top = kind == Hole ? 0.52f : 0.02f;
+      const float further = shares ? 0 : static_cast<float>(below(5)) - 2;
+      for (size_t c = 0; c < 3; c++) {
+        if (shares && c < 2) {
+          corners.push_back(corners[corners.size() - 2]);
+          continue;
+        }
+        corners.push_back(static_cast<uint16_t>(points.size()));
+        points.push_back(V(any(-1, 1), any(-1, 1), any(-1, 1)));
+        const float whole =
+            shares ? std::floor(places[2 * size_t(corners[corners.size() - 2])]) : further;
+        places.push_back(whole + any(left, left + 0.46f));
+        places.push_back(any(top, top + (kind == Body ? 0.96f : 0.46f)));
+        normals.insert(normals.end(), {0, 1, 0});
+      }
+    }
+    const bool has_normals = below(2) == 0, has_indices = below(3) > 0;
+    if (!has_indices) { // each has its own ones then
+      std::vector<V> all;
+      std::vector<float> at;
+      for (const uint16_t corner : corners) {
+        all.push_back(points[corner]);
+        at.insert(at.end(), {places[2 * size_t(corner)], places[2 * size_t(corner) + 1]});
+      }
+      points = all;
+      places = at;
+      normals.assign(3 * points.size(), 0);
+      for (size_t i = 1; i < normals.size(); i += 3)
+        normals[i] = 1;
+      std::iota(corners.begin(), corners.end(), uint16_t(0));
+      corners.resize(points.size());
+    }
+    File file;
+    const int a = file.points(points), b = file.numbers(places, File::kFloat, "VEC2", 2),
+              c = file.numbers(normals, File::kFloat, "VEC3", 3), d = file.indices(corners),
+              image = file.view(picture);
+    const bool mirrored = below(2) == 0;
+    const Bytes bytes = file.glb(
+        one_mesh(attribute("POSITION", a) + "," + attribute("TEXCOORD_0", b) +
+                     (has_normals ? "," + attribute("NORMAL", c) : ""),
+                 (has_indices ? ",\"indices\":" + to_string(d) : "") + ",\"material\":0",
+                 mirrored ? ",\"scale\":[-1,1,1]" : "") +
+        R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],)"
+        R"("textures":[{"source":0}],"images":[{"mimeType":"image/png","bufferView":)" +
+        to_string(image) + "}]");
+    Model model;
+    REQUIRE(model.load(bytes, {.texture_bits = below(2) == 0 ? 16 : 8}) == Result::Good);
+    const bool has_glass = std::ranges::count(kinds, int(Glass)) > 0,
+               has_body = std::ranges::count(kinds, int(Body)) > 0;
+    REQUIRE(model.parts().size() == (has_glass && has_body ? 2 : 1));
+    CHECK(model.counts().triangles == kinds.size());
+    // each triangle is in one of them, with the corners that it has in the file, and in their order
+    std::array<size_t, 2> at{};
+    for (size_t i = 0; i < kinds.size(); i++) {
+      CAPTURE(i);
+      // (what has nothing on it goes with the glass, if there is any)
+      const bool is_clear = has_glass && kinds[i] != Body;
+      const size_t which = is_clear && has_body ? 1 : 0;
+      const espp::gltf::Part &part = model.parts()[which];
+      REQUIRE(3 * at[which] + 2 < part.mesh.triangles.size());
+      REQUIRE((part.material.blend == render3d::Blend::Mix) == is_clear);
+      for (size_t k = 0; k < 3; k++) {
+        const size_t of_file = corners[3 * i + (mirrored && k > 0 ? 3 - k : k)];
+        const auto &vertex = part.mesh.vertices[part.mesh.triangles[3 * at[which] + k]];
+        V expected = points[of_file];
+        if (mirrored)
+          expected.x(-expected.x());
+        REQUIRE(vertex.position == expected);
+        REQUIRE(vertex.u == places[2 * of_file]);
+        REQUIRE(vertex.v == places[2 * of_file + 1]);
+        if (has_normals)
+          REQUIRE(vertex.normal.y() == doctest::Approx(1));
+      }
+      at[which]++;
+      (is_clear ? clear_ones : solid_ones)++;
+    }
+    for (size_t i = 0; i < model.parts().size(); i++) {
+      const espp::gltf::Part &part = model.parts()[i];
+      CHECK(part.mesh.triangles.size() == 3 * at[i]);
+      CHECK(part.material.texture == model.parts()[0].material.texture);
+      CHECK(part.name == model.parts()[0].name);
+      // and no vertex is there for nothing
+      std::vector<bool> used(part.mesh.vertices.size());
+      for (size_t k = 0; k < part.mesh.triangles.size(); k++)
+        used[part.mesh.triangles[k]] = true;
+      CHECK((model.parts().size() == 1 || std::ranges::count(used, false) == 0));
+    }
+  }
+  CHECK(solid_ones > 500);
+  CHECK(clear_ones > 1000);
+}
+
+TEST_CASE("a mesh with a window, and others before and after it") {
+  const Bytes picture = picture_from(64, 64, [](int x, int) {
+    return Pixel{200, 200, 200, x < 32 ? uint8_t(255) : uint8_t(64)};
+  });
+  File file;
+  // a square of two triangles, one on the body and one on the glass, and one that is only a
+  // triangle
+  const std::vector<V> corners{V(-1, 0, -1), V(-1, 0, 1), V(1, 0, 1), V(1, 0, -1)},
+      others{V(5, 0, 0), V(5, 0, 1), V(6, 0, 0)};
+  const int square = file.points(corners), triangle = file.points(others),
+            places = file.numbers(std::vector<float>{0.1f, 0.1f, 0.1f, 0.9f, 0.4f, 0.9f, 0, 0},
+                                  File::kFloat, "VEC2", 2),
+            glass = file.numbers(std::vector<float>{0.6f, 0.1f, 0.6f, 0.9f, 0.9f, 0.9f, 0.9f, 0.1f},
+                                 File::kFloat, "VEC2", 2),
+            lower = file.indices({0, 1, 2}), upper = file.indices({0, 2, 3}),
+            image = file.view(picture);
+  // (its second triangle is on the glass: so the corners of both are another time there)
+  const int eight = file.points({corners[0], corners[1], corners[2], corners[3], corners[0],
+                                 corners[1], corners[2], corners[3]}),
+            all_places =
+                file.numbers(std::vector<float>{0.1f, 0.1f, 0.1f, 0.9f, 0.4f, 0.9f, 0.4f, 0.1f,
+                                                0.6f, 0.1f, 0.6f, 0.9f, 0.9f, 0.9f, 0.9f, 0.1f},
+                             File::kFloat, "VEC2", 2),
+            mixed = file.indices({0, 1, 2, 4, 6, 7});
+  const auto piece = [&](int points, int on_picture, int of, int material) {
+    return "{\"attributes\":{" + attribute("POSITION", points) +
+           (on_picture < 0 ? "" : "," + attribute("TEXCOORD_0", on_picture)) + "}" +
+           (of < 0 ? "" : ",\"indices\":" + to_string(of)) +
+           (material < 0 ? "" : ",\"material\":" + to_string(material)) + "}";
+  };
+  const auto mesh = [](const std::string &pieces) { return "{\"primitives\":[" + pieces + "]}"; };
+  const std::string plain = piece(triangle, -1, -1, -1), car = piece(eight, all_places, mixed, 0);
+  Model model;
+  REQUIRE(model.load(file.glb(
+              "\"meshes\":[" + mesh(plain) + "," + mesh(car + "," + plain) + "," + mesh(plain) +
+              "," + mesh(piece(square, places, lower, 0) + "," + piece(square, glass, upper, 0)) +
+              "],\"nodes\":[{\"mesh\":0},{\"mesh\":1,\"name\":\"car\"},{\"mesh\":2},{\"mesh\":3},"
+              "{\"mesh\":1},{\"mesh\":1,\"scale\":[1e9,1,1]}],\"materials\":[{\"doubleSided\":true,"
+              "\"alphaMode\":\"BLEND\","
+              "\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}],\"textures\":[{"
+              "\"source\":0}],\"images\":[{\"mimeType\":\"image/png\",\"bufferView\":" +
+              to_string(image) + "}]")) == Result::Good);
+  // plain; body, glass, plain; plain; body, glass; body, glass, plain
+  const std::string expected = "pbgppbgbgp";
+  REQUIRE(model.parts().size() == expected.size());
+  CHECK(model.counts().left_out == 2); // (the two that the last one has in the file)
+  for (size_t i = 0; i < expected.size(); i++) {
+    CAPTURE(i);
+    const auto &part = model.parts()[i];
+    REQUIRE(part.mesh.triangles.size() == 3);
+    CHECK((part.material.blend == render3d::Blend::Mix) == (expected[i] == 'g'));
+    const std::array<V, 3> want =
+        expected[i] == 'p'   ? std::array<V, 3>{others[0], others[1], others[2]}
+        : expected[i] == 'b' ? std::array<V, 3>{corners[0], corners[1], corners[2]}
+                             : std::array<V, 3>{corners[0], corners[2], corners[3]};
+    for (size_t c = 0; c < 3; c++)
+      CHECK(part.mesh.vertices[part.mesh.triangles[c]].position == want[c]);
+    CHECK((part.name == "car") == (i >= 1 && i <= 3));
+  }
+
+  // its window throws a shadow of its own, a quarter as dark
+  REQUIRE(model.load(file.glb("\"meshes\":[" + mesh(car) +
+                              "],\"nodes\":[{\"mesh\":0}],\"materials\":[{\"doubleSided\":true,"
+                              "\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{"
+                              "\"baseColorTexture\":{\"index\":0}}}],\"textures\":[{\"source\":0}],"
+                              "\"images\":[{\"mimeType\":\"image/png\",\"bufferView\":" +
+                              to_string(image) + "}]")) == Result::Good);
+  render3d::Renderer renderer(
+      {.width = 80, .height = 80, .strip_height = 80, .background = 0xffff});
+  renderer.begin(render3d::Camera::looking(V(0, 5, 0), V(), V(0, 0, -1)),
+                 {.direction = V(0, 1, 0)});
+  CHECK(model.draw_shadow(renderer, {}, {.on = V(0, -0.5f, 0), .opacity = 1}));
+  std::vector<uint16_t> pixels(renderer.strip_pixels()), depths(renderer.strip_pixels());
+  REQUIRE(renderer.render(0, pixels, depths));
+  const auto of_green = [&](int green) {
+    return std::ranges::count_if(pixels, [&](uint16_t p) { return (p >> 5 & 63) == green; });
+  };
+  CHECK(of_green(0) > 200);
+  CHECK(of_green(47) > 200);
+  CHECK(of_green(0) + of_green(47) + of_green(63) == 80 * 80);
+}
+
+TEST_CASE("a window goes on from one triangle to the next") {
+  // A door of two triangles, of which most of the window is on one, and a corner of it on the other
+  const auto with_window = [](int size) {
+    return picture_from(64, 64, [&](int x, int y) {
+      const bool in_it = x >= 64 - size - 4 && x < 60 && y >= 4 && y < 4 + size;
+      return Pixel{90, 60, 30, in_it ? uint8_t(80) : uint8_t(255)};
+    });
+  };
+  const auto clear_ones = [&](int size, const std::vector<float> &places) {
+    Model model;
+    REQUIRE(model.load(textured(with_window(size), kBlend, places)) == Result::Good);
+    const auto clear = std::ranges::find_if(model.parts(), [](const auto &part) {
+      return part.material.blend == render3d::Blend::Mix;
+    });
+    return clear == model.parts().end() ? size_t{0} : clear->mesh.triangles.size() / 3;
+  };
+  // (the edge between the triangles goes from the upper left corner to the lower right one, so that
+  // the window is above it, or the other way, right through its middle)
+  const std::vector<float> beside{0, 0, 0, 1, 1, 1, 1, 0}, through{0, 1, 1, 1, 1, 0, 0, 0};
+  CHECK(clear_ones(24, beside) == 1);
+  CHECK(clear_ones(36, beside) == 2); // (now a corner of it is on the other one)
+  CHECK(clear_ones(54, beside) == 2);
+  CHECK(clear_ones(26, through) == 2);
+  CHECK(clear_ones(54, through) == 2);
+  CHECK(clear_ones(6, beside) == 1);
+  CHECK(clear_ones(8, through) == 2);
+  // what is so small could as well be where two leaves meet, and then it is no glass on either
+  CHECK(clear_ones(5, beside) == 0);
+  CHECK(clear_ones(5, through) == 0);
+  // and however often it is repeated
+  for (const float often : {2.0f, 3.5f, 8.0f, 24.0f, 25.3f, 48.0f, 984.4f, 1000.0f, 1e7f}) {
+    for (const auto &[x, y] : {std::pair{often, often}, {often, 1.0f}, {1.0f, often}}) {
+      CAPTURE(x);
+      CAPTURE(y);
+      CHECK(clear_ones(24, {0, 0, 0, y, x, y, x, 0}) == 2);
+      CHECK(clear_ones(24, {-x, 5, -x, 5 + y, 0, 5 + y, 0, 5}) == 2);
+      CHECK(clear_ones(5, {0, 0, 0, y, x, y, x, 0}) == 0);
+    }
+  }
+  // a place can be anything, also none
+  constexpr float kNan = std::numeric_limits<float>::quiet_NaN(),
+                  kInfinity = std::numeric_limits<float>::infinity();
+  for (const float odd : {kNan, kInfinity, -kInfinity, 3e38f, -3e38f}) {
+    for (size_t i = 0; i < 8; i++) {
+      std::vector<float> places = beside;
+      places[i] = odd;
+      CHECK(clear_ones(24, places) <= 2);
+      places[(i + 3) % 8] = -odd;
+      CHECK(clear_ones(24, places) <= 2);
+    }
+  }
+}
+
+namespace {
+/// A sheet of so many squares each way, with all of a picture on it that can be seen through.
+Bytes sheet_of(const Bytes &picture, int squares) {
+  std::vector<V> points;
+  std::vector<float> places;
+  std::vector<uint16_t> corners;
+  const float each = 1 / static_cast<float>(squares);
+  for (int y = 0; y <= squares; y++) {
+    for (int x = 0; x <= squares; x++) {
+      const float right = static_cast<float>(x) * each, down = static_cast<float>(y) * each;
+      points.push_back(V(right, 1 - down, 0));
+      places.insert(places.end(), {right, down});
+      if (x == squares || y == squares)
+        continue;
+      const int at = y * (squares + 1) + x, below = at + squares + 1;
+      for (const int corner : {at, below, below + 1, at, below + 1, at + 1})
+        corners.push_back(static_cast<uint16_t>(corner));
+    }
+  }
+  File file;
+  const int a = file.points(points), b = file.numbers(places, File::kFloat, "VEC2", 2),
+            c = file.indices(corners), image = file.view(picture);
+  return file.glb(one_mesh(attribute("POSITION", a) + "," + attribute("TEXCOORD_0", b),
+                           ",\"material\":0,\"indices\":" + to_string(c)) +
+                  R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                  R"({"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":)"
+                  R"([{"mimeType":"image/png","bufferView":)" +
+                  to_string(image) + "}]");
+}
+} // namespace
+
+TEST_CASE("what is soft is so all over it, and only what is solid stays solid") {
+  // Hair: strands that are there more or less, with gaps between them. Only here and there some
+  // pixels are as even as glass is, but no triangle is to be cut out beside others that are soft
+  const Bytes hair = picture_from(128, 128, [](int x, int y) {
+    const float strand = std::sin(static_cast<float>(x) * 0.9f + static_cast<float>(y) * 0.03f),
+                wave = std::sin(static_cast<float>(x + 2 * y) * 0.05f);
+    const float there = std::clamp(0.5f + 0.5f * strand * std::abs(wave), 0.0f, 1.0f);
+    return Pixel{90, 50, 20, static_cast<uint8_t>(there * 255)};
+  });
+  // a cloth of which the lower half gets thinner and ends
+  const Bytes cloth = picture_from(128, 128, [](int x, int y) {
+    return Pixel{uint8_t(x), 0, 90, static_cast<uint8_t>(std::clamp(255 - 5 * (y - 64), 0, 255))};
+  });
+  for (const int squares : {1, 4, 16, 32}) {
+    CAPTURE(squares);
+    Model model;
+    REQUIRE(model.load(sheet_of(hair, squares)) == Result::Good);
+    CHECK(model.parts().size() == 1);
+    CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+    REQUIRE(model.load(sheet_of(cloth, squares)) == Result::Good);
+    if (squares == 1) {
+      CHECK(model.parts().size() == 1);
+      CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+      continue;
+    }
+    REQUIRE(model.parts().size() == 2);
+    CHECK(model.parts()[0].material.blend == render3d::Blend::Cover);
+    CHECK(model.parts()[0].mesh.triangles.size() == 3 * size_t(squares * squares)); // (a half)
+    for (const auto &vertex : model.parts()[0].mesh.vertices)
+      CHECK(vertex.position.y() >= 0.5f);
+  }
+  // Where nearly all of it is there only in part it is soft however rough it is
+  std::mt19937 random(9);
+  const auto frosted = [&](size_t solid) {
+    return picture_from(128, 128, [&](int, int) {
+      const bool all = random() % 1000 < solid;
+      return Pixel{200, 220, 230, static_cast<uint8_t>(all ? 255 : 20 + random() % 215)};
+    });
+  };
+  for (const int squares : {1, 16}) {
+    Model model;
+    REQUIRE(model.load(sheet_of(frosted(50), squares)) == Result::Good);
+    CHECK(model.parts().size() == 1);
+    CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+    REQUIRE(model.load(sheet_of(frosted(200), squares)) == Result::Good);
+    CHECK(model.parts().size() == 1);
+    CHECK(model.parts()[0].material.blend == render3d::Blend::Cover);
+  }
+}
+
+TEST_CASE("the edges of what is solid are no glass, and what is rough beside glass is") {
+  // a round island of a body, with nothing round it, and a pane of glass in a corner
+  const auto picture = [](uint8_t body) {
+    return picture_from(64, 64, [&](int x, int y) {
+      const float dx = static_cast<float>(x) - 30, dy = static_cast<float>(y) - 30;
+      const float there = std::clamp(24.5f - std::sqrt(dx * dx + dy * dy), 0.0f, 1.0f);
+      return Pixel{200, 90, 30,
+                   x >= 54 && y >= 54 ? uint8_t(90) : static_cast<uint8_t>(there * float(body))};
+    });
+  };
+  for (const uint8_t body : {uint8_t(255), uint8_t(245)}) { // (nobody sees through the second one)
+    CAPTURE(body);
+    Model model;
+    REQUIRE(model.load(sheet_of(picture(body), 16)) == Result::Good);
+    REQUIRE(model.parts().size() == 2);
+    // only what has some of the pane on it, or nothing at all, is not solid
+    for (const auto &vertex : model.parts()[1].mesh.vertices) {
+      const float dx = vertex.u * 64 - 30.5f, dy = vertex.v * 64 - 30.5f;
+      CHECK((dx * dx + dy * dy > 20 * 20));
+    }
+    CHECK(model.parts()[0].mesh.triangles.size() > 3 * 200);
+  }
+  // Half of this one is a pane, and the other half is so rough that no place of it is like one
+  const Bytes rough = picture_from(64, 64, [](int x, int y) {
+    return Pixel{90, 90, 200, x >= 32 ? uint8_t(90) : uint8_t((x + y) % 2 == 0 ? 30 : 220)};
+  });
+  Model model;
+  REQUIRE(model.load(textured(rough, kBlend, {0, 0, 0, 1, 0.45f, 1, 0.45f, 0})) == Result::Good);
+  CHECK(model.parts().size() == 1);
+  CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+}
+
+TEST_CASE("a triangle is glass if there is any on it, wherever on a texture that is") {
+  // some windows in a wall, and one triangle after the other somewhere on it
+  std::mt19937 random(14);
+  const auto any = [&](float low, float high) {
+    return std::uniform_real_distribution<float>(low, high)(random);
+  };
+  int glass = 0, solid = 0;
+  for (const auto &[width, height] : {std::pair{64, 64}, {128, 32}, {16, 64}, {64, 8}}) {
+    CAPTURE(width);
+    CAPTURE(height);
+    std::vector<uint8_t> there(static_cast<size_t>(width * height), 255);
+    for (int i = 0; i < 5; i++) { // (they go on at the other side where one is beyond an edge)
+      const int x = static_cast<int>(any(0, float(width))),
+                y = static_cast<int>(any(0, float(height))), wide = std::min(6, width / 8),
+                high = std::min(6, height / 8);
+      for (int k = 0; k < wide * high; k++)
+        there[static_cast<size_t>((y + k / wide) % height * width + (x + k % wide) % width)] = 90;
+    }
+    // (then it may be less than a patch at each side, which is none)
+    const Bytes picture = picture_from(width, height, [&](int x, int y) {
+      return Pixel{90, 60, 30, there[static_cast<size_t>(y * width + x)]};
+    });
+    constexpr int kCount = 1500;
+    std::vector<V> points;
+    std::vector<float> places;
+    for (int i = 0; i < kCount; i++) {
+      const float size = std::exp(any(-4, 2)), u = any(-3, 3), v = any(-3, 3);
+      for (int c = 0; c < 3; c++) {
+        points.push_back(V(static_cast<float>(i), c == 1 ? 1.0f : 0.0f, c == 2 ? 1.0f : 0.0f));
+        places.push_back(u + any(0, size));
+        places.push_back(v + any(0, size));
+      }
+    }
+    File file;
+    const int a = file.points(points), b = file.numbers(places, File::kFloat, "VEC2", 2),
+              image = file.view(picture);
+    Model model;
+    REQUIRE(model.load(
+                file.glb(one_mesh(attribute("POSITION", a) + "," + attribute("TEXCOORD_0", b),
+                                  ",\"material\":0") +
+                         R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                         R"({"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":)"
+                         R"([{"mimeType":"image/png","bufferView":)" +
+                         to_string(image) + "}]")) == Result::Good);
+    if (model.parts().size() == 1) // (both of them are at an edge)
+      continue;
+    std::vector<bool> is_glass(kCount);
+    for (const auto &vertex : model.parts()[1].mesh.vertices)
+      is_glass[static_cast<size_t>(std::lround(vertex.position.x()))] = true;
+    // which pixels are in a patch: those of a window that is not cut in two by an edge
+    std::vector<bool> in_patch(there.size());
+    const int wide = std::min(6, width / 8), high = std::min(6, height / 8);
+    for (int y = 0; y + high <= height; y++) {
+      for (int x = 0; x + wide <= width; x++) {
+        bool all = true;
+        for (int k = 0; k < wide * high; k++)
+          all = all && there[static_cast<size_t>((y + k / wide) * width + x + k % wide)] == 90;
+        for (int k = 0; all && k < wide * high; k++)
+          in_patch[static_cast<size_t>((y + k / wide) * width + x + k % wide)] = true;
+      }
+    }
+    // and which are in part and have others all round, also beyond an edge
+    std::vector<bool> is_loose(there.size());
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++) {
+        int beside = 0;
+        for (int k = 0; k < 9; k++)
+          beside += there[static_cast<size_t>((y + k / 3 - 1 + height) % height * width +
+                                              (x + k % 3 - 1 + width) % width)] == 90;
+        const auto at = static_cast<size_t>(y * width + x);
+        is_loose[at] = there[at] == 90 && beside >= 6;
+      }
+    }
+    for (int i = 0; i < kCount; i++) {
+      CAPTURE(i);
+      std::array<double, 3> x, y;
+      for (size_t c = 0; c < 3; c++) {
+        x[c] = double(places[static_cast<size_t>(6 * i) + 2 * c]) * width;
+        y[c] = double(places[static_cast<size_t>(6 * i) + 2 * c + 1]) * height;
+      }
+      // count the middles of pixels that are in it, and leave out those that are on its edge
+      int pixels = 0, patches = 0, loose = 0, unsure = 0;
+      for (int row = static_cast<int>(std::floor(std::min({y[0], y[1], y[2]})));
+           row <= static_cast<int>(std::max({y[0], y[1], y[2]})) + 1; row++) {
+        for (int column = static_cast<int>(std::floor(std::min({x[0], x[1], x[2]})));
+             column <= static_cast<int>(std::max({x[0], x[1], x[2]})) + 1; column++) {
+          double least = 1e9, most = -1e9;
+          for (size_t c = 0; c < 3; c++) {
+            const size_t d = (c + 1) % 3;
+            const double side =
+                ((x[d] - x[c]) * (row + 0.5 - y[c]) - (y[d] - y[c]) * (column + 0.5 - x[c])) /
+                std::max(std::hypot(x[d] - x[c], y[d] - y[c]), 1e-9);
+            least = std::min(least, side);
+            most = std::max(most, side);
+          }
+          const size_t at = static_cast<size_t>(((row % height) + height) % height * width +
+                                                ((column % width) + width) % width);
+          if (least > 0.001 || most < -0.001) {
+            pixels++;
+            patches += in_patch[at];
+            loose += is_loose[at];
+          } else if ((least > -0.001 && least <= 0.001) || (most < 0.001 && most >= -0.001)) {
+            unsure++;
+          }
+        }
+      }
+      if (unsure > 0 || pixels == 0)
+        continue;
+      const bool expected = patches > 0 || 16 * loose > pixels;
+      CHECK(is_glass[static_cast<size_t>(i)] == expected);
+      (expected ? glass : solid)++;
+    }
+  }
+  CHECK(glass > 500);
+  CHECK(solid > 1000);
+}
+
+TEST_CASE("there is a limit to how long glass is looked for") {
+  const Bytes picture = picture_from(16, 16, [](int x, int) {
+    return Pixel{90, 60, 30, x < 8 ? uint8_t(255) : uint8_t(80)};
+  });
+  std::vector<V> points;
+  std::vector<float> places;
+  const auto load = [&](const std::string &mode) {
+    File file;
+    const int a = file.points(points), b = file.numbers(places, File::kFloat, "VEC2", 2),
+              image = file.view(picture);
+    Model model;
+    REQUIRE(model.load(
+                file.glb(one_mesh(attribute("POSITION", a) + "," + attribute("TEXCOORD_0", b),
+                                  ",\"material\":0" + mode) +
+                         R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                         R"({"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":)"
+                         R"([{"mimeType":"image/png","bufferView":)" +
+                         to_string(image) + "}]")) == Result::Good);
+    return model;
+  };
+  // A triangle that is 60000 pictures long in one row of its pixels takes no longer than others
+  const auto begin = std::chrono::steady_clock::now();
+  for (int i = 0; i < 1000; i++) {
+    for (int c = 0; c < 3; c++) {
+      points.push_back(V(static_cast<float>(i), c == 1 ? 1.0f : 0.0f, c == 2 ? 1.0f : 0.0f));
+      places.insert(places.end(), {c == 1 ? 60000.0f : 0.0f, (c == 2 ? 0.51f : 0.49f) / 16});
+    }
+  }
+  const Model long_ones = load("");
+  REQUIRE(long_ones.parts().size() == 1);
+  CHECK(long_ones.parts()[0].material.blend == render3d::Blend::Mix);
+  CHECK(std::chrono::steady_clock::now() - begin < std::chrono::seconds(20));
+  // Of a strip each triangle is nearly 2000 rows high, and all of it is solid. Where that is more
+  // than is looked at it is taken for glass, and not only now and then: a file of another length
+  // has another limit
+  for (const int count : {100, 1500, 1511, 1522, 1533, 1544}) {
+    CAPTURE(count);
+    points.clear();
+    places.clear();
+    for (int i = 0; i < count; i++) {
+      points.push_back(V(static_cast<float>(i), static_cast<float>(i % 2), 0));
+      places.insert(places.end(),
+                    {0.1f + 0.1f * static_cast<float>(i % 3), i % 2 == 0 ? 0.0f : 124.0f});
+    }
+    const Model strip = load(",\"mode\":5");
+    REQUIRE(strip.parts().size() == 1);
+    CHECK((strip.parts()[0].material.blend == render3d::Blend::Mix) == (count > 100));
+  }
+}
+
+TEST_CASE("each pixel of a window is glass, and none beside it") {
+  // a triangle for each of them, which is only on that one
+  constexpr int kSize = 64;
+  const auto place = [](int pixel, float beside) {
+    return (static_cast<float>(pixel) + 0.5f + beside) / kSize;
+  };
+  for (const auto &[left, top, wide, high] : {std::array<int, 4>{20, 30, 11, 17},
+                                              {0, 0, 6, 6},
+                                              {58, 58, 6, 6},
+                                              {3, 0, 40, 9},
+                                              {0, 50, 64, 14}}) {
+    CAPTURE(left);
+    CAPTURE(top);
+    const auto is_in = [&, left = left, top = top, wide = wide, high = high](int x, int y) {
+      return x >= left && x < left + wide && y >= top && y < top + high;
+    };
+    for (const float shift : {0.0f, 0.5f}) { // (also where the file moves it on the texture)
+      CAPTURE(shift);
+      File file;
+      std::vector<V> points;
+      std::vector<float> places;
+      for (int y = 0; y < kSize; y++) {
+        for (int x = 0; x < kSize; x++) {
+          for (const auto &[dx, dy] : {std::pair{-0.3f, -0.3f}, {-0.3f, 0.3f}, {0.3f, 0.3f}}) {
+            points.push_back(V(static_cast<float>(x) + dx, static_cast<float>(-y) - dy, 0));
+            places.insert(places.end(), {place(x, dx) - shift, place(y, dy)});
+          }
+        }
+      }
+      const int a = file.points(points), b = file.numbers(places, File::kFloat, "VEC2", 2),
+                image = file.view(picture_from(kSize, kSize, [&](int x, int y) {
+                  return Pixel{90, 60, 30, is_in(x, y) ? uint8_t(80) : uint8_t(255)};
+                }));
+      Model model;
+      REQUIRE(model.load(file.glb(
+                  one_mesh(attribute("POSITION", a) + "," + attribute("TEXCOORD_0", b),
+                           ",\"material\":0") +
+                  R"(,"materials":[{"doubleSided":true,"alphaMode":"BLEND",)"
+                  R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":)"
+                  R"({"KHR_texture_transform":{"offset":[)" +
+                  to_string(shift) + R"(,0]}}}}}],"textures":[{"source":0}],"images":)" +
+                  R"([{"mimeType":"image/png","bufferView":)" + to_string(image) + "}]")) ==
+              Result::Good);
+      REQUIRE(model.parts().size() == 2);
+      CHECK(model.parts()[1].mesh.triangles.size() == 3 * size_t(wide * high));
+      for (const auto &part : model.parts()) {
+        CHECK(part.material.two_sided);
+        const bool is_glass = part.material.blend == render3d::Blend::Mix;
+        int wrong = 0;
+        for (size_t i = 0; i < part.mesh.triangles.size(); i += 3) {
+          const V &at = part.mesh.vertices[part.mesh.triangles[i]].position;
+          wrong += is_in(static_cast<int>(std::lround(at.x() + 0.3f)),
+                         static_cast<int>(std::lround(-at.y() + 0.3f))) != is_glass;
+        }
+        CHECK(wrong == 0);
+      }
+    }
+  }
+}
+
+TEST_CASE("textures that can be seen through in part") {
+  std::mt19937 random(8);
+  const auto below = [&](size_t count) { return static_cast<size_t>(random() % count); };
+  const auto byte = [&] { return static_cast<uint8_t>(random()); };
+  int exact = 0, halves = 0;
+  for (int run = 0; run < 300; run++) {
+    CAPTURE(run);
+    const int width = 1 << below(8), height = 1 << below(8);
+    const size_t some = std::array<size_t, 8>{2, 5, 14, 15, 16, 100, 254, 1000}[below(8)];
+    const bool even = below(4) == 0;
+    const auto there = static_cast<uint8_t>(20 + below(210));
+    std::vector<Pixel> colors(some);
+    for (auto &color : colors) {
+      color = {byte(), byte(), byte(), even ? there : byte()};
+      if (!even && below(5) == 0) // some are all there, or not at all
+        color[3] = below(2) == 0 ? 0 : 255;
+    }
+    if (below(4) == 0) { // only how opaque they are differs
+      for (auto &color : colors)
+        std::copy_n(colors[0].begin(), 3, color.begin());
+    }
+    // (each is in a patch, so some of those that are there in part are as well)
+    const Bytes picture = picture_from(width, height, [&](int x, int y) {
+      const auto place = static_cast<size_t>(x / 4 + y / 4 * 37);
+      return colors[place * 7919 % some];
+    });
+    const bool is_soft = even || std::any_of(colors.begin(), colors.end(), [](const Pixel &color) {
+                           return color[3] >= 16 && color[3] < 240;
+                         });
+    const int bits = std::array<int, 3>{16, 8, 4}[below(3)];
+    CAPTURE(bits);
+    Model model;
+    REQUIRE(model.load(textured(picture, kBlend), {.texture_bits = bits}) == Result::Good);
+    const auto &material = model.parts()[0].material;
+    const render3d::Texture &texture = *material.texture;
+    REQUIRE(texture.is_valid());
+    std::vector<Pixel> pixels; // as they are in the file
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++)
+        pixels.push_back(colors[static_cast<size_t>(x / 4 + y / 4 * 37) * 7919 % some]);
+    }
+    std::map<std::pair<int, int>, int> kinds; // (of colors as they are kept)
+    for (const Pixel &pixel : pixels)
+      kinds[{pixel[3] < 4 ? 0 : color_of(pixel), (pixel[3] + 4) / 8}]++;
+    const auto [least, most_there] = std::minmax_element(
+        pixels.begin(), pixels.end(), [](const Pixel &a, const Pixel &b) { return a[3] < b[3]; });
+    const int low = (*least)[3], high = (*most_there)[3];
+    if (!is_soft || (width < 4 && height < 4)) // (it may have no pixel that is there in part)
+      continue;
+    const auto found = opacity_of(material);
+    if (high - low < 8) {
+      // then it is the same for all of it, and every color stays as it is
+      if (low < 16 || high >= 240)
+        continue;
+      CHECK(material.blend == render3d::Blend::Mix);
+      CHECK(material.opacity == doctest::Approx((low + high) / 510.0).epsilon(0.001));
+      CHECK(texture.palette.opacity.empty());
+      CHECK(!texture.transparent.has_value());
+      if (bits == 16) {
+        for (size_t i = 0; i < pixels.size(); i++)
+          REQUIRE(texture.texels[i] == color_of(pixels[i]));
+      }
+      continue;
+    }
+    if (material.blend == render3d::Blend::Cover) // all of its patches are all there or not at all
+      continue;
+    CHECK(material.opacity == 1);
+    REQUIRE(texture.texels == nullptr); // (only colors of a palette can be there in part)
+    const size_t most = bits == 4 ? 16 : 256;
+    halves += texture.bits == 4;
+    CHECK(texture.bits == (bits == 4 || kinds.size() <= 16 ? 4 : 8));
+    const size_t after = (pixels.size() * texture.bits + 7) / 8 + (size_t{2} << texture.bits) +
+                         texture.palette.opacity.size();
+    Model plain;
+    REQUIRE(plain.load(textured(picture, "}")) == Result::Good);
+    CHECK(model.counts().bytes == plain.counts().bytes - 2 * pixels.size() + after);
+    CHECK(texture.palette.opacity.size() <= std::min(most, kinds.size()));
+    double error = 0;
+    for (size_t i = 0; i < pixels.size(); i++) {
+      const size_t index = texture.bits == 8 ? texture.indices[i]
+                           : i % 2 == 0      ? texture.indices[i / 2] >> 4
+                                             : texture.indices[i / 2] & 15;
+      const uint16_t color = texture.palette.colors[index];
+      const int steps = (pixels[i][3] + 4) / 8;
+      if (kinds.size() <= most) { // nothing is lost
+        REQUIRE(found[i] == steps);
+        if (steps > 0)
+          REQUIRE(color == color_of(pixels[i]));
+      }
+      CHECK((found[i] == 0) == (steps == 0)); // what is gone is gone, and nothing else
+      error += std::abs(found[i] - steps);
+    }
+    exact += kinds.size() <= most;
+    CHECK(error < (bits == 4 ? 5 : 1.5) * static_cast<double>(pixels.size()));
+  }
+  CHECK(exact > 80);
+  CHECK(halves > 30);
+
+  // what is as opaque everywhere but for less than can be seen needs no palette, and is its mean
+  for (const auto &[more, is_even] : {std::pair{7, true}, {8, false}}) {
+    CAPTURE(more);
+    Model model;
+    REQUIRE(model.load(textured(picture_from(32, 32,
+                                             [&](int x, int y) {
+                                               return Pixel{uint8_t(8 * x), uint8_t(8 * y), 0,
+                                                            uint8_t(x < 16 ? 100 : 100 + more)};
+                                             }),
+                                kBlend)) == Result::Good);
+    const auto &material = model.parts()[0].material;
+    CHECK(material.blend == render3d::Blend::Mix);
+    CHECK((material.texture->texels != nullptr) == is_even);
+    CHECK(material.opacity == (is_even ? doctest::Approx(103.5 / 255) : doctest::Approx(1)));
+  }
+}
+
+TEST_CASE("a model that can be seen through looks like what the file says of it") {
+  // A pane before a wall: the left half is a glow of an even color that is less there toward the
+  // edges, and the right one is glass with a frame
+  const Bytes picture = picture_from(64, 64, [](int x, int y) {
+    if (x < 32)
+      return Pixel{255, 120, 0, static_cast<uint8_t>(std::max(0, 255 - 9 * std::abs(y - 32) - x))};
+    const bool frame = x < 36 || x > 59 || y < 4 || y > 59;
+    return frame ? Pixel{90, 60, 30, 255} : Pixel{120, 200, 230, 70};
+  });
+  const std::array<uint16_t, 3> walls{0x0000, 0xffff, 0x51e8};
+  for (const int bits : {16, 8, 4}) {
+    for (const float all : {1.0f, 0.5f}) {
+      for (const uint16_t wall : walls) {
+        CAPTURE(bits);
+        CAPTURE(all);
+        CAPTURE(wall);
+        Model model;
+        REQUIRE(model.load(textured(picture, ",\"baseColorFactor\":[1,1,1," + to_string(all) + "]" +
+                                                 kBlend +
+                                                 R"(,"extensions":{"KHR_materials_unlit":{}})"),
+                           {.texture_bits = bits}) == Result::Good);
+        render3d::Renderer renderer(
+            {.width = 64, .height = 64, .strip_height = 64, .background = wall});
+        render3d::Camera camera = render3d::Camera::looking(V(0.5f, 0.5f, 3), V(0.5f, 0.5f, 0));
+        camera.field_of_view = 2 * std::atan(0.5f / 3); // (so a pixel of it is one of the picture)
+        renderer.begin(camera);
+        CHECK(model.draw(renderer, {}));
+        std::vector<uint16_t> pixels(renderer.strip_pixels()), depths(renderer.strip_pixels());
+        REQUIRE(renderer.render(0, pixels, depths));
+        double off = 0;
+        for (int y = 0; y < 64; y++) {
+          for (int x = 0; x < 64; x++) {
+            const double there = x < 32 ? std::max(0, 255 - 9 * std::abs(y - 32) - x) / 255.0
+                                        : (x < 36 || x > 59 || y < 4 || y > 59 ? 1 : 70 / 255.0);
+            const std::array<double, 3> is = x < 32       ? std::array<double, 3>{255, 120, 0}
+                                             : there == 1 ? std::array<double, 3>{90, 60, 30}
+                                                          : std::array<double, 3>{120, 200, 230};
+            const uint16_t seen = pixels[static_cast<size_t>(64 * y + x)];
+            const auto channels = [](uint16_t color) {
+              return std::array<double, 3>{(color >> 11) * 255 / 31.0,
+                                           (color >> 5 & 63) * 255 / 63.0,
+                                           (color & 31) * 255 / 31.0};
+            };
+            for (size_t c = 0; c < 3; c++) {
+              const double before = channels(wall)[c];
+              const double want = before + (is[c] - before) * there * double(all);
+              const double wrong = std::abs(channels(seen)[c] - want);
+              off += wrong;
+              // (a step of a color is 8, and one of how opaque it is up to 8 as well)
+              CHECK(wrong < (bits == 4 ? 40 : 17));
+            }
+          }
+        }
+        CHECK(off / (64 * 64 * 3) < (bits == 4 ? 7 : 4));
+      }
+    }
+  }
+}
+
+TEST_CASE("the shadow of glass is as dark as it is") {
+  // glass over the left half of something that is not
+  File file;
+  const int all = file.points({V(-1, 0, -1), V(-1, 0, 1), V(1, 0, 1), V(1, 0, -1)}),
+            half = file.points({V(-1, 1, -1), V(-1, 1, 1), V(0, 1, 1), V(0, 1, -1)}),
+            left = file.points({V(-3, 1, -1), V(-3, 1, 1), V(-2, 1, 1), V(-2, 1, -1)});
+  const int of = file.indices({0, 1, 2, 0, 2, 3});
+  const auto piece = [&](int points, int material) {
+    return "{\"attributes\":{" + attribute("POSITION", points) + "},\"indices\":" + to_string(of) +
+           ",\"material\":" + to_string(material) + "}";
+  };
+  Model model;
+  REQUIRE(model.load(file.glb("\"meshes\":[{\"primitives\":[" + piece(half, 1) + "," +
+                              piece(all, 0) + "," + piece(left, 1) +
+                              "]}],\"nodes\":[{\"mesh\":0}],\"materials\":[{},"
+                              R"({"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                              R"({"baseColorFactor":[1,1,1,0.25]}}])")) == Result::Good);
+  render3d::Renderer renderer(
+      {.width = 160, .height = 80, .strip_height = 80, .background = 0xffff});
+  const render3d::Camera camera = render3d::Camera::looking(V(-1, 9, 0), V(-1, 0, 0), V(0, 0, -1));
+  renderer.begin(camera, {.direction = V(0, 1, 0)});
+  const render3d::Shadow on_floor{.on = V(0, -0.5f, 0), .opacity = 0.5f};
+  CHECK(model.draw_shadow(renderer, {}, on_floor));
+  std::vector<uint16_t> pixels(renderer.strip_pixels()), depths(renderer.strip_pixels());
+  REQUIRE(renderer.render(0, pixels, depths));
+  std::map<uint16_t, int> colors;
+  for (const uint16_t color : pixels)
+    colors[color]++;
+  // only two kinds of it: half as bright all over the one, and 1/8 less beside it
+  REQUIRE(colors.size() == 3);
+  const int dark = colors[render3d::rgb565(132, 130, 132)],
+            faint = colors[render3d::rgb565(222, 223, 222)];
+  CHECK(dark > 200);
+  CHECK(faint > 100);
+  CHECK(dark == doctest::Approx(2 * faint).epsilon(0.1));
+
+  // Panes over each other: the darkest counts, whichever comes first. And that of smoke is as dark
+  // as its picture is there, at the mean
+  const Bytes smoke = picture_from(16, 16, [](int x, int) {
+    return Pixel{200, 200, 200, static_cast<uint8_t>(x < 8 ? 40 : 88)};
+  });
+  const Bytes pane = picture_from(16, 16, [](int x, int) {
+    return Pixel{200, 200, 200, static_cast<uint8_t>(x % 4 < 2 ? 255 : 64)};
+  });
+  const auto shadows_of = [&](const std::vector<std::string> &opacity) {
+    File panes;
+    const int points = panes.points({V(-1, 0, -1), V(-1, 0, 1), V(1, 0, 1), V(1, 0, -1)}),
+              places = panes.numbers(std::vector<float>{0, 0, 0, 1, 1, 1, 1, 0}, File::kFloat,
+                                     "VEC2", 2),
+              corners = panes.indices({0, 1, 2, 0, 2, 3}), image = panes.view(smoke),
+              other = panes.view(pane);
+    std::string pieces, materials;
+    for (size_t i = 0; i < opacity.size(); i++) {
+      const std::string comma = i > 0 ? "," : "";
+      pieces += comma + "{\"attributes\":{" + attribute("POSITION", points) + "," +
+                attribute("TEXCOORD_0", places) + "},\"indices\":" + to_string(corners) +
+                ",\"material\":" + to_string(static_cast<int>(i)) + "}";
+      materials +=
+          comma + R"({"alphaMode":"BLEND","pbrMetallicRoughness":{)" +
+          (opacity[i] == "smoke"             ? R"("baseColorTexture":{"index":0})"
+           : opacity[i] == "pane"            ? R"("baseColorTexture":{"index":1})"
+           : opacity[i] == "many panes"      ? R"("baseColorTexture":{"index":1,"extensions":)"
+                                               R"({"KHR_texture_transform":{"scale":[8,8]}}})"
+           : opacity[i] == "very many panes" ? R"("baseColorTexture":{"index":1,"extensions":)"
+                                               R"({"KHR_texture_transform":{"scale":[1e6,1e6]}}})"
+                                             : "\"baseColorFactor\":[1,1,1," + opacity[i] + "]") +
+          "}}";
+    }
+    Model of_panes;
+    REQUIRE(of_panes.load(panes.glb(
+                "\"meshes\":[{\"primitives\":[" + pieces +
+                "]}],\"nodes\":[{\"mesh\":0}],\"textures\":[{\"source\":0},{\"source\":1}],"
+                "\"images\":[{"
+                "\"mimeType\":\"image/png\",\"bufferView\":" +
+                to_string(image) + "},{\"mimeType\":\"image/png\",\"bufferView\":" +
+                to_string(other) + "}],\"materials\":[" + materials + "]")) == Result::Good);
+    renderer.begin(camera, {.direction = V(0, 1, 0)});
+    CHECK(of_panes.draw_shadow(renderer, {}, {.on = V(0, -0.5f, 0), .opacity = 1}));
+    REQUIRE(renderer.render(0, pixels, depths));
+    std::map<int, int> greens; // how bright it is, and how often
+    for (const uint16_t color : pixels)
+      greens[color >> 5 & 63]++;
+    REQUIRE(greens.size() == 2);
+    return greens.begin()->first;
+  };
+  CHECK(shadows_of({"0.25"}) == 47);
+  for (const auto &panes : std::vector<std::vector<std::string>>{
+           {"0.75"}, {"0.25", "0.75"}, {"0.75", "0.25"}, {"0.25", "0.5", "0.75", "0.1"}})
+    CHECK(shadows_of(panes) == 16);
+  CHECK(shadows_of({"smoke"}) == 47); // (64 of 255)
+  // (a half is solid, and the other one as the smoke: 24, but only some places are looked at)
+  CHECK(std::abs(shadows_of({"pane"}) - 24) <= 3);
+  CHECK(std::abs(shadows_of({"many panes"}) - 24) <= 3);
+  CHECK(std::abs(shadows_of({"very many panes"}) - 24) <= 3); // (as if it were all of the texture)
+
+  // a large triangle counts for more than a small one: most of this is as faint as the smoke
+  File two;
+  const int points = two.points({V(-1, 0, -1), V(-1, 0, 1), V(1, 0, 1), V(0.8f, 0, -1),
+                                 V(0.9f, 0, -0.9f), V(1, 0, -1)}),
+            places = two.numbers(
+                std::vector<float>{0, 0, 0, 1, 0.45f, 1, 0.6f, 0, 0.65f, 0.05f, 0.7f, 0},
+                File::kFloat, "VEC2", 2),
+            image = two.view(picture_from(64, 64, [](int x, int) {
+              return Pixel{200, 200, 200, x < 32 ? uint8_t(64) : uint8_t(230)};
+            }));
+  REQUIRE(model.load(two.glb(
+              one_mesh(attribute("POSITION", points) + "," + attribute("TEXCOORD_0", places),
+                       ",\"material\":0") +
+              R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+              R"({"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":)"
+              R"([{"mimeType":"image/png","bufferView":)" +
+              to_string(image) + "}]")) == Result::Good);
+  REQUIRE(model.parts().size() == 1);
+  renderer.begin(camera, {.direction = V(0, 1, 0)});
+  CHECK(model.draw_shadow(renderer, {}, {.on = V(0, -0.5f, 0), .opacity = 1}));
+  REQUIRE(renderer.render(0, pixels, depths));
+  const int darkest = std::ranges::min(
+      pixels | std::views::transform([](uint16_t color) { return color >> 5 & 63; }));
+  CHECK(darkest >= 44);
+  CHECK(darkest <= 48);
+  CHECK(shadows_of({"smoke", "0.75"}) == 16);
+}
+
 TEST_CASE("other textures are made to be of a power of two") {
   const auto size_of = [](int width, int height, int largest) {
     std::vector<Pixel> pixels(static_cast<size_t>(width * height), Pixel{200, 100, 50, 255});
@@ -902,12 +2017,14 @@ TEST_CASE("which part of a texture, and which look of a picture") {
       {"alphaMode":"BLEND","pbrMetallicRoughness":{#}}},
       {"alphaMode":"OPAQUE","alphaCutoff":0.7,"pbrMetallicRoughness":{#}}})");
   const auto texture = [&](size_t i) { return looks.parts()[i].material.texture; };
-  CHECK(looks.counts().textures == 3);
+  CHECK(looks.counts().textures == 4);
   CHECK(!texture(0)->transparent.has_value());
   CHECK(texture(1)->texels[0] == *texture(1)->transparent);
   CHECK(!texture(2)->transparent.has_value());
   CHECK(texture(2) != texture(0));
-  CHECK(texture(3) == texture(1)); // half there is the least for both
+  CHECK(texture(3) !=
+        texture(1)); // (half there is the least for one, and half of it for the other)
+  CHECK(looks.parts()[3].material.blend == render3d::Blend::Mix);
   CHECK(texture(4) == texture(0));
 }
 
@@ -1649,7 +2766,14 @@ TEST_CASE("damaged files do no harm") {
   const std::vector<Bytes> files{
       file_of(render3d::make_box(V(1, 1, 1))),
       textured(png_of(12, 9, pixels), "},\"alphaMode\":\"MASK\"", {0, 0, 0, 1, 1, 1, 1, 0},
-               ",\"extensions\":{\"KHR_texture_transform\":{\"scale\":[2,3]}}")};
+               ",\"extensions\":{\"KHR_texture_transform\":{\"scale\":[2,3]}}"),
+      // (half of it is glass, so that it becomes two parts)
+      textured(picture_from(16, 16,
+                            [](int x, int y) {
+                              return Pixel{uint8_t(9 * x), uint8_t(9 * y), 0,
+                                           x + y < 15 ? uint8_t(255) : uint8_t(90)};
+                            }),
+               kBlend, {0, 0, 0, 1, 1, 1, 1, 0})};
   std::mt19937 random(1);
   int good = 0, bad = 0;
   for (const auto &file : files) {

@@ -228,7 +228,8 @@ private:
     const uint8_t *opacity{nullptr};
     uint16_t opacities{0}; ///< how many of the palette's colors have one
     uint16_t left_out{0};  ///< a color that is
-    bool transparent{false};
+    bool transparent : 1 = false;
+    bool is_raised : 1 = false; ///< whether it is a hair nearer than it is: see fill()
     /// Of a pixel of the texture: its color, or an index of 8 or 4. Or 0 if there is no texture.
     uint8_t bits{0};
     uint8_t log2_width{0}, log2_height{0};

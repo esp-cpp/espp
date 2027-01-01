@@ -124,8 +124,9 @@ renderer.draw(beam, frame, {.texture = &rays, .lit = false, .blend = Blend::Add}
   A thing counts as far away as its middle is. So where two of them go through each other, or one is inside another one,
   the wrong one may be on top. Within a thing its far side comes first, so a closed one without hollows is always right.
   Of a sheet that lies in folds and is seen from both sides, make several things.
-- **To make a thing brighter,** when it is touched or hit, draw it with `lit = false`. (Drawn once more with `Blend::Add` it
-  is not seen, as it is not in front of itself.)
+- **What lies on something is seen on it:** footprints in the snow, a sign on a wall, a puddle. Such a thing counts as 1/600 nearer
+  than it is, so it need not be above what it lies on.
+- **To make a thing brighter,** when it is touched or hit, draw it once more with `Blend::Add`, or with `lit = false`.
 - **They hide nothing,** also not each other.
 
 In the picture above one of the crates is of glass, and the glow round the balls is of four [sprites](#sprites) with a texture
@@ -172,7 +173,7 @@ renderer.draw_shadow(crate_mesh, crate_frame, {.on = Vector(0, 0, -2), .normal =
 - **It ends where what it falls on does** if there is something in front of it there, as a wall is in front of what is beyond
   it. So with a shadow on the floor and one on the wall it goes on from the one to the other. But it is also seen beyond the edge of a table, in the air.
 - **From behind** what it falls on none is seen.
-- **It is a hair in front of that,** by 1/800 of how far away it is, so where a thing stands on the floor its shadow may lie
+- **It is a hair in front of that,** by 1/600 of how far away it is, so where a thing stands on the floor its shadow may lie
   over the lowest pixel of it.
 - **On other things there is none.** A crate throws no shadow on the crate beside it, and what can be seen through is drawn over
   it.

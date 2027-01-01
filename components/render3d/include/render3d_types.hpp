@@ -241,6 +241,7 @@ struct Material {
   /// one, they may be drawn the wrong way round. Within a thing its triangles are drawn the
   /// furthest first too, but with `two_sided` those that are seen from behind before all others, as
   /// they are the far side of a closed one. So make several things of a sheet that lies in folds.
+  /// It is also seen where it lies on something, such as a footprint.
   Blend blend{Blend::Cover};
   /// With Blend::Mix and Blend::Add how much of its color there is, from 0, not to be seen, to 1.
   float opacity{1};
