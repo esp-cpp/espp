@@ -108,7 +108,7 @@ extern "C" void app_main(void) {
         return false;
       }
       waveform++;
-      if (waveform > (uint8_t)Driver::Waveform::MAX) {
+      if (waveform >= (uint8_t)Driver::Waveform::MAX) {
         waveform = 0;
       }
       logger.info("{}", waveform);

@@ -105,9 +105,10 @@ public:
             out << "No waveforms provided.\n";
             return;
           }
-          // ensure the size is <= 7
-          if (waveforms.size() > 7) {
-            out << "Too many waveforms provided. Maximum number of waveforms is 7.\n";
+          // ensure that they fit into the slots
+          if (waveforms.size() > Driver::NUM_WAVEFORM_SLOTS) {
+            out << "Too many waveforms provided. Maximum number of waveforms is "
+                << (int)Driver::NUM_WAVEFORM_SLOTS << ".\n";
             return;
           }
           // convert the string IDs to integers
@@ -192,7 +193,7 @@ public:
   /// @param out The output stream to write messages to.
   /// @param waveforms A vector of waveform IDs (1-123) to set.
   /// @note This will stop any currently playing waveforms before setting the new ones.
-  /// @note The maximum number of waveforms that can be set is 7.
+  /// @note The maximum number of waveforms that can be set is 8.
   /// @note Requires mode = 0 (INTTRIG).
   void set_waveforms(std::ostream &out, const std::vector<uint8_t> &waveforms) {
     for (auto &driver : drivers_) {
@@ -203,8 +204,10 @@ public:
       for (size_t i = 0; i < waveforms.size(); ++i) {
         driver->set_waveform(i, static_cast<Driver::Waveform>(waveforms[i]), ec);
       }
-      // end the waveform list
-      driver->set_waveform(waveforms.size(), Driver::Waveform::END, ec);
+      // end the waveform list, if it does not fill all slots
+      if (waveforms.size() < Driver::NUM_WAVEFORM_SLOTS) {
+        driver->set_waveform(waveforms.size(), Driver::Waveform::END, ec);
+      }
       if (ec) {
         out << "Error setting waveforms: " << ec.message() << "\n";
       } else {
