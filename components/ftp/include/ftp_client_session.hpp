@@ -60,7 +60,7 @@ public:
         .task_config =
             {
                 .name = "FtpClientSession",
-                .stack_size_bytes = 1024 * 8,
+                .stack_size_bytes = STACK_SIZE,
             },
         .log_level = Logger::Verbosity::WARN,
     });
@@ -102,13 +102,16 @@ public:
   /// \return True if the client session is alive, false otherwise.
   bool is_alive() const { return task_ && task_->is_started(); }
 
+  /// \brief The stack of the task of a session.
+  static constexpr size_t STACK_SIZE = 1024 * 8;
+
   /// \brief Wait until there is something to read from a socket, or a connection to
   ///     accept.
   /// \details It does not wait for long, so that a task that calls it again and
   ///     again can be stopped.
   /// \param socket The socket.
   /// \return True if there is, also if the connection was closed. False if not.
-  static bool wait_readable(const Socket &socket) { return wait(socket, false); }
+  static bool wait_readable(const Socket &socket) { return wait(socket, Wait::RECEIVE); }
 
   /// \brief Prepare a socket for the use with wait_readable(): no call for it blocks.
   /// \param socket The socket.
@@ -133,11 +136,26 @@ protected:
   ///     more, on a data connection.
   static constexpr std::chrono::seconds DATA_TIMEOUT{30};
 
+  /// \brief The longest path that a client can use. A std::filesystem::path needs much
+  ///     more memory than its text, for each of its directories.
+#if defined(ESP_PLATFORM)
+  static constexpr size_t MAX_PATH_LENGTH = 255;
+#else
+  static constexpr size_t MAX_PATH_LENGTH = 4096;
+#endif
+
+  /// \brief What to wait for.
+  enum class Wait {
+    RECEIVE, ///< Something to receive, or a connection to accept
+    SEND,    ///< Room for something to send
+    CONNECT, ///< The end of connect()
+  };
+
   /// \brief Wait for a while until a call for a socket can do something.
   /// \param socket The socket.
-  /// \param for_sending True for sending and connecting, false for the others.
+  /// \param what What to wait for.
   /// \return True if it can, also if that is an error.
-  static bool wait(const Socket &socket, bool for_sending) {
+  static bool wait(const Socket &socket, Wait what) {
     const auto handle = socket.native_handle();
 #if !defined(_WIN32)
     if (handle < 0 || handle >= FD_SETSIZE) {
@@ -146,15 +164,19 @@ protected:
       return handle >= 0;
     }
 #endif
-    fd_set handles, errors; // (Windows has a connection that failed in the errors)
+    fd_set handles, errors;
     FD_ZERO(&handles);
     FD_SET(handle, &handles);
     FD_ZERO(&errors);
     FD_SET(handle, &errors);
     timeval timeout{};
     timeout.tv_usec = 100 * 1000;
-    const int count = select(static_cast<int>(handle) + 1, for_sending ? nullptr : &handles,
-                             for_sending ? &handles : nullptr, &errors, &timeout);
+    // (Windows has a connection that failed in the errors. For the others that set has
+    // urgent data, which nobody receives here)
+    const int count =
+        select(static_cast<int>(handle) + 1, what == Wait::RECEIVE ? &handles : nullptr,
+               what == Wait::RECEIVE ? nullptr : &handles,
+               what == Wait::CONNECT ? &errors : nullptr, &timeout);
     if (count < 0) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -174,11 +196,11 @@ protected:
   /// \brief Wait until a call for a socket can do something, as long as the session is
   ///     not stopped, and for DATA_TIMEOUT at the most.
   /// \param socket The socket.
-  /// \param for_sending True for sending and connecting, false for the others.
+  /// \param what What to wait for.
   /// \return True if it can.
-  bool wait_long(const Socket &socket, bool for_sending) const {
+  bool wait_long(const Socket &socket, Wait what) const {
     const auto end = std::chrono::steady_clock::now() + DATA_TIMEOUT;
-    while (!wait(socket, for_sending)) {
+    while (!wait(socket, what)) {
       if (!is_alive() || std::chrono::steady_clock::now() > end) {
         return false;
       }
@@ -198,14 +220,11 @@ protected:
     static constexpr int FLAGS = 0;
 #endif
     while (!data.empty()) {
-      if (!wait_long(socket, true)) {
-        return false;
-      }
       const size_t size = std::min<size_t>(data.size(), 16 * 1024);
       const auto sent = ::send(socket.native_handle(), data.data(), static_cast<int>(size), FLAGS);
       if (sent > 0) {
         data.remove_prefix(static_cast<size_t>(sent));
-      } else if (!would_block()) {
+      } else if (!would_block() || !wait_long(socket, Wait::SEND)) {
         return false;
       }
     }
@@ -231,6 +250,24 @@ protected:
     const auto [end, next] =
         std::mismatch(directory.begin(), directory.end(), path.begin(), path.end());
     return end == directory.end();
+  }
+
+  /// \brief Get a path in a form in which two names that are the same for a file system
+  ///     are equal. FAT ignores the case, and dots and spaces at the end.
+  static std::filesystem::path simplify(const std::filesystem::path &path) {
+    std::filesystem::path simple;
+    for (const auto &part : path) {
+      std::string name = part.string();
+      const auto end = name.find_last_not_of(". ");
+      if (end != std::string::npos) {
+        name.resize(end + 1);
+      }
+      std::transform(name.begin(), name.end(), name.begin(), [](char letter) {
+        return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+      });
+      simple /= name;
+    }
+    return simple;
   }
 
   /// \brief Resolve each `.` and `..` in a path, and remove a slash at its end.
@@ -317,8 +354,9 @@ protected:
   }
 
   /// \brief Handle a request, and tell the client if there was an exception.
-  /// \details No function that is used here should throw one. But if one does, it must
-  ///     not end the program.
+  /// \details No function that is used here should throw one. But if one does, for
+  ///     example as there is no memory, it must not end the program. This is only
+  ///     possible if exceptions are enabled, which they are not by default in ESP-IDF.
   /// \param request The request to handle.
   /// \return True if the request was handled, false otherwise.
   bool handle_request_safely(std::string_view request) {
@@ -393,7 +431,14 @@ protected:
       send_response(501, "Syntax error in parameters or arguments.");
       return false;
     }
-    const auto resolved = resolve_path(arguments.substr(0, path_end));
+    // (also before it is resolved, as that needs memory for each directory in it)
+    const bool is_short = path_end <= MAX_PATH_LENGTH;
+    const auto resolved = is_short ? resolve_path(arguments.substr(0, path_end)) : std::nullopt;
+    if (!is_short || (resolved && resolved->native().size() > MAX_PATH_LENGTH)) {
+      logger_.error("Path too long");
+      send_response(550, "Path too long.");
+      return false;
+    }
     if (!resolved) {
       logger_.warn("Not in the root directory: {}", arguments.substr(0, path_end));
       send_response(550, "Not in the root directory of the server.");
@@ -424,7 +469,7 @@ protected:
       }
       // accept the connection
       data_socket_.reset();
-      if (wait_long(passive_socket_, false)) {
+      if (wait_long(passive_socket_, Wait::RECEIVE)) {
         data_socket_ = passive_socket_.accept();
       }
       if (!data_socket_ || !data_socket_->is_valid()) {
@@ -458,7 +503,7 @@ protected:
                   sizeof(sockaddr_in)) == 0) {
       return true;
     }
-    if (!would_block() || !wait_long(*data_socket_, true)) {
+    if (!would_block() || !wait_long(*data_socket_, Wait::CONNECT)) {
       return false;
     }
     int error = 0;
@@ -473,7 +518,7 @@ protected:
   ///     connection, or -1 after an error, if nothing came for too long, or if the
   ///     session is stopped.
   int receive_block(std::vector<uint8_t> &buffer) const {
-    while (is_alive() && wait_long(*data_socket_, false)) {
+    while (is_alive() && wait_long(*data_socket_, Wait::RECEIVE)) {
       if (const auto received = receive_now(*data_socket_, buffer)) {
         return *received;
       }
@@ -1005,7 +1050,9 @@ protected:
   bool handle_list(std::string_view arguments) {
     logger_.info("Handling list: {}", arguments);
     std::error_code ec;
-    if (!std::filesystem::is_directory(current_directory_, ec)) {
+    // (SPIFFS has no directories, and does not know the one of the mount point)
+    if (current_directory_ != root_path_ &&
+        !std::filesystem::is_directory(current_directory_, ec)) {
       return send_response(550, "Directory does not exist.");
     }
     if (!check_data_connection()) {
@@ -1016,13 +1063,25 @@ protected:
       return false;
     }
 
-    // get the directory listing
-    espp::FileSystem::ListConfig config{};
-    std::string directory_listing =
-        espp::FileSystem::get().list_directory(current_directory_, config);
-
-    logger_.debug("Directory listing:\n{}", directory_listing);
-    if (!send_data(directory_listing)) {
+    // send the entries as they come, as all of them may not fit into memory
+    bool success = open_data_connection();
+    if (success) {
+      std::string block;
+      const auto send_block = [&]() {
+        const bool sent = is_alive() && send_all(*data_socket_, block);
+        block.clear();
+        return sent;
+      };
+      const espp::FileSystem::ListConfig config{};
+      success = espp::FileSystem::get().list_directory(current_directory_.string(), config,
+                                                       [&](const std::string &entry) {
+                                                         block += entry;
+                                                         return block.size() < 1024 || send_block();
+                                                       }) &&
+                send_block();
+      data_socket_.reset();
+    }
+    if (!success) {
       logger_.error("Failed to send directory listing");
       return send_response(426, "Connection closed; transfer aborted.");
     }
@@ -1239,7 +1298,7 @@ protected:
     if (!get_path(arguments, full_path)) {
       return true;
     }
-    if (is_within(full_path, rename_from_)) {
+    if (is_within(simplify(full_path), simplify(rename_from_))) {
       return send_response(550, "Cannot move a directory into itself.");
     }
     std::error_code ec;

@@ -7,9 +7,11 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if defined(ESP_PLATFORM)
+#include <esp_heap_caps.h>
 #include <esp_random.h>
 #else
 #include <random>
@@ -102,6 +104,30 @@ protected:
     clients_.clear();
   }
 
+  /// \brief The number of clients that can be connected at the same time.
+  static constexpr size_t MAX_CLIENTS = 10;
+
+  /// \brief Check if there can be another client.
+  bool has_room_for_client() {
+    {
+      std::lock_guard<std::mutex> lk(clients_mutex_);
+      if (clients_.size() >= MAX_CLIENTS) {
+        return false;
+      }
+    }
+#if defined(ESP_PLATFORM)
+    // The program ends if the task of the session, or something that it does, gets no
+    // memory. So leave some for the others
+    static constexpr uint32_t CAPABILITIES = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    static constexpr size_t RESERVE = 1024 * 20;
+    return heap_caps_get_largest_free_block(CAPABILITIES) >=
+               FtpClientSession::STACK_SIZE + 1024 * 2 &&
+           heap_caps_get_free_size(CAPABILITIES) >= FtpClientSession::STACK_SIZE + RESERVE;
+#else
+    return true;
+#endif
+  }
+
   /// \brief Remove the clients that have disconnected.
   void remove_disconnected_clients() {
     std::lock_guard<std::mutex> lk(clients_mutex_);
@@ -132,6 +158,14 @@ protected:
       cv.wait_for(lk, 1ms, [&task_notified] { return task_notified; });
       task_notified = false;
       // don't want to stop the task
+      return false;
+    }
+
+    if (!has_room_for_client()) {
+      logger_.warn("Too many clients, or not enough memory for another one");
+      FtpClientSession::prepare(*client_ptr);
+      static constexpr std::string_view RESPONSE = "421 Too many connections, try again later.\r\n";
+      ::send(client_ptr->native_handle(), RESPONSE.data(), static_cast<int>(RESPONSE.size()), 0);
       return false;
     }
 

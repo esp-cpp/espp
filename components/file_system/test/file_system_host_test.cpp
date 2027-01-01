@@ -90,6 +90,32 @@ TEST_CASE("remove deletes directories that are in each other deeply, and what is
   CHECK(fs::exists(scratch.path / "keep.txt"));
 }
 
+TEST_CASE("list_directory gives one entry after the other, and can be stopped") {
+  ScratchDir scratch;
+  fs::create_directories(scratch.path / "sub");
+  for (int i = 0; i < 20; i++)
+    write_file(scratch.path / "sub" / (std::to_string(i) + ".txt"));
+  auto &file_system = espp::FileSystem::get();
+  for (const bool recursive : {false, true}) {
+    const espp::FileSystem::ListConfig config{.recursive = recursive};
+    const auto all = file_system.list_directory(scratch.path.string(), config);
+    std::string collected;
+    int entries = 0;
+    CHECK(file_system.list_directory(scratch.path.string(), config, [&](const std::string &entry) {
+      collected += entry;
+      entries++;
+      return true;
+    }));
+    CHECK(collected == all);
+    CHECK(entries == (recursive ? 21 : 1));
+    int before_stop = 0;
+    CHECK(file_system.list_directory(scratch.path.string(), config, [&](const std::string &) {
+      return ++before_stop < 3;
+    }) != recursive);
+    CHECK(before_stop == (recursive ? 3 : 1));
+  }
+}
+
 TEST_CASE("list_directory does not throw, whatever is in the directory") {
   ScratchDir scratch;
   auto &file_system = espp::FileSystem::get();

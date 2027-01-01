@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -259,6 +260,19 @@ public:
   /// @return The contents of the directory
   std::string list_directory(const std::string &path, const ListConfig &config,
                              const std::string &prefix = "");
+
+  /// @brief List the contents of a directory, one entry after the other
+  /// @details This is list_directory() for directories with many entries: they do not
+  ///          have to fit into memory together.
+  /// @param path The path to the directory
+  /// @param config The config for the output
+  /// @param on_entry Called with each entry, as in the string that the other functions
+  ///        return, with the end of the line. It returns false to stop.
+  /// @param prefix The prefix to use for the output
+  /// @return False if on_entry has returned false, true otherwise
+  bool list_directory(const std::string &path, const ListConfig &config,
+                      const std::function<bool(const std::string &)> &on_entry,
+                      const std::string &prefix = "");
 
   /// @brief Get a file entry formatted as a string
   /// @details

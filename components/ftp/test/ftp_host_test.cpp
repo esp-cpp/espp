@@ -15,6 +15,12 @@
 #include <thread>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #include <doctest/doctest.h>
 
 #include "ftp_server.hpp"
@@ -41,9 +47,9 @@ struct Place {
   Place() {
     fs::remove_all(base);
     fs::create_directories(root / "sub" / "deep");
-    fs::create_directories(base / "private");
+    fs::create_directories(base / "espp_private");
     fs::create_directories(base / "root2");
-    std::ofstream(base / "private" / "secret.txt") << "top secret";
+    std::ofstream(base / "espp_private" / "secret.txt") << "top secret";
     std::ofstream(root / "a.txt") << "aaa";
   }
   ~Place() {
@@ -169,17 +175,18 @@ TEST_CASE("a client cannot leave the root directory") {
   const Place place;
   const Server server(place.root);
   Client client(server);
-  const auto root = place.root.string(), secret = (place.base / "private" / "secret.txt").string();
+  const auto root = place.root.string(),
+             secret = (place.base / "espp_private" / "secret.txt").string();
   CHECK(client.directory() == root);
   CHECK(client.code("CDUP") == 550);
   CHECK(client.code("CWD ..") == 550);
-  CHECK(client.code("CWD ../private") == 550);
-  CHECK(client.code("CWD sub/../../private") == 550);
+  CHECK(client.code("CWD ../espp_private") == 550);
+  CHECK(client.code("CWD sub/../../espp_private") == 550);
   CHECK(client.code("CWD " + place.base.string()) == 550);
   CHECK(client.code("CWD /") == 550);
   CHECK(client.code("CWD " + (place.base / "root2").string()) == 550); // begins like the root
   CHECK(client.directory() == root);
-  for (const auto &path : {std::string("../private/secret.txt"), secret}) {
+  for (const auto &path : {std::string("../espp_private/secret.txt"), secret}) {
     CHECK(client.code("SIZE " + path) == 550);
     CHECK(client.code("RETR " + path) == 550);
     CHECK(client.code("DELE " + path) == 550);
@@ -187,9 +194,9 @@ TEST_CASE("a client cannot leave the root directory") {
   }
   CHECK(client.code("STOR ../new.txt") == 550);
   CHECK(client.code("MKD ../new") == 550);
-  CHECK(client.code("RMD ../private") == 550);
+  CHECK(client.code("RMD ../espp_private") == 550);
   CHECK(client.code("RNFR a.txt") == 350);
-  CHECK(client.code("RNTO ../private/a.txt") == 550);
+  CHECK(client.code("RNTO ../espp_private/a.txt") == 550);
   CHECK(content_of(secret) == "top secret");
   CHECK(!fs::exists(place.base / "new"));
   CHECK(!fs::exists(place.base / "new.txt"));
@@ -273,10 +280,59 @@ TEST_CASE("directories can be in each other deeply, and not in themselves") {
   CHECK(client.code("CWD " + place.root.string()) == 250);
   CHECK(client.code("RNFR d") == 350);
   CHECK(client.code("RNTO d/d/d/other") == 550);
+  CHECK(client.code("RNTO D./d/other") == 550); // the same on FAT
   CHECK(client.code("RNTO e") == 250);
   CHECK(client.code("RMD e") == 250);
   CHECK(!fs::exists(place.root / "e"));
   CHECK(fs::exists(place.root / "sub" / "deep"));
+}
+
+#if !defined(_WIN32)
+TEST_CASE("an upload that breaks off is an error for the client") {
+  const Place place;
+  const Server server(place.root);
+  Client client(server);
+  for (const bool broken : {true, false}) {
+    client.passive();
+    CHECK(client.code("STOR c.bin") == 150);
+    CHECK(client.data->transmit(std::string(10000, 'x'), {}));
+    std::this_thread::sleep_for(50ms);
+    if (broken) {
+      // the connection is reset, and not closed
+      const int copy = dup(client.data->native_handle());
+      const linger reset{.l_onoff = 1, .l_linger = 0};
+      setsockopt(copy, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
+      // (close() of the object would shut it down first, which is a normal end)
+      const int nothing = open("/dev/null", O_RDONLY);
+      dup2(nothing, client.data->native_handle());
+      close(nothing);
+      close(copy);
+    }
+    client.data.reset();
+    CHECK(client.response().substr(0, 3) == (broken ? "426" : "226"));
+  }
+}
+#endif
+
+TEST_CASE("there is a limit for the number of clients") {
+  const Place place;
+  const Server server(place.root);
+  std::vector<std::unique_ptr<Client>> clients;
+  for (int i = 0; i < 10; i++)
+    clients.push_back(std::make_unique<Client>(server));
+  const auto greeting = [&] {
+    espp::TcpSocket another({.log_level = espp::Logger::Verbosity::NONE});
+    if (!another.connect({.ip_address = "127.0.0.1", .port = static_cast<size_t>(server.port)}))
+      return std::string();
+    return read_until(another, [](const std::string &text) { return text.size() > 2; })
+        .substr(0, 3);
+  };
+  CHECK(greeting() == "421");
+  for (const auto &client : clients)
+    CHECK(client->code("NOOP") == 200);
+  clients.pop_back();
+  std::this_thread::sleep_for(500ms); // until the server has seen it
+  CHECK(greeting() == "220");
 }
 
 TEST_CASE("commands can come together and in parts") {
