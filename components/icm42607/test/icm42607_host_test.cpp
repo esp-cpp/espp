@@ -22,6 +22,7 @@ constexpr uint8_t INT_CONFIG = 0x06, TEMP_DATA = 0x09, ACCEL_DATA = 0x0B, FIFO_C
 Imu::Config config_for(FakeI2cBus &bus) {
   return {.write = bus.write_fn(),
           .read = bus.read_fn(),
+          .imu_config = {},
           .auto_init = false,
           .log_level = espp::Logger::Verbosity::NONE};
 }

@@ -26,8 +26,10 @@ TEST_CASE("reset() resets the chip, and init() sets it up again") {
       device.set_u8(CTRL1, 0x20);
     }
   };
-  Imu imu(
-      {.write = bus.write_fn(), .read = bus.read_fn(), .log_level = espp::Logger::Verbosity::NONE});
+  Imu imu({.write = bus.write_fn(),
+           .read = bus.read_fn(),
+           .imu_config = {},
+           .log_level = espp::Logger::Verbosity::NONE});
   const int settings = chip.u8(CTRL1), sensors = chip.u8(CTRL7);
   CHECK((sensors & 0b11) == 0b11); // both are on
   std::error_code ec;

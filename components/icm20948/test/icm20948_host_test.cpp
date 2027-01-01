@@ -18,6 +18,7 @@ TEST_CASE("the temperature can be below 21 degrees, and below 0") {
   auto &chip = bus.add_device(Imu::DEFAULT_ADDRESS);
   Imu imu({.write = bus.write_fn(),
            .read = bus.read_fn(),
+           .imu_config = {},
            .auto_init = false,
            .log_level = espp::Logger::Verbosity::NONE});
   std::error_code ec;
