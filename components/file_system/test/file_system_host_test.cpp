@@ -69,6 +69,41 @@ TEST_CASE("remove deletes a directory tree") {
   CHECK_FALSE(fs::exists(dir));
 }
 
+TEST_CASE("remove deletes directories that are in each other deeply, and what is beside them") {
+  ScratchDir scratch;
+  const auto dir = scratch.path / "tree";
+  auto deep = dir;
+  for (int i = 0; i < 60; i++) {
+    fs::create_directories(deep / "empty");
+    std::ofstream(deep / "file.txt") << i;
+    deep /= "d";
+  }
+  fs::create_directories(deep);
+  std::ofstream(scratch.path / "keep.txt") << "kept";
+  auto &file_system = espp::FileSystem::get();
+  std::error_code ec;
+  CHECK(file_system.remove_contents(dir, ec));
+  CHECK_FALSE(ec);
+  CHECK(fs::is_empty(dir));
+  CHECK(file_system.remove(dir, ec));
+  CHECK_FALSE(fs::exists(dir));
+  CHECK(fs::exists(scratch.path / "keep.txt"));
+}
+
+TEST_CASE("list_directory does not throw, whatever is in the directory") {
+  ScratchDir scratch;
+  auto &file_system = espp::FileSystem::get();
+  const espp::FileSystem::ListConfig config{};
+  CHECK_NOTHROW(file_system.list_directory((scratch.path / "missing").string(), config));
+  std::ofstream(scratch.path / "a.txt") << "aaa";
+  std::error_code ec;
+  fs::create_symlink("nowhere", scratch.path / "dangling", ec);
+  std::string list;
+  CHECK_NOTHROW(list = file_system.list_directory(scratch.path.string(), config));
+  CHECK(list.find("a.txt") != std::string::npos);
+  CHECK((ec || list.find("dangling") != std::string::npos));
+}
+
 TEST_CASE("remove of a missing path fails with ec set") {
   ScratchDir scratch;
   auto &file_system = espp::FileSystem::get();

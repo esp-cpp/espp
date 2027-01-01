@@ -20,6 +20,8 @@
 
 #include <sys/types.h>
 #if !defined(_WIN32)
+#include <cerrno>
+#include <fcntl.h>
 #include <sys/select.h>
 #endif
 
@@ -50,6 +52,7 @@ public:
       , socket_(std::move(socket))
       , passive_socket_({.log_level = Logger::Verbosity::WARN}) {
     logger_.debug("Client session {} created", id_);
+    prepare(*socket_);
     send_welcome_message();
     using namespace std::placeholders;
     task_ = std::make_unique<Task>(Task::Config{
@@ -57,7 +60,7 @@ public:
         .task_config =
             {
                 .name = "FtpClientSession",
-                .stack_size_bytes = 1024 * 6,
+                .stack_size_bytes = 1024 * 8,
             },
         .log_level = Logger::Verbosity::WARN,
     });
@@ -105,30 +108,130 @@ public:
   ///     again can be stopped.
   /// \param socket The socket.
   /// \return True if there is, also if the connection was closed. False if not.
-  static bool wait_readable(const Socket &socket) {
+  static bool wait_readable(const Socket &socket) { return wait(socket, false); }
+
+  /// \brief Prepare a socket for the use with wait_readable(): no call for it blocks.
+  /// \param socket The socket.
+  static void prepare(const Socket &socket) {
     const auto handle = socket.native_handle();
-#if !defined(_WIN32)
-    if (handle < 0 || handle >= FD_SETSIZE) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-      return handle >= 0; // one that select() cannot take: then the caller waits
-    }
+#if defined(_WIN32)
+    u_long enable = 1;
+    ioctlsocket(handle, FIONBIO, &enable);
+#else
+    const int flags = fcntl(handle, F_GETFL, 0);
+    fcntl(handle, F_SETFL, (flags < 0 ? 0 : flags) | O_NONBLOCK);
+#if defined(SO_NOSIGPIPE)
+    // a client that is gone is an error, and not a signal that ends the program
+    const int enable = 1;
+    setsockopt(handle, SOL_SOCKET, SO_NOSIGPIPE, &enable, sizeof(enable));
 #endif
-    fd_set handles;
-    FD_ZERO(&handles);
-    FD_SET(handle, &handles);
-    timeval timeout{};
-    timeout.tv_usec = 200 * 1000;
-    const int count = select(static_cast<int>(handle) + 1, &handles, nullptr, nullptr, &timeout);
-    if (count < 0) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    return count > 0;
+#endif
   }
 
 protected:
   /// \brief How long to wait for a client that does not connect, or sends nothing
   ///     more, on a data connection.
   static constexpr std::chrono::seconds DATA_TIMEOUT{30};
+
+  /// \brief Wait for a while until a call for a socket can do something.
+  /// \param socket The socket.
+  /// \param for_sending True for sending and connecting, false for the others.
+  /// \return True if it can, also if that is an error.
+  static bool wait(const Socket &socket, bool for_sending) {
+    const auto handle = socket.native_handle();
+#if !defined(_WIN32)
+    if (handle < 0 || handle >= FD_SETSIZE) {
+      // select() cannot take it
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      return handle >= 0;
+    }
+#endif
+    fd_set handles, errors; // (Windows has a connection that failed in the errors)
+    FD_ZERO(&handles);
+    FD_SET(handle, &handles);
+    FD_ZERO(&errors);
+    FD_SET(handle, &errors);
+    timeval timeout{};
+    timeout.tv_usec = 100 * 1000;
+    const int count = select(static_cast<int>(handle) + 1, for_sending ? nullptr : &handles,
+                             for_sending ? &handles : nullptr, &errors, &timeout);
+    if (count < 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return count > 0;
+  }
+
+  /// \brief Check if the last call for a socket failed only because it would have had
+  ///     to wait.
+  static bool would_block() {
+#if defined(_WIN32)
+    return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINPROGRESS || errno == EINTR;
+#endif
+  }
+
+  /// \brief Wait until a call for a socket can do something, as long as the session is
+  ///     not stopped, and for DATA_TIMEOUT at the most.
+  /// \param socket The socket.
+  /// \param for_sending True for sending and connecting, false for the others.
+  /// \return True if it can.
+  bool wait_long(const Socket &socket, bool for_sending) const {
+    const auto end = std::chrono::steady_clock::now() + DATA_TIMEOUT;
+    while (!wait(socket, for_sending)) {
+      if (!is_alive() || std::chrono::steady_clock::now() > end) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// \brief Send all data.
+  /// \param socket The socket.
+  /// \param data The data.
+  /// \return True if all of it was sent. False if not, for example because the client
+  ///     does not take it, or the session is stopped.
+  bool send_all(const Socket &socket, std::string_view data) const {
+#if defined(MSG_NOSIGNAL)
+    static constexpr int FLAGS = MSG_NOSIGNAL;
+#else
+    static constexpr int FLAGS = 0;
+#endif
+    while (!data.empty()) {
+      if (!wait_long(socket, true)) {
+        return false;
+      }
+      const size_t size = std::min<size_t>(data.size(), 16 * 1024);
+      const auto sent = ::send(socket.native_handle(), data.data(), static_cast<int>(size), FLAGS);
+      if (sent > 0) {
+        data.remove_prefix(static_cast<size_t>(sent));
+      } else if (!would_block()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// \brief Receive what there is, without waiting.
+  /// \param socket The socket.
+  /// \param buffer Where to put it.
+  /// \return The number of bytes, or 0 if the client has closed the connection, or -1
+  ///     after an error, or std::nullopt if there is nothing now.
+  static std::optional<int> receive_now(const Socket &socket, std::vector<uint8_t> &buffer) {
+    const auto received = ::recv(socket.native_handle(), reinterpret_cast<char *>(buffer.data()),
+                                 static_cast<int>(buffer.size()), 0);
+    if (received < 0 && would_block()) {
+      return std::nullopt;
+    }
+    return received < 0 ? -1 : static_cast<int>(received);
+  }
+
+  /// \brief Check if a path is a directory or something in it. Both are normalized.
+  static bool is_within(const std::filesystem::path &path, const std::filesystem::path &directory) {
+    const auto [end, next] =
+        std::mismatch(directory.begin(), directory.end(), path.begin(), path.end());
+    return end == directory.end();
+  }
 
   /// \brief Resolve each `.` and `..` in a path, and remove a slash at its end.
   static std::filesystem::path normalize(const std::filesystem::path &path) {
@@ -160,45 +263,86 @@ protected:
       task_notified = false;
     }
 
-    if (!socket_) {
-      logger_.error("Socket is null, stopping the task");
+    if (!socket_ || !socket_->is_connected()) {
+      logger_.info("Not connected any more, stopping the task");
+      close_connections();
       // stop the task
       return true;
     }
 
-    if (!socket_->is_connected()) {
-      socket_.reset();
-      logger_.error("Socket is not connected, stopping the task");
+    // wait for the client, but only for a while, so that the task can be stopped
+    if (!wait_readable(*socket_)) {
+      return false;
+    }
+
+    static constexpr size_t max_request_size = 1024;
+    std::vector<uint8_t> request_data(max_request_size);
+    const auto received = receive_now(*socket_, request_data);
+    if (!received) {
+      return false;
+    }
+    if (*received <= 0) {
+      // the client has closed the connection, or it is broken. In the second case
+      // there is an error each time from now on
+      logger_.info("The client is gone, stopping the task");
+      close_connections();
       // stop the task
       return true;
     }
+    logger_.info("Received {} bytes", *received);
 
-    static constexpr int max_request_size = 1024;
-    std::vector<uint8_t> request_data;
-    if (!socket_->receive(request_data, max_request_size)) {
-      // didn't receive anything, the client may have not sent anything yet
-      // or may have disconnected. If it disconnected, the socket will be
-      // closed and is_connected() will return false, so we'll handle that
-      // case in the next iteration.
-      return false;
+    // there can be several commands, or a part of one
+    requests_.append(reinterpret_cast<const char *>(request_data.data()),
+                     static_cast<size_t>(*received));
+    size_t end = 0;
+    while (socket_->is_connected() && is_alive() &&
+           (end = requests_.find('\n')) != std::string::npos) {
+      std::string request = requests_.substr(0, end);
+      requests_.erase(0, end + 1);
+      if (request.empty() || request.back() != '\r') {
+        request += '\r';
+      }
+      request += '\n';
+      if (!handle_request_safely(request)) {
+        logger_.error("Failed to handle request");
+      }
     }
-
-    if (request_data.size() == 0) {
-      logger_.debug("Received empty request, ignoring");
-      // don't want to stop the task
-      return false;
-    }
-
-    logger_.info("Received request of size {}", request_data.size());
-
-    std::string_view request((const char *)request_data.data(), request_data.size());
-    if (!handle_request(request)) {
-      logger_.error("Failed to handle request");
-      return false;
+    if (requests_.size() > max_request_size) {
+      requests_.clear();
+      send_response(500, "Syntax error, command line too long.");
     }
 
     // don't want to stop the task
     return false;
+  }
+
+  /// \brief Handle a request, and tell the client if there was an exception.
+  /// \details No function that is used here should throw one. But if one does, it must
+  ///     not end the program.
+  /// \param request The request to handle.
+  /// \return True if the request was handled, false otherwise.
+  bool handle_request_safely(std::string_view request) {
+#if defined(__cpp_exceptions)
+    try {
+      return handle_request(request);
+    } catch (const std::exception &error) {
+      logger_.error("Failed to handle request: {}", error.what());
+      data_socket_.reset();
+      send_response(451, "Requested action aborted: error in processing.");
+      return false;
+    }
+#else
+    return handle_request(request);
+#endif
+  }
+
+  /// \brief Close all connections of this client.
+  void close_connections() {
+    data_socket_.reset();
+    passive_socket_.close();
+    if (socket_) {
+      socket_->close(); // (and no more: another task may be in is_connected())
+    }
   }
 
   /// \brief Send a response to the client.
@@ -211,8 +355,7 @@ protected:
   bool send_response(int status_code, std::string_view message, bool multiline = false) {
     std::string response =
         std::to_string(status_code) + (multiline ? "-" : " ") + std::string{message} + "\r\n";
-    TcpSocket::TransmitConfig config{}; // default config, no wait for response.
-    if (!socket_->transmit(response, config)) {
+    if (!send_all(*socket_, response)) {
       logger_.error("Failed to send response");
       return false;
     }
@@ -226,9 +369,7 @@ protected:
   /// \return The path, or std::nullopt if it is not in the root directory.
   std::optional<std::filesystem::path> resolve_path(std::string_view argument) const {
     auto path = normalize(current_directory_ / std::filesystem::path{argument});
-    const auto [end, next] =
-        std::mismatch(root_path_.begin(), root_path_.end(), path.begin(), path.end());
-    if (end != root_path_.end()) {
+    if (!is_within(path, root_path_)) {
       return std::nullopt;
     }
     return path;
@@ -243,6 +384,12 @@ protected:
     auto path_end = arguments.find("\r\n");
     if (path_end == std::string_view::npos) {
       logger_.error("Failed to parse path");
+      send_response(501, "Syntax error in parameters or arguments.");
+      return false;
+    }
+    if (arguments.substr(0, path_end).find('\0') != std::string_view::npos) {
+      // the file system would only see what is before it, which may be another path
+      logger_.error("Path with a zero");
       send_response(501, "Syntax error in parameters or arguments.");
       return false;
     }
@@ -276,44 +423,63 @@ protected:
         return false;
       }
       // accept the connection
-      const auto end = std::chrono::steady_clock::now() + DATA_TIMEOUT;
-      while (!wait_readable(passive_socket_)) {
-        if (!is_alive() || std::chrono::steady_clock::now() > end) {
-          logger_.error("The client did not connect");
-          return false;
-        }
+      data_socket_.reset();
+      if (wait_long(passive_socket_, false)) {
+        data_socket_ = passive_socket_.accept();
       }
-      data_socket_ = passive_socket_.accept();
       if (!data_socket_ || !data_socket_->is_valid()) {
-        logger_.error("Failed to accept data connection");
+        logger_.error("The client did not connect");
         data_socket_.reset();
         return false;
       }
-    } else {
-      // connect to the client
-      if (!data_socket_ ||
-          !data_socket_->connect({.ip_address = data_ip_address_, .port = data_port_})) {
-        logger_.error("Failed to connect to client");
-        data_socket_.reset();
-        return false;
-      }
+      prepare(*data_socket_);
+      return true;
+    }
+    // connect to the client
+    if (!connect_to_client()) {
+      logger_.error("Failed to connect to client");
+      data_socket_.reset();
+      return false;
     }
     return true;
   }
 
+  /// \brief Connect data_socket_ to the address of the last PORT command.
+  /// \return True if it is connected.
+  bool connect_to_client() {
+    if (!data_socket_ || !data_socket_->is_valid()) {
+      return false;
+    }
+    prepare(*data_socket_);
+    Socket::Info client;
+    client.init_ipv4(data_ip_address_, data_port_);
+    const auto handle = data_socket_->native_handle();
+    if (::connect(handle, reinterpret_cast<const sockaddr *>(client.ipv4_ptr()),
+                  sizeof(sockaddr_in)) == 0) {
+      return true;
+    }
+    if (!would_block() || !wait_long(*data_socket_, true)) {
+      return false;
+    }
+    int error = 0;
+    socklen_t size = sizeof(error);
+    return getsockopt(handle, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&error), &size) == 0 &&
+           error == 0;
+  }
+
   /// \brief Receive the next data from the data connection.
   /// \param buffer Where to put it.
-  /// \return The number of bytes. It is 0 at the end, which is when data_socket_ is
-  ///     not connected any more, and if nothing came for too long.
-  std::size_t receive_block(std::vector<uint8_t> &buffer) {
-    const auto end = std::chrono::steady_clock::now() + DATA_TIMEOUT;
-    while (!wait_readable(*data_socket_)) {
-      if (!is_alive() || std::chrono::steady_clock::now() > end) {
-        logger_.error("No data from the client");
-        return 0;
+  /// \return The number of bytes, or 0 at the end, which is when the client closes the
+  ///     connection, or -1 after an error, if nothing came for too long, or if the
+  ///     session is stopped.
+  int receive_block(std::vector<uint8_t> &buffer) const {
+    while (is_alive() && wait_long(*data_socket_, false)) {
+      if (const auto received = receive_now(*data_socket_, buffer)) {
+        return *received;
       }
     }
-    return data_socket_->receive(buffer.data(), buffer.size());
+    logger_.error("No data from the client");
+    return -1;
   }
 
   /// \brief Receive data from the client.
@@ -326,12 +492,12 @@ protected:
     // receive the data
     std::vector<uint8_t> data;
     std::vector<uint8_t> buffer(1024);
-    while (std::size_t received = receive_block(buffer)) {
+    int received = 0;
+    while ((received = receive_block(buffer)) > 0) {
       data.insert(data.end(), buffer.begin(), buffer.begin() + received);
     }
-    const bool complete = !data_socket_->is_connected();
     data_socket_.reset();
-    if (!complete) {
+    if (received < 0) {
       return {};
     }
     return data;
@@ -348,8 +514,7 @@ protected:
       return false;
     }
     // send the data
-    TcpSocket::TransmitConfig config{};
-    bool success = data_socket_->transmit(data, config);
+    bool success = send_all(*data_socket_, data);
     // close the data socket
     data_socket_.reset();
     return success;
@@ -380,8 +545,9 @@ protected:
     size_t total_size = 0;
     // receive the data
     std::vector<uint8_t> buffer(1024);
-    while (std::size_t received = receive_block(buffer)) {
-      total_size += received;
+    int received = 0;
+    while (file.good() && (received = receive_block(buffer)) > 0) {
+      total_size += static_cast<size_t>(received);
       // write it to the file
       logger_.debug("Writing {} bytes", received);
       file.write(reinterpret_cast<char *>(buffer.data()), received);
@@ -391,10 +557,13 @@ protected:
     logger_.info("Received {} bytes in {:.2f} seconds ({:.2f} bytes/s)", total_size, elapsed,
                  total_size / elapsed);
     file.close();
-    // the client closes the connection at the end of the file
-    const bool complete = !data_socket_->is_connected();
     data_socket_.reset();
-    return complete;
+    if (!file.good()) {
+      logger_.error("Failed to write the file, the file system may be full");
+      return false;
+    }
+    // the client closes the connection at the end of the file
+    return received == 0;
   }
 
   /// \brief Send a file to the client.
@@ -411,7 +580,6 @@ protected:
       return false;
     }
 
-    TcpSocket::TransmitConfig config{};
     // open the file
     std::ifstream file(file_path, std::ios::in | std::ios::binary);
     if (!file.is_open()) {
@@ -436,7 +604,7 @@ protected:
         break;
       }
       std::string_view data(buffer.get(), bytes_read);
-      if (!data_socket_->transmit(data, config)) {
+      if (!is_alive() || !send_all(*data_socket_, data)) {
         logger_.error("Failed to send file");
         data_socket_.reset();
         return false;
@@ -765,10 +933,7 @@ protected:
 #if defined(ESP_PLATFORM)
     int port = esp_random() % 10000 + 1024;
 #else
-    static std::random_device rd;
-    static std::mt19937 gen(rd());
-    static std::uniform_int_distribution<> dis(0, std::numeric_limits<int>::max());
-    int port = dis(gen) % 10000 + 1024;
+    int port = static_cast<int>(std::random_device{}() % 10000) + 1024;
 #endif
     // randomly select a port number
     logger_.debug("Selected port: {}", port);
@@ -787,6 +952,7 @@ protected:
       logger_.error("Failed to listen on data socket");
       return send_response(425, "Failed to create data connection.");
     }
+    prepare(passive_socket_);
     // replace the periods with commas
     std::string ip_address = local_ip_address_;
     std::replace(ip_address.begin(), ip_address.end(), '.', ',');
@@ -838,6 +1004,10 @@ protected:
   /// @return True if the command was handled successfully, false otherwise
   bool handle_list(std::string_view arguments) {
     logger_.info("Handling list: {}", arguments);
+    std::error_code ec;
+    if (!std::filesystem::is_directory(current_directory_, ec)) {
+      return send_response(550, "Directory does not exist.");
+    }
     if (!check_data_connection()) {
       return true;
     }
@@ -1069,6 +1239,9 @@ protected:
     if (!get_path(arguments, full_path)) {
       return true;
     }
+    if (is_within(full_path, rename_from_)) {
+      return send_response(550, "Cannot move a directory into itself.");
+    }
     std::error_code ec;
     if (std::filesystem::exists(full_path, ec)) {
       return send_response(550, "File already exists.");
@@ -1111,6 +1284,8 @@ private:
   std::filesystem::path current_directory_;
 
   std::filesystem::path rename_from_;
+
+  std::string requests_; ///< What was received of the next ones
 
   std::unique_ptr<TcpSocket> socket_;
 

@@ -101,7 +101,8 @@ struct Client {
     rest.erase(0, end + 2);
     return line;
   }
-  void send(const std::string &command) { CHECK(control.transmit(command + "\r\n", {})); }
+  void send(const std::string &command) { send_raw(command + "\r\n"); }
+  void send_raw(const std::string &text) { CHECK(control.transmit(text, {})); }
   std::string operator()(const std::string &command) {
     send(command);
     return response();
@@ -133,12 +134,18 @@ struct Client {
                  std::to_string(port % 256)) == 200);
     data.reset();
   }
+  /// The connection that the server makes in the active mode
+  void accept() {
+    for (int i = 0; i < 50 && !data; i++) {
+      if (espp::FtpClientSession::wait_readable(listener))
+        data = listener.accept();
+    }
+    REQUIRE(data);
+  }
   /// What a command sends over the data connection
   std::string receive(const std::string &command) {
     CHECK(code(command) == 150);
-    if (!data)
-      data = listener.accept();
-    REQUIRE(data);
+    accept();
     const auto text = read_until(*data, [](const std::string &) { return false; });
     data.reset();
     CHECK(response().substr(0, 3) == "226");
@@ -146,9 +153,7 @@ struct Client {
   }
   void store(const std::string &name, const std::string &text) {
     CHECK(code("STOR " + name) == 150);
-    if (!data)
-      data = listener.accept();
-    REQUIRE(data);
+    accept();
     CHECK(data->transmit(text, {}));
     data.reset();
     CHECK(response().substr(0, 3) == "226");
@@ -241,7 +246,56 @@ TEST_CASE("no command brings the server down") {
   CHECK(client.code("SIZE") == 501);
   CHECK(client.code("SIZE ") == 550);
   CHECK(client.code("HELLO") == 500);
+  // the file system would see only what is before the zero: ".." and "" here
+  for (const auto *command : {"CWD ..", "SIZE ..", "RMD ", "RMD .", "DELE a.txt"})
+    CHECK(client.code(command + std::string(1, '\0')) == 501);
+  CHECK(client.directory() == place.root.string());
+  // the directory that a client is in can go
+  CHECK(client.code("CWD sub") == 250);
+  CHECK(client.code("RMD .") == 250);
+  CHECK(!fs::exists(place.root / "sub"));
+  client.passive();
+  CHECK(client.code("LIST") == 550);
+  CHECK(client.code("CDUP") == 250);
+  CHECK(content_of(place.root / "a.txt") == "aaa");
   CHECK(client.code("NOOP") == 200);
+}
+
+TEST_CASE("directories can be in each other deeply, and not in themselves") {
+  const Place place;
+  const Server server(place.root);
+  Client client(server);
+  CHECK(client.code("MKD d") == 257);
+  int depth = 1;
+  for (; depth < 60 && client.code("CWD d") == 250; depth++)
+    CHECK(client.code("MKD d") == 257);
+  CHECK(depth == 60);
+  CHECK(client.code("CWD " + place.root.string()) == 250);
+  CHECK(client.code("RNFR d") == 350);
+  CHECK(client.code("RNTO d/d/d/other") == 550);
+  CHECK(client.code("RNTO e") == 250);
+  CHECK(client.code("RMD e") == 250);
+  CHECK(!fs::exists(place.root / "e"));
+  CHECK(fs::exists(place.root / "sub" / "deep"));
+}
+
+TEST_CASE("commands can come together and in parts") {
+  const Place place;
+  const Server server(place.root);
+  Client client(server);
+  client.send_raw("NOOP\r\nSIZE a.txt\r\nNOOP\r\n");
+  CHECK(client.response() == "200 Command okay.");
+  CHECK(client.response() == "213 3");
+  CHECK(client.response() == "200 Command okay.");
+  client.send_raw("SIZE");
+  std::this_thread::sleep_for(50ms);
+  client.send_raw(" a.t");
+  std::this_thread::sleep_for(50ms);
+  client.send_raw("xt\r\nNOOP\n"); // and without \r
+  CHECK(client.response() == "213 3");
+  CHECK(client.response() == "200 Command okay.");
+  client.send_raw(std::string(5000, 'x')); // one that has no end
+  CHECK(client.response().substr(0, 3) == "500");
 }
 
 TEST_CASE("files go in both directions, in both modes") {
@@ -284,6 +338,18 @@ TEST_CASE("the server can be stopped and started again, whatever its clients do"
     CHECK(std::chrono::steady_clock::now() - start < 5s);
   };
   stop(); // without a client
+  CHECK(server.ftp->start());
+  {
+    std::ofstream(place.root / "large.bin") << std::string(20000000, 'x');
+    Client reading(server);
+    reading.passive();
+    CHECK(reading.code("RETR large.bin") == 150); // but it reads nothing
+    Client far(server);
+    CHECK(far.code("PORT 10,255,255,1,100,1") == 200); // nobody is there
+    CHECK(far.code("LIST") == 150);
+    std::this_thread::sleep_for(100ms);
+    stop();
+  }
   CHECK(server.ftp->start());
   {
     Client idle(server), waiting(server), sending(server);

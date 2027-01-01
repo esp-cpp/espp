@@ -66,6 +66,8 @@ public:
       return false;
     }
 
+    FtpClientSession::prepare(server_);
+
     using namespace std::placeholders;
     accept_task_ = std::make_unique<Task>(Task::Config{
         .callback = std::bind(&FtpServer::accept_task_function, this, _1, _2, _3),
@@ -100,7 +102,22 @@ protected:
     clients_.clear();
   }
 
+  /// \brief Remove the clients that have disconnected.
+  void remove_disconnected_clients() {
+    std::lock_guard<std::mutex> lk(clients_mutex_);
+    for (auto it = clients_.begin(); it != clients_.end();) {
+      if (!it->second->is_connected() || !it->second->is_alive()) {
+        logger_.info("Client {} disconnected, removing", it->first);
+        it = clients_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
   bool accept_task_function(std::mutex &m, std::condition_variable &cv, bool &task_notified) {
+    // now, and not only when the next client comes, as they still have memory
+    remove_disconnected_clients();
     // wait only for a while, so that this task can be stopped
     if (!FtpClientSession::wait_readable(server_)) {
       return false;
@@ -129,15 +146,6 @@ protected:
 
     // add the client session to the map of clients
     std::lock_guard<std::mutex> lk(clients_mutex_);
-    // clean up any clients that have disconnected
-    for (auto it = clients_.begin(); it != clients_.end();) {
-      if (!it->second->is_connected() || !it->second->is_alive()) {
-        logger_.info("Client {} disconnected, removing", it->first);
-        it = clients_.erase(it);
-      } else {
-        ++it;
-      }
-    }
     // add the new client
     clients_[client_id] = std::move(client_session_ptr);
 

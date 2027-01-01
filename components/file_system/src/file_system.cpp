@@ -282,32 +282,44 @@ bool FileSystem::remove_contents(const std::filesystem::path &path, std::error_c
     ec = std::make_error_code(std::errc::not_a_directory);
     return false;
   }
+  // First all files, and then the directories, the last one that was found first: each
+  // comes after the one it is in. Not by recursion, as directories can be in each other
+  // deeper than the stack of a task allows
   bool include_directories = true;
-  bool recursive = false; // don't want recursive since we'll already recurse
-  auto files = get_files_in_path(path, include_directories, recursive, ec);
-  if (ec) {
-    // e.g. the directory cannot be read: its contents are unknown
-    logger_.error("Failed to list contents of directory: {}", path.string());
-    return false;
-  }
-  bool success = true;
+  bool recursive = false;
+  std::vector<std::filesystem::path> directories{path};
   std::error_code first_error;
-  for (const auto &file : files) {
-    if (!remove(file, ec)) {
-      if (!ec || ec == std::errc::no_such_file_or_directory) {
-        // it was removed by someone else since it was listed
-        continue;
-      }
-      logger_.error("Failed to remove file: {}", file.string());
-      success = false;
-      // report the first failure: a later removal that succeeds clears ec
+  // report the first failure: a later removal that succeeds clears ec
+  const auto check = [&](const fs::path &removed) {
+    // (if it does not exist it was removed by someone else since it was listed)
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+      logger_.error("Failed to remove: {}: {}", removed.string(), ec.message());
       if (!first_error) {
         first_error = ec;
       }
     }
+  };
+  for (size_t i = 0; i < directories.size(); i++) { // it grows meanwhile
+    const auto files = get_files_in_path(directories[i], include_directories, recursive, ec);
+    // e.g. the directory cannot be read: its contents are unknown
+    check(directories[i]);
+    for (const auto &file : files) {
+      // (not following a symbolic link, which is removed itself)
+      const auto status = fs::symlink_status(file, ec);
+      if (!ec && fs::is_directory(status)) {
+        directories.push_back(file);
+      } else {
+        remove_file(file, ec);
+        check(file);
+      }
+    }
+  }
+  for (size_t i = directories.size() - 1; i > 0; i--) {
+    remove_directory(directories[i], ec);
+    check(directories[i]);
   }
   ec = first_error;
-  return success;
+  return !ec;
 }
 
 std::string FileSystem::file_entry_string(const std::filesystem::path &file_path,
@@ -335,7 +347,8 @@ std::string FileSystem::file_entry_string(const std::filesystem::path &file_path
     result += " ";
   }
   if (config.number_of_links) {
-    result += std::to_string(fs::hard_link_count(file_path)) + " ";
+    const auto count = fs::hard_link_count(file_path, ec);
+    result += std::to_string(ec ? 1 : count) + " ";
   }
   if (config.owner) {
     // NOTE std::filesystem has no way to get file owner
@@ -347,7 +360,8 @@ std::string FileSystem::file_entry_string(const std::filesystem::path &file_path
   }
   if (config.size) {
     if (fs::is_regular_file(file_status)) {
-      result += fmt::format("{:>8} ", human_readable(fs::file_size(file_path, ec)));
+      const auto size = fs::file_size(file_path, ec);
+      result += fmt::format("{:>8} ", human_readable(ec ? 0 : size));
     } else {
       result += fmt::format("{:>8} ", "");
     }
@@ -389,13 +403,17 @@ std::string FileSystem::list_directory(const std::string &path, const ListConfig
   }
   closedir(dir);
 #else
-  for (const auto &entry : fs::directory_iterator(path)) {
-    auto file_path = entry.path();
+  // the overloads that do not throw: the directory, or an entry, may be gone meanwhile
+  std::error_code ec;
+  for (auto it = fs::directory_iterator(path, ec); !ec && it != fs::directory_iterator();
+       it.increment(ec)) {
+    auto file_path = it->path();
     result += file_entry_string(file_path, config, prefix);
-    if (config.recursive && fs::is_directory(entry.status())) {
+    std::error_code status_ec;
+    if (config.recursive && fs::is_directory(fs::status(file_path, status_ec))) {
       std::string relative_name =
           (prefix.size() ? prefix + "/" : "") + file_path.filename().string();
-      result += list_directory(entry.path().string(), config, relative_name);
+      result += list_directory(file_path.string(), config, relative_name);
     }
   }
 #endif

@@ -42,8 +42,8 @@ handling the commands and sending the responses.
 Note that the FTP server does not implement any authentication mechanism. It
 accepts any username and password. The connection is not encrypted. Clients
 can reach what is in the root directory you give it, and nothing else. They see
-its real path, for example `/littlefs`. With `/` as the root they can reach all
-file systems, such as `/littlefs` and `/sdcard`.
+its real path, for example `/littlefs`. For more than one file system, make a
+server for each, with a port of its own.
 
 ## FTP Client
 
