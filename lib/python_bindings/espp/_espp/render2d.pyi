@@ -6,7 +6,7 @@ import collections.abc
 import espp._espp.collision
 import typing
 import typing_extensions
-__all__: list[str] = ['Arc', 'Camera', 'Counts', 'Font', 'Image', 'Renderer', 'TileMap', 'rgb565', 'small_font']
+__all__: list[str] = ['Arc', 'Camera', 'Counts', 'Font', 'Image', 'Renderer', 'TileMap', 'digits48', 'font16', 'font24', 'font32', 'rgb565', 'small_font']
 class Image:
     """
     A picture of any size.
@@ -63,7 +63,7 @@ class TileMap:
         """
 class Font:
     """
-    A font whose letters are all as wide, up to 8 pixels.
+    A font. One of your own has letters that are all as wide, up to 8 pixels.
     """
     def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, lines: typing_extensions.Buffer, *, first: str = ' ') -> None:
         """
@@ -77,10 +77,14 @@ class Font:
         """
     @property
     def height(self) -> int:
-        ...
+        """
+        From one line of text to the next.
+        """
     @property
     def width(self) -> int:
-        ...
+        """
+        From one letter to the next, or 0 if they are not all as wide: see size_of().
+        """
 class Arc:
     """
     A ring or a disk, or the part of one that is between two angles, such as for a gauge.
@@ -192,7 +196,7 @@ class Renderer:
         """
     def draw_text(self, text: str, at: tuple[typing.SupportsFloat | typing.SupportsIndex, typing.SupportsFloat | typing.SupportsIndex], *, color: typing.SupportsInt | typing.SupportsIndex = 65535, opacity: typing.SupportsFloat | typing.SupportsIndex = 1.0, size: typing.SupportsInt | typing.SupportsIndex = 1, font: Font | None = None) -> bool:
         """
-        Write a text, which can have several lines. It is always upright, and as large as size says, whatever the camera. at: where its top left corner is. font: small_font if it is None, which has the letters of ASCII. Any other counts as two letters or more, as it has that many bytes.
+        Write a text, which can have several lines. It is always upright, and as large as size says, whatever the camera. at: where its top left corner is. font: small_font if it is None, which has the letters of ASCII. font16, font24 and font32 have smooth edges, and also signs such as those for degrees, micro and arrows. digits48 has only digits and what goes with them. (Any letter that is not ASCII counts as two or more for max_letters, as it has that many bytes.)
         """
     def first_line(self, strip: typing.SupportsInt | typing.SupportsIndex) -> int:
         """
@@ -253,4 +257,8 @@ def rgb565(red: typing.SupportsInt | typing.SupportsIndex, green: typing.Support
     """
     A color as displays take it: 5 bits of red, 6 of green and 5 of blue. Each is 0 to 255.
     """
+digits48: Font
+font16: Font
+font24: Font
+font32: Font
 small_font: Font

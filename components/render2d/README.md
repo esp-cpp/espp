@@ -16,6 +16,7 @@ which of them nothing has changed, so that those need neither be made nor sent.
   - [A picture](#a-picture)
   - [What there is to draw](#what-there-is-to-draw)
   - [Images with a palette](#images-with-a-palette)
+  - [Fonts](#fonts)
   - [Where it is](#where-it-is)
   - [On a display](#on-a-display)
   - [Drawing directly into a strip](#drawing-directly-into-a-strip)
@@ -74,8 +75,8 @@ What does not fit is left out, and `counts()` tells.
   angles, such as for a gauge. `draw_polyline()` draws lines through any number of points as one thing: a signal, or
   the outline of something with hollows.
 - **`draw_gradient()`** for a sky or a panel: from one color at its top to another one at its bottom.
-- **Text** in a small font of 6 x 8 pixels with all of ASCII, 1, 2, 3 or more times as large. A `Font` of your
-  own can be up to 8 pixels wide.
+- **Text** in a small font of 6 x 8 pixels with all of ASCII, 1, 2, 3 or more times as large, or in
+  [larger ones with smooth edges](#fonts).
 
 ## Images with a palette
 
@@ -117,6 +118,55 @@ renderer.draw(bottle, frame_at(Vector(140, 100)), {.scale = 8});
   before `begin()`, and not between `draw()` and the last `render()` of a picture.
 - **Up to 8 palettes** in a picture take next to no time to look at. With more than that by turns it may look
   at all of the colors for each image, which takes some 10 μs for 256 of them.
+
+## Fonts
+
+![All fonts](./fonts.png)
+
+A text is written with `kSmallFont` if nothing else is said. It has hard edges, takes the least time, and is
+written 2 or 3 times as large for a title. `render2d_fonts.hpp` has more, whose edges are smooth and whose letters
+are not all as wide. Only those that a program uses are in its flash:
+
+| Font | Height of a line | Letters | Flash |
+|---|---|---|---|
+| `kSmallFont` | 8 pixels | ASCII | 0.8 KB |
+| `kFont16` | 16 pixels | ASCII and ° ± ² ³ µ · × ÷ Ω – ← ↑ → ↓ | 3.7 KB |
+| `kFont24` | 24 pixels | the same | 6.0 KB |
+| `kFont32` | 32 pixels | the same | 9.4 KB |
+| `kDigits48` | 48 pixels | digits and + - . , : / % ° | 3.1 KB |
+
+```cpp
+#include "render2d_fonts.hpp"
+
+renderer.draw_text("Motor 73 °C", Vector(10, 10), {.color = 0xffff}, 1, kFont32);
+widgets::Label{.at = {160, 60}, .align = widgets::Align::Center, .font = kDigits48}.draw(canvas, "08:42");
+const Vector room = kFont24.size_of("12.5 V"); // how wide and high it is, pixels
+```
+
+- **A text is UTF-8** with these fonts, so letters that are not ASCII can be written as they are. For one that a font has not
+  it leaves some room. (`Config::max_letters` counts bytes, and those take 2 or 3.)
+- **Digits are as wide as each other,** so a number does not move when it changes.
+- **A `Raster` has only hard edges,** also with these fonts: it draws the pixels that are covered by a half or more.
+  `text()` takes 2 KB of flash in a program for each kind of callback that it has a `Raster` with, whatever the font.
+
+[`make_font.py`](./python/make_font.py) makes one of any size from 12 to 200 pixels, with the letters that you want. It needs only Python, and
+its letters are drawn for espp, so they have its license:
+
+```sh
+python make_font.py --height 20 --name kFont20 --output font20.hpp
+python make_font.py --height 64 --letters 0123456789: --name kClock --output clock.hpp
+python make_font.py --height 24 --add äöüÄÖÜß --name kGerman --output german.hpp
+python make_font.py --height 24 --bits 1 --name kHard24 --output hard24.hpp
+```
+
+Besides ASCII and the signs above it has the letters with accents of languages such as German, French (but not æ and
+œ), Spanish (with ¿ and ¡), Italian, Portuguese and Swedish. It says so if there is one that it has not.
+
+With `--bits 1` the edges are hard, as those of the small font. It takes about a third less flash, and 100 letters 0.1 to 0.4 ms
+less. `--weight` says how wide the strokes are, and `--png` writes a picture of all letters.
+
+For letters from elsewhere fill a `Font` yourself: see `Font` and `Glyph` in
+[`render2d_types.hpp`](./include/render2d_types.hpp).
 
 ## Where it is
 
@@ -283,6 +333,7 @@ the next begins.
 | 100 balls of 16 x 16 | 4.9 ms |
 | 100 boxes of 30 x 20, turned | 18.2 ms |
 | a text of 100 letters | 0.5 ms |
+| the same in `kFont16`, `kFont24` or `kFont32` | 1.0, 1.4 or 2.2 ms |
 | 10 rings that are 80 wide, with a line of 6 | 3.4 ms |
 | 10 polylines of 160 points, up and down by 70 | 18.3 ms |
 | 10 panels of 100 x 60 with round corners | 1.7 ms |
@@ -303,7 +354,7 @@ And the same widgets on both canvases, 320 x 176 pixels in strips of 24 lines:
 
 | What there is to see | `Raster` | `RendererCanvas` | when only the ring changes | when nothing does |
 |---|---|---|---|---|
-| the [widgets example](./widgets_example) | 3.2 ms | 4.5 ms | 3.8 ms | 1.2 ms |
+| the [widgets example](./widgets_example) | 3.2 ms | 4.8 ms | 4.0 ms | 1.3 ms |
 | the [instruments example](./instruments_example) | 3.5 ms | 5.7 ms | | 1.5 ms |
 
 A tile map that covers everything needs no background: `std::nullopt` saves 0.2 ms. Images and tile maps that
@@ -312,14 +363,14 @@ point for each line, so they are slower on a chip without a unit for that, such 
 
 **Memory:** the buffer of a strip, 15 KB with 24 lines, a second one to have one on its way to the display,
 and 112 bytes for each thing there is room for (`Config::max_things`). `render()` takes 2 KB of stack.
-**Flash:** 30 KB, with the font, and 2 KB more for each of `Arc` and `draw_polyline()` in a program that has them.
+**Flash:** 33 KB, with the small font, and 2 KB more for each of `Arc` and `draw_polyline()` in a program that has them.
 
 ## What it does not do
 
 - **Images are not smoothed.** Turned or scaled, each pixel shows the one that is there, and their rim has
   steps. Shapes have smooth edges. For a ground take a tile map and not many images side by side: when they are
   turned or zoomed a pixel or a line of them may be missing between two now and then.
-- **Text is always upright,** and in one size of the font or a multiple of it.
+- **Text is always upright,** and in one size of a font or a multiple of it.
 - **It loads no files.** The [`png`](../png) component reads pictures.
 - **Only RGB565,** and what is half transparent has 32 steps.
 
@@ -362,6 +413,7 @@ with open("picture.ppm", "wb") as file:
   `render3d.Renderer`.
 - **`Arc`**, `draw_polyline()`, `draw_gradient()`, `clip()` and `outline=` are there as well. The widgets and
   instruments are only in C++.
+- **`font=`** takes `font16`, `font24`, `font32` or `digits48`. A `Font` of your own has letters that are all as wide, up to 8 pixels.
 - **`has_changed()`** works as above. Keep the images, maps and fonts that you draw again and do not make
   them anew for each picture, or all strips count as changed.
 

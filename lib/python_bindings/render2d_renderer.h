@@ -25,7 +25,7 @@ struct TileMap {
   Image sheet{};
   render2d::TileMap look{};
 };
-/// A font, and its lines, but for the one that is built in.
+/// A font, and its lines, but for those that are built in.
 struct Font {
   std::shared_ptr<const std::vector<uint8_t>> lines{};
   render2d::Font look{};

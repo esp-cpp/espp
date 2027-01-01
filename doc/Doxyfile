@@ -516,6 +516,7 @@ INPUT = \
   $(PROJECT_PATH)/components/render2d/include/render2d.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_canvas.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_font.hpp \
+  $(PROJECT_PATH)/components/render2d/include/render2d_fonts.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_raster.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_types.hpp \
   $(PROJECT_PATH)/components/render2d/include/render2d_instruments.hpp \

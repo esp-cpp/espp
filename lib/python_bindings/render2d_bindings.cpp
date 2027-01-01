@@ -3,7 +3,8 @@
 // which in python has to be copied or kept alive.
 //
 // Exposes
-//   espp.render2d: Renderer, Camera, Image, TileMap, Font, Arc, Counts, small_font, rgb565()
+//   espp.render2d: Renderer, Camera, Image, TileMap, Font, Arc, Counts, small_font, font16, font24,
+//                  font32, digits48, rgb565()
 //
 // Points are (x, y) tuples, and frames and shapes are those of espp.collision, such as Frame2f and
 // Box2f: what is drawn at a frame collides there as well. Pictures are bytes.
@@ -26,6 +27,7 @@
 #include "format.hpp"
 
 #include "render2d.hpp"
+#include "render2d_fonts.hpp"
 
 #include "render2d_renderer.h"
 
@@ -284,7 +286,8 @@ void bind_what_is_drawn(py::module &m) {
       });
 
   py::class_<Font, std::shared_ptr<Font>>(m, "Font",
-                                          "A font whose letters are all as wide, up to 8 pixels.")
+                                          "A font. One of your own has letters that are all as "
+                                          "wide, up to 8 pixels.")
       .def(
           py::init([](int width, int height, const py::buffer &lines, char first) {
             return make_font(width, height, Data(lines).view(), first);
@@ -304,10 +307,17 @@ void bind_what_is_drawn(py::module &m) {
           py::arg("text"), py::arg("size") = 1,
           "The width of the longest line of a text and the height of all, pixels. size: how large "
           "it is written, 2 is twice as wide and high.")
-      .def_property_readonly("width", [](const Font &font) { return font.look.width; })
-      .def_property_readonly("height", [](const Font &font) { return font.look.height; })
+      .def_property_readonly(
+          "width", [](const Font &font) { return font.look.width; },
+          "From one letter to the next, or 0 if they are not all as wide: see size_of().")
+      .def_property_readonly(
+          "height", [](const Font &font) { return font.look.height; },
+          "From one line of text to the next.")
       .def("__repr__", [](const Font &font) {
-        return fmt::format("<render2d.Font: {} x {}>", font.look.width, font.look.height);
+        return font.look.glyphs.empty()
+                   ? fmt::format("<render2d.Font: {} x {}>", font.look.width, font.look.height)
+                   : fmt::format("<render2d.Font: {} letters, {} high>", font.look.glyphs.size(),
+                                 font.look.height);
       });
   using Arc = render2d::Arc;
   py::class_<Arc>(m, "Arc",
@@ -338,6 +348,10 @@ void bind_what_is_drawn(py::module &m) {
       });
 
   m.attr("small_font") = std::make_shared<Font>(Font{.look = render2d::kSmallFont});
+  m.attr("font16") = std::make_shared<Font>(Font{.look = render2d::kFont16});
+  m.attr("font24") = std::make_shared<Font>(Font{.look = render2d::kFont24});
+  m.attr("font32") = std::make_shared<Font>(Font{.look = render2d::kFont32});
+  m.attr("digits48") = std::make_shared<Font>(Font{.look = render2d::kDigits48});
 }
 
 void bind_camera(py::module &m) {
@@ -550,8 +564,10 @@ void bind_renderer(py::module &m) {
           py::arg("opacity") = 1.0f, py::arg("size") = 1, py::arg("font") = py::none(),
           "Write a text, which can have several lines. It is always upright, and as large as size "
           "says, whatever the camera. at: where its top left corner is. font: small_font if it is "
-          "None, which has the letters of ASCII. Any other counts as two letters or more, as it "
-          "has that many bytes.")
+          "None, which has the letters of ASCII. font16, font24 and font32 have smooth edges, and "
+          "also signs such as those for degrees, micro and arrows. digits48 has only digits and "
+          "what goes with them. (Any letter that is not ASCII counts as two or more for "
+          "max_letters, as it has that many bytes.)")
       .def(
           "has_changed",
           [](const Renderer &r, size_t strip) { return r.renderer.has_changed(strip); },
