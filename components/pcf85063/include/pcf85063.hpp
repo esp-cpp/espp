@@ -28,6 +28,7 @@ class Pcf85063 : public espp::BasePeripheral<uint8_t, true> {
   using BasePeripheral<uint8_t, true>::read_many_from_register;
   using BasePeripheral<uint8_t, true>::clear_bits_in_register;
   using BasePeripheral<uint8_t, true>::set_bits_in_register;
+  using BasePeripheral<uint8_t, true>::set_bits_in_register_by_mask;
   using BasePeripheral<uint8_t, true>::base_mutex_;
   using BasePeripheral<uint8_t, true>::logger_;
 
@@ -243,8 +244,9 @@ public:
   /// @return True if the timer clock was set successfully, false otherwise.
   bool set_timer_clock(TimerSourceClock freq, std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
-    uint8_t data = static_cast<uint8_t>(freq);
-    set_bits_in_register(static_cast<uint8_t>(Register::TIMER_MODE), data, ec);
+    // TCF is bits 4:3. The ones below it enable the timer and its interrupt
+    uint8_t data = static_cast<uint8_t>(freq) << 3;
+    set_bits_in_register_by_mask(static_cast<uint8_t>(Register::TIMER_MODE), 0x18, data, ec);
     return !ec;
   }
 
@@ -254,8 +256,9 @@ public:
   /// @return True if the clock out was set successfully, false otherwise.
   bool set_clock_out_frequency(ClockOutFrequency freq, std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
+    // COF is bits 2:0
     uint8_t data = static_cast<uint8_t>(freq);
-    set_bits_in_register(static_cast<uint8_t>(Register::CONTROL_2), data, ec);
+    set_bits_in_register_by_mask(static_cast<uint8_t>(Register::CONTROL_2), 0x07, data, ec);
     return !ec;
   }
 

@@ -63,3 +63,26 @@ function(espp_add_component_test name)
     LABELS "${component};${kind};${T_LABELS}"
     TIMEOUT ${T_TIMEOUT})
 endfunction()
+
+# espp_add_driver_test(<name> SOURCES <file>... [...])
+#
+# A doctest test for the driver of a chip, usually against the fake bus in
+# test/include/fake_i2c_bus.hpp. It takes what espp_add_component_test() takes.
+# Only the test itself is held to the warnings of the tests. The components'
+# headers count as system headers here, and their sources (../src/...) are
+# compiled without any: many drivers were written for the chips' compiler only.
+# They also use arrays of variable length, which MSVC does not have.
+function(espp_add_driver_test name)
+  if(MSVC)
+    message(STATUS "${name}: not built with MSVC, the drivers use arrays of variable length")
+    return()
+  endif()
+  espp_add_component_test(${name} DOCTEST LABELS driver ${ARGN})
+  get_target_property(directories espp_host_test_includes INTERFACE_INCLUDE_DIRECTORIES)
+  target_include_directories(${name} SYSTEM PRIVATE ${directories})
+  foreach(argument IN LISTS ARGN)
+    if(argument MATCHES "^\\.\\./.*\\.cpp$")
+      set_source_files_properties("${argument}" PROPERTIES COMPILE_OPTIONS "-w")
+    endif()
+  endforeach()
+endfunction()

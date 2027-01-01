@@ -41,7 +41,7 @@ public:
    */
   enum class OutputDriveMode : int {
     PUSH_PULL = 0,  ///< In this mode it needs no pull-up resistor. This is the default mode.
-    OPEN_DRAIN = 1, ///< In this mode it needs a pull-up reistor.
+    OPEN_DRAIN = 1, ///< In this mode it needs a pull-up resistor.
   };
 
   /**
@@ -74,10 +74,10 @@ public:
     uint8_t port_1_interrupt_mask = 0xFF; ///< Interrupt mask (1 = disable interrupt) for port 1.
     std::optional<uint8_t> port_0_initial_output =
         std::nullopt; ///< Initial output value for port 0 (only for pins set as
-                      ///< outputs). If not set, outputs will be low.
+                      ///< outputs). If not set, outputs will be high.
     std::optional<uint8_t> port_1_initial_output =
         std::nullopt; ///< Initial output value for port 1 (only for pins set as
-                      ///< outputs). If not set, outputs will be low.
+                      ///< outputs). If not set, outputs will be high.
     OutputDriveMode output_drive_mode =
         OutputDriveMode::PUSH_PULL; ///< Output drive mode for the ports.
     BasePeripheral::write_fn write; ///< Function to write to the device.
@@ -407,10 +407,11 @@ public:
         data |= (uint16_t)type << (i * 2);
       }
     }
-    // now write those two bytes to the appropriate INT_EDGE register depending
-    // on the port
+    // now write those two bytes to the appropriate INT_EDGE registers depending
+    // on the port: A has the pins 0 - 3, and B, which comes after it, 4 - 7
     auto addr = port == Port::PORT0 ? Registers::INT_EDGE0A : Registers::INT_EDGE1A;
-    write_u16_to_register((uint8_t)addr, data, ec);
+    const uint8_t bytes[] = {static_cast<uint8_t>(data & 0xFF), static_cast<uint8_t>(data >> 8)};
+    write_many_to_register((uint8_t)addr, bytes, sizeof(bytes), ec);
     return !ec;
   }
 
@@ -713,7 +714,7 @@ public:
 
 protected:
   /**
-   * @brief Register map for the MT23X17
+   * @brief Register map for the KTS1622
    */
   enum class Registers : uint8_t {
     INPORT0 = 0x00,   ///< Read input values for Port 0
@@ -722,8 +723,8 @@ protected:
     OUTPORT1 = 0x03,  ///< Write output values for Port 1
     POLARITY0 = 0x04, ///< Polarity inversion for Port 0 (1=inverted, 0=normal, default=0)
     POLARITY1 = 0x05, ///< Polarity inversion for Port 1 (1=inverted, 0=normal, default=0)
-    CONFIG0 = 0x06,   ///< Configuration for Port 0 (1=push-pull, 0=open-drain, default=0)
-    CONFIG1 = 0x07,   ///< Configuration for Port 1 (1=push-pull, 0=open-drain, default=0)
+    CONFIG0 = 0x06,   ///< Direction of Port 0 (1=input, 0=output, default=1)
+    CONFIG1 = 0x07,   ///< Direction of Port 1 (1=input, 0=output, default=1)
 
     // registers 0x08-0x3F are reserved
 
@@ -735,10 +736,10 @@ protected:
     INPUT_LATCH0 = 0x44, ///< Input latch for Port 0 (1=latched, 0=transparent, default=0)
     INPUT_LATCH1 = 0x45, ///< Input latch for Port 1 (1=latched, 0=transparent, default=0)
 
-    PULL_UP_DOWN_EN0 = 0x46,  ///< Pull-up/down enable for Port 0 (1=down, 0=up, default=0)
-    PULL_UP_DOWN_EN1 = 0x47,  ///< Pull-up/down enable for Port 1 (1=down, 0=up, default=0)
-    PULL_UP_DOWN_SEL0 = 0x48, ///< Pull-up/down select for Port 0 (1=down, 0=up, default=0)
-    PULL_UP_DOWN_SEL1 = 0x49, ///< Pull-up/down select for Port 1 (1=down, 0=up, default=0)
+    PULL_UP_DOWN_EN0 = 0x46,  ///< Pull-up/down enable for Port 0 (1=connected, 0=not)
+    PULL_UP_DOWN_EN1 = 0x47,  ///< Pull-up/down enable for Port 1 (1=connected, 0=not)
+    PULL_UP_DOWN_SEL0 = 0x48, ///< Pull-up/down select for Port 0 (1=up, 0=down, default=1)
+    PULL_UP_DOWN_SEL1 = 0x49, ///< Pull-up/down select for Port 1 (1=up, 0=down, default=1)
 
     INT_MASK0 = 0x4A,   ///< Interrupt mask for Port 0 (1=disable, 0=enable, default=0)
     INT_MASK1 = 0x4B,   ///< Interrupt mask for Port 1 (1=disable, 0=enable, default=0)

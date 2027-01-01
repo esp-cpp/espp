@@ -709,7 +709,8 @@ Icm20948<I>::Value Icm20948<I>::read_magnetometer(std::error_code &ec) {
 
 template <espp::icm20948::Interface I> float Icm20948<I>::read_temperature(std::error_code &ec) {
   std::lock_guard<std::recursive_mutex> lock(base_mutex_);
-  uint16_t raw = get_temperature_raw(ec);
+  // two's complement: it is negative below 21 °C
+  auto raw = static_cast<int16_t>(get_temperature_raw(ec));
   if (ec) {
     return 0.0f;
   }

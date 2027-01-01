@@ -342,6 +342,7 @@ protected:
           ec = std::make_error_code(std::errc::io_error);
           return;
         }
+        ec.clear();
       } else {
         // we can't do anything
         ec = std::make_error_code(std::errc::operation_not_supported);
@@ -392,6 +393,7 @@ protected:
           ec = std::make_error_code(std::errc::io_error);
           return;
         }
+        ec.clear();
       } else {
         // we can't do anything
         ec = std::make_error_code(std::errc::operation_not_supported);

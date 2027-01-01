@@ -46,6 +46,7 @@ extern "C" void app_main(void) {
                        .port_1_direction_mask = 0b00000011,
                        .write = espp::make_i2c_addressed_write(aw9523_device),
                        .write_then_read = espp::make_i2c_addressed_write_then_read(aw9523_device),
+                       .auto_init = false,
                        .log_level = espp::Logger::Verbosity::WARN});
   aw9523.initialize(ec); // Initialized separately from the constructor.
   if (ec) {
@@ -85,10 +86,10 @@ extern "C" void app_main(void) {
     // aw9523.get_pins(espp::Aw9523::Port::PORT0, ec);
     int r_up = (pins & (1 << 0));   // P0_0
     int g_up = (pins & (1 << 1));   // P0_1
-    int b_up = (pins & (1 << 9));   // P1_0
+    int b_up = (pins & (1 << 9));   // P1_1
     int r_down = (pins & (1 << 2)); // P0_2
     int g_down = (pins & (1 << 3)); // P0_3
-    int b_down = (pins & (1 << 8)); // P1_8
+    int b_down = (pins & (1 << 8)); // P1_0
     // use the buttons to modify the brightness values (with wrap)
     static uint8_t increment = 1;
     if (r_up) {

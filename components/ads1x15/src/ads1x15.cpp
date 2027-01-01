@@ -51,6 +51,11 @@ static constexpr uint16_t REG_CONFIG_CQUE_NONE =
     (0x0003); ///< Disable the comparator and put ALERT/RDY in high state (default)
 
 int16_t Ads1x15::sample_raw(int channel, std::error_code &ec) {
+  if (channel < 0 || channel >= static_cast<int>(std::size(MUX_BY_CHANNEL))) {
+    logger_.error("Invalid channel {}", channel);
+    ec = std::make_error_code(std::errc::invalid_argument);
+    return 0;
+  }
   std::lock_guard<std::recursive_mutex> lock(base_mutex_);
   // Start with default values
   uint16_t config = REG_CONFIG_MODE_SINGLE;

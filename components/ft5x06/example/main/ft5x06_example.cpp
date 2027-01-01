@@ -38,6 +38,12 @@ extern "C" void app_main(void) {
     // and finally, make the task to periodically poll the ft5x06 and print
     // the state
     auto task_fn = [&ft5x06](std::mutex &m, std::condition_variable &cv) {
+      // NOTE: sleeping in this way allows the sleep to exit early when the
+      // task is being stopped / destroyed
+      {
+        std::unique_lock<std::mutex> lk(m);
+        cv.wait_for(lk, 500ms);
+      }
       std::error_code ec;
       // update the cached touch state
       bool new_data = ft5x06.update(ec);
@@ -54,12 +60,6 @@ extern "C" void app_main(void) {
       uint16_t x = point.x;
       uint16_t y = point.y;
       fmt::print("num_touch_points: {}, x: {}, y: {}\n", num_touch_points, x, y);
-      // NOTE: sleeping in this way allows the sleep to exit early when the
-      // task is being stopped / destroyed
-      {
-        std::unique_lock<std::mutex> lk(m);
-        cv.wait_for(lk, 500ms);
-      }
       return false; // don't stop the task
     };
     auto task = espp::Task({.callback = task_fn,

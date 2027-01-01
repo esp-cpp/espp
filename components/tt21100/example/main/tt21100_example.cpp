@@ -10,7 +10,7 @@ using namespace std::chrono_literals;
 
 extern "C" void app_main(void) {
   {
-    fmt::print("Starting tt2100 example\n");
+    fmt::print("Starting tt21100 example\n");
     //! [tt21100 example]
     // make the I2C that we'll use to communicate
     espp::I2c i2c({
@@ -39,6 +39,12 @@ extern "C" void app_main(void) {
     // and finally, make the task to periodically poll the tt21100 and print
     // the state
     auto task_fn = [&tt21100](std::mutex &m, std::condition_variable &cv) {
+      // NOTE: sleeping in this way allows the sleep to exit early when the
+      // task is being stopped / destroyed
+      {
+        std::unique_lock<std::mutex> lk(m);
+        cv.wait_for(lk, 50ms);
+      }
       std::error_code ec;
       bool new_data = tt21100.update(ec);
       if (ec) {
@@ -61,12 +67,6 @@ extern "C" void app_main(void) {
       } else {
         fmt::print("num_touch_points: {}, x: {}, y: {}, button state: {}\n", num_touch_points, x, y,
                    button_state);
-      }
-      // NOTE: sleeping in this way allows the sleep to exit early when the
-      // task is being stopped / destroyed
-      {
-        std::unique_lock<std::mutex> lk(m);
-        cv.wait_for(lk, 50ms);
       }
       return false; // don't stop the task
     };

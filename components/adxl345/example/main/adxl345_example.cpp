@@ -76,7 +76,7 @@ extern "C" void app_main(void) {
   accel.set_sleep_mode(false, ec);   // disable sleep mode
   accel.set_auto_sleep(false, ec);   // disable auto sleep mode
   bool active_high = false;
-  accel.set_interrupt_polarity(active_high, ec); // set interrupt polarity to active high
+  accel.set_interrupt_polarity(active_high, ec); // set interrupt polarity to active low
   // configure the interrupt to trigger on watermark on INT1 pin
   accel.set_interrupt_mapping(espp::Adxl345::InterruptType::WATERMARK,
                               espp::Adxl345::InterruptPin::INT1, ec);

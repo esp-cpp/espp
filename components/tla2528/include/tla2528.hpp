@@ -13,13 +13,10 @@
 namespace espp {
 /**
  * @brief Class for reading values from the TLA2528 family of ADC chips.
- * @details The TLA2528 is a 16-bit, 8-channel ADC with 8 digital I/O pins. It
- *          supports a variety of sampling modes, including manual sampling, and
- *          auto sequence sampling. It also supports oversampling ratios of 2,
- *          4, 8, 16, 32, 64, and 128. It additionally allows the user to
- *          configure the analog or digital inputs to trigger an alert when the
- *          value goes above or below a threshold (enter or leave a region of
- *          voltage).
+ * @details The TLA2528 is a 12-bit, 8-channel ADC (16-bit with averaging) with
+ *          8 digital I/O pins. It supports a variety of sampling modes,
+ *          including manual sampling, and auto sequence sampling. It also
+ *          supports oversampling ratios of 2, 4, 8, 16, 32, 64, and 128.
  * @see https://www.ti.com/lit/ds/symlink/tla2528.pdf
  *
  * \section tla2528_ex1 TLA2528 Example
@@ -259,8 +256,8 @@ public:
    * @param ec Error code to set if an error occurs.
    * @return A vector of the voltages (in mV) read from each channel.
    * @note The channels must have been configured as analog inputs.
-   * @note The vector will be in the order of the channels configured in the
-   *       constructor.
+   * @note The vector is in the order of the channel numbers, whatever their
+   *       order in the constructor.
    * @note The vector will be the same length as the number of channels
    *       configured in the constructor.
    * @note If the ADC is in autonomous mode, this function will simply read
@@ -766,11 +763,13 @@ protected:
     if (ec) {
       return {};
     }
-    // convert the vector (in order of analog_inputs) into a map
+    // the chip converts in the order of the channel numbers, whatever their order
+    // in analog_inputs is
+    auto channels = analog_inputs_;
+    std::sort(channels.begin(), channels.end());
     std::unordered_map<Channel, uint16_t> map_values;
-    for (int i = 0; i < analog_inputs_.size(); i++) {
-      auto ch = analog_inputs_[i];
-      map_values[ch] = raw_values[i];
+    for (size_t i = 0; i < channels.size(); i++) {
+      map_values[channels[i]] = raw_values[i];
     }
     return map_values;
   }

@@ -295,14 +295,14 @@ public:
   }
 
   /// Get the accelerometer sensitivity from memory
-  /// @return The accelerometer sensitivity in g/LSB
+  /// @return The accelerometer sensitivity in LSB/g
   float get_accelerometer_sensitivity() const {
     return accelerometer_range_to_sensitivty(imu_config_.accelerometer_range);
   }
 
   /// Read the accelerometer sensitivity
   /// @param ec The error code to set if an error occurs
-  /// @return The accelerometer sensitivity in g/LSB
+  /// @return The accelerometer sensitivity in LSB/g
   float read_accelerometer_sensitivity(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
     // read the byte from the register
@@ -319,14 +319,14 @@ public:
   }
 
   /// Get the gyroscope sensitivity from memory
-  /// @return The gyroscope sensitivity in °/s/LSB
+  /// @return The gyroscope sensitivity in LSB/(°/s)
   float get_gyroscope_sensitivity() const {
     return gyroscope_range_to_sensitivty(imu_config_.gyroscope_range);
   }
 
   /// Read the gyroscope sensitivity
   /// @param ec The error code to set if an error occurs
-  /// @return The gyroscope sensitivity in °/s/LSB
+  /// @return The gyroscope sensitivity in LSB/(°/s)
   float read_gyroscope_sensitivity(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
     // read the byte from the register
@@ -449,7 +449,8 @@ public:
   /// @return The temperature in °C
   float read_temperature(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
-    uint16_t raw = get_temperature_raw(ec);
+    // two's complement: it is negative below 25 °C
+    auto raw = static_cast<int16_t>(get_temperature_raw(ec));
     if (ec) {
       return 0.0f;
     }
@@ -550,14 +551,8 @@ public:
     std::vector<uint8_t> buffer(count);
 
     // read the data
-    size_t read_count = read(static_cast<uint8_t>(Register::FIFO_DATA), buffer.data(), count, ec);
+    read_many_from_register(static_cast<uint8_t>(Register::FIFO_DATA), buffer.data(), count, ec);
     if (ec) {
-      return {};
-    }
-
-    // check if the number of bytes read is the same as the count
-    if (read_count != count) {
-      ec = make_error_code(std::errc::io_error);
       return {};
     }
 
@@ -570,11 +565,11 @@ public:
   /// @return True if the interrupt was configured successfully, false otherwise
   bool configure_interrupt_1(const InterruptConfig &config, std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
-    // interrupt 1 is bits 0-2 in INT_CONFIG (MODE << 2) | (POLARITY << 1) | DRIVE_MODE
+    // interrupt 1 is bits 0-2 in INT_CONFIG (MODE << 2) | (DRIVE_MODE << 1) | POLARITY
     uint8_t mask = 0b111;
     uint8_t data = (static_cast<uint8_t>(config.mode) << 2) |
-                   (static_cast<uint8_t>(config.polarity) << 1) |
-                   static_cast<uint8_t>(config.drive_mode);
+                   (static_cast<uint8_t>(config.drive_mode) << 1) |
+                   static_cast<uint8_t>(config.polarity);
     set_bits_in_register_by_mask(static_cast<uint8_t>(Register::INT_CONFIG), mask, data, ec);
     return !ec;
   }
@@ -585,11 +580,11 @@ public:
   /// @return True if the interrupt was configured successfully, false otherwise
   bool configure_interrupt_2(const InterruptConfig &config, std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
-    // interrupt 2 is bits 3-5 in INT_CONFIG (MODE << 5) | (POLARITY << 4) | (DRIVE_MODE << 3)
+    // interrupt 2 is bits 3-5 in INT_CONFIG (MODE << 5) | (DRIVE_MODE << 4) | (POLARITY << 3)
     uint8_t mask = 0b111 << 3;
     uint8_t data = (static_cast<uint8_t>(config.mode) << 5) |
-                   (static_cast<uint8_t>(config.polarity) << 4) |
-                   (static_cast<uint8_t>(config.drive_mode) << 3);
+                   (static_cast<uint8_t>(config.drive_mode) << 4) |
+                   (static_cast<uint8_t>(config.polarity) << 3);
     set_bits_in_register_by_mask(static_cast<uint8_t>(Register::INT_CONFIG), mask, data, ec);
     return !ec;
   }
@@ -607,7 +602,6 @@ public:
   }
 
 protected:
-  static constexpr float RAD_TO_DEG = 57.27272727f;   ///< Radians to degrees
   static constexpr float DEG_TO_RAD = 0.01745329252f; ///< Degrees to radians
 
   static constexpr uint8_t ICM42607_ID = 0x60; ///< ICM42607 ID

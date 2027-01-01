@@ -73,10 +73,15 @@ extern "C" void app_main(void) {
   auto task_fn = [&](std::mutex &m, std::condition_variable &cv) {
     auto now = std::chrono::high_resolution_clock::now();
 
+    // each call sets or clears the error code, so stop at the first error
+    float vshunt = 0, current = 0, power = 0;
     float vbus = ina.bus_voltage_volts(ec);
-    float vshunt = ina.shunt_voltage_volts(ec);
-    float current = ina.current_amps(ec);
-    float power = ina.power_watts(ec);
+    if (!ec)
+      vshunt = ina.shunt_voltage_volts(ec);
+    if (!ec)
+      current = ina.current_amps(ec);
+    if (!ec)
+      power = ina.power_watts(ec);
     if (ec) {
       logger.info("INA226 read failed: {}", ec.message());
       return true; // stop

@@ -154,6 +154,7 @@ extern "C" void app_main(void) {
       return;
     } else {
       // convert the 6 byte mac address to a 48 bit integer
+      radio_mac_addr = 0;
       for (int i = 0; i < 6; i++) {
         radio_mac_addr |= (uint64_t)point[5 - i] << (i * 8);
       }

@@ -41,6 +41,7 @@ extern "C" void app_main(void) {
       .direction_mask = 0xF0, // upper 4 bits as outputs, lower 4 bits as inputs
       .interrupt_mask = 0xFF, // all interrupts disabled for now
       .initial_output = 0xA0, // initial pattern for outputs
+      .high_z_mask = 0x00,    // drive all outputs: after a reset they are high impedance
       .write = espp::make_i2c_addressed_write(exp_device),
       .write_then_read = espp::make_i2c_addressed_write_then_read(exp_device),
       .auto_init = false,
@@ -54,7 +55,7 @@ extern "C" void app_main(void) {
   }
 
   // Configure pull resistors for input pins (lower 4 bits)
-  exp.set_pull_resistor_for_pin(0xF0, espp::Pi4ioe5v::PullResistor::PULL_UP, ec);
+  exp.set_pull_resistor_for_pin(0x0F, espp::Pi4ioe5v::PullResistor::PULL_UP, ec);
   if (ec) {
     logger.error("Failed to configure pull resistors: {}", ec.message());
   }
