@@ -196,12 +196,13 @@ TEST_CASE("truncation reserves both dots and keeps whole UTF-8 letters") {
 TEST_CASE("a face without punctuation cannot hide controls or truncation") {
   constexpr uint8_t blank[8]{};
   constexpr Glyph glyphs[] = {{.advance = 8}};
-  // Both fonts substitute a blank for every symbol, including the arrows and dots.
+  // These fonts substitute a blank for every symbol, including the arrows and dots.
   const Font fixed{.lines = blank, .width = 8, .height = 8};
+  const Font late{.lines = blank, .width = 8, .height = 8, .first = 'A'};
   const Font proportional{.lines = blank, .height = 8, .glyphs = glyphs};
   const Screen standard({.pages = kPages});
   const auto footer = standard.layout().message;
-  for (const auto &font : {fixed, proportional}) {
+  for (const auto &font : {fixed, late, proportional}) {
     const Screen screen({.pages = kPages, .font = font});
     for (bool smooth : {false, true}) {
       const auto original = draw_pixels(standard, {}, smooth);

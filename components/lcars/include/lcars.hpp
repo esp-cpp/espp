@@ -320,9 +320,7 @@ private:
   static int symbol_width(const render2d::Font &font, char code) {
     const auto index = static_cast<size_t>(code - static_cast<unsigned char>(font.first));
     if (font.glyphs.empty())
-      return index < 256 && (index + 1) * static_cast<size_t>(font.height) <= font.lines.size()
-                 ? font.width
-                 : 0;
+      return index < font.lines.size() / static_cast<size_t>(font.height) ? font.width : 0;
     if (index >= font.glyphs.size() - font.more.size() &&
         !std::binary_search(font.more.begin(), font.more.end(), static_cast<char16_t>(code)))
       return 0;
