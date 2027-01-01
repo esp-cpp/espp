@@ -102,6 +102,10 @@ public:
       if (gen)
         mcpwm_del_generator(gen);
     }
+    // ESP-IDF before 5.4 leaves the pins with a pull-up, which could switch gates on
+    for (auto pin : {gpio_ah_, gpio_al_, gpio_bh_, gpio_bl_, gpio_ch_, gpio_cl_}) {
+      gpio_set_pull_mode(pin, GPIO_PULLDOWN_ONLY);
+    }
     for (auto &comp : comparators_) {
       if (comp)
         mcpwm_del_comparator(comp);
@@ -127,25 +131,29 @@ public:
    *        that were set last.
    */
   void enable() {
-    std::lock_guard<std::recursive_mutex> lock(enable_mutex_);
-    if (enabled_) {
-      return;
+    esp_err_t err = ESP_OK;
+    {
+      // (nothing is logged while this is held: another task may be waiting in disable())
+      std::lock_guard<std::recursive_mutex> lock(enable_mutex_);
+      if (enabled_) {
+        return;
+      }
+      err = mcpwm_timer_enable(timer_);
+      if (err == ESP_OK) {
+        err = mcpwm_timer_start_stop(timer_, MCPWM_TIMER_START_NO_STOP);
+      }
+      if (err == ESP_OK) {
+        // (the gates follow the PWM again from its first period on: see force_gates_low())
+        enabled_ = true;
+        if (gpio_en_ >= 0) {
+          gpio_set_level((gpio_num_t)gpio_en_, 1);
+        }
+      }
     }
-    logger_.info("Enabling");
-    auto err = mcpwm_timer_enable(timer_);
     if (err != ESP_OK) {
-      logger_.error("Failed to enable timer: {}", esp_err_to_name(err));
-      return;
-    }
-    err = mcpwm_timer_start_stop(timer_, MCPWM_TIMER_START_NO_STOP);
-    if (err != ESP_OK) {
-      logger_.error("Failed to start timer: {}", esp_err_to_name(err));
-      return;
-    }
-    // (the gates follow the PWM again from its first period on: see force_gates_low())
-    enabled_ = true;
-    if (gpio_en_ >= 0) {
-      gpio_set_level((gpio_num_t)gpio_en_, 1);
+      logger_.error("Failed to start the timer: {}", esp_err_to_name(err));
+    } else {
+      logger_.info("Enabled");
     }
   }
 
@@ -160,7 +168,7 @@ public:
    *       register_pwm_sample_callback(). Not for interrupts.
    */
   void disable() {
-    std::lock_guard<std::recursive_mutex> lock(enable_mutex_);
+    std::unique_lock<std::recursive_mutex> lock(enable_mutex_);
     if (!enabled_) {
       return;
     }
@@ -183,6 +191,7 @@ public:
     xTaskResumeAll();
     mcpwm_timer_disable(timer_);
     enabled_ = false;
+    lock.unlock();
     if (err != ESP_OK) {
       logger_.error("Failed to force the gates low: {}", esp_err_to_name(err));
     }
@@ -220,9 +229,10 @@ public:
    *          samples are synchronized to the PWM. The larger the duty cycle of a
    *          phase, the shorter its low side conducts, and with 1.0 it does not.
    * @note The callback runs in interrupt context. Keep it short (e.g. kick off
-   *       an ADC conversion or read a pre-triggered result) and non-blocking. If
-   *       CONFIG_MCPWM_ISR_IRAM_SAFE is enabled, the callback and everything it
-   *       touches must be in IRAM.
+   *       an ADC conversion or read a pre-triggered result) and non-blocking. Do
+   *       not use it with CONFIG_MCPWM_ISR_CACHE_SAFE (CONFIG_MCPWM_ISR_IRAM_SAFE
+   *       in older versions of ESP-IDF): a std::function cannot be called while the flash is
+   *       being written.
    * @note The callback is also called inside a spinlock critical section
    *       (interrupts masked on that core, and the other core spinning if it
    *       registers a callback at the same time), so it must stay short and
@@ -396,23 +406,47 @@ protected:
   static bool on_timer_full(mcpwm_timer_handle_t, const mcpwm_timer_event_data_t *, void *user_ctx);
 
   void init(const Config &config) {
-    // take the first free group. If there is none, creating the timer fails
-    uint32_t used = used_groups_;
-    do {
-      group_id_ = 0;
-      while (used & (1U << group_id_)) {
-        group_id_++;
-      }
-    } while (!used_groups_.compare_exchange_weak(used, used | (1U << group_id_)));
     configure_enable_gpio();
-    configure_timer(config.intr_priority);
-    configure_operators();
+    take_group(config.intr_priority);
     configure_fault();
     configure_comparators();
     configure_generators();
     configure_soft_faults();
     ESP_ERROR_CHECK(force_gates_low()); // until enable()
     enable();
+  }
+
+  // Take the first group of the MCPWM peripheral that has a timer and three operators
+  // for this driver, and create them. It aborts if there is none.
+  void take_group(int intr_priority) {
+    esp_err_t err = ESP_OK;
+    for (group_id_ = 0;; group_id_++) {
+      const uint32_t bit = 1U << group_id_;
+      if (used_groups_.fetch_or(bit) & bit) {
+        continue; // another object of this class has it
+      }
+      err = configure_timer(intr_priority);
+      if (err == ESP_OK) {
+        err = configure_operators();
+      }
+      if (err == ESP_OK || err == ESP_ERR_INVALID_ARG) {
+        break; // it has worked, or there is no such group
+      }
+      // other code uses a part of it
+      logger_.info("MCPWM group {} is in use: {}", group_id_, esp_err_to_name(err));
+      for (auto &oper : operators_) {
+        if (oper) {
+          mcpwm_del_operator(oper);
+          oper = nullptr;
+        }
+      }
+      if (timer_) {
+        mcpwm_del_timer(timer_);
+        timer_ = nullptr;
+      }
+      used_groups_ &= ~bit;
+    }
+    ESP_ERROR_CHECK(err);
   }
 
   void configure_enable_gpio() {
@@ -428,7 +462,7 @@ protected:
     gpio_set_level((gpio_num_t)gpio_en_, 0);
   }
 
-  void configure_timer(int intr_priority) {
+  esp_err_t configure_timer(int intr_priority) {
     logger_.info("Create MCPWM timer, group: {}", group_id_);
     mcpwm_timer_config_t timer_config;
     memset(&timer_config, 0, sizeof(timer_config));
@@ -452,22 +486,29 @@ protected:
 #else
     (void)intr_priority; // interrupt priority is not configurable before IDF v5.1
 #endif
-    ESP_ERROR_CHECK(mcpwm_new_timer(&timer_config, &timer_));
+    return mcpwm_new_timer(&timer_config, &timer_);
   }
 
-  void configure_operators() {
+  esp_err_t configure_operators() {
     logger_.info("Create MCPWM operator, group: {}", group_id_);
     mcpwm_operator_config_t operator_config;
     memset(&operator_config, 0, sizeof(operator_config));
     operator_config.group_id = group_id_;
     for (int i = 0; i < 3; i++) {
-      ESP_ERROR_CHECK(mcpwm_new_operator(&operator_config, &operators_[i]));
+      auto err = mcpwm_new_operator(&operator_config, &operators_[i]);
+      if (err != ESP_OK) {
+        return err;
+      }
     }
 
     logger_.info("Connect operators to the same timer");
     for (int i = 0; i < 3; i++) {
-      ESP_ERROR_CHECK(mcpwm_operator_connect_timer(operators_[i], timer_));
+      auto err = mcpwm_operator_connect_timer(operators_[i], timer_);
+      if (err != ESP_OK) {
+        return err;
+      }
     }
+    return ESP_OK;
   }
 
   void configure_fault() {
