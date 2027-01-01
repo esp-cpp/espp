@@ -263,11 +263,14 @@ Blend blend_of(const Material &material, bool all_of_it) {
                                                                          : material.blend;
 }
 
-/// How much nearer a shadow is than what it falls on, and something that is to be mixed or added
-/// than what it lies on: 5 to 10 steps of a depth, so that it is in front of that however the
-/// depths are rounded. (One of them is for how each of the two is, two are for
-/// make_ready_for_shadows() and the mark of one, and two are what draw_over() asks for.)
-constexpr float kRaised = 1 + 5 / 4096.0f;
+/// How much nearer something is that is to be mixed or added than what it lies on, where nothing
+/// can be seen through it: 2 to 4 steps of a depth. Its own depth is rounded, and so is the other
+/// one, so it is in front of that by one at the least.
+constexpr float kRaised = 1 + 2 / 4096.0f;
+/// And how much where something can be seen through it, and a shadow than what it falls on: 7 to 14
+/// steps. So they are in front of that one as well, as draw_over() asks for two, and depths get up
+/// to two more by make_ready_for_shadows() and the mark of one.
+constexpr float kRaisedOver = 1 + 7 / 4096.0f;
 /// The least that the light has to come from above for a shadow: from there on it is 20 times as
 /// long as what throws it.
 constexpr float kLowestLight = 0.05f;
@@ -1095,7 +1098,7 @@ Renderer::Point Renderer::project(const Drawing &drawing, const Corner &from,
     return point;
   locate(point, from.at, most_beside);
   if (drawing.is_shadow)
-    point.inverse *= kRaised;
+    point.inverse *= kRaisedOver;
   return point;
 }
 
@@ -2072,7 +2075,7 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   const bool is_shadow = batch.kind == Batch::Kind::Shadow;
   // Something may be a hair nearer than it is, so that it is seen where it lies on another thing.
   // (Its texture is divided by the same, so that stays where it is)
-  const float nearer = batch.is_raised ? kRaised : 1;
+  const float nearer = !batch.is_raised ? 1 : blended ? kRaisedOver : kRaised;
   const std::array<float, 3> inverses{a->inverse * nearer, b->inverse * nearer,
                                       c->inverse * nearer};
   const Slope inverse = slope(inverses[0], inverses[1], inverses[2]);

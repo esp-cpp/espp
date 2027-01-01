@@ -1281,9 +1281,9 @@ public:
       const int depth = alone.depths[i];
       if (depth == 0)
         continue;
-      // It is seen as if it were 1/800 nearer, so that it is also where it lies on something. Just
+      // It is seen as if it were 1/600 nearer, so that it is also where it lies on something. Just
       // where that ends it may be seen or not, by how the depths are rounded
-      const double seen = from(below_.depths[i] + 2), nearer = 1 + 5 / 4096.0;
+      const double seen = from(below_.depths[i] + 2), nearer = 1 + 7 / 4096.0;
       if (from(depth + 2) * nearer <= seen)
         continue;
       if (from(depth - 1) * nearer < seen || (is_unsure && is_unsure(i))) {
@@ -1421,7 +1421,8 @@ TEST_CASE("what can be seen through goes over what is behind it, the furthest fi
       wide_wrong += wrong;
       wide_layers += expected.layers();
     } else {
-      CHECK(wrong <= (wide ? 2 : 0));
+      // (now and then one is of the next pixel of a texture, as its depths are rounded another way)
+      CHECK(wrong <= 8);
     }
     CHECK(picture.depths == below.depths); // none of them hides anything
     // and in strips of any height
@@ -1769,6 +1770,65 @@ TEST_CASE("what can be seen through is seen where it lies on something, and not 
   CHECK(std::ranges::count(counts, counts[0]) == 4);
 }
 
+TEST_CASE("what has faded in is as if it had always been there") {
+  // So has a floor: it gets a shadow, and what lies on it is seen, and itself once more as well
+  Random random(61);
+  const Shape floor = espp::render3d::make_floor(3, 3),
+              box = espp::render3d::make_box(V(1, 0.1f, 1)),
+              sign = espp::render3d::make_floor(0.7f, 0.7f);
+  const auto texels = pattern(5, 5);
+  const Texture texture{texels.data(), 5, 5};
+  int changed = 0;
+  for (int run = 0; run < 150; run++) {
+    CAPTURE(run);
+    const float scale = std::exp(random(0, std::log(30.0f)));
+    const Camera camera =
+        Camera::looking(V(random(-3, 3), random(1, 5), random(3, 6)) * scale, V(), V(0, 1, 0));
+    Scene scene{.camera = camera,
+                .light = {.direction = V(random(-0.3f, 0.3f), 1, random(-0.3f, 0.3f))}};
+    scene.camera.nearest = scale * random(0.05f, 0.8f);
+    scene.camera.furthest = scale * 1000;
+    Shape large = floor, larger_box = box, larger_sign = sign;
+    for (Shape *shape : {&large, &larger_box, &larger_sign}) {
+      for (Vertex &vertex : shape->vertices)
+        vertex.position = vertex.position * scale;
+    }
+    scene.things = {{.mesh = large.mesh(),
+                     .material = {.texture = random.below(2) == 0 ? &texture : nullptr,
+                                  .color = 0x630c,
+                                  .lit = false,
+                                  .blend = Blend::Mix}},
+                    {.mesh = larger_box.mesh(),
+                     .frame = {.origin = V(random(-1, 1), 1.2f, random(-1, 1)) * scale},
+                     .material = {.color = 0xf800, .lit = false},
+                     .throws = true},
+                    {.mesh = larger_sign.mesh(),
+                     .frame = {.origin = V(random(-2, 2), 0, random(-2, 2)) * scale},
+                     .material = {.color = 0x07e0,
+                                  .lit = false,
+                                  .blend = Blend::Mix,
+                                  .opacity = random(0.2f, 0.9f)}},
+                    {.mesh = large.mesh(),
+                     .material = {.color = rgb565(40, 40, 40), .lit = false, .blend = Blend::Add}}};
+    scene.shadows = {{.on = V(), .opacity = 0.5f}};
+    const Deep faded_in = draw_deep(scene, 160, 120);
+    scene.things[0].material.blend = Blend::Cover;
+    // (some pixels may be of the next one of the texture, as its depths are rounded another way)
+    CHECK(differing(faded_in.pixels, draw_deep(scene, 160, 120).pixels) <=
+          (scene.things[0].material.texture != nullptr ? 15 : 0));
+    // (each of those is to be seen)
+    for (const size_t which : {size_t{1}, size_t{2}, size_t{3}}) {
+      Scene without = scene;
+      if (which == 1)
+        without.things[1].throws = false;
+      else
+        without.things.erase(without.things.begin() + static_cast<std::ptrdiff_t>(which));
+      changed += differing(faded_in.pixels, draw_deep(without, 160, 120).pixels) > 20;
+    }
+  }
+  CHECK(changed > 380);
+}
+
 TEST_CASE("many layers of a little smoke become its color") {
   // (each of them rounded down would leave red and blue as they are, and only green would change)
   std::vector<Shape> layers;
@@ -1865,7 +1925,7 @@ TEST_CASE("nothing, all of it, and what makes no sense, as opacity") {
     const Deep covered = draw_deep(scene);
     // (but for the hair that it is nearer)
     CHECK(std::ranges::equal(mixed.depths, covered.depths, [](int is, int was) {
-      return was == 0 ? is == 0 : is >= was + 4 && is <= was + 11;
+      return was == 0 ? is == 0 : is > was && is <= was + 5;
     }));
     CHECK(mixed.pixels == covered.pixels);
     CHECK(std::count(covered.depths.begin(), covered.depths.end(), uint16_t(0)) < 4500);
@@ -2824,7 +2884,7 @@ TEST_CASE("what can be seen through is in the fog as well") {
       const auto is_next = [&](size_t i) {
         const uint16_t depth = clear_of_it.depths[i];
         return left_in(fog, depth, nearest) !=
-               left_in(fog, static_cast<uint16_t>(depth + 11), nearest);
+               left_in(fog, static_cast<uint16_t>(depth + 15), nearest);
       };
       expected.put(
           in_fog(clear_of_it, fog, blend == Blend::Mix ? fog.color : uint16_t(0), nearest), blend,
@@ -3645,7 +3705,7 @@ TEST_CASE("whatever is another one is a change, also if it is the only one") {
          .frame = Frame::from(V(0, 1.2f, 0), turn),
          .material = {.color = 0xffff, .lit = false}},
         {.mesh = sheet,
-         .frame = Frame::from(V(0, 1.2f, -0.005f), turn),
+         .frame = Frame::from(V(0, 1.2f, -0.0075f), turn),
          .material = {.color = 0xf800, .lit = false, .blend = Blend::Mix, .opacity = 0.5f}},
         {.mesh = box.mesh(), .frame = {.origin = V(0, -1.2f, 0)}, .material = {.lit = false}}};
     scene.light.direction = V(0, 1, 0);

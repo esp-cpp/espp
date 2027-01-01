@@ -75,10 +75,13 @@ its own. Only a palette can have that, so such a texture has one of 256 colors a
 Many files say `BLEND` of what hides what is behind it, and that stays so, as it is right from every side then, and drawn in
 half the time:
 
-- **What is cut out:** leaves, a fence, letters. Only the edges of its picture are there in part, and those are narrow: less than 6
-  pixels, or than one of the texture. Such a thing has holes where its picture is less than half there.
-- **The body of a car,** of which only the windows are glass. Each triangle is looked at, and what can be seen through
-  becomes a part of its own: where more than an eighth of what is seen on a triangle is there in part, and where that goes on.
+- **What is cut out:** leaves, a fence, letters. Only the edges of its picture are there in part, and they are steep: from one
+  pixel to the next there is a lot more of it or less. Such a thing has holes where its picture is less than half there.
+- **The body of a car,** of which only the windows are glass. Each triangle is looked at, and those with glass on them
+  become a part of their own.
+
+So glass is what is there in part over at least 6 pixels of the texture each way (or an eighth of one that is smaller than 48), and
+gets more or less by no more than a tenth from one to the next. For small windows take a `largest_texture` in which they are as large.
 
 If you want it another way, draw the parts yourself:
 

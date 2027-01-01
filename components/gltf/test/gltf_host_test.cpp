@@ -16,6 +16,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <random>
 #include <span>
 #include <string>
@@ -843,17 +844,17 @@ TEST_CASE("what is only cut out is no glass, whatever the file says") {
   REQUIRE(soft.load(textured(disc(128, 20), kBlend)) == Result::Good);
   CHECK(soft.parts().size() == 1);
   CHECK(soft.parts()[0].material.blend == render3d::Blend::Mix);
-  // A small patch somewhere could be glass, so the texture can show it, but not one that is hardly
-  // so. It is no glass where it is only a little of what is seen
+  // as is a small patch somewhere, but not one that is hardly so
   const auto is_soft = [&](const Bytes &picture, int largest = 64) {
     Model model;
     REQUIRE(model.load(textured(picture, kBlend), {.largest_texture = largest}) == Result::Good);
-    CHECK(model.parts().size() == 1);
-    const auto &material = model.parts()[0].material;
-    CHECK(material.blend == render3d::Blend::Cover);
-    return material.texture->texels == nullptr;
+    const bool any = std::ranges::any_of(model.parts(), [](const auto &part) {
+      return part.material.blend == render3d::Blend::Mix;
+    });
+    CHECK(any == (model.parts()[0].material.texture->texels == nullptr));
+    return any;
   };
-  const auto patch = [](int size, int wide, int high, uint8_t there, int at = 10) {
+  const auto patch = [](int size, int wide, int high, uint8_t there, int at = 16) {
     return picture_from(size, size, [&](int x, int y) {
       const bool in_it = x >= at && x < at + wide && y >= at && y < at + high;
       return Pixel{9, 99, 199, in_it ? there : uint8_t(y % 3 == 0 ? 0 : 255)};
@@ -861,6 +862,7 @@ TEST_CASE("what is only cut out is no glass, whatever the file says") {
   };
   CHECK(is_soft(patch(64, 6, 6, 128)));
   CHECK(is_soft(patch(64, 6, 6, 128, 58))); // (up to the last one)
+  CHECK(is_soft(patch(64, 6, 6, 128, 0)));
   CHECK(is_soft(patch(64, 6, 6, 16)));
   CHECK(is_soft(patch(64, 6, 6, 239)));
   CHECK(!is_soft(patch(64, 5, 64, 128)));
@@ -876,25 +878,49 @@ TEST_CASE("what is only cut out is no glass, whatever the file says") {
               kBlend)) == Result::Good);
   CHECK(soft.parts().size() == 1); // (also those of its triangles on which there is nothing)
   CHECK(soft.parts()[0].material.blend == render3d::Blend::Mix);
-  // one of a large picture has to be as large as a pixel of the texture
-  CHECK(is_soft(patch(512, 8, 8, 128)));
-  CHECK(!is_soft(patch(512, 7, 30, 128)));
-  CHECK(!is_soft(patch(512, 30, 7, 128)));
-  CHECK(is_soft(patch(512, 6, 6, 128), 256));
+  // in a large picture it is as many pixels of the texture
+  CHECK(is_soft(patch(512, 48, 48, 128)));
+  CHECK(!is_soft(patch(512, 40, 48, 128)));
+  CHECK(!is_soft(patch(512, 48, 40, 128)));
+  CHECK(is_soft(patch(512, 12, 12, 128), 256));
+  // (but what is half there only as it is of many small things is not soft)
+  CHECK(!is_soft(picture_from(512, 512, [](int x, int) {
+    return Pixel{9, 99, 199, static_cast<uint8_t>(x % 4 == 0 ? 255 : x % 4 == 1 ? 128 : 0)};
+  })));
   // and of a small one it is an eighth of it
-  CHECK(is_soft(patch(16, 2, 2, 128)));
-  CHECK(!is_soft(patch(16, 1, 6, 128)));
+  CHECK(is_soft(patch(16, 2, 2, 128, 9)));
+  CHECK(!is_soft(patch(16, 1, 6, 128, 9)));
   CHECK(is_soft(patch(8, 1, 1, 128, 3)));
+  // What gets more or less is soft if that is slow: up to 24 of 255 from one pixel to the next, or
+  // more in a small picture, either way
+  for (const bool down : {false, true}) {
+    CAPTURE(down);
+    const auto ramp = [&](int size, int by) {
+      return picture_from(size, size, [&](int x, int y) {
+        const int there = by * ((down ? y : x) - 2);
+        return Pixel{9, 99, 199, static_cast<uint8_t>(std::clamp(there, 0, 255))};
+      });
+    };
+    CHECK(is_soft(ramp(64, 5)));
+    CHECK(is_soft(ramp(64, 24)));
+    CHECK(!is_soft(ramp(64, 25)));
+    CHECK(is_soft(ramp(16, 48)));
+    CHECK(!is_soft(ramp(16, 128)));
+  }
+  // glass can be dirty
+  std::mt19937 random(3);
+  CHECK(is_soft(picture_from(64, 64, [&](int x, int) {
+    return Pixel{9, 99, 199, static_cast<uint8_t>(x < 8 ? 255 : 80 + random() % 60)};
+  })));
 }
 
 TEST_CASE("leaves with blurred edges are no glass") {
-  // (where two of them meet there is a patch that is there in part, however narrow each edge is)
+  // (where some of them meet there are larger parts of it that are there only in part)
   std::mt19937 random(4);
   const auto any = [&](float low, float high) {
     return std::uniform_real_distribution<float>(low, high)(random);
   };
   constexpr int kSize = 128;
-  int with_patches = 0;
   for (int run = 0; run < 12; run++) {
     CAPTURE(run);
     std::vector<float> there(kSize * kSize);
@@ -908,15 +934,14 @@ TEST_CASE("leaves with blurred edges are no glass") {
           there[static_cast<size_t>(i)] = 1;
       }
     }
-    for (int i = 0; i < 2; i++) { // a pixel is the mean of it and those beside it
-      const std::vector<float> before = there;
-      for (int y = 1; y + 1 < kSize; y++) {
-        for (int x = 1; x + 1 < kSize; x++) {
-          float sum = 0;
-          for (int k = 0; k < 9; k++)
-            sum += before[static_cast<size_t>((y + k / 3 - 1) * kSize + x + k % 3 - 1)];
-          there[static_cast<size_t>(y * kSize + x)] = sum / 9;
-        }
+    // a pixel is the mean of it and those beside it
+    const std::vector<float> before = there;
+    for (int y = 1; y + 1 < kSize; y++) {
+      for (int x = 1; x + 1 < kSize; x++) {
+        float sum = 0;
+        for (int k = 0; k < 9; k++)
+          sum += before[static_cast<size_t>((y + k / 3 - 1) * kSize + x + k % 3 - 1)];
+        there[static_cast<size_t>(y * kSize + x)] = sum / 9;
       }
     }
     Model model;
@@ -930,9 +955,9 @@ TEST_CASE("leaves with blurred edges are no glass") {
                 kBlend)) == Result::Good);
     REQUIRE(model.parts().size() == 1);
     CHECK(model.parts()[0].material.blend == render3d::Blend::Cover);
-    with_patches += model.parts()[0].material.texture->texels == nullptr;
+    // (then there is no glass on it however many triangles it is of)
+    CHECK(model.parts()[0].material.texture->texels != nullptr);
   }
-  CHECK(with_patches > 6);
 }
 
 TEST_CASE("only the windows of a car can be seen through") {
@@ -1094,13 +1119,15 @@ TEST_CASE("a mesh with a window, and others before and after it") {
               "\"meshes\":[" + mesh(plain) + "," + mesh(car + "," + plain) + "," + mesh(plain) +
               "," + mesh(piece(square, places, lower, 0) + "," + piece(square, glass, upper, 0)) +
               "],\"nodes\":[{\"mesh\":0},{\"mesh\":1,\"name\":\"car\"},{\"mesh\":2},{\"mesh\":3},"
-              "{\"mesh\":1}],\"materials\":[{\"doubleSided\":true,\"alphaMode\":\"BLEND\","
+              "{\"mesh\":1},{\"mesh\":1,\"scale\":[1e9,1,1]}],\"materials\":[{\"doubleSided\":true,"
+              "\"alphaMode\":\"BLEND\","
               "\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}],\"textures\":[{"
               "\"source\":0}],\"images\":[{\"mimeType\":\"image/png\",\"bufferView\":" +
               to_string(image) + "}]")) == Result::Good);
   // plain; body, glass, plain; plain; body, glass; body, glass, plain
   const std::string expected = "pbgppbgbgp";
   REQUIRE(model.parts().size() == expected.size());
+  CHECK(model.counts().left_out == 2); // (the two that the last one has in the file)
   for (size_t i = 0; i < expected.size(); i++) {
     CAPTURE(i);
     const auto &part = model.parts()[i];
@@ -1161,9 +1188,93 @@ TEST_CASE("a window goes on from one triangle to the next") {
   CHECK(clear_ones(54, beside) == 2);
   CHECK(clear_ones(26, through) == 2);
   CHECK(clear_ones(54, through) == 2);
+  CHECK(clear_ones(6, beside) == 1);
+  CHECK(clear_ones(8, through) == 2);
   // what is so small could as well be where two leaves meet, and then it is no glass on either
-  CHECK(clear_ones(12, beside) == 0);
-  CHECK(clear_ones(12, through) == 0);
+  CHECK(clear_ones(5, beside) == 0);
+  CHECK(clear_ones(5, through) == 0);
+  // and however often it is repeated
+  for (const float often : {2.0f, 3.5f, 8.0f, 24.0f, 25.3f, 48.0f, 1000.0f, 1e7f}) {
+    for (const auto &[x, y] : {std::pair{often, often}, {often, 1.0f}, {1.0f, often}}) {
+      CAPTURE(x);
+      CAPTURE(y);
+      CHECK(clear_ones(24, {0, 0, 0, y, x, y, x, 0}) == 2);
+      CHECK(clear_ones(24, {-x, 5, -x, 5 + y, 0, 5 + y, 0, 5}) == 2);
+      CHECK(clear_ones(5, {0, 0, 0, y, x, y, x, 0}) == 0);
+    }
+  }
+  // a place can be anything, also none
+  constexpr float kNan = std::numeric_limits<float>::quiet_NaN(),
+                  kInfinity = std::numeric_limits<float>::infinity();
+  for (const float odd : {kNan, kInfinity, -kInfinity, 3e38f, -3e38f}) {
+    for (size_t i = 0; i < 8; i++) {
+      std::vector<float> places = beside;
+      places[i] = odd;
+      CHECK(clear_ones(24, places) <= 2);
+      places[(i + 3) % 8] = -odd;
+      CHECK(clear_ones(24, places) <= 2);
+    }
+  }
+}
+
+TEST_CASE("each pixel of a window is glass, and none beside it") {
+  // a triangle for each of them, which is only on that one
+  constexpr int kSize = 64;
+  const auto place = [](int pixel, float beside) {
+    return (static_cast<float>(pixel) + 0.5f + beside) / kSize;
+  };
+  for (const auto &[left, top, wide, high] : {std::array<int, 4>{20, 30, 11, 17},
+                                              {0, 0, 6, 6},
+                                              {58, 58, 6, 6},
+                                              {3, 0, 40, 9},
+                                              {0, 50, 64, 14}}) {
+    CAPTURE(left);
+    CAPTURE(top);
+    const auto is_in = [&, left = left, top = top, wide = wide, high = high](int x, int y) {
+      return x >= left && x < left + wide && y >= top && y < top + high;
+    };
+    for (const float shift : {0.0f, 0.5f}) { // (also where the file moves it on the texture)
+      CAPTURE(shift);
+      File file;
+      std::vector<V> points;
+      std::vector<float> places;
+      for (int y = 0; y < kSize; y++) {
+        for (int x = 0; x < kSize; x++) {
+          for (const auto &[dx, dy] : {std::pair{-0.3f, -0.3f}, {-0.3f, 0.3f}, {0.3f, 0.3f}}) {
+            points.push_back(V(static_cast<float>(x) + dx, static_cast<float>(-y) - dy, 0));
+            places.insert(places.end(), {place(x, dx) - shift, place(y, dy)});
+          }
+        }
+      }
+      const int a = file.points(points), b = file.numbers(places, File::kFloat, "VEC2", 2),
+                image = file.view(picture_from(kSize, kSize, [&](int x, int y) {
+                  return Pixel{90, 60, 30, is_in(x, y) ? uint8_t(80) : uint8_t(255)};
+                }));
+      Model model;
+      REQUIRE(model.load(file.glb(
+                  one_mesh(attribute("POSITION", a) + "," + attribute("TEXCOORD_0", b),
+                           ",\"material\":0") +
+                  R"(,"materials":[{"doubleSided":true,"alphaMode":"BLEND",)"
+                  R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":)"
+                  R"({"KHR_texture_transform":{"offset":[)" +
+                  to_string(shift) + R"(,0]}}}}}],"textures":[{"source":0}],"images":)" +
+                  R"([{"mimeType":"image/png","bufferView":)" + to_string(image) + "}]")) ==
+              Result::Good);
+      REQUIRE(model.parts().size() == 2);
+      CHECK(model.parts()[1].mesh.triangles.size() == 3 * size_t(wide * high));
+      for (const auto &part : model.parts()) {
+        CHECK(part.material.two_sided);
+        const bool is_glass = part.material.blend == render3d::Blend::Mix;
+        int wrong = 0;
+        for (size_t i = 0; i < part.mesh.triangles.size(); i += 3) {
+          const V &at = part.mesh.vertices[part.mesh.triangles[i]].position;
+          wrong += is_in(static_cast<int>(std::lround(at.x() + 0.3f)),
+                         static_cast<int>(std::lround(-at.y() + 0.3f))) != is_glass;
+        }
+        CHECK(wrong == 0);
+      }
+    }
+  }
 }
 
 TEST_CASE("textures that can be seen through in part") {
@@ -2327,7 +2438,14 @@ TEST_CASE("damaged files do no harm") {
   const std::vector<Bytes> files{
       file_of(render3d::make_box(V(1, 1, 1))),
       textured(png_of(12, 9, pixels), "},\"alphaMode\":\"MASK\"", {0, 0, 0, 1, 1, 1, 1, 0},
-               ",\"extensions\":{\"KHR_texture_transform\":{\"scale\":[2,3]}}")};
+               ",\"extensions\":{\"KHR_texture_transform\":{\"scale\":[2,3]}}"),
+      // (half of it is glass, so that it becomes two parts)
+      textured(picture_from(16, 16,
+                            [](int x, int y) {
+                              return Pixel{uint8_t(9 * x), uint8_t(9 * y), 0,
+                                           x + y < 15 ? uint8_t(255) : uint8_t(90)};
+                            }),
+               kBlend, {0, 0, 0, 1, 1, 1, 1, 0})};
   std::mt19937 random(1);
   int good = 0, bad = 0;
   for (const auto &file : files) {

@@ -196,13 +196,11 @@ public:
       , look_(look)
       , as_it_is_(width == width_ && height == height_ &&
                   look.factor == std::array<float, 4>{1, 1, 1, 1})
-      , patch_width_(patch(width, width_))
-      , patch_height_(patch(height, height_))
       , good_(texels_.make(static_cast<size_t>(width_) * static_cast<size_t>(height_)) &&
               (as_it_is_ || make_tables()) &&
               (!look.can_be_soft() ||
-               (opacity_.make(texels_.size()) && patches_.make(texels_.size()) &&
-                between_.make(static_cast<size_t>(width))))) {}
+               (opacity_.make(texels_.size()) && between_.make(texels_.size()) &&
+                patches_.make(texels_.size()) && runs_.make(static_cast<size_t>(width_))))) {}
 
   /// Take the next row.
   bool add(int y, Bytes pixels) {
@@ -210,13 +208,11 @@ public:
         pixels.size() < 4 * static_cast<size_t>(from_width_))
       return false;
     rows_++;
-    if (look_.can_be_soft())
-      look_for_patches(y, pixels);
     if (as_it_is_) {
       size_t to = static_cast<size_t>(made_++) * static_cast<size_t>(width_);
       for (const uint8_t *pixel = pixels.data(), *end = pixel + 4 * width_; pixel != end;
            pixel += 4)
-        put(to++, render3d::rgb565(pixel[0], pixel[1], pixel[2]), pixel[3]);
+        put(to++, render3d::rgb565(pixel[0], pixel[1], pixel[2]), pixel[3], is_between(pixel[3]));
       return true;
     }
     add_up(pixels);
@@ -245,6 +241,7 @@ public:
   void finish() {
     if (!look_.can_be_soft())
       return;
+    find_patches();
     const auto [least, most] = std::minmax_element(opacity_.begin(), opacity_.end());
     const bool even = *most - *least < 8; // (render3d has no steps that are smaller)
     if (soft_ && !even)
@@ -280,13 +277,20 @@ private:
   /// Some pixels together. What is not there has no color, so each counts by how opaque it is.
   struct Sum {
     float red{0}, green{0}, blue{0}, opaque{0}, all{0};
+    float between{0}; ///< how many of them are there only in part
     void add(const Sum &other, float share) {
       red += other.red * share;
       green += other.green * share;
       blue += other.blue * share;
       opaque += other.opaque * share;
+      between += other.between * share;
       all += other.all * share;
     }
+  };
+  /// How many pixels one over the other until here are there in part, and of how many of them the
+  /// one to the left is as well, and by about as much.
+  struct Run {
+    uint16_t down{0}, even{0};
   };
   /// The pixels of a row that are in one of the texture. The first and the last may be so only in
   /// part.
@@ -295,39 +299,53 @@ private:
     float first_share{0}, last_share{0}, all{0};
   };
 
-  /// How many pixels beside each other are not just an edge: as many as one of the texture is of,
-  /// but 6 at least, or in a small picture an eighth of it.
-  static int patch(int size, int to_size) {
-    return std::max(std::clamp(size / 8, 1, 6), size / to_size);
-  }
-  /// See where there are patches in the picture that are there in part: glass, smoke, a glow. Most
-  /// pictures of materials that could be seen through have none. They are of something that is cut
-  /// out, and only its edges are neither there nor not.
-  void look_for_patches(int y, Bytes pixels) {
-    int beside = 0;
-    for (int x = 0; x < from_width_; x++) {
-      const uint8_t opaque = pixels[4 * static_cast<size_t>(x) + 3];
-      // how many such pixels there are one over the other until here
-      uint16_t &above = between_[static_cast<size_t>(x)];
-      above = opaque < 16 || opaque >= 240
-                  ? uint16_t(0)
-                  : static_cast<uint16_t>(std::min(above + 1, patch_height_));
-      beside = above == patch_height_ ? beside + 1 : 0;
-      if (beside < patch_width_)
-        continue;
-      soft_ = true;
-      // (of the next one beside it only its last column is new)
-      const int first = beside == patch_width_ ? x - patch_width_ + 1 : x;
-      const int left = first * width_ / from_width_, right = ((x + 1) * width_ - 1) / from_width_,
-                top = (y - patch_height_ + 1) * height_ / from_height_,
-                bottom = ((y + 1) * height_ - 1) / from_height_;
-      for (int row = top; row <= bottom; row++) {
-        for (int column = left; column <= right; column++)
-          patches_.set(static_cast<size_t>(row) * static_cast<size_t>(width_) +
-                       static_cast<size_t>(column));
+  /// See where there are patches that are there only in part: glass, smoke, a glow. Most pictures
+  /// of materials that could be seen through have none. They are of something that is cut out, and
+  /// only its edges are neither there nor not. Edges can be blurred, and so wide, but they are
+  /// steep: from one pixel to the next there is a lot more of it or less. So a patch is of some
+  /// pixels each way over which that is not so. (From one pixel to the third next one, as glass can
+  /// be dirty.)
+  void find_patches() {
+    constexpr int kOver = 3;
+    // in a small texture less has to do
+    const auto least = [](int size) { return std::clamp(size / 8, 1, 6); };
+    const auto steepest = [](int size) { return 24 * kOver * 32 / std::min(size, 32); };
+    const int wide = least(width_), high = least(height_), steep_right = steepest(width_),
+              steep_down = steepest(height_);
+    const auto is_even = [&](size_t at, size_t before, int steep) {
+      return std::abs(opacity_[at] - opacity_[before]) <= steep;
+    };
+    size_t at = 0;
+    for (int y = 0; y < height_; y++) {
+      int run = 0, beside = 0; // how many pixels until here are there in part, and do for a patch
+      for (int x = 0; x < width_; x++, at++) {
+        Run &here = runs_[static_cast<size_t>(x)];
+        if (!between_[at] || !is_between(opacity_[at])) {
+          here = {};
+          run = beside = 0;
+          continue;
+        }
+        const auto up = static_cast<size_t>(std::min<int>(here.down, kOver) * width_),
+                   left = static_cast<size_t>(std::min(run++, kOver));
+        here.down =
+            is_even(at, at - up, steep_down) ? static_cast<uint16_t>(here.down + 1) : uint16_t(1);
+        here.even = left > 0 && is_even(at, at - left, steep_right)
+                        ? static_cast<uint16_t>(here.even + 1)
+                        : uint16_t(0);
+        beside = here.down < high ? 0 : beside > 0 && here.even >= high ? beside + 1 : 1;
+        if (beside < wide)
+          continue;
+        soft_ = true;
+        // (of the next one beside it only its last column is new)
+        for (int row = 0; row < high; row++) {
+          for (int column = beside == wide ? wide - 1 : 0; column >= 0; column--)
+            patches_.set(at - static_cast<size_t>(row * width_ + column));
+        }
       }
     }
   }
+  /// Whether it is neither there nor not, 0 to 255.
+  static bool is_between(uint8_t opaque) { return opaque >= 16 && opaque < 240; }
 
   bool make_tables() {
     const auto columns = static_cast<size_t>(width_);
@@ -380,6 +398,7 @@ private:
         sum.green += lights[pixel[1]] * opaque;
         sum.blue += lights[pixel[2]] * opaque;
         sum.opaque += opaque;
+        sum.between += look_.can_be_soft() && is_between(pixel[3]) ? share : 0;
       };
       const uint8_t *pixel = row + 4 * column.first;
       const uint8_t *const last = row + 4 * column.last;
@@ -407,20 +426,24 @@ private:
     const auto &factor = look_.factor;
     for (const Sum &sum : sums_) {
       if (!(sum.opaque > 0)) {
-        put(to++, 0, 0);
+        put(to++, 0, 0, false);
         continue;
       }
       const float share = 1 / sum.opaque;
       const uint16_t color = render3d::rgb565(look_of(sum.red * share * factor[0]),
                                               look_of(sum.green * share * factor[1]),
                                               look_of(sum.blue * share * factor[2]));
-      put(to++, color, sum.opaque / sum.all * factor[3]);
+      // (where most of the pixels are all there or not at all, such as of small leaves, it is not)
+      put(to++, color, sum.opaque / sum.all * factor[3], sum.between > 0.75f * sum.all);
     }
   }
   /// Make a pixel of the texture, that is so opaque, 0 to 255.
-  void put(size_t at, uint16_t color, float opaque) {
+  /// @param in_part Whether what it is of is neither there nor not.
+  void put(size_t at, uint16_t color, float opaque, bool in_part) {
     if (look_.can_be_soft()) { // (until all of it is there nobody knows what it is)
       texels_[at] = color;
+      if (in_part)
+        between_.set(at);
       opacity_[at] = static_cast<uint8_t>(std::min(opaque, 255.0f) + 0.5f);
     } else {
       texels_[at] = look_.has_holes() ? or_hole(color, opaque) : color;
@@ -442,14 +465,14 @@ private:
   bool as_it_is_; ///< the picture is the texture already
   bool has_holes_{false};
   bool soft_{false}; ///< whether there is a patch in it that is there only in part
-  int patch_width_, patch_height_;
   float opacity_of_all_{1};
   int rows_{0}; ///< how many there were
   int made_{0}; ///< and how many of the texture are done
   Buffer<uint16_t> texels_{};
-  Buffer<uint8_t> opacity_{};  ///< of each of them, if it could be soft
-  Bits patches_{};             ///< and whether it is in such a patch
-  Buffer<uint16_t> between_{}; ///< for each column of the picture: see look_for_patches()
+  Buffer<uint8_t> opacity_{}; ///< of each of them, if it could be soft
+  Bits between_{};            ///< whether it is of something that is there only in part,
+  Bits patches_{};            ///< and whether it is in a patch of that
+  Buffer<Run> runs_{};        ///< of each column: see find_patches()
   Buffer<Column> columns_{};
   Buffer<Sum> line_{}, sums_{};
   Buffer<float> lights_{};   ///< how much light each byte is
@@ -511,6 +534,7 @@ private:
   struct Pieces {
     size_t first{0}, count{0};
     size_t left_out{0};
+    size_t in_file{0};       ///< how many are drawn of those in the file, which can become more
     std::string_view name{}; ///< of the mesh
   };
 
@@ -684,7 +708,7 @@ private:
         pieces.left_out += use == Use::LeaveOut ? 1 : 0;
         drawn += use == Use::Draw ? 1 : 0;
       }
-      pieces.count = drawn - pieces.first;
+      pieces.count = pieces.in_file = drawn - pieces.first;
     }
     return true;
   }
@@ -702,7 +726,7 @@ private:
       const Pieces &pieces = pieces_of(node);
       left_out += pieces.left_out;
       if (!place(node)) {
-        left_out += pieces.count;
+        left_out += pieces.in_file;
         continue;
       }
       parts += pieces.count;
@@ -720,7 +744,7 @@ private:
   bool make_pictures() {
     if (!make_buffer(model_.pictures_, data_->materials_count) ||
         !is_room(made_.make(data_->materials_count)) ||
-        !is_room(patches_.make(data_->materials_count)))
+        !is_room(softs_.make(data_->materials_count)))
       return false;
     for (size_t i = 0; i < data_->nodes_count; i++) {
       const cgltf_node &node = data_->nodes[i];
@@ -741,54 +765,105 @@ private:
                                : nullptr;
   }
 
-  /// What there is of a texture on a triangle, at some places all over it.
+  /// What there is of a texture on a triangle.
   struct Seen {
-    uint32_t places{0};  ///< how many
+    uint32_t pixels{0};  ///< how many were looked at
     uint32_t there{0};   ///< of them those where there is anything,
     uint32_t patches{0}; ///< and where that is so only in part
     uint32_t opacity{0}; ///< of all of them together
   };
-  /// @param corners Where its corners are on the texture.
-  Seen look_at_places(const Picture &picture,
-                      const std::array<render3d::Vertex, 3> &corners) const {
+  /// A texture that is there only in part at some places.
+  struct Soft {
+    Bits patches{}; ///< where that is
+    Seen whole{};   ///< what there is on all of it
+  };
+  const Soft &soft_of(const Picture &picture) const {
+    return softs_[static_cast<size_t>(&picture - model_.pictures_.begin())];
+  }
+  /// Look at a pixel of a texture, which repeats beyond its edges.
+  static void look_at(const Picture &picture, const Bits &patches, int row, int column,
+                      Seen &seen) {
     const render3d::Texture &texture = picture.texture;
-    const Bits &patches = patches_[static_cast<size_t>(&picture - model_.pictures_.begin())];
+    const size_t at = (static_cast<size_t>(row) & (texture.height() - 1U)) << texture.log2_width |
+                      (static_cast<size_t>(column) & (texture.width() - 1U));
+    const size_t index = texture.bits == 8 ? texture.indices[at]
+                         : at % 2 == 0     ? texture.indices[at / 2] >> 4
+                                           : texture.indices[at / 2] & 15;
+    const uint8_t opacity = picture.opacity[index];
+    seen.pixels++;
+    seen.there += opacity > 0 ? 1U : 0U;
+    seen.patches += opacity > 0 && patches[at] ? 1U : 0U;
+    seen.opacity += opacity;
+  }
+  /// Where a triangle is on a texture, in pixels, and which of them to look at.
+  struct Area {
+    std::array<float, 3> x{}, y{};
+    float top{0}, bottom{0};
+    bool is_whole{true}; ///< or it is as if it were all of the texture
+    int step{1};         ///< only the first of so many each way, in a large one
+    /// How many there are, about.
+    uint32_t pixels{0};
+  };
+  static Area area_of(const render3d::Texture &texture,
+                      const std::array<render3d::Vertex, 3> &corners) {
+    Area area;
     const auto width = static_cast<float>(texture.width()),
                height = static_cast<float>(texture.height());
-    const auto &[a, b, c] = corners;
-    float size = 0; // in pixels
-    for (const auto &[from, to] : {std::pair(&a, &b), {&b, &c}, {&c, &a}})
-      size =
-          std::max({size, std::abs(to->u - from->u) * width, std::abs(to->v - from->v) * height});
-    // so many parts on each side, of which every other one is upside down
-    const int parts = size < 14 ? static_cast<int>(size / 2) + 1 : 8;
-    const auto part = static_cast<float>(3 * parts);
-    Seen seen;
-    const auto look = [&](int of_b, int of_c) { // (in thirds)
-      const float at_b = static_cast<float>(of_b) / part, at_c = static_cast<float>(of_c) / part;
-      const auto pixel = [](float place, float pixels) { // (it repeats beyond its edges)
-        const float on_it = (place - std::floor(place)) * pixels;
-        return on_it > 0 ? static_cast<size_t>(std::min(on_it, pixels - 1)) : size_t{0};
-      };
-      const size_t at = pixel(a.v + (b.v - a.v) * at_b + (c.v - a.v) * at_c, height)
-                            << texture.log2_width |
-                        pixel(a.u + (b.u - a.u) * at_b + (c.u - a.u) * at_c, width);
-      const size_t index = texture.bits == 8 ? texture.indices[at]
-                           : at % 2 == 0     ? texture.indices[at / 2] >> 4
-                                             : texture.indices[at / 2] & 15;
-      const uint8_t opacity = picture.opacity[index];
-      seen.places++;
-      seen.there += opacity > 0 ? 1U : 0U;
-      seen.patches += opacity > 0 && patches[at] ? 1U : 0U;
-      seen.opacity += opacity;
-    };
-    for (int i = 0; i < parts; i++) {
-      for (int j = 0; i + j < parts; j++) {
-        look(3 * i + 1, 3 * j + 1);
-        if (i + j + 1 < parts)
-          look(3 * i + 2, 3 * j + 2);
-      }
+    const float u = std::floor(std::min({corners[0].u, corners[1].u, corners[2].u})),
+                v = std::floor(std::min({corners[0].v, corners[1].v, corners[2].v}));
+    for (size_t i = 0; i < 3; i++) {
+      area.x[i] = (corners[i].u - u) * width;
+      area.y[i] = (corners[i].v - v) * height;
     }
+    const auto &[x, y] = std::pair(area.x, area.y);
+    const float right = std::max({x[0], x[1], x[2]});
+    area.top = std::min({y[0], y[1], y[2]});
+    area.bottom = std::max({y[0], y[1], y[2]});
+    // (none is below 0, so if any is too far away or no number, all of them together are as well)
+    constexpr float kFar = 1e6f;
+    if (!(x[0] + x[1] + x[2] + y[0] + y[1] + y[2] < kFar) ||
+        (right > 3 * width && area.bottom > 3 * height))
+      return area;
+    area.is_whole = false;
+    // So that a large one takes no longer than others only some pixels are looked at, but not at
+    // the same ones of each texture where it repeats: the sides of one are even, and the step is
+    // odd.
+    constexpr float kMostPixels = 10000, kMostRows = 2000;
+    const float size = std::abs((x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])) / 2,
+                rows = area.bottom - area.top;
+    area.step =
+        static_cast<int>(std::ceil(std::max(std::sqrt(size / kMostPixels), rows / kMostRows))) | 1;
+    const auto step = static_cast<float>(area.step);
+    area.pixels = static_cast<uint32_t>(size / (step * step) + 2 * rows / step) + 1;
+    return area;
+  }
+  /// See what there is on a triangle.
+  Seen look_at(const Picture &picture, const Area &area) const {
+    const Soft &soft = soft_of(picture);
+    if (area.is_whole)
+      return soft.whole;
+    const auto &[x, y] = std::pair(area.x, area.y);
+    const auto first = [](float from) { return static_cast<int>(std::ceil(from - 0.5f)); };
+    Seen seen;
+    int line = 0;
+    for (int row = first(area.top); static_cast<float>(row) + 0.5f < area.bottom;
+         row += area.step, line++) {
+      const float middle = static_cast<float>(row) + 0.5f;
+      float left = std::numeric_limits<float>::max(), right = -left;
+      for (size_t i = 0, j = 2; i < 3; j = i++) {
+        if ((y[i] <= middle) == (y[j] <= middle))
+          continue;
+        const float at = x[i] + (middle - y[i]) * (x[j] - x[i]) / (y[j] - y[i]);
+        left = std::min(left, at);
+        right = std::max(right, at);
+      }
+      for (int column = first(left) + line % area.step; static_cast<float>(column) + 0.5f < right;
+           column += area.step)
+        look_at(picture, soft.patches, row, column, seen);
+    }
+    if (seen.pixels == 0) // it is so small that it is between them
+      look_at(picture, soft.patches, static_cast<int>((y[0] + y[1] + y[2]) / 3),
+              static_cast<int>((x[0] + x[1] + x[2]) / 3), seen);
     return seen;
   }
   /// See what can be seen through of those pieces that have a texture that is there in part at some
@@ -846,19 +921,12 @@ private:
       clear.is_clear = true;
       clear.there = there;
     };
-    // (to look at the places takes longer than what work_ is for)
-    constexpr uint64_t kWork = 16;
-    if (solid.triangles > work_ / kWork) {
-      everything(1);
-      return true;
-    }
-    work_ -= kWork * solid.triangles;
     Buffer<uint8_t> is_clear;                // of each triangle
     Buffer<uint32_t> all_corners, new_place; // and its corners, and where a vertex is in its part
     if (!is_room(is_clear.make(solid.triangles) && all_corners.make(3 * solid.triangles)))
       return false;
-    Seen seen; // of all that is clear
-    bool is_glass = false;
+    uint64_t opacity = 0, pixels = 0; // of all that is clear
+    bool is_glass = false, is_done = true;
     size_t triangle = 0, clear_ones = 0;
     for_each_triangle(*solid.from, piece->indices, count, [&](const std::array<size_t, 3> &of) {
       std::array<render3d::Vertex, 3> corners;
@@ -867,23 +935,29 @@ private:
         if (piece->places)
           corners[c] = on_texture(*piece, view, of[c]);
       }
-      const Seen here = look_at_places(picture, corners);
-      // What has more than an eighth of it is glass. Then all triangles that have any are, as a
-      // window can go on from one to the next. But where there is only a little on each of them,
-      // that is where blurred edges of leaves meet.
-      is_glass = is_glass || 8 * here.patches > here.there;
+      const Area area = area_of(picture.texture, corners);
+      is_done = is_done && area.pixels <= work_;
+      if (!is_done)
+        return;
+      work_ -= area.pixels;
+      const Seen here = look_at(picture, area);
+      is_glass = is_glass || here.patches > 0;
       if (here.patches > 0 || here.there == 0) { // (one with nothing on it hides nothing either)
         is_clear[triangle] = 1;
         clear_ones++;
-        seen.places += here.places;
-        seen.opacity += here.opacity;
+        const auto each = static_cast<uint64_t>(area.step) * static_cast<uint64_t>(area.step);
+        opacity += each * here.opacity;
+        pixels += each * here.pixels;
       }
       triangle++;
     });
+    if (!is_done) { // it is too much to look at all of it
+      everything(1);
+      return true;
+    }
     if (!is_glass)
       return true;
-    const float there =
-        static_cast<float>(seen.opacity) / (255.0f * static_cast<float>(seen.places));
+    const float there = static_cast<float>(opacity) / (255.0f * static_cast<float>(pixels));
     if (clear_ones == solid.triangles) {
       everything(there);
       return true;
@@ -1246,11 +1320,12 @@ private:
       return nullptr;
     shrinker->finish();
     Buffer<uint8_t> opacity = shrinker->take_opacity();
-    if (opacity.size() > soft_) // (its colors take longer to find than those of others)
+    if (opacity.size() > soft_pixels_) // (its colors take longer to find than those of others)
       return nullptr;
-    soft_ -= opacity.size();
+    soft_pixels_ -= opacity.size();
     Picture &picture = model_.pictures_[model_.counts_.textures];
-    patches_[model_.counts_.textures++] = shrinker->take_patches();
+    Soft &soft = softs_[model_.counts_.textures++];
+    soft.patches = shrinker->take_patches();
     picture.texture = shrinker->texture();
     picture.texels = shrinker->take();
     picture.opacity = std::move(opacity);
@@ -1264,6 +1339,10 @@ private:
         picture.texels.size() * sizeof(uint16_t) + picture.indices.size() + picture.opacity.size();
     if (!is_room(bytes_ <= config_.most_bytes))
       return nullptr;
+    for (int y = 0; y < picture.texture.height() && picture.opacity.size() > 0; y++) {
+      for (int x = 0; x < picture.texture.width(); x++)
+        look_at(picture, soft.patches, y, x, soft.whole);
+    }
     return &picture;
   }
   /// Give a texture a palette, if it is smaller with one, or if it is soft: only a color of a
@@ -1433,13 +1512,13 @@ private:
   Buffer<bool> in_scene_{}; ///< of each node
   Buffer<Pieces> pieces_{}; ///< of each mesh
   Buffer<Drawn> drawn_{};
-  Buffer<Made> made_{};        ///< the picture of each material
-  Buffer<Bits> patches_{};     ///< of each picture
-  size_t bytes_{0};            ///< how much the model takes until now
-  uint64_t work_{0};           ///< how many numbers there still are to look at
-  uint64_t pixels_{0};         ///< and pixels to decode
-  uint64_t soft_{256 * 65536}; ///< and pixels of textures that are there in part
-  uint64_t beside_{0};         ///< and bytes of pictures that are no pixels
+  Buffer<Made> made_{};  ///< the picture of each material
+  Buffer<Soft> softs_{}; ///< of each picture, if it is there only in part at some places
+  size_t bytes_{0};      ///< how much the model takes until now
+  uint64_t work_{0};     ///< how many numbers there still are to look at
+  uint64_t pixels_{0};   ///< and pixels to decode
+  uint64_t soft_pixels_{256 * 65536}; ///< and pixels of textures that are there in part
+  uint64_t beside_{0};                ///< and bytes of pictures that are no pixels
   bool no_memory_{false};
 };
 
@@ -1472,19 +1551,23 @@ bool Model::draw(render3d::Renderer &renderer, const render3d::Frame &frame) con
 
 bool Model::draw_shadow(render3d::Renderer &renderer, const render3d::Frame &frame,
                         const render3d::Shadow &shadow) const {
-  // Where there is a shadow already another one makes it no darker, so the darkest come first
+  // Where there is a shadow already another one makes it no darker, so the darkest come first. (As
+  // render3d has only so many steps of them, they are gone through at most that often)
+  constexpr int kSteps = 32;
+  const auto dark = [&](size_t i) {
+    return static_cast<int>(parts_[i].material.opacity * shapes_[i].there * kSteps + 0.5f);
+  };
   bool seen = false;
-  const auto opacity_of = [&](size_t i) { return parts_[i].material.opacity * shapes_[i].there; };
-  for (float opacity = 1, next = 0; opacity > 0; opacity = next, next = 0) {
+  for (int now = kSteps, next = 0; now > 0; now = next, next = 0) {
     for (size_t i = 0; i < parts_.size(); i++) {
-      const float of_part = opacity_of(i);
-      if (of_part < opacity)
+      const int of_part = dark(i);
+      if (of_part < now)
         next = std::max(next, of_part);
-      if (of_part != opacity)
+      if (of_part != now)
         continue;
       render3d::Shadow its_own = shadow;
       its_own.two_sided = shadow.two_sided || parts_[i].material.two_sided;
-      its_own.opacity = shadow.opacity * opacity;
+      its_own.opacity = shadow.opacity * parts_[i].material.opacity * shapes_[i].there;
       seen = renderer.draw_shadow(parts_[i].mesh, frame, its_own) || seen;
     }
   }
