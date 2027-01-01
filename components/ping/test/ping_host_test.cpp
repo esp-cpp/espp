@@ -469,6 +469,25 @@ TEST_CASE("a callback cannot go on with the next session behind a stop() or the 
   CHECK(all_tasks_gone());
 }
 
+TEST_CASE("the object can go as soon as run() returns, also if that is because of a stop()") {
+  for (int i = 0; i < 300; i++) {
+    std::atomic<Ping *> current{nullptr};
+    std::thread runner([&] {
+      auto ping = std::make_unique<Ping>(Ping::Config{.session = session_of(0, 1)});
+      std::error_code ec;
+      current = ping.get();
+      CHECK(ping->run(ec));
+      ping.reset();
+    });
+    CHECK(comes_true([&] { return current != nullptr; }));
+    while (current.load()->get_stats().received == 0) {
+    }
+    current.load()->stop();
+    runner.join();
+  }
+  CHECK(all_tasks_gone());
+}
+
 TEST_CASE("run() waits for its own session, and not for the next one") {
   Ping ping({.session = session_of(0, 5)});
   std::atomic<bool> returned{false};

@@ -18,7 +18,10 @@ Ping::~Ping() {
   // session was started since
   std::vector<SessionPtr> sessions;
   {
-    std::lock_guard<std::mutex> slk(state_mutex_);
+    std::unique_lock<std::mutex> slk(state_mutex_);
+    // A stop() of another task may have ended the run() after which this object goes, and
+    // not be at its own end yet. (The one that is left is from above)
+    state_cv_.wait(slk, [this] { return stopping_ == 1; });
     sessions.swap(previous_sessions_);
   }
   for (const auto &session : sessions) {
@@ -134,6 +137,7 @@ void Ping::stop() {
   stop_session();
   std::lock_guard<std::mutex> slk(state_mutex_);
   stopping_--;
+  state_cv_.notify_all(); // for the destructor, with the lock: this is the last use
 }
 
 void Ping::stop_session() {

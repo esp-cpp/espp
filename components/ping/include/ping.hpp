@@ -58,7 +58,8 @@ public:
   /**
    * @brief User-provided callbacks for ping events.
    * @details They run in the task of the ping session, except for on_session_start,
-   *          which is called by what starts it, and on_end, if stop() ends it.
+   *          which is called by what starts it, and on_end, if stop() ends it. They
+   *          must not throw exceptions.
    */
   struct Callbacks {
     session_start_cb_t
@@ -151,6 +152,8 @@ public:
    * @note Do not hold a lock that one of the callbacks takes, for example the one
    *       of a display, while calling this: they would wait for each other. So
    *       would the callbacks of two Ping objects that stop each other.
+   * @note It does not wait for a callback that has stopped its session itself, has
+   *       started the next one, and is still running. Only the destructor does.
    */
   void stop();
 
