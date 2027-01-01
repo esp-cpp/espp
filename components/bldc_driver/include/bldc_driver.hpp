@@ -7,8 +7,8 @@
 
 #include "driver/gpio.h"
 #include "driver/mcpwm_prelude.h"
-#include "esp_attr.h"
 #include "esp_idf_version.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #ifndef ESP_IDF_VERSION_VAL
 #define ESP_IDF_VERSION_VAL(major, minor, patch) (((major) << 16) | ((minor) << 8) | (patch))
@@ -105,6 +105,10 @@ public:
     }
     if (fault_handle_)
       mcpwm_del_fault(fault_handle_);
+    for (auto &fault : soft_faults_) {
+      if (fault)
+        mcpwm_del_fault(fault);
+    }
     for (auto &oper : operators_) {
       if (oper)
         mcpwm_del_operator(oper);
@@ -115,8 +119,8 @@ public:
 
   /**
    * @brief Enable the driver, set the enable pin high (if we were provided an
-   *        enable pin), and remove any force level on the pins if there was a
-   *        force level.
+   *        enable pin), and let the gates be driven again, with the duty cycles
+   *        that were set last.
    */
   void enable() {
     if (enabled_) {
@@ -133,6 +137,7 @@ public:
       logger_.error("Failed to start timer: {}", esp_err_to_name(err));
       return;
     }
+    // (the gates follow the PWM again from its first period on: see force_gates_low())
     enabled_ = true;
     if (gpio_en_ >= 0) {
       gpio_set_level((gpio_num_t)gpio_en_, 1);
@@ -140,16 +145,26 @@ public:
   }
 
   /**
-   * @brief Disable the driver, set the enable pin low (if we were provided an
-   *        enable pin), add a force level to each pin to force the gates all
-   *        low.
+   * @brief Disable the driver: stop the PWM, force all six gates low, and set the
+   *        enable pin low (if we were provided an enable pin).
+   * @details With the high side and the low side of each phase off, no current
+   *          is driven through the motor and it coasts. It is not braked.
+   * @note This blocks for a little more than one PWM period (60 us), after which
+   *       the gates are low.
    */
   void disable() {
     if (!enabled_) {
       return;
     }
     logger_.info("Disabling");
+    // Stopping the timer is not enough: the gates would stay as they are at that
+    // moment, and always with one side of each phase on
+    force_gates_low();
     mcpwm_timer_start_stop(timer_, MCPWM_TIMER_STOP_FULL);
+    // it stops within a period, in which a new one may have begun
+    static constexpr uint32_t PERIOD_US = TICKS_PER_PERIOD * 1000000ULL / TIMER_RESOLUTION_HZ;
+    esp_rom_delay_us(PERIOD_US + 10);
+    force_gates_low(); // and this stays
     mcpwm_timer_disable(timer_);
     enabled_ = false;
     if (gpio_en_ >= 0) {
@@ -176,16 +191,17 @@ public:
   }
 
   /**
-   * @brief Register a callback fired once per PWM period at the timer "empty"
-   *        (TEZ) event, i.e. when the counter reaches zero.
-   * @param callback Function to call at each TEZ event. Pass nullptr to clear a
+   * @brief Register a callback fired once per PWM period at the timer "full"
+   *        (TEP) event, i.e. when the counter reaches its peak.
+   * @param callback Function to call at each TEP event. Pass nullptr to clear a
    *        previously registered callback.
    * @return True if the callback was registered (or cleared) successfully.
    * @details For this driver's center-aligned (up/down) configuration the
-   *          low-side FETs are conducting around the TEZ event, which is the
+   *          low-side FETs are conducting around the TEP event, which is the
    *          correct instant to sample low-side shunt currents for FOC current
    *          sensing. Wire this to start / read your current-sense ADC so the
-   *          samples are synchronized to the PWM.
+   *          samples are synchronized to the PWM. The larger the duty cycle of a
+   *          phase, the shorter its low side conducts, and with 1.0 it does not.
    * @note The callback runs in interrupt context. Keep it short (e.g. kick off
    *       an ADC conversion or read a pre-triggered result) and non-blocking. If
    *       CONFIG_MCPWM_ISR_IRAM_SAFE is enabled, the callback and everything it
@@ -201,7 +217,7 @@ public:
    *       is spinning.
    */
   bool register_pwm_sample_callback(std::function<void()> callback) {
-    // The TEZ interrupt may be calling the current callback right now (on the
+    // The TEP interrupt may be calling the current callback right now (on the
     // other core): swap under the same spinlock the ISR holds while it calls
     // it, and let the previous callback be destroyed (when `callback` goes out
     // of scope) only after the swap.
@@ -221,7 +237,7 @@ public:
       disable();
     }
     mcpwm_timer_event_callbacks_t cbs = {};
-    cbs.on_empty = &BldcDriver::on_timer_empty;
+    cbs.on_full = &BldcDriver::on_timer_full;
     auto err = mcpwm_timer_register_event_callbacks(timer_, &cbs, this);
     if (err != ESP_OK) {
       logger_.error("Failed to register PWM sample callback: {}", esp_err_to_name(err));
@@ -353,21 +369,10 @@ public:
 protected:
   static int GROUP_ID;
 
-  // ISR trampoline for the MCPWM timer "empty" (TEZ) event. Runs in interrupt
+  // ISR trampoline for the MCPWM timer "full" (TEP) event. Runs in interrupt
   // context and forwards to the user-registered PWM sample callback (if any).
-  static bool IRAM_ATTR on_timer_empty(mcpwm_timer_handle_t, const mcpwm_timer_event_data_t *,
-                                       void *user_ctx) {
-    auto *self = static_cast<BldcDriver *>(user_ctx);
-    if (self) {
-      portENTER_CRITICAL_ISR(&self->sample_callback_lock_);
-      if (self->pwm_sample_callback_) {
-        self->pwm_sample_callback_();
-      }
-      portEXIT_CRITICAL_ISR(&self->sample_callback_lock_);
-    }
-    // we did not wake a higher priority task
-    return false;
-  }
+  // (It is in the source file, as a function in IRAM cannot be inline.)
+  static bool on_timer_full(mcpwm_timer_handle_t, const mcpwm_timer_event_data_t *, void *user_ctx);
 
   void init(const Config &config) {
 #if defined(SOC_MCPWM_GROUPS)
@@ -382,6 +387,8 @@ protected:
     configure_fault();
     configure_comparators();
     configure_generators();
+    configure_soft_faults();
+    force_gates_low(); // until enable()
     GROUP_ID++;
     enable();
   }
@@ -477,6 +484,38 @@ protected:
     ESP_ERROR_CHECK(gpio_config(&drv_fault_config));
   }
 
+  // The faults with which force_gates_low() works, one for each phase.
+  //
+  // They are cycle by cycle (CBC) as the one of the fault pin, and not one-shot (OST):
+  // when ESP-IDF clears a one-shot fault it leaves the bit for that set, and then the
+  // chip does not react to a CBC fault of the same operator any more.
+  void configure_soft_faults() {
+    for (size_t i = 0; i < operators_.size(); i++) {
+      mcpwm_soft_fault_config_t fault_config;
+      memset(&fault_config, 0, sizeof(fault_config));
+      ESP_ERROR_CHECK(mcpwm_new_soft_fault(&fault_config, &soft_faults_[i]));
+
+      mcpwm_brake_config_t brake_config;
+      memset(&brake_config, 0, sizeof(brake_config));
+      brake_config.brake_mode = MCPWM_OPER_BRAKE_MODE_CBC;
+      brake_config.fault = soft_faults_[i];
+      brake_config.flags.cbc_recover_on_tez = true;
+      ESP_ERROR_CHECK(mcpwm_operator_set_brake_on_fault(operators_[i], &brake_config));
+    }
+  }
+
+  // Force both gates of each phase low, behind the dead time stage which makes the low
+  // side the opposite of the high side. This lasts until the timer begins a new period:
+  // for good if it does not run.
+  void force_gates_low() {
+    for (auto &fault : soft_faults_) {
+      auto err = mcpwm_soft_fault_activate(fault);
+      if (err != ESP_OK) {
+        logger_.error("Failed to force the gates low: {}", esp_err_to_name(err));
+      }
+    }
+  }
+
   void configure_comparators() {
     logger_.info("Create comparators");
     mcpwm_comparator_config_t compare_config;
@@ -533,14 +572,15 @@ protected:
         gen_low,
         MCPWM_GEN_COMPARE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_DOWN, comp, MCPWM_GEN_ACTION_HIGH)));
 
-    // set the brake event to stop the motor (set low) for both the high and low generators
-    ESP_ERROR_CHECK(mcpwm_generator_set_action_on_brake_event(
-        gen_high, MCPWM_GEN_BRAKE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, MCPWM_OPER_BRAKE_MODE_CBC,
-                                               MCPWM_GEN_ACTION_LOW)));
-
-    ESP_ERROR_CHECK(mcpwm_generator_set_action_on_brake_event(
-        gen_low, MCPWM_GEN_BRAKE_EVENT_ACTION(MCPWM_TIMER_DIRECTION_UP, MCPWM_OPER_BRAKE_MODE_CBC,
+    // set the brake event to stop the motor (set low) for both the high and low generators,
+    // whether the timer is counting up or down then
+    for (auto gen : {gen_high, gen_low}) {
+      for (auto direction : {MCPWM_TIMER_DIRECTION_UP, MCPWM_TIMER_DIRECTION_DOWN}) {
+        ESP_ERROR_CHECK(mcpwm_generator_set_action_on_brake_event(
+            gen, MCPWM_GEN_BRAKE_EVENT_ACTION(direction, MCPWM_OPER_BRAKE_MODE_CBC,
                                               MCPWM_GEN_ACTION_LOW)));
+      }
+    }
   }
 
   void configure_generator_deadtime(mcpwm_gen_handle_t &gen_high, mcpwm_gen_handle_t &gen_low) {
@@ -577,10 +617,11 @@ protected:
   std::array<mcpwm_oper_handle_t, 3> operators_{};
   std::array<mcpwm_cmpr_handle_t, 3> comparators_{};
   std::array<mcpwm_gen_handle_t, 6> generators_{};
+  std::array<mcpwm_fault_handle_t, 3> soft_faults_{};
 
   // PWM-synchronized current-sampling support
   std::function<void()> pwm_sample_callback_{nullptr};
-  // held by the TEZ ISR while it calls pwm_sample_callback_, and by
+  // held by the TEP ISR while it calls pwm_sample_callback_, and by
   // register_pwm_sample_callback() while it swaps it
   portMUX_TYPE sample_callback_lock_ = portMUX_INITIALIZER_UNLOCKED;
   bool sample_cbs_registered_{false};

@@ -23,7 +23,7 @@ phase currents (in amps). The class then:
 Accurate low-side current sensing requires sampling while the low-side FETs are
 conducting (the PWM center). Use
 `espp::BldcDriver::register_pwm_sample_callback()` to trigger your ADC read at
-the timer "empty" (TEZ) event, and have your `read_phase_currents` callback
+the timer "full" (TEP) event, and have your `read_phase_currents` callback
 return the latest sampled values.
 
 ## Status
