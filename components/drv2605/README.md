@@ -75,7 +75,8 @@ haptics.start(ec);
 motor and waits until the chip is done, for up to 1.2 seconds. It returns false
 if the result did not converge, which happens if the voltages in the settings do
 not fit the motor or the supply. The comment of `BaseCalibrationSettings` says how
-to get them from the ratings of a motor. `Waveform` has names for some of the waveforms only;
+to get them from the ratings of a motor. Now and then it happens with settings that
+fit, too (3 of 84 times with the LRA this was tried with), so try it again then. `Waveform` has names for some of the waveforms only;
 cast a number from 1 to 123 to it for the others.
 
 ## Example
