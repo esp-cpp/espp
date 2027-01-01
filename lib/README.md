@@ -379,6 +379,9 @@ they use types it registers, such as `Logger.Verbosity`, `UdpSocket` and
   (`Box2d`, `Frame3d`, ...) and float (`Box2f`, `Frame3f`, ...), `distance()`,
   `signed_distance()`, `are_apart()` and `contacts()`. Points are `(x, y)` or
   `(x, y, z)` tuples.
+- [lcars_bindings.cpp](./python_bindings/lcars_bindings.cpp)
+  (`py_init_lcars`) exposes `espp.lcars` pages, status and input. The display owns
+  copies of the page strings and draws into the caller's `espp.render2d.Renderer`.
 - [render2d_bindings.cpp](./python_bindings/render2d_bindings.cpp)
   (`py_init_render2d`): the `render2d` component, in its own submodule
   (`espp.render2d`). The C++ classes look at pixels, tiles and fonts that the caller

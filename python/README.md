@@ -80,6 +80,9 @@ This section gives a brief overview of what the scripts in this folder do.
   worked out by hand in the plane and in space, every pair of shapes both ways
   round, frames, hints, limits, the places where two shapes touch, float against
   double, and what is not a shape. Part of the wheel test command.
+- `lcars_example.py` draws a two-page console with `espp.lcars` and `espp.render2d`.
+  Run it to save a portable pixmap, `console.ppm`, without a window or an attached display.
+- `lcars_test.py` checks page ownership, touch and key input, colors and strip changes.
 - `render2d_test.py`: Self-checking test of the bindings that draw in 2D
   (`espp.render2d`): images and their parts, tile maps, the shapes of
   `espp.collision`, lines and texts, the camera, strips against the whole picture,

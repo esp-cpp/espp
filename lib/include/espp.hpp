@@ -76,6 +76,7 @@ extern "C" {
 #include "png.hpp"
 #include "quaternion.hpp"
 #include "range_mapper.hpp"
+#include "lcars.hpp"
 #include "render2d.hpp"
 #include "render2d_canvas.hpp"
 #include "render2d_instruments.hpp"
