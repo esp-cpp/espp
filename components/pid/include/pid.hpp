@@ -124,10 +124,12 @@ public:
     const float t = dt > 0 ? dt : 0;
     std::lock_guard<std::recursive_mutex> lk(mutex_);
     error_ = error;
-    const float previous_integrator = integrator_;
+    // (change_gains() may have made its limits smaller)
+    const float previous_integrator =
+        std::clamp(integrator_.load(), config_.integrator_min, config_.integrator_max);
     float integrand = config_.ki * error_ * t;
     integrator_ =
-        std::clamp(integrator_ + integrand, config_.integrator_min, config_.integrator_max);
+        std::clamp(previous_integrator + integrand, config_.integrator_min, config_.integrator_max);
     float p = config_.kp * error_;
     float i = integrator_;
     float d = t > 0 ? config_.kd * (error_ - previous_error_) / t : 0;

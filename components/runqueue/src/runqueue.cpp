@@ -116,21 +116,23 @@ std::vector<RunQueue::Id> RunQueue::get_queued_ids(bool include_running) {
   std::vector<Id> ids;
   // Note: the vector will be in order of priority, with the highest priority
   // function at the end of the vector
-  {
-    std::unique_lock lock(queue_mutex_);
-    for (const auto &pf : priority_function_queue_) {
-      ids.push_back(pf.id);
-    }
+  std::unique_lock lock(queue_mutex_);
+  for (const auto &pf : priority_function_queue_) {
+    ids.push_back(pf.id);
   }
-  if (include_running && running_id_ != INVALID_ID) {
-    ids.push_back(running_id_);
+  // (read once, as the function may be done at any moment)
+  const Id running_id = running_id_;
+  if (include_running && running_id != INVALID_ID) {
+    ids.push_back(running_id);
   }
   return ids;
 }
 
 std::optional<RunQueue::Id> RunQueue::get_running_id() {
-  if (running_id_ != INVALID_ID) {
-    return running_id_;
+  // (read once, as the function may be done at any moment)
+  const Id running_id = running_id_;
+  if (running_id != INVALID_ID) {
+    return running_id;
   }
   return std::nullopt;
 }

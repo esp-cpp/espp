@@ -44,3 +44,23 @@ TEST_CASE("the integrator does not grow while the output is at its limit, and do
   CHECK(pid.update(2, 0.5f) == doctest::Approx(8));
   CHECK(pid.get_integrator() == doctest::Approx(6));
 }
+
+TEST_CASE("the integrator keeps to limits that change while it runs") {
+  Pid::Config config{.kp = 0,
+                     .ki = 1,
+                     .kd = 0,
+                     .integrator_min = -50,
+                     .integrator_max = 50,
+                     .output_min = -5,
+                     .output_max = 50};
+  Pid pid(config);
+  CHECK(pid.update(49, 1) == 49);
+  config.integrator_min = -5;
+  config.integrator_max = 5;
+  config.output_max = 5;
+  pid.change_gains(config, false);
+  CHECK(pid.update(0, 1) == 5);
+  CHECK(pid.get_integrator() == 5);
+  pid.update(-3, 1);
+  CHECK(pid.update(0, 1) == doctest::Approx(2));
+}

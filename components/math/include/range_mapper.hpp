@@ -192,7 +192,9 @@ public:
     // the range deadband.
     bool within_max_deadband = !max_eq_center && clamped >= (maximum_ - range_deadband_);
     bool within_min_deadband = !min_eq_center && clamped <= (minimum_ + range_deadband_);
-    if (within_center_deadband) {
+    // (without a deadband the center is not within it, and there may be no range on
+    // that side of it)
+    if (within_center_deadband || calibrated == 0) {
       return output_center_;
     } else if (within_min_deadband) {
       return invert_output_ ? output_max_ : output_min_;

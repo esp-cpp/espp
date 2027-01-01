@@ -41,3 +41,16 @@ TEST_CASE("a configuration without an output range is ignored") {
   CHECK(mapper.get_center() == 0);
   CHECK(mapper.map(5) == doctest::Approx(0.5));
 }
+
+TEST_CASE("the center can be at an end, also without any deadband") {
+  Mapper to_center({.center = 3300, .center_deadband = 10, .minimum = 0, .maximum = 3300});
+  Mapper from_center({.center = 0, .center_deadband = 10, .minimum = 0, .maximum = 3300});
+  for (float deadband : {10.0f, 0.0f}) {
+    to_center.set_center_deadband(deadband);
+    from_center.set_center_deadband(deadband);
+    CHECK(to_center.map(3300) == 0);
+    CHECK(to_center.map(0) == -1);
+    CHECK(from_center.map(0) == 0);
+    CHECK(from_center.map(3300) == 1);
+  }
+}
