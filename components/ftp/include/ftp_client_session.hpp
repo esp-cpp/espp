@@ -53,6 +53,7 @@ public:
       , passive_socket_({.log_level = Logger::Verbosity::WARN}) {
     logger_.debug("Client session {} created", id_);
     prepare(*socket_);
+    passive_socket_.close(); // until PASV: there are only a few sockets on a chip
     send_welcome_message();
     using namespace std::placeholders;
     task_ = std::make_unique<Task>(Task::Config{
@@ -102,6 +103,14 @@ public:
   /// \return True if the client session is alive, false otherwise.
   bool is_alive() const { return task_ && task_->is_started(); }
 
+  /// \brief Flags for send(): a client that is gone is an error, and not a signal that
+  ///     ends the program. See also prepare().
+#if defined(MSG_NOSIGNAL)
+  static constexpr int SEND_FLAGS = MSG_NOSIGNAL;
+#else
+  static constexpr int SEND_FLAGS = 0;
+#endif
+
   /// \brief The stack of the task of a session.
   static constexpr size_t STACK_SIZE = 1024 * 8;
 
@@ -136,12 +145,14 @@ protected:
   ///     more, on a data connection.
   static constexpr std::chrono::seconds DATA_TIMEOUT{30};
 
-  /// \brief The longest path that a client can use. A std::filesystem::path needs much
-  ///     more memory than its text, for each of its directories.
+  /// \brief The longest path that a client can use, and how many directories can be in
+  ///     each other in it. A std::filesystem::path needs memory for each of them.
 #if defined(ESP_PLATFORM)
   static constexpr size_t MAX_PATH_LENGTH = 255;
+  static constexpr size_t MAX_PATH_LEVELS = 32;
 #else
   static constexpr size_t MAX_PATH_LENGTH = 4096;
+  static constexpr size_t MAX_PATH_LEVELS = 1000;
 #endif
 
   /// \brief What to wait for.
@@ -214,14 +225,10 @@ protected:
   /// \return True if all of it was sent. False if not, for example because the client
   ///     does not take it, or the session is stopped.
   bool send_all(const Socket &socket, std::string_view data) const {
-#if defined(MSG_NOSIGNAL)
-    static constexpr int FLAGS = MSG_NOSIGNAL;
-#else
-    static constexpr int FLAGS = 0;
-#endif
     while (!data.empty()) {
       const size_t size = std::min<size_t>(data.size(), 16 * 1024);
-      const auto sent = ::send(socket.native_handle(), data.data(), static_cast<int>(size), FLAGS);
+      const auto sent =
+          ::send(socket.native_handle(), data.data(), static_cast<int>(size), SEND_FLAGS);
       if (sent > 0) {
         data.remove_prefix(static_cast<size_t>(sent));
       } else if (!would_block() || !wait_long(socket, Wait::SEND)) {
@@ -404,9 +411,41 @@ protected:
   /// \details The argument is relative to the current directory, or absolute. In
   ///     the result each `.` and `..` is resolved.
   /// \param argument The argument of the command.
-  /// \return The path, or std::nullopt if it is not in the root directory.
+  /// \return The path, or std::nullopt if it is not in the root directory, or too long.
   std::optional<std::filesystem::path> resolve_path(std::string_view argument) const {
+#if defined(_WIN32)
     auto path = normalize(current_directory_ / std::filesystem::path{argument});
+#else
+    // This is done with the text, as a std::filesystem::path needs much more memory: it also
+    // stores each part of itself
+    std::string text;
+    size_t levels = 0;
+    const auto append = [&](std::string_view names) {
+      while (!names.empty()) {
+        const auto end = std::min(names.find('/'), names.size());
+        const auto name = names.substr(0, end);
+        names.remove_prefix(std::min(end + 1, names.size()));
+        if (name == "..") {
+          if (levels > 0) {
+            text.resize(text.rfind('/'));
+            levels--;
+          }
+        } else if (!name.empty() && name != ".") {
+          text += '/';
+          text += name;
+          levels++;
+        }
+      }
+    };
+    if (argument.empty() || argument.front() != '/') {
+      append(current_directory_.native());
+    }
+    append(argument);
+    if (text.size() > MAX_PATH_LENGTH || levels > MAX_PATH_LEVELS) {
+      return std::nullopt;
+    }
+    std::filesystem::path path(text.empty() ? "/" : text);
+#endif
     if (!is_within(path, root_path_)) {
       return std::nullopt;
     }
@@ -431,17 +470,10 @@ protected:
       send_response(501, "Syntax error in parameters or arguments.");
       return false;
     }
-    // (also before it is resolved, as that needs memory for each directory in it)
-    const bool is_short = path_end <= MAX_PATH_LENGTH;
-    const auto resolved = is_short ? resolve_path(arguments.substr(0, path_end)) : std::nullopt;
-    if (!is_short || (resolved && resolved->native().size() > MAX_PATH_LENGTH)) {
-      logger_.error("Path too long");
-      send_response(550, "Path too long.");
-      return false;
-    }
+    const auto resolved = resolve_path(arguments.substr(0, path_end));
     if (!resolved) {
-      logger_.warn("Not in the root directory: {}", arguments.substr(0, path_end));
-      send_response(550, "Not in the root directory of the server.");
+      logger_.warn("Not in the root directory, or too long: {}", arguments.substr(0, path_end));
+      send_response(550, "Not in the root directory of the server, or too long.");
       return false;
     }
     path = *resolved;
@@ -1298,7 +1330,8 @@ protected:
     if (!get_path(arguments, full_path)) {
       return true;
     }
-    if (is_within(simplify(full_path), simplify(rename_from_))) {
+    const auto from = simplify(rename_from_), to = simplify(full_path);
+    if (from != to && is_within(to, from)) {
       return send_response(550, "Cannot move a directory into itself.");
     }
     std::error_code ec;

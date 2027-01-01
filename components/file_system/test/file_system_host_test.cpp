@@ -90,6 +90,25 @@ TEST_CASE("remove deletes directories that are in each other deeply, and what is
   CHECK(fs::exists(scratch.path / "keep.txt"));
 }
 
+TEST_CASE("remove deletes directories with many entries") {
+  ScratchDir scratch;
+  const auto dir = scratch.path / "many";
+  fs::create_directories(dir);
+  for (int i = 0; i < 300; i++) {
+    if (i % 3 == 0) {
+      fs::create_directories(dir / ("sub" + std::to_string(i)) / "deep");
+      write_file(dir / ("sub" + std::to_string(i)) / "file.txt");
+    } else {
+      write_file(dir / ("file" + std::to_string(i)));
+    }
+  }
+  auto &file_system = espp::FileSystem::get();
+  std::error_code ec;
+  CHECK(file_system.remove(dir, ec));
+  CHECK_FALSE(ec);
+  CHECK_FALSE(fs::exists(dir));
+}
+
 TEST_CASE("list_directory gives one entry after the other, and can be stopped") {
   ScratchDir scratch;
   fs::create_directories(scratch.path / "sub");

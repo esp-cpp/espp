@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <functional>
@@ -76,7 +77,7 @@ public:
         .task_config =
             {
                 .name = "FtpServer::accept_task",
-                .stack_size_bytes = 1024 * 4,
+                .stack_size_bytes = 1024 * 6,
             },
         .log_level = Logger::Verbosity::WARN,
     });
@@ -105,24 +106,35 @@ protected:
   }
 
   /// \brief The number of clients that can be connected at the same time.
+  /// \details On a chip there are only a few sockets. A client needs two, and one more
+  ///     while it transfers something in the passive mode, and the server needs one.
+#if defined(CONFIG_LWIP_MAX_SOCKETS)
+  static constexpr size_t MAX_CLIENTS =
+      std::clamp<size_t>((std::max(CONFIG_LWIP_MAX_SOCKETS, 4) - 2) / 2, 1, 10);
+#else
   static constexpr size_t MAX_CLIENTS = 10;
+#endif
 
   /// \brief Check if there can be another client.
   bool has_room_for_client() {
+    size_t num_clients = 0;
     {
       std::lock_guard<std::mutex> lk(clients_mutex_);
-      if (clients_.size() >= MAX_CLIENTS) {
-        return false;
-      }
+      num_clients = clients_.size();
+    }
+    if (num_clients >= MAX_CLIENTS) {
+      return false;
     }
 #if defined(ESP_PLATFORM)
     // The program ends if the task of the session, or something that it does, gets no
-    // memory. So leave some for the others
-    static constexpr uint32_t CAPABILITIES = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    // memory. So each client but the first has to leave some for the commands of all
     static constexpr size_t RESERVE = 1024 * 20;
-    return heap_caps_get_largest_free_block(CAPABILITIES) >=
-               FtpClientSession::STACK_SIZE + 1024 * 2 &&
-           heap_caps_get_free_size(CAPABILITIES) >= FtpClientSession::STACK_SIZE + RESERVE;
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
+        FtpClientSession::STACK_SIZE + 1024 * 2) {
+      return false;
+    }
+    return num_clients == 0 ||
+           heap_caps_get_free_size(MALLOC_CAP_DEFAULT) >= FtpClientSession::STACK_SIZE + RESERVE;
 #else
     return true;
 #endif
@@ -165,7 +177,8 @@ protected:
       logger_.warn("Too many clients, or not enough memory for another one");
       FtpClientSession::prepare(*client_ptr);
       static constexpr std::string_view RESPONSE = "421 Too many connections, try again later.\r\n";
-      ::send(client_ptr->native_handle(), RESPONSE.data(), static_cast<int>(RESPONSE.size()), 0);
+      ::send(client_ptr->native_handle(), RESPONSE.data(), static_cast<int>(RESPONSE.size()),
+             FtpClientSession::SEND_FLAGS);
       return false;
     }
 

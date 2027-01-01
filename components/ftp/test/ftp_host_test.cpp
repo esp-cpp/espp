@@ -72,14 +72,16 @@ struct Server {
   }
 };
 
-// What comes from a socket until `done(text)`, or for 5 s
+// What comes from a socket until `done(text)`, or until nothing comes for 5 s
 template <typename Done> std::string read_until(espp::TcpSocket &socket, const Done &done) {
   std::string text;
   socket.set_receive_timeout(0.1s);
-  for (int i = 0; i < 50 && !done(text) && socket.is_connected(); i++) {
+  for (int i = 0; i < 50 && !done(text) && socket.is_connected();) {
     std::vector<uint8_t> data;
     if (socket.receive(data, 2000))
       text.append(data.begin(), data.end());
+    else
+      i++;
   }
   return text;
 }
@@ -281,6 +283,11 @@ TEST_CASE("directories can be in each other deeply, and not in themselves") {
   CHECK(client.code("RNFR d") == 350);
   CHECK(client.code("RNTO d/d/d/other") == 550);
   CHECK(client.code("RNTO D./d/other") == 550); // the same on FAT
+  // other letters are another name for most file systems
+  CHECK(client.code("RNFR a.txt") == 350);
+  const bool is_same = fs::exists(place.root / "A.txt"); // for macOS and Windows
+  CHECK(client.code("RNTO A.txt") == (is_same ? 550 : 250));
+  CHECK(client.code("RNFR d") == 350);
   CHECK(client.code("RNTO e") == 250);
   CHECK(client.code("RMD e") == 250);
   CHECK(!fs::exists(place.root / "e"));
@@ -331,8 +338,12 @@ TEST_CASE("there is a limit for the number of clients") {
   for (const auto &client : clients)
     CHECK(client->code("NOOP") == 200);
   clients.pop_back();
-  std::this_thread::sleep_for(500ms); // until the server has seen it
-  CHECK(greeting() == "220");
+  std::string code;
+  for (int i = 0; i < 50 && code != "220"; i++) { // until the server has seen it
+    std::this_thread::sleep_for(100ms);
+    code = greeting();
+  }
+  CHECK(code == "220");
 }
 
 TEST_CASE("commands can come together and in parts") {
