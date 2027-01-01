@@ -64,3 +64,28 @@ TEST_CASE("the integrator keeps to limits that change while it runs") {
   pid.update(-3, 1);
   CHECK(pid.update(0, 1) == doctest::Approx(2));
 }
+
+TEST_CASE("the integrator can go back while something else holds the output at its limit") {
+  // the proportional part goes down with the error, and the derivative one up
+  for (const float sign : {1.0f, -1.0f}) {
+    Pid pid({.kp = 0,
+             .ki = 1,
+             .kd = 100,
+             .integrator_min = -50,
+             .integrator_max = 50,
+             .output_min = -20,
+             .output_max = 20});
+    CHECK(pid.update(sign * -10, 1) == sign * -20); // not integrated: it is at the limit
+    CHECK(pid.update(sign * 15, 0.5f) == sign * 20);
+    CHECK(pid.get_integrator() == 0);
+    pid.clear();
+    for (int i = 0; i < 10; i++)
+      pid.update(sign * 1, 1);
+    const float before = pid.get_integrator() * sign;
+    CHECK(before > 5);
+    pid.update(sign * -5, 1); // far down, so that the next step is up
+    const float between = pid.get_integrator() * sign;
+    CHECK(pid.update(sign * -1, 1) == sign * 20);
+    CHECK(pid.get_integrator() * sign == doctest::Approx(between - 1));
+  }
+}

@@ -136,8 +136,10 @@ public:
     float output = p + i + d;
     // update our state for next loop
     previous_error_.store(error_);
-    // ensure we don't continue growing integrator (windup) if the output is saturated
-    if (output >= config_.output_max || output <= config_.output_min) {
+    // ensure we don't continue growing integrator (windup) if the output is saturated.
+    // It may still go back, which brings the output away from its limit
+    if ((output >= config_.output_max && i > previous_integrator) ||
+        (output <= config_.output_min && i < previous_integrator)) {
       integrator_ = previous_integrator;
     }
     // clamp the output and return it
