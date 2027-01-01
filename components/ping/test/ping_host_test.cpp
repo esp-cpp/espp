@@ -407,8 +407,8 @@ TEST_CASE("the task of a session goes when it has ended, and not only with the o
 
 TEST_CASE("the destructor waits for a callback of the session before the last one") {
   std::atomic<bool> first{true}, running{false};
-  Ping *self = nullptr;
   {
+    Ping *self = nullptr;
     Ping ping({.session = session_of(0),
                .callbacks = {.on_reply = [&](uint32_t, uint32_t, uint32_t, uint32_t) {
                  if (!first)
