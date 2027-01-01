@@ -344,9 +344,9 @@ TEST_CASE("the server can be stopped and started again, whatever its clients do"
     Client reading(server);
     reading.passive();
     CHECK(reading.code("RETR large.bin") == 150); // but it reads nothing
-    Client far(server);
-    CHECK(far.code("PORT 10,255,255,1,100,1") == 200); // nobody is there
-    CHECK(far.code("LIST") == 150);
+    Client distant(server);
+    CHECK(distant.code("PORT 10,255,255,1,100,1") == 200); // nobody is there
+    CHECK(distant.code("LIST") == 150);
     std::this_thread::sleep_for(100ms);
     stop();
   }
