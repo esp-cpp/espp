@@ -71,7 +71,58 @@ Proportional labels can contain UTF-8 such as `23 °C` when the font has those
 glyphs. Text that exceeds the available width ends in `..` at a character
 boundary. A font taller than the band, or fixed-width text too long for it,
 falls back to the small ASCII font. Font choice leaves the body and touch
-targets in the same places.
+targets in the same places. Include `.`, `<` and `>` in a custom font. Missing
+navigation arrows and truncation dots use built-in glyphs. Each label is a
+single line. A newline shortens it at that point.
+
+#### Supplying your own lettering
+
+For a proportional C++ font based on render2d's strokes, run this from the
+espp checkout and put the generated header on your application's include path.
+
+```sh
+python components/render2d/python/make_font.py --height 16 --weight 1.5 --bits 2 --name kBridge --output bridge.hpp
+```
+
+```cpp
+#include "bridge.hpp"
+
+// Use the Screen and pages from the example above.
+Screen bridge({.pages = pages, .font = kBridge});
+```
+
+For a TrueType face, convert it to a `render2d::Font` at build time.
+The [tricorder converter](https://github.com/esp-cpp/tricorder/blob/3c6fee430787e51818717d3384577d5367efc643/tools/make_antonio.py)
+shows how to rasterize a TTF with Pillow, store each glyph's advance and
+bearings, and pack rows at one or two bits per pixel. Adapt the face path,
+character set and baseline to your font. Its arrays must stay alive while
+rendering. Only the compiled tables are needed on the device.
+
+For a fixed-width bitmap in either language, store one byte per row, top
+to bottom, with the left pixel in bit 7. Put consecutive characters together.
+For example, 95 printable ASCII characters starting at space, each 8 × 16,
+take 1,520 bytes. In C++ use an array with static storage.
+
+```cpp
+constexpr espp::render2d::Font bitmap{.lines = rows, .width = 8, .height = 16, .first = ' '};
+Screen console({.pages = pages, .font = bitmap});
+```
+
+Python accepts custom fixed-width bitmaps and the built-in proportional
+fonts. The same bitmap bytes work directly in Python.
+
+```python
+from pathlib import Path
+from espp import lcars, render2d
+
+rows = Path("bridge-8x16.bin").read_bytes()
+font = render2d.Font(8, 16, rows, first=" ")
+panel = lcars.Display(320, 240, [lcars.Page("power", "POWER")], font=font)
+```
+
+This setting styles the frame. For content you draw yourself, pass the
+same font separately to `widgets::Label` or Python's `renderer.draw_text`.
+See [render2d fonts](../render2d/README.md#fonts) for glyph format details.
 
 For a precomposed picture, draw the content first
 and call `draw_frame` to add the controls.

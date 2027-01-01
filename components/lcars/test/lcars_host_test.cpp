@@ -193,6 +193,70 @@ TEST_CASE("truncation reserves both dots and keeps whole UTF-8 letters") {
           draw_pixels(screen, {.message = expected}, smooth));
 }
 
+TEST_CASE("a face without punctuation cannot hide controls or truncation") {
+  constexpr uint8_t blank[8]{};
+  constexpr Glyph glyphs[] = {{.advance = 8}};
+  // Both fonts substitute a blank for every symbol, including the arrows and dots.
+  const Font fixed{.lines = blank, .width = 8, .height = 8};
+  const Font proportional{.lines = blank, .height = 8, .glyphs = glyphs};
+  const Screen standard({.pages = kPages});
+  const auto footer = standard.layout().message;
+  for (const auto &font : {fixed, proportional}) {
+    const Screen screen({.pages = kPages, .font = font});
+    for (bool smooth : {false, true}) {
+      const auto original = draw_pixels(standard, {}, smooth);
+      const auto empty = draw_pixels(screen, {}, smooth);
+      for (int y = footer.y; y < 240; ++y) {
+        const auto first = y * 240;
+        CHECK(std::equal(empty.begin() + first, empty.begin() + first + footer.x,
+                         original.begin() + first));
+      }
+      const auto truncated = draw_pixels(screen, {.message = "12345678901234567890"}, smooth);
+      CHECK(truncated != empty);
+    }
+  }
+}
+
+TEST_CASE("a tall message clears the rule and a line break cannot spill onto it") {
+  std::array<uint8_t, 95 * 28> rows{};
+  rows.fill(0xff);
+  const Font tall{.lines = rows, .width = 8, .height = 28};
+  for (const auto &font : {tall, kFont16, kPanelFont}) {
+    const Screen screen({.pages = kPages, .font = font});
+    for (bool smooth : {false, true}) {
+      const auto blank = draw_pixels(screen, {}, smooth);
+      const auto text = draw_pixels(screen, {.message = "A\nBBBBBB"}, smooth);
+      CHECK(text == draw_pixels(screen, {.message = "A.."}, smooth));
+      CHECK(text != blank);
+      CHECK(std::equal(text.end() - 7 * 240, text.end(), blank.end() - 7 * 240));
+    }
+  }
+}
+
+TEST_CASE("changing only the font invalidates the affected strips once") {
+  const Screen first({.pages = kPages});
+  const Screen second({.pages = kPages, .font = kFont16});
+  Renderer renderer({.width = 240, .height = 240, .strip_height = 8});
+  const Status state{.badge = "SIM", .message = "3 RETURNS", .tag = "HOLD"};
+  std::vector<uint16_t> pixels(240 * 240);
+  for (const auto *screen : {&first, &second, &second, &first}) {
+    renderer.begin();
+    screen->draw_frame(RendererCanvas(renderer), state);
+    REQUIRE(renderer.counts().left_out == 0);
+    const auto expected = draw_pixels(*screen, state, true);
+    const bool same = pixels == expected;
+    bool changed = false;
+    for (size_t i = 0; i < renderer.strips(); ++i) {
+      if (!renderer.has_changed(i))
+        continue;
+      changed = true;
+      REQUIRE(renderer.render(i, std::span(pixels).subspan(i * 240 * 8, 240 * 8)));
+    }
+    CHECK(changed == !same);
+    CHECK(pixels == expected);
+  }
+}
+
 TEST_CASE("the rail marker starts at 168 pixels tall") {
   for (int height : {167, 168}) {
     Screen screen({.width = 240, .height = height, .pages = kPages});

@@ -292,13 +292,17 @@ private:
   // Stop at the first letter that does not fit. An advance is in pixels, a prefix in bytes.
   static Fit fit(const render2d::Font &font, std::string_view text, int width) {
     if (font.glyphs.empty()) {
-      const auto n = std::min(text.size(), static_cast<size_t>(width / font.width));
+      auto n = std::min(text.size(), static_cast<size_t>(width / font.width));
+      n = std::min(n, text.substr(0, n).find('\n'));
       return {n, static_cast<int>(n) * font.width};
     }
     Fit result;
     while (!text.empty()) {
       const auto before = text.size();
-      const int advance = font.letter(font.take(text)).advance;
+      const auto code = font.take(text);
+      if (code == '\n')
+        break;
+      const int advance = font.letter(code).advance;
       if (result.width + advance > width)
         break;
       result.bytes += before - text.size();
@@ -311,6 +315,21 @@ private:
     return config_.font.height <= height ? config_.font : render2d::kSmallFont;
   }
 
+  // Font::letter substitutes the first glyph for missing characters. A substitution
+  // must not hide a navigation key or turn a shortened measurement into a valid one.
+  static int symbol_width(const render2d::Font &font, char code) {
+    const auto index = static_cast<size_t>(code - static_cast<unsigned char>(font.first));
+    if (font.glyphs.empty())
+      return index < 256 && (index + 1) * static_cast<size_t>(font.height) <= font.lines.size()
+                 ? font.width
+                 : 0;
+    if (index >= font.glyphs.size() - font.more.size() &&
+        !std::binary_search(font.more.begin(), font.more.end(), static_cast<char16_t>(code)))
+      return 0;
+    const auto letter = font.letter(code);
+    return letter.width && letter.height ? letter.advance : 0;
+  }
+
   // Keep the body intact even on a precomposed image. Each inside curve ends in the gap
   // between the horizontal band and the body, never in the body itself.
   void draw_header(const render2d::Canvas auto &canvas, const Layout &area, const Page &page,
@@ -321,12 +340,10 @@ private:
     const int height = area.title.height;
     const auto &font = band_font(height);
     // Leave space for the title even on the smallest display with a wide status tag.
-    int tag = 0;
-    if (!state.tag.empty()) {
-      tag = 35;
-      if (!font.glyphs.empty())
-        tag = std::max(tag, fit(font, state.tag, 40).width + 11);
-    }
+    const auto tag_text = state.tag.empty() ? Fit{} : fit(font, state.tag, 40);
+    const int tag = state.tag.empty()     ? 0
+                    : font.glyphs.empty() ? 35
+                                          : std::max(35, tag_text.width + 11);
     const int end = area.title.width - tag;
     const int available = end - 44;
     const auto title = fit(font, page.title, available);
@@ -354,11 +371,11 @@ private:
       canvas.fill({split, 0, 3, height}, colors.background);
       canvas.fill({split + 3, 0, 10, height}, colors.muted);
     }
-    label(canvas, {start, 0, width, height}, page.title, colors.footer);
+    label(canvas, {start, 0, width, height}, page.title, colors.footer, title);
     if (tag) {
       const render2d::Rect bounds{end, 0, tag - 3, height};
       canvas.fill(bounds, colors.footer);
-      label(canvas, bounds, state.tag, colors.background);
+      label(canvas, bounds, state.tag, colors.background, tag_text);
     }
     const int cap = area.badge.height / 2;
     canvas.rounded(area.badge, {0, cap, cap, 0}, state.badge_color.value_or(colors.accent));
@@ -421,48 +438,71 @@ private:
     canvas.clipped({24, bend, end - 24, inside - bend})
         .rounded({24, cutout, 2 * radius, inside - cutout}, {0, 0, 0, radius}, colors.background);
     if (arrows) {
-      label(canvas, area.previous, "<", colors.background);
+      arrow(canvas, area.previous, "<");
       canvas.fill(area.next, state.pressed == Key::Next ? colors.text : colors.footer);
-      label(canvas, area.next, ">", colors.background);
+      arrow(canvas, area.next, ">");
     }
     const auto &message = area.message;
     const int right = message.x + message.width;
     const int cap = area.action.width ? 0 : rail_height / 2;
     canvas.fill({message.x, rail_y, message.width - 17, rail_height}, colors.footer);
     canvas.rounded({right - 14, rail_y, 14, rail_height}, {0, cap, cap, 0}, colors.header);
-    label(canvas, message, state.message, colors.footer, false);
+    label(canvas, message, state.message, colors.footer, {}, rail_height + 1);
   }
 
+  void arrow(const render2d::Canvas auto &canvas, const render2d::Rect &area,
+             std::string_view key) const {
+    if (!canvas.visible(area))
+      return;
+    const auto &face = band_font(area.height);
+    const int advance = symbol_width(face, key.front());
+    const bool fits = advance > 0 && advance <= area.width - 8;
+    const auto &font = fits ? face : kPanelFont;
+    draw_text(canvas, area, key, config_.theme.background, font,
+              area.x + area.width / 2 - (fits ? advance : kPanelFont.width) / 2, 0);
+  }
+
+  static void draw_text(const render2d::Canvas auto &canvas, const render2d::Rect &area,
+                        std::string_view text, uint16_t color, const render2d::Font &font, int x,
+                        int bottom) {
+    const int margin = area.height - font.height;
+    const int offset = margin / 2 + (font.glyphs.empty() && margin >= 2 ? 1 : 0);
+    const int y = area.y + std::min(offset, margin - bottom);
+    canvas.clipped(area).text(x, y, text, color, 1, font, 0);
+  }
+
+  // Reuse header measurements when the entire title or tag fits with its margins.
+  // Only the left-aligned status line has a rule below the text.
   void label(const render2d::Canvas auto &canvas, const render2d::Rect &area, std::string_view text,
-             uint16_t color, bool center = true) const {
-    using namespace render2d::widgets;
+             uint16_t color, Fit measured = {}, int bottom = 0) const {
     if (!canvas.visible(area) || text.empty())
       return;
     const int width = area.width - 8;
     if (width <= 0)
       return;
-    const auto &face = band_font(area.height);
-    // Retain the compact fallback for fixed-width labels. Proportional labels can use
-    // characters that the small ASCII font does not have.
+    const bool center = bottom == 0;
+    const auto &face = band_font(area.height - bottom);
     const auto &font = face.glyphs.empty() && text.size() > static_cast<size_t>(width / face.width)
                            ? render2d::kSmallFont
                            : face;
-    auto prefix = fit(font, text, width);
-    const bool shortened = prefix.bytes != text.size();
-    const int dots_width = shortened ? font.letter('.').advance * 2 : 0;
-    const auto &dots = dots_width > 0 && dots_width <= width ? font : render2d::kSmallFont;
-    const int suffix = shortened ? dots.letter('.').advance * 2 : 0;
-    if (shortened)
-      prefix = fit(font, text, std::max(0, width - suffix));
+    if (measured.bytes != text.size() || measured.width > width)
+      measured = fit(font, text, width);
+    if (measured.bytes == text.size()) {
+      const int x = center ? area.x + area.width / 2 - measured.width / 2 : area.x + 4;
+      draw_text(canvas, area, text, color, font, x, bottom);
+      return;
+    }
+
+    // Reserve both dots before choosing the last complete character.
+    const int dots = 2 * symbol_width(font, '.');
+    const bool fits = dots > 0 && dots <= width;
+    const int suffix = fits ? dots : 2 * render2d::kSmallFont.width;
+    const auto prefix = fit(font, text.substr(0, measured.bytes), std::max(0, width - suffix));
     const int x = center ? area.x + area.width / 2 - (prefix.width + suffix) / 2 : area.x + 4;
-    const auto write_text = [&](int left, const render2d::Font &f, std::string_view part) {
-      const int margin = area.height - f.height;
-      const int y = area.y + margin / 2 + (f.glyphs.empty() && margin >= 2 ? 1 : 0);
-      Label{.at = {left, y}, .font = f}.draw(canvas.clipped(area), part, color);
-    };
-    write_text(x, font, text.substr(0, prefix.bytes));
-    if (shortened)
-      write_text(x + prefix.width, dots, "..");
+    if (prefix.bytes)
+      draw_text(canvas, area, text.substr(0, prefix.bytes), color, font, x, bottom);
+    draw_text(canvas, area, "..", color, fits ? font : render2d::kSmallFont, x + prefix.width,
+              bottom);
   }
 
   void action_button(const render2d::Canvas auto &canvas, const render2d::Rect &area,
