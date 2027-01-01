@@ -264,8 +264,8 @@ Blend blend_of(const Material &material, bool all_of_it) {
 }
 
 /// How much nearer something is that is to be mixed or added than what it lies on, where nothing
-/// can be seen through it: 2 to 4 steps of a depth. Its own depth is rounded, and so is the other
-/// one, so it is in front of that by one at the least.
+/// can be seen through it: 2 to 4 steps of a depth. Both depths are rounded, so it is in front of
+/// that by one. (But for a pixel now and then where they are seen at a flat angle)
 constexpr float kRaised = 1 + 2 / 4096.0f;
 /// And how much where something can be seen through it, and a shadow than what it falls on: 7 to 14
 /// steps. So they are in front of that one as well, as draw_over() asks for two, and depths get up

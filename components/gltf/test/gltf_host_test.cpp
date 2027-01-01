@@ -907,6 +907,11 @@ TEST_CASE("what is only cut out is no glass, whatever the file says") {
     CHECK(is_soft(ramp(16, 48)));
     CHECK(!is_soft(ramp(16, 128)));
   }
+  // where there is nothing at all there is no glass either
+  CHECK(!is_soft(picture_from(32, 32, [](int, int) { return Pixel{9, 99, 199, 0}; })));
+  CHECK(!is_soft(picture_from(32, 32, [](int x, int) {
+    return Pixel{9, 99, 199, static_cast<uint8_t>(x % 16)};
+  })));
   // glass can be dirty
   std::mt19937 random(3);
   CHECK(is_soft(picture_from(64, 64, [&](int x, int) {
@@ -1194,7 +1199,7 @@ TEST_CASE("a window goes on from one triangle to the next") {
   CHECK(clear_ones(5, beside) == 0);
   CHECK(clear_ones(5, through) == 0);
   // and however often it is repeated
-  for (const float often : {2.0f, 3.5f, 8.0f, 24.0f, 25.3f, 48.0f, 1000.0f, 1e7f}) {
+  for (const float often : {2.0f, 3.5f, 8.0f, 24.0f, 25.3f, 48.0f, 984.4f, 1000.0f, 1e7f}) {
     for (const auto &[x, y] : {std::pair{often, often}, {often, 1.0f}, {1.0f, often}}) {
       CAPTURE(x);
       CAPTURE(y);
@@ -1215,6 +1220,206 @@ TEST_CASE("a window goes on from one triangle to the next") {
       CHECK(clear_ones(24, places) <= 2);
     }
   }
+}
+
+namespace {
+/// A sheet of so many squares each way, with all of a picture on it that can be seen through.
+Bytes sheet_of(const Bytes &picture, int squares) {
+  std::vector<V> points;
+  std::vector<float> places;
+  std::vector<uint16_t> corners;
+  const float each = 1 / static_cast<float>(squares);
+  for (int y = 0; y <= squares; y++) {
+    for (int x = 0; x <= squares; x++) {
+      const float right = static_cast<float>(x) * each, down = static_cast<float>(y) * each;
+      points.push_back(V(right, 1 - down, 0));
+      places.insert(places.end(), {right, down});
+      if (x == squares || y == squares)
+        continue;
+      const int at = y * (squares + 1) + x, below = at + squares + 1;
+      for (const int corner : {at, below, below + 1, at, below + 1, at + 1})
+        corners.push_back(static_cast<uint16_t>(corner));
+    }
+  }
+  File file;
+  const int a = file.points(points), b = file.numbers(places, File::kFloat, "VEC2", 2),
+            c = file.indices(corners), image = file.view(picture);
+  return file.glb(one_mesh(attribute("POSITION", a) + "," + attribute("TEXCOORD_0", b),
+                           ",\"material\":0,\"indices\":" + to_string(c)) +
+                  R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                  R"({"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":)"
+                  R"([{"mimeType":"image/png","bufferView":)" +
+                  to_string(image) + "}]");
+}
+} // namespace
+
+TEST_CASE("what is soft is so all over it, and only what is solid stays solid") {
+  // Hair: strands that are there more or less, with gaps between them. Only here and there some
+  // pixels are as even as glass is, but no triangle is to be cut out beside others that are soft
+  const Bytes hair = picture_from(128, 128, [](int x, int y) {
+    const float strand = std::sin(static_cast<float>(x) * 0.9f + static_cast<float>(y) * 0.03f),
+                wave = std::sin(static_cast<float>(x + 2 * y) * 0.05f);
+    const float there = std::clamp(0.5f + 0.5f * strand * std::abs(wave), 0.0f, 1.0f);
+    return Pixel{90, 50, 20, static_cast<uint8_t>(there * 255)};
+  });
+  // a cloth of which the lower half gets thinner and ends
+  const Bytes cloth = picture_from(128, 128, [](int x, int y) {
+    return Pixel{uint8_t(x), 0, 90, static_cast<uint8_t>(std::clamp(255 - 5 * (y - 64), 0, 255))};
+  });
+  for (const int squares : {1, 4, 16, 32}) {
+    CAPTURE(squares);
+    Model model;
+    REQUIRE(model.load(sheet_of(hair, squares)) == Result::Good);
+    CHECK(model.parts().size() == 1);
+    CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+    REQUIRE(model.load(sheet_of(cloth, squares)) == Result::Good);
+    if (squares == 1) {
+      CHECK(model.parts().size() == 1);
+      CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+      continue;
+    }
+    REQUIRE(model.parts().size() == 2);
+    CHECK(model.parts()[0].material.blend == render3d::Blend::Cover);
+    CHECK(model.parts()[0].mesh.triangles.size() == 3 * size_t(squares * squares)); // (a half)
+    for (const auto &vertex : model.parts()[0].mesh.vertices)
+      CHECK(vertex.position.y() >= 0.5f);
+  }
+  // Where nearly all of it is there only in part it is soft however rough it is
+  std::mt19937 random(9);
+  const auto frosted = [&](size_t solid) {
+    return picture_from(128, 128, [&](int, int) {
+      const bool all = random() % 1000 < solid;
+      return Pixel{200, 220, 230, static_cast<uint8_t>(all ? 255 : 20 + random() % 215)};
+    });
+  };
+  for (const int squares : {1, 16}) {
+    Model model;
+    REQUIRE(model.load(sheet_of(frosted(50), squares)) == Result::Good);
+    CHECK(model.parts().size() == 1);
+    CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+    REQUIRE(model.load(sheet_of(frosted(200), squares)) == Result::Good);
+    CHECK(model.parts().size() == 1);
+    CHECK(model.parts()[0].material.blend == render3d::Blend::Cover);
+  }
+}
+
+TEST_CASE("a triangle is glass if there is any on it, wherever on a texture that is") {
+  // some windows in a wall, and one triangle after the other somewhere on it
+  std::mt19937 random(14);
+  const auto any = [&](float low, float high) {
+    return std::uniform_real_distribution<float>(low, high)(random);
+  };
+  int glass = 0, solid = 0;
+  for (const auto &[width, height] : {std::pair{64, 64}, {128, 32}, {16, 64}, {64, 8}}) {
+    CAPTURE(width);
+    CAPTURE(height);
+    std::vector<uint8_t> there(static_cast<size_t>(width * height), 255);
+    for (int i = 0; i < 5; i++) { // (they go on at the other side where one is beyond an edge)
+      const int x = static_cast<int>(any(0, float(width))),
+                y = static_cast<int>(any(0, float(height))), wide = std::min(6, width / 8),
+                high = std::min(6, height / 8);
+      for (int k = 0; k < wide * high; k++)
+        there[static_cast<size_t>((y + k / wide) % height * width + (x + k % wide) % width)] = 90;
+    }
+    // (then it may be less than a patch at each side, which is none)
+    const Bytes picture = picture_from(width, height, [&](int x, int y) {
+      return Pixel{90, 60, 30, there[static_cast<size_t>(y * width + x)]};
+    });
+    constexpr int kCount = 1500;
+    std::vector<V> points;
+    std::vector<float> places;
+    for (int i = 0; i < kCount; i++) {
+      const float size = std::exp(any(-4, 2)), u = any(-3, 3), v = any(-3, 3);
+      for (int c = 0; c < 3; c++) {
+        points.push_back(V(static_cast<float>(i), c == 1 ? 1.0f : 0.0f, c == 2 ? 1.0f : 0.0f));
+        places.push_back(u + any(0, size));
+        places.push_back(v + any(0, size));
+      }
+    }
+    File file;
+    const int a = file.points(points), b = file.numbers(places, File::kFloat, "VEC2", 2),
+              image = file.view(picture);
+    Model model;
+    REQUIRE(model.load(
+                file.glb(one_mesh(attribute("POSITION", a) + "," + attribute("TEXCOORD_0", b),
+                                  ",\"material\":0") +
+                         R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                         R"({"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":)"
+                         R"([{"mimeType":"image/png","bufferView":)" +
+                         to_string(image) + "}]")) == Result::Good);
+    if (model.parts().size() == 1) // (both of them are at an edge)
+      continue;
+    std::vector<bool> is_glass(kCount);
+    for (const auto &vertex : model.parts()[1].mesh.vertices)
+      is_glass[static_cast<size_t>(std::lround(vertex.position.x()))] = true;
+    // which pixels are in a patch: those of a window that is not cut in two by an edge
+    std::vector<bool> in_patch(there.size());
+    const int wide = std::min(6, width / 8), high = std::min(6, height / 8);
+    for (int y = 0; y + high <= height; y++) {
+      for (int x = 0; x + wide <= width; x++) {
+        bool all = true;
+        for (int k = 0; k < wide * high; k++)
+          all = all && there[static_cast<size_t>((y + k / wide) * width + x + k % wide)] == 90;
+        for (int k = 0; all && k < wide * high; k++)
+          in_patch[static_cast<size_t>((y + k / wide) * width + x + k % wide)] = true;
+      }
+    }
+    for (int i = 0; i < kCount; i++) {
+      CAPTURE(i);
+      std::array<double, 3> x, y;
+      for (size_t c = 0; c < 3; c++) {
+        x[c] = double(places[static_cast<size_t>(6 * i) + 2 * c]) * width;
+        y[c] = double(places[static_cast<size_t>(6 * i) + 2 * c + 1]) * height;
+      }
+      // count the middles of pixels that are in it, and leave out those that are on its edge
+      int pixels = 0, patches = 0, not_solid = 0, unsure = 0;
+      for (int row = static_cast<int>(std::floor(std::min({y[0], y[1], y[2]})));
+           row <= static_cast<int>(std::max({y[0], y[1], y[2]})) + 1; row++) {
+        for (int column = static_cast<int>(std::floor(std::min({x[0], x[1], x[2]})));
+             column <= static_cast<int>(std::max({x[0], x[1], x[2]})) + 1; column++) {
+          double least = 1e9, most = -1e9;
+          for (size_t c = 0; c < 3; c++) {
+            const size_t d = (c + 1) % 3;
+            const double side =
+                ((x[d] - x[c]) * (row + 0.5 - y[c]) - (y[d] - y[c]) * (column + 0.5 - x[c])) /
+                std::max(std::hypot(x[d] - x[c], y[d] - y[c]), 1e-9);
+            least = std::min(least, side);
+            most = std::max(most, side);
+          }
+          const size_t at = static_cast<size_t>(((row % height) + height) % height * width +
+                                                ((column % width) + width) % width);
+          if (least > 0.001 || most < -0.001) {
+            pixels++;
+            patches += in_patch[at];
+            not_solid += there[at] < 240;
+          } else if ((least > -0.001 && least <= 0.001) || (most < 0.001 && most >= -0.001)) {
+            unsure++;
+          }
+        }
+      }
+      if (unsure > 0 || pixels == 0)
+        continue;
+      const bool expected = patches > 0 || 16 * not_solid > pixels;
+      CHECK(is_glass[static_cast<size_t>(i)] == expected);
+      (expected ? glass : solid)++;
+    }
+  }
+  CHECK(glass > 500);
+  CHECK(solid > 1000);
+}
+
+TEST_CASE("triangles that are very long on a picture take no longer than others") {
+  const Bytes picture = picture_from(64, 64, [](int x, int) {
+    return Pixel{90, 60, 30, x < 32 ? uint8_t(255) : uint8_t(80)};
+  });
+  // (a picture is there 15000 times, in one row of its pixels)
+  Model model;
+  const auto begin = std::chrono::steady_clock::now();
+  for (int i = 0; i < 300; i++) {
+    for (const auto &[x, y] : {std::pair{15000.0f, 1e-5f}, {1e-5f, 15000.0f}, {15000.0f, 15000.0f}})
+      REQUIRE(model.load(textured(picture, kBlend, {0, 0, 0, y, x, y, x, 0})) == Result::Good);
+  }
+  CHECK(std::chrono::steady_clock::now() - begin < std::chrono::seconds(20));
 }
 
 TEST_CASE("each pixel of a window is glass, and none beside it") {
@@ -1492,12 +1697,16 @@ TEST_CASE("the shadow of glass is as dark as it is") {
   const Bytes smoke = picture_from(16, 16, [](int x, int) {
     return Pixel{200, 200, 200, static_cast<uint8_t>(x < 8 ? 40 : 88)};
   });
+  const Bytes pane = picture_from(16, 16, [](int x, int) {
+    return Pixel{200, 200, 200, static_cast<uint8_t>(x % 8 < 4 ? 255 : 64)};
+  });
   const auto shadows_of = [&](const std::vector<std::string> &opacity) {
     File panes;
     const int points = panes.points({V(-1, 0, -1), V(-1, 0, 1), V(1, 0, 1), V(1, 0, -1)}),
               places = panes.numbers(std::vector<float>{0, 0, 0, 1, 1, 1, 1, 0}, File::kFloat,
                                      "VEC2", 2),
-              corners = panes.indices({0, 1, 2, 0, 2, 3}), image = panes.view(smoke);
+              corners = panes.indices({0, 1, 2, 0, 2, 3}), image = panes.view(smoke),
+              other = panes.view(pane);
     std::string pieces, materials;
     for (size_t i = 0; i < opacity.size(); i++) {
       const std::string comma = i > 0 ? "," : "";
@@ -1505,16 +1714,19 @@ TEST_CASE("the shadow of glass is as dark as it is") {
                 attribute("TEXCOORD_0", places) + "},\"indices\":" + to_string(corners) +
                 ",\"material\":" + to_string(static_cast<int>(i)) + "}";
       materials += comma + R"({"alphaMode":"BLEND","pbrMetallicRoughness":{)" +
-                   (opacity[i] == "smoke" ? R"("baseColorTexture":{"index":0})"
-                                          : "\"baseColorFactor\":[1,1,1," + opacity[i] + "]") +
+                   (opacity[i] == "smoke"  ? R"("baseColorTexture":{"index":0})"
+                    : opacity[i] == "pane" ? R"("baseColorTexture":{"index":1})"
+                                           : "\"baseColorFactor\":[1,1,1," + opacity[i] + "]") +
                    "}}";
     }
     Model of_panes;
     REQUIRE(of_panes.load(panes.glb(
                 "\"meshes\":[{\"primitives\":[" + pieces +
-                "]}],\"nodes\":[{\"mesh\":0}],\"textures\":[{\"source\":0}],\"images\":[{"
+                "]}],\"nodes\":[{\"mesh\":0}],\"textures\":[{\"source\":0},{\"source\":1}],"
+                "\"images\":[{"
                 "\"mimeType\":\"image/png\",\"bufferView\":" +
-                to_string(image) + "}],\"materials\":[" + materials + "]")) == Result::Good);
+                to_string(image) + "},{\"mimeType\":\"image/png\",\"bufferView\":" +
+                to_string(other) + "}],\"materials\":[" + materials + "]")) == Result::Good);
     renderer.begin(camera, {.direction = V(0, 1, 0)});
     CHECK(of_panes.draw_shadow(renderer, {}, {.on = V(0, -0.5f, 0), .opacity = 1}));
     REQUIRE(renderer.render(0, pixels, depths));
@@ -1529,6 +1741,7 @@ TEST_CASE("the shadow of glass is as dark as it is") {
            {"0.75"}, {"0.25", "0.75"}, {"0.75", "0.25"}, {"0.25", "0.5", "0.75", "0.1"}})
     CHECK(shadows_of(panes) == 16);
   CHECK(shadows_of({"smoke"}) == 47); // (64 of 255)
+  CHECK(shadows_of({"pane"}) == 24);  // (a half is solid, and the other one as the smoke)
   CHECK(shadows_of({"smoke", "0.75"}) == 16);
 }
 

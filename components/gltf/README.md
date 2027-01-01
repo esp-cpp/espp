@@ -77,11 +77,12 @@ half the time:
 
 - **What is cut out:** leaves, a fence, letters. Only the edges of its picture are there in part, and they are steep: from one
   pixel to the next there is a lot more of it or less. Such a thing has holes where its picture is less than half there.
-- **The body of a car,** of which only the windows are glass. Each triangle is looked at, and those with glass on them
+- **The body of a car,** of which only the windows are glass. Each triangle is looked at, and those that are solid all over
   become a part of their own.
 
 So glass is what is there in part over at least 6 pixels of the texture each way (or an eighth of one that is smaller than 48), and
-gets more or less by no more than a tenth from one to the next. For small windows take a `largest_texture` in which they are as large.
+gets more or less by no more than a tenth from one to the next. Or nearly all of the picture is there only in part, however rough
+it is, as frosted glass is. For small windows take a `largest_texture` in which they are as large.
 
 If you want it another way, draw the parts yourself:
 
@@ -145,7 +146,7 @@ Measured on an ESP32-S3-BOX-3 at 240 MHz, built with `-O2`:
 | the same, with palettes of 256 colors | 174 KB | 628 | 10 of 256 x 256 | 0.8 s | 367 KB | 537 KB |
 
 `load_file()` needs as much more as the file has while it reads it. Reading takes 2 to 3 KB of stack.
-**Flash:** 70 KB with `png`.
+**Flash:** 71 KB with `png`.
 
 It uses [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) for the text of the file, with
 [fixes](https://github.com/esp-cpp/cgltf/tree/espp) for when there is no memory left and for
