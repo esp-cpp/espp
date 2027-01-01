@@ -429,6 +429,8 @@ public:
     // ensure timer enable (TE) bit is 0 before writing to timer registers
     set_bits_in_register_by_mask(static_cast<uint8_t>(Register::EXTENSION), TIMER_ENABLE_BIT, 0x00,
                                  ec);
+    if (ec)
+      return false;
 
     // Set timer value (16-bit)
     uint8_t timer_low = value & 0xFF;

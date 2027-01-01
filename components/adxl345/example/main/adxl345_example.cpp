@@ -66,22 +66,28 @@ extern "C" void app_main(void) {
       .log_level = espp::Logger::Verbosity::WARN,
   });
 
-  // Disable measurement mode initially, so we can configure interrupts and such
-  accel.set_measurement_mode(false, ec);
-
-  // Configure the ADXL345
-  accel.set_fifo_mode(espp::Adxl345::FifoMode::STREAM, ec); // discard old data when FIFO is full
-  accel.set_fifo_num_samples(1, ec); // set FIFO to trigger watermark interrupt on every sample
-  accel.set_low_power(false, ec);    // disable low power mode
-  accel.set_sleep_mode(false, ec);   // disable sleep mode
-  accel.set_auto_sleep(false, ec);   // disable auto sleep mode
-  bool active_high = false;
-  accel.set_interrupt_polarity(active_high, ec); // set interrupt polarity to active low
-  // configure the interrupt to trigger on watermark on INT1 pin
-  accel.set_interrupt_mapping(espp::Adxl345::InterruptType::WATERMARK,
-                              espp::Adxl345::InterruptPin::INT1, ec);
-  // enable the watermark interrupt
-  accel.configure_interrupt(espp::Adxl345::InterruptType::WATERMARK, true, ec);
+  // Configure the ADXL345. Each call sets or clears the error code, so this stops at the
+  // first error
+  static constexpr bool active_high = false;
+  using Interrupt = espp::Adxl345::InterruptType;
+  const bool configured =
+      // Disable measurement mode initially, so we can configure interrupts and such
+      accel.set_measurement_mode(false, ec) &&
+      // discard old data when FIFO is full
+      accel.set_fifo_mode(espp::Adxl345::FifoMode::STREAM, ec) &&
+      // set FIFO to trigger watermark interrupt on every sample
+      accel.set_fifo_num_samples(1, ec) && accel.set_low_power(false, ec) &&
+      accel.set_sleep_mode(false, ec) && accel.set_auto_sleep(false, ec) &&
+      // set interrupt polarity to active low
+      accel.set_interrupt_polarity(active_high, ec) &&
+      // configure the interrupt to trigger on watermark on INT1 pin
+      accel.set_interrupt_mapping(Interrupt::WATERMARK, espp::Adxl345::InterruptPin::INT1, ec) &&
+      // enable the watermark interrupt
+      accel.configure_interrupt(Interrupt::WATERMARK, true, ec);
+  if (!configured) {
+    logger.error("Could not configure the ADXL345: {}", ec.message());
+    return;
+  }
 
   //////////////////////
   /// Interrupt handling

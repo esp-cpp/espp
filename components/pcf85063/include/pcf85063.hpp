@@ -202,7 +202,7 @@ public:
     if (ec) {
       return false;
     }
-    return data & 0x40;
+    return data & ALARM_FLAG;
   }
 
   /// @brief Clear the alarm flag.
@@ -210,15 +210,14 @@ public:
   /// @return True if the alarm was cleared successfully, false otherwise.
   bool clear_alarm(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
-    clear_bits_in_register(static_cast<uint8_t>(Register::CONTROL_2), 0x40, ec);
-    return !ec;
+    return write_control_2(ALARM_FLAG, 0, ec);
   }
 
   /// @brief Enable the timer.
   /// @details It counts down from the value of set_timer_value() with the clock of
-  ///          set_timer_clock(), again and again. At the end of each period the
-  ///          flag of is_timer_expired() is set. See enable_timer_interrupt() for
-  ///          the INT pin.
+  ///          set_timer_clock(). At the end the flag of is_timer_expired() is set.
+  ///          See enable_timer_interrupt() for the INT pin, and for whether it then
+  ///          begins again.
   /// @param enable Whether to enable the timer.
   /// @param ec The error code to set if an error occurs.
   /// @return True if the timer was enabled/disabled successfully, false otherwise.
@@ -234,9 +233,11 @@ public:
 
   /// @brief Enable the interrupt of the timer, which is a signal at the INT pin.
   /// @param enable Whether to enable the interrupt.
-  /// @param pulse If true, each period of the timer gives a pulse at the pin. If
-  ///              false, the pin stays low from the end of a period until
-  ///              clear_timer_flag() is called.
+  /// @param pulse If true, the timer counts down again and again, with a pulse at the
+  ///              pin each time. This also holds if the interrupt is not enabled. If
+  ///              false, the pin stays low from the end of the countdown until
+  ///              clear_timer_flag() is called, and the timer stops after the first
+  ///              one (data sheet, 7.2.2.3). So use true to be woken up regularly.
   /// @param ec The error code to set if an error occurs.
   /// @return True if the interrupt was enabled/disabled successfully, false otherwise.
   bool enable_timer_interrupt(bool enable, bool pulse, std::error_code &ec) {
@@ -256,7 +257,7 @@ public:
     if (ec) {
       return false;
     }
-    return data & 0x08;
+    return data & TIMER_FLAG;
   }
 
   /// @brief Clear the timer flag.
@@ -264,8 +265,7 @@ public:
   /// @return True if the flag was cleared successfully, false otherwise.
   bool clear_timer_flag(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
-    clear_bits_in_register(static_cast<uint8_t>(Register::CONTROL_2), 0x08, ec);
-    return !ec;
+    return write_control_2(TIMER_FLAG, 0, ec);
   }
 
   /// @brief Set the timer value.
@@ -299,12 +299,29 @@ public:
   bool set_clock_out_frequency(ClockOutFrequency freq, std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
     // COF is bits 2:0
-    uint8_t data = static_cast<uint8_t>(freq);
-    set_bits_in_register_by_mask(static_cast<uint8_t>(Register::CONTROL_2), 0x07, data, ec);
-    return !ec;
+    return write_control_2(0x07, static_cast<uint8_t>(freq), ec);
   }
 
 protected:
+  static constexpr uint8_t ALARM_FLAG = 0x40; ///< In CONTROL_2. Writing a 1 does not change it.
+  static constexpr uint8_t TIMER_FLAG = 0x08; ///< The same.
+
+  /// @brief Change bits in CONTROL_2.
+  /// @param mask The bits to change.
+  /// @param value Their new value.
+  /// @param ec The error code to set if an error occurs.
+  /// @return True if it was written successfully, false otherwise.
+  bool write_control_2(uint8_t mask, uint8_t value, std::error_code &ec) {
+    uint8_t data = read_u8_from_register(static_cast<uint8_t>(Register::CONTROL_2), ec);
+    if (ec) {
+      return false;
+    }
+    // a flag may have been set since it was read. Written as 1 it stays as it is
+    data = ((data | ALARM_FLAG | TIMER_FLAG) & ~mask) | value;
+    write_u8_to_register(static_cast<uint8_t>(Register::CONTROL_2), data, ec);
+    return !ec;
+  }
+
   /// @brief Set the stop bit.
   /// @param stop Whether to stop the clock.
   /// @param ec The error code to set if an error occurs.

@@ -34,7 +34,8 @@ TEST_CASE("the timer clock and the clock output can be changed again and again")
        {Output::FREQ_1024_HZ, Output::FREQ_4096_HZ, Output::DISABLED, Output::FREQ_32768_HZ}) {
     CHECK(rtc.set_clock_out_frequency(output, ec));
     CHECK((chip.u8(CONTROL_2) & 0b111) == static_cast<int>(output));
-    CHECK((chip.u8(CONTROL_2) & 0b11111000) == 0b10000000);
+    // (the flags are written as 1, which does not change them in the chip)
+    CHECK((chip.u8(CONTROL_2) & 0b10110000) == 0b10000000);
   }
 }
 
@@ -47,14 +48,14 @@ TEST_CASE("the timer has a flag and an interrupt, which the other settings keep"
   Pcf85063 rtc(
       {.write = bus.write_fn(), .read = bus.read_fn(), .log_level = espp::Logger::Verbosity::NONE});
   std::error_code ec;
-  // wake up every 5 minutes
+  // wake up in 5 minutes
   CHECK(rtc.set_timer_clock(Pcf85063::TimerSourceClock::FREQ_1_60_HZ, ec));
   CHECK(rtc.set_timer_value(5, ec));
   CHECK(rtc.enable_timer_interrupt(true, false, ec));
   CHECK(rtc.enable_timer(true, ec));
   CHECK(chip.u8(TIMER_VALUE) == 5);
   CHECK(chip.u8(TIMER_MODE) == 0b00011110);
-  CHECK(rtc.enable_timer_interrupt(true, true, ec));
+  CHECK(rtc.enable_timer_interrupt(true, true, ec)); // and every 5 minutes
   CHECK(chip.u8(TIMER_MODE) == 0b00011111);
   CHECK(rtc.set_timer_clock(Pcf85063::TimerSourceClock::FREQ_1_HZ, ec));
   CHECK(chip.u8(TIMER_MODE) == 0b00010111);
@@ -68,4 +69,34 @@ TEST_CASE("the timer has a flag and an interrupt, which the other settings keep"
   CHECK(chip.u8(CONTROL_2) == 0b11000111);
   CHECK(!rtc.is_timer_expired(ec));
   CHECK(rtc.is_alarm_triggered(ec));
+}
+
+TEST_CASE("no flag is lost while another one, or the clock output, is changed") {
+  constexpr uint8_t CONTROL_2 = 0x01, ALARM = 0x40, TIMER = 0x08, FLAGS = ALARM | TIMER;
+  for (const uint8_t coming : {ALARM, TIMER}) {
+    espp::test::FakeI2cBus bus;
+    auto &chip = bus.add_device(Pcf85063::DEFAULT_ADDRESS);
+    // The chip: a flag goes if a 0 is written to it, and stays as it is with a 1. Here
+    // one of them is set right after each time that the register was read
+    uint8_t control = FLAGS & ~coming;
+    chip.on_read = [&](espp::test::FakeI2cDevice &device, uint32_t address) {
+      if (address == CONTROL_2) {
+        device.set_u8(CONTROL_2, control);
+        control |= coming;
+      }
+    };
+    chip.on_write = [&](espp::test::FakeI2cDevice &, uint32_t address,
+                        std::span<const uint8_t> data) {
+      if (address == CONTROL_2)
+        control = static_cast<uint8_t>((data[0] & ~FLAGS) | (data[0] & control & FLAGS));
+    };
+    Pcf85063 rtc({.write = bus.write_fn(),
+                  .read = bus.read_fn(),
+                  .log_level = espp::Logger::Verbosity::NONE});
+    std::error_code ec;
+    CHECK(rtc.set_clock_out_frequency(Pcf85063::ClockOutFrequency::FREQ_1_HZ, ec));
+    CHECK(control == (FLAGS | 6));
+    CHECK((coming == ALARM ? rtc.clear_timer_flag(ec) : rtc.clear_alarm(ec)));
+    CHECK(control == (coming | 6));
+  }
 }
