@@ -72,10 +72,13 @@ color is in the file. [Such things](../render3d#glass-smoke-and-fire) are drawn 
 nothing. Where its picture is there only in part, as a pane in a frame or a glow is, each color of the texture has an opacity of
 its own. Only a palette can have that, so such a texture has one of 256 colors also with 16 `texture_bits`, and of 16 with 4.
 
-Many files say `BLEND` of what is only cut out: leaves, a fence, letters. That is seen in their pictures: only the edges
-are there in part, and those are narrow. Such a thing stays one that hides what is behind it, with holes where its picture is less than half
-there. That is right from every side, and drawn in half the time. An edge is what is less than 4 pixels wide, or less than one
-pixel of the texture.
+Many files say `BLEND` of what hides what is behind it, and that stays so, as it is right from every side then, and drawn in
+half the time:
+
+- **What is cut out:** leaves, a fence, letters. Only the edges of its picture are there in part, and those are narrow: less than 6
+  pixels, or than one of the texture. Such a thing has holes where its picture is less than half there.
+- **The body of a car,** of which only the windows are glass. Each triangle is looked at, and what can be seen through
+  becomes a part of its own: where more than an eighth of what is seen on a triangle is there in part, and where that goes on.
 
 If you want it another way, draw the parts yourself:
 
@@ -139,7 +142,7 @@ Measured on an ESP32-S3-BOX-3 at 240 MHz, built with `-O2`:
 | the same, with palettes of 256 colors | 174 KB | 628 | 10 of 256 x 256 | 0.8 s | 367 KB | 537 KB |
 
 `load_file()` needs as much more as the file has while it reads it. Reading takes 2 to 3 KB of stack.
-**Flash:** 64 KB with `png`.
+**Flash:** 69 KB with `png`.
 
 It uses [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) for the text of the file, with
 [fixes](https://github.com/esp-cpp/cgltf/tree/espp) for when there is no memory left and for

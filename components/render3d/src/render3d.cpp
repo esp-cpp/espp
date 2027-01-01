@@ -86,10 +86,6 @@ constexpr float kFarBeside = 4096;
 constexpr int kDepthShift = 11;
 static_assert((std::bit_cast<uint32_t>(1.0f) >> kDepthShift & 0xffff) == 0xf000);
 static_assert((std::bit_cast<uint32_t>(1.0f / 16384) >> kDepthShift & 0xffff) == 0x1000);
-/// How much nearer something that can be seen through is than what it lies on: by 5 to 10 of the
-/// steps of a depth. Of them one is for how each of the two is rounded, two are for
-/// make_ready_for_shadows() and the mark of one, and two are what draw_over() asks for.
-constexpr float kNearer = 1 + 5.0f / 4096;
 
 /// The bits of a float. (On an ESP32 GCC goes through memory for it otherwise.)
 inline int32_t bits(float v) {
@@ -267,8 +263,10 @@ Blend blend_of(const Material &material, bool all_of_it) {
                                                                          : material.blend;
 }
 
-/// How much nearer a shadow is than what it falls on: 5 to 10 steps of a depth, so that it is in
-/// front of that however its depths are rounded.
+/// How much nearer a shadow is than what it falls on, and something that is to be mixed or added
+/// than what it lies on: 5 to 10 steps of a depth, so that it is in front of that however the
+/// depths are rounded. (One of them is for how each of the two is, two are for
+/// make_ready_for_shadows() and the mark of one, and two are what draw_over() asks for.)
 constexpr float kRaised = 1 + 5 / 4096.0f;
 /// The least that the light has to come from above for a shadow: from there on it is 20 times as
 /// long as what throws it.
@@ -564,7 +562,8 @@ void Renderer::add_look(Checksum &sum, const Drawing &drawing) {
           (batch.transparent ? 1U << 18 : 0U) | uint32_t{batch.log2_width} << 19 |
           uint32_t{batch.log2_height} << 23 | uint32_t{batch.bits} << 27);
   sum.add(static_cast<uint32_t>(batch.kind) | (material.lit ? 4U : 0U) |
-          (material.two_sided ? 8U : 0U) | (drawing.colored ? 16U : 0U));
+          (material.two_sided ? 8U : 0U) | (drawing.colored ? 16U : 0U) |
+          (batch.is_raised ? 32U : 0U));
   if (batch.bits == 0)
     return;
   if (batch.indices == nullptr) {
@@ -722,6 +721,7 @@ bool Renderer::draw_shadow(const Mesh &mesh, const Frame &frame, const Shadow &s
   // before all others that can be seen through, as if it were the furthest of them
   batch->nearest = std::numeric_limits<float>::max();
   batch->kind = Batch::Kind::Shadow;
+  batch->is_raised = false; // (each of its corners is: see project())
   const Vector up_in_mesh = frame.turn_to_body(up);
   const Drawing drawing{.mesh = mesh,
                         .material = material,
@@ -901,6 +901,9 @@ Renderer::Batch *Renderer::new_batch(const Material &material, Blend blend) {
     return nullptr;
   Batch &batch = batches_[batches_used_];
   batch = {.blend = blend, .triangles = static_cast<uint32_t>(triangles_used_)};
+  // What is to be mixed or added is seen where it lies on something: a footprint, or the thing
+  // itself once more, to make it brighter. That is so as well where nothing can be seen through it.
+  batch.is_raised = material.blend != Blend::Cover;
   if (material.texture == nullptr || !material.texture->is_valid())
     return &batch;
   const Texture &texture = *material.texture;
@@ -2067,10 +2070,9 @@ void Renderer::fill(const Batch &batch, const Triangle &triangle, const Strip &s
   };
   const bool textured = batch.bits > 0, blended = batch.blend != Blend::Cover;
   const bool is_shadow = batch.kind == Batch::Kind::Shadow;
-  // What can be seen through is a hair nearer than it is, so it is seen where it lies on something:
-  // a footprint, or a thing that is drawn once more to make it brighter. (Its texture is divided by
-  // the same, so that stays where it is)
-  const float nearer = blended && !is_shadow ? kNearer : 1;
+  // Something may be a hair nearer than it is, so that it is seen where it lies on another thing.
+  // (Its texture is divided by the same, so that stays where it is)
+  const float nearer = batch.is_raised ? kRaised : 1;
   const std::array<float, 3> inverses{a->inverse * nearer, b->inverse * nearer,
                                       c->inverse * nearer};
   const Slope inverse = slope(inverses[0], inverses[1], inverses[2]);

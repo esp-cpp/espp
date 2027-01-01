@@ -96,9 +96,10 @@ using PictureFunction = std::function<bool(std::span<const uint8_t> file,
  * holds, so it has to stay where it is as long as they are used. The file is not needed any more.
  *
  * What render3d can do is what counts, so a texture becomes one of a power of two pixels each way.
- * What can be seen through in the file can be so here: it has a render3d::Blend::Mix. But what is
- * only cut out hides what is behind it, whatever the file says, and is left out where it is less
- * than half opaque. There are no skins and animations.
+ * What can be seen through has a render3d::Blend::Mix. Where that is only a part of something, such
+ * as the windows of a car, it is a part of its own. But what is only cut out hides what is behind
+ * it, whatever the file says, and is left out where it is less than half opaque. There are no skins
+ * and animations.
  *
  * What it is given can be anything: a damaged file is told as one, and does no harm. Nor does one
  * that there is not enough memory for. It takes 2 to 3 KB of stack.
@@ -189,7 +190,8 @@ public:
   bool draw(render3d::Renderer &renderer, const render3d::Frame &frame) const;
 
   /// @brief Put its shadow into a picture. All of its pieces throw one, which is as dark as they
-  /// are opaque: see render3d::Material::opacity.
+  /// are opaque. (Of a picture on one that can be seen through that is its mean: the shadow of
+  /// smoke is a faint one all over it.)
   /// @param renderer The renderer, after its begin().
   /// @param frame Where the model is.
   /// @param shadow What it falls on, and how dark that of an opaque piece is. What is seen from
@@ -208,6 +210,7 @@ private:
     detail::Buffer<uint16_t> triangles{};
     detail::Buffer<uint32_t> many_triangles{}; ///< or these, if there are more than 65536 vertices
     detail::Buffer<uint16_t> colors{};
+    float there{1}; ///< how much of it there is, by its texture, if something can be seen through
   };
   struct Picture {
     detail::Buffer<uint16_t> texels{}; ///< or the colors of a palette

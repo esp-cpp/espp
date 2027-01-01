@@ -1676,6 +1676,7 @@ TEST_CASE("what can be seen through is seen where it lies on something, and not 
                      .indices = indices.data(),
                      .bits = 4,
                      .palette = {.colors = colors, .opacity = opacity}};
+  const Texture even{.texels = colors.data(), .log2_width = 2, .log2_height = 2};
   size_t seen = 0;
   for (int run = 0; run < 400; run++) {
     CAPTURE(run);
@@ -1719,12 +1720,18 @@ TEST_CASE("what can be seen through is seen where it lies on something, and not 
       scene.shadows = {{.on = V(), .normal = wall.axes[2], .opacity = 0.5f}};
     }
     const Deep below = draw_deep(scene);
-    const std::array<Material, 3> materials{
+    const std::array<Material, 5> materials{
         Material{.color = 0x07e0, .lit = false, .blend = Blend::Mix, .opacity = 0.5f},
         Material{.color = 0x07e0, .lit = false, .blend = Blend::Add, .opacity = 0.7f},
-        Material{.texture = &soft, .lit = false, .blend = Blend::Mix}};
-    scene.things.push_back(
-        {.mesh = on_it.mesh(), .frame = wall, .material = materials[random.below(3)]});
+        Material{.texture = &soft, .lit = false, .blend = Blend::Mix},
+        // (and where nothing can be seen through it)
+        Material{.color = 0x07e0, .lit = false, .blend = Blend::Mix},
+        Material{.texture = &even, .lit = false, .blend = Blend::Mix, .opacity = 0.99f}};
+    const size_t which = random.below(materials.size());
+    CAPTURE(which);
+    scene.things.push_back({.mesh = on_it.mesh(), .frame = wall, .material = materials[which]});
+    if (random.below(2) == 0) // (it makes no difference when it is drawn)
+      std::swap(scene.things.front(), scene.things.back());
     const Deep picture = draw_deep(scene);
     size_t missing = 0;
     for (size_t i = 0; i < alone.depths.size(); i++) {
@@ -1735,10 +1742,31 @@ TEST_CASE("what can be seen through is seen where it lies on something, and not 
     CHECK(missing == 0);
     // a little behind it there is nothing of it
     const float step = -away / 200;
-    scene.things.back().frame.origin = wall.axes[2] * step;
+    for (Thing &thing : scene.things) {
+      if (thing.mesh.vertices.data() == on_it.vertices.data())
+        thing.frame.origin = wall.axes[2] * step;
+    }
     CHECK(differing(draw_deep(scene).pixels, below.pixels) == 0);
   }
   CHECK(seen > 100000);
+
+  // sprites as well, where they are in a wall that is square to where the camera looks
+  const Shape wall = espp::render3d::make_box(V(4, 4, 1));
+  Renderer renderer(config_of(160, 120, 120));
+  std::vector<uint16_t> pixels(renderer.strip_pixels()), depths = pixels;
+  std::vector<std::ptrdiff_t> counts;
+  for (const float there : {0.3f, 0.6f, 0.98f, 1.0f}) {
+    renderer.begin(Camera::looking(V(0, 0, 4), V()));
+    renderer.draw(wall.mesh(), {.origin = V(0, 0, -1)}, {.color = 0x001f, .lit = false});
+    const std::array<Sprite, 2> sprites{Sprite{.position = V(-0.6f, 0, 0), .color = 0x07e0},
+                                        Sprite{.position = V(0.6f, 0, 0), .color = 0x07e0}};
+    renderer.draw_sprites(sprites, {.blend = Blend::Mix, .opacity = there});
+    REQUIRE(renderer.render(0, pixels, depths));
+    counts.push_back(
+        std::ranges::count_if(pixels, [](uint16_t pixel) { return green(pixel) > 0; }));
+  }
+  CHECK(counts[0] > 1000);
+  CHECK(std::ranges::count(counts, counts[0]) == 4);
 }
 
 TEST_CASE("many layers of a little smoke become its color") {
@@ -1835,7 +1863,10 @@ TEST_CASE("nothing, all of it, and what makes no sense, as opacity") {
     const Deep mixed = draw_deep(scene);
     scene.things[0].material.blend = Blend::Cover;
     const Deep covered = draw_deep(scene);
-    CHECK(mixed.depths == covered.depths);
+    // (but for the hair that it is nearer)
+    CHECK(std::ranges::equal(mixed.depths, covered.depths, [](int is, int was) {
+      return was == 0 ? is == 0 : is >= was + 4 && is <= was + 11;
+    }));
     CHECK(mixed.pixels == covered.pixels);
     CHECK(std::count(covered.depths.begin(), covered.depths.end(), uint16_t(0)) < 4500);
   }
@@ -3578,6 +3609,14 @@ TEST_CASE("whatever is another one is a change, also if it is the only one") {
         scene.things.push_back({.mesh = sheet, .material = {.color = 0x07e0, .lit = false}});
       },
       [](Scene &scene) { scene.things[1].mesh.radius *= 2; });
+  // and one that is to be mixed is a hair nearer, also where nothing can be seen through it
+  pair(
+      "whether it is to be mixed",
+      [&](Scene &scene) {
+        to_sheet(scene);
+        scene.things.push_back({.mesh = sheet, .material = {.color = 0x07e0, .lit = false}});
+      },
+      [](Scene &scene) { scene.things[1].material.blend = Blend::Mix; });
 
   // There is only room for some of the triangles, and the first thing gets another number of them.
   // It is elsewhere in the picture

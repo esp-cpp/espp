@@ -8,7 +8,9 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <numeric>
 #include <optional>
+#include <utility>
 
 #include "fewer_colors.hpp"
 #include "parser.hpp"
@@ -160,6 +162,17 @@ struct Placement {
   }
 };
 
+/// A bit for each pixel of a texture.
+class Bits {
+public:
+  bool make(size_t count) { return bits_.make((count + 7) / 8); }
+  void set(size_t i) { bits_[i / 8] = static_cast<uint8_t>(bits_[i / 8] | 1U << i % 8); }
+  bool operator[](size_t i) const { return (bits_[i / 8] >> i % 8 & 1U) != 0; }
+
+private:
+  Buffer<uint8_t> bits_{};
+};
+
 /// Makes a texture out of the rows of a picture of any size: each of its pixels is the mean of the
 /// part of the picture that it covers, as amounts of light.
 class Shrinker {
@@ -188,7 +201,8 @@ public:
       , good_(texels_.make(static_cast<size_t>(width_) * static_cast<size_t>(height_)) &&
               (as_it_is_ || make_tables()) &&
               (!look.can_be_soft() ||
-               (opacity_.make(texels_.size()) && between_.make(static_cast<size_t>(width))))) {}
+               (opacity_.make(texels_.size()) && patches_.make(texels_.size()) &&
+                between_.make(static_cast<size_t>(width))))) {}
 
   /// Take the next row.
   bool add(int y, Bytes pixels) {
@@ -196,8 +210,8 @@ public:
         pixels.size() < 4 * static_cast<size_t>(from_width_))
       return false;
     rows_++;
-    if (look_.can_be_soft() && !soft_)
-      look_for_patch(pixels);
+    if (look_.can_be_soft())
+      look_for_patches(y, pixels);
     if (as_it_is_) {
       size_t to = static_cast<size_t>(made_++) * static_cast<size_t>(width_);
       for (const uint8_t *pixel = pixels.data(), *end = pixel + 4 * width_; pixel != end;
@@ -246,6 +260,8 @@ public:
   Buffer<uint16_t> take() { return std::move(texels_); }
   /// How opaque each of them is, or nothing if the texture has only holes, or none.
   Buffer<uint8_t> take_opacity() { return std::move(opacity_); }
+  /// Which of them are in a patch that is there only in part.
+  Bits take_patches() { return std::move(patches_); }
   /// How opaque all of it is, 0 to 1.
   float opacity_of_all() const { return opacity_of_all_; }
   render3d::Texture texture() const {
@@ -280,23 +296,36 @@ private:
   };
 
   /// How many pixels beside each other are not just an edge: as many as one of the texture is of,
-  /// but 4 at least, or in a small picture an eighth of it.
+  /// but 6 at least, or in a small picture an eighth of it.
   static int patch(int size, int to_size) {
-    return std::max(std::clamp(size / 8, 1, 4), size / to_size);
+    return std::max(std::clamp(size / 8, 1, 6), size / to_size);
   }
-  /// See whether there is a patch in the picture that is there in part: glass, smoke, a glow. Most
+  /// See where there are patches in the picture that are there in part: glass, smoke, a glow. Most
   /// pictures of materials that could be seen through have none. They are of something that is cut
   /// out, and only its edges are neither there nor not.
-  void look_for_patch(Bytes pixels) {
+  void look_for_patches(int y, Bytes pixels) {
     int beside = 0;
-    for (size_t x = 0; x < between_.size(); x++) {
-      const uint8_t opaque = pixels[4 * x + 3];
-      uint16_t &above = between_[x]; // how many such pixels there are one over the other until here
+    for (int x = 0; x < from_width_; x++) {
+      const uint8_t opaque = pixels[4 * static_cast<size_t>(x) + 3];
+      // how many such pixels there are one over the other until here
+      uint16_t &above = between_[static_cast<size_t>(x)];
       above = opaque < 16 || opaque >= 240
                   ? uint16_t(0)
                   : static_cast<uint16_t>(std::min(above + 1, patch_height_));
       beside = above == patch_height_ ? beside + 1 : 0;
-      soft_ = soft_ || beside == patch_width_;
+      if (beside < patch_width_)
+        continue;
+      soft_ = true;
+      // (of the next one beside it only its last column is new)
+      const int first = beside == patch_width_ ? x - patch_width_ + 1 : x;
+      const int left = first * width_ / from_width_, right = ((x + 1) * width_ - 1) / from_width_,
+                top = (y - patch_height_ + 1) * height_ / from_height_,
+                bottom = ((y + 1) * height_ - 1) / from_height_;
+      for (int row = top; row <= bottom; row++) {
+        for (int column = left; column <= right; column++)
+          patches_.set(static_cast<size_t>(row) * static_cast<size_t>(width_) +
+                       static_cast<size_t>(column));
+      }
     }
   }
 
@@ -412,14 +441,15 @@ private:
   Look look_;
   bool as_it_is_; ///< the picture is the texture already
   bool has_holes_{false};
-  bool soft_{false}; ///< whether a patch of it is there only in part
+  bool soft_{false}; ///< whether there is a patch in it that is there only in part
   int patch_width_, patch_height_;
   float opacity_of_all_{1};
   int rows_{0}; ///< how many there were
   int made_{0}; ///< and how many of the texture are done
   Buffer<uint16_t> texels_{};
   Buffer<uint8_t> opacity_{};  ///< of each of them, if it could be soft
-  Buffer<uint16_t> between_{}; ///< for each column of the picture, see look_for_patch()
+  Bits patches_{};             ///< and whether it is in such a patch
+  Buffer<uint16_t> between_{}; ///< for each column of the picture: see look_for_patches()
   Buffer<Column> columns_{};
   Buffer<Sum> line_{}, sums_{};
   Buffer<float> lights_{};   ///< how much light each byte is
@@ -472,7 +502,10 @@ private:
     const cgltf_primitive *from{nullptr};
     Sources sources{};
     size_t triangles{0};
-    Buffer<uint32_t> corners{}; ///< of its triangles, if most of those in the file make none
+    Buffer<uint32_t> corners{};  ///< of its triangles, if they are not just those in the file
+    Buffer<uint32_t> vertices{}; ///< where its vertices are in the file, if it has not all of them
+    bool is_clear{false};        ///< whether something can be seen through its texture
+    float there{1};              ///< and how much of that there is, all over it
   };
   /// The pieces of a mesh: those that are drawn are beside each other in drawn_.
   struct Pieces {
@@ -517,7 +550,8 @@ private:
     // first look at it all, and count, so that everything is made only once
     if (!nodes_are_a_tree())
       return Result::Damaged;
-    if (!look_at_scene() || !look_at_meshes() || !make_room())
+    if (!look_at_scene() || !look_at_meshes() || !make_pictures() || !look_through() ||
+        !make_room())
       return Result::NoMemory;
     if (model_.parts_.size() == 0)
       return Result::Empty;
@@ -680,9 +714,211 @@ private:
       return false;
     return make_buffer(model_.parts_, static_cast<size_t>(parts)) &&
            make_buffer(model_.shapes_, static_cast<size_t>(parts)) &&
-           make_buffer(model_.names_, static_cast<size_t>(letters)) &&
-           make_buffer(model_.pictures_, data_->materials_count) &&
-           is_room(textures_.make(data_->materials_count));
+           make_buffer(model_.names_, static_cast<size_t>(letters));
+  }
+  /// Make the pictures of all that is drawn.
+  bool make_pictures() {
+    if (!make_buffer(model_.pictures_, data_->materials_count) ||
+        !is_room(made_.make(data_->materials_count)) ||
+        !is_room(patches_.make(data_->materials_count)))
+      return false;
+    for (size_t i = 0; i < data_->nodes_count; i++) {
+      const cgltf_node &node = data_->nodes[i];
+      if (!is_to_draw(node) || !place(node))
+        continue;
+      const Pieces &pieces = pieces_of(node);
+      for (size_t p = 0; p < pieces.count; p++) {
+        const cgltf_material *const material = drawn_[pieces.first + p].from->material;
+        if (material != nullptr && !make_picture(*material))
+          return false;
+      }
+    }
+    return true;
+  }
+  /// Its picture, if it has one that could be read.
+  const Picture *picture_of(const cgltf_material *material) const {
+    return material != nullptr ? made_[static_cast<size_t>(material - data_->materials)].picture
+                               : nullptr;
+  }
+
+  /// What there is of a texture on a triangle, at some places all over it.
+  struct Seen {
+    uint32_t places{0};  ///< how many
+    uint32_t there{0};   ///< of them those where there is anything,
+    uint32_t patches{0}; ///< and where that is so only in part
+    uint32_t opacity{0}; ///< of all of them together
+  };
+  /// @param corners Where its corners are on the texture.
+  Seen look_at_places(const Picture &picture,
+                      const std::array<render3d::Vertex, 3> &corners) const {
+    const render3d::Texture &texture = picture.texture;
+    const Bits &patches = patches_[static_cast<size_t>(&picture - model_.pictures_.begin())];
+    const auto width = static_cast<float>(texture.width()),
+               height = static_cast<float>(texture.height());
+    const auto &[a, b, c] = corners;
+    float size = 0; // in pixels
+    for (const auto &[from, to] : {std::pair(&a, &b), {&b, &c}, {&c, &a}})
+      size =
+          std::max({size, std::abs(to->u - from->u) * width, std::abs(to->v - from->v) * height});
+    // so many parts on each side, of which every other one is upside down
+    const int parts = size < 14 ? static_cast<int>(size / 2) + 1 : 8;
+    const auto part = static_cast<float>(3 * parts);
+    Seen seen;
+    const auto look = [&](int of_b, int of_c) { // (in thirds)
+      const float at_b = static_cast<float>(of_b) / part, at_c = static_cast<float>(of_c) / part;
+      const auto pixel = [](float place, float pixels) { // (it repeats beyond its edges)
+        const float on_it = (place - std::floor(place)) * pixels;
+        return on_it > 0 ? static_cast<size_t>(std::min(on_it, pixels - 1)) : size_t{0};
+      };
+      const size_t at = pixel(a.v + (b.v - a.v) * at_b + (c.v - a.v) * at_c, height)
+                            << texture.log2_width |
+                        pixel(a.u + (b.u - a.u) * at_b + (c.u - a.u) * at_c, width);
+      const size_t index = texture.bits == 8 ? texture.indices[at]
+                           : at % 2 == 0     ? texture.indices[at / 2] >> 4
+                                             : texture.indices[at / 2] & 15;
+      const uint8_t opacity = picture.opacity[index];
+      seen.places++;
+      seen.there += opacity > 0 ? 1U : 0U;
+      seen.patches += opacity > 0 && patches[at] ? 1U : 0U;
+      seen.opacity += opacity;
+    };
+    for (int i = 0; i < parts; i++) {
+      for (int j = 0; i + j < parts; j++) {
+        look(3 * i + 1, 3 * j + 1);
+        if (i + j + 1 < parts)
+          look(3 * i + 2, 3 * j + 2);
+      }
+    }
+    return seen;
+  }
+  /// See what can be seen through of those pieces that have a texture that is there in part at some
+  /// places: a car has windows, but the rest of it hides what is behind it. So such a piece becomes
+  /// two of them. False only if there is no room.
+  bool look_through() {
+    const size_t count =
+        std::accumulate(pieces_.begin(), pieces_.end(), size_t{0},
+                        [](size_t sum, const Pieces &pieces) { return sum + pieces.count; });
+    Buffer<Drawn> all; // (each could become two)
+    size_t used = 0;
+    for (Pieces &pieces : pieces_) {
+      const size_t first = used;
+      for (size_t p = 0; p < pieces.count; p++) {
+        Drawn &drawn = drawn_[pieces.first + p];
+        const Picture *const picture = picture_of(drawn.from->material);
+        Drawn clear;
+        if (picture != nullptr && picture->opacity.size() > 0) {
+          if (all.size() == 0) { // (most models have none)
+            if (!is_room(all.make(2 * count)))
+              return false;
+            for (size_t i = 0; i < pieces.first + p; i++)
+              all[i] = std::move(drawn_[i]);
+          }
+          if (!split(drawn, *picture, clear))
+            return false;
+        }
+        if (all.size() > 0) {
+          if (drawn.triangles > 0)
+            all[used++] = std::move(drawn);
+          if (clear.triangles > 0)
+            all[used++] = std::move(clear);
+        } else {
+          used++;
+        }
+      }
+      pieces.first = first;
+      pieces.count = used - first;
+    }
+    if (all.size() > 0)
+      drawn_ = std::move(all);
+    return true;
+  }
+  /// Take out of a piece what can be seen through.
+  /// @param solid The piece, and then what is left of it: it may be nothing.
+  /// @param clear What can be seen through, if there is any.
+  bool split(Drawn &solid, const Picture &picture, Drawn &clear) {
+    const auto piece = piece_of(solid.sources);
+    if (!piece)
+      return false; // (it was there before)
+    const size_t count = piece->positions->count();
+    const cgltf_texture_view *const view = view_of(solid.from->material);
+    const auto everything = [&](float there) {
+      clear = std::exchange(solid, Drawn());
+      clear.is_clear = true;
+      clear.there = there;
+    };
+    // (to look at the places takes longer than what work_ is for)
+    constexpr uint64_t kWork = 16;
+    if (solid.triangles > work_ / kWork) {
+      everything(1);
+      return true;
+    }
+    work_ -= kWork * solid.triangles;
+    Buffer<uint8_t> is_clear;                // of each triangle
+    Buffer<uint32_t> all_corners, new_place; // and its corners, and where a vertex is in its part
+    if (!is_room(is_clear.make(solid.triangles) && all_corners.make(3 * solid.triangles)))
+      return false;
+    Seen seen; // of all that is clear
+    bool is_glass = false;
+    size_t triangle = 0, clear_ones = 0;
+    for_each_triangle(*solid.from, piece->indices, count, [&](const std::array<size_t, 3> &of) {
+      std::array<render3d::Vertex, 3> corners;
+      for (size_t c = 0; c < 3; c++) {
+        all_corners[3 * triangle + c] = static_cast<uint32_t>(of[c]);
+        if (piece->places)
+          corners[c] = on_texture(*piece, view, of[c]);
+      }
+      const Seen here = look_at_places(picture, corners);
+      // What has more than an eighth of it is glass. Then all triangles that have any are, as a
+      // window can go on from one to the next. But where there is only a little on each of them,
+      // that is where blurred edges of leaves meet.
+      is_glass = is_glass || 8 * here.patches > here.there;
+      if (here.patches > 0 || here.there == 0) { // (one with nothing on it hides nothing either)
+        is_clear[triangle] = 1;
+        clear_ones++;
+        seen.places += here.places;
+        seen.opacity += here.opacity;
+      }
+      triangle++;
+    });
+    if (!is_glass)
+      return true;
+    const float there =
+        static_cast<float>(seen.opacity) / (255.0f * static_cast<float>(seen.places));
+    if (clear_ones == solid.triangles) {
+      everything(there);
+      return true;
+    }
+    clear = {.from = solid.from,
+             .sources = solid.sources,
+             .triangles = clear_ones,
+             .is_clear = true,
+             .there = there};
+    solid.triangles -= clear_ones;
+    if (!is_room(new_place.make(count)))
+      return false;
+    for (Drawn *part : {&solid, &clear}) { // each gets only the vertices that it has
+      constexpr uint32_t kNone = std::numeric_limits<uint32_t>::max();
+      std::fill(new_place.begin(), new_place.end(), kNone);
+      if (!is_room(part->corners.make(3 * part->triangles)))
+        return false;
+      uint32_t used = 0;
+      size_t corner = 0;
+      for (size_t i = 0; i < all_corners.size(); i++) {
+        if ((is_clear[i / 3] != 0) != part->is_clear)
+          continue;
+        uint32_t &vertex = new_place[all_corners[i]];
+        if (vertex == kNone)
+          vertex = used++;
+        part->corners[corner++] = vertex;
+      }
+      if (!is_room(part->vertices.make(used)))
+        return false;
+      for (size_t i = 0; i < count; i++) {
+        if (new_place[i] != kNone)
+          part->vertices[new_place[i]] = static_cast<uint32_t>(i);
+      }
+    }
+    return true;
   }
   /// Whether there was room for something. If not, that is what will be told in the end.
   bool is_room(bool there_was) {
@@ -810,28 +1046,30 @@ private:
     Part &part = model_.parts_[index];
     Shape &shape = model_.shapes_[index];
     const Shrinker::Look look = look_of(from.material);
+    const Picture *const picture = picture_of(from.material);
     render3d::Material &material = part.material;
     material.color = to_color(look.factor[0], look.factor[1], look.factor[2]);
     if (from.material != nullptr) {
       material.two_sided = from.material->double_sided != 0;
       material.lit = from.material->unlit == 0;
-      const Picture *picture = nullptr;
-      if (!make_picture(*from.material, look, picture))
-        return false;
       material.opacity = opacity_of(from.material);
-      bool soft = false;
-      if (picture != nullptr) {
-        material.texture = &picture->texture;
-        material.opacity *= picture->opacity_of_all;
-        soft = picture->opacity.size() > 0;
-      }
-      // What nothing can be seen through is drawn as what it is: that is faster, and hides what is
-      // behind it. Many files say of such things that they can be seen through.
-      if (material.opacity < 1 || soft)
-        material.blend = render3d::Blend::Mix;
     }
+    if (picture != nullptr) {
+      material.texture = &picture->texture;
+      material.opacity *= picture->opacity_of_all;
+    }
+    // What nothing can be seen through is drawn as what it is: that is faster, and hides what is
+    // behind it. Many files say of such things that they can be seen through.
+    if (material.opacity < 1 || drawn.is_clear)
+      material.blend = render3d::Blend::Mix;
+    shape.there = drawn.there;
 
-    const size_t count = piece->positions->count();
+    // (where its vertices are in the file)
+    const auto in_file = [&](size_t i) {
+      return drawn.vertices.size() > 0 ? size_t{drawn.vertices[i]} : i;
+    };
+    const size_t count =
+        drawn.vertices.size() > 0 ? drawn.vertices.size() : piece->positions->count();
     // Without normals each triangle is flat, so it has corners of its own. Where a microcontroller
     // cannot have as many it is round, on a computer too, so that it looks the same.
     constexpr size_t kMostWith16Bits = 65536;
@@ -846,17 +1084,14 @@ private:
       return false;
     const cgltf_texture_view *const view =
         material.texture != nullptr ? view_of(from.material) : nullptr;
-    const auto put = [&](size_t i, size_t to) {
+    const auto put = [&](size_t vertex_of_it, size_t to) {
+      const size_t i = in_file(vertex_of_it);
       render3d::Vertex &vertex = shape.vertices[to];
+      if (view != nullptr && piece->places)
+        vertex = on_texture(*piece, view, i);
       vertex.position = placement.place(piece->positions->vector(i));
       if (piece->normals)
         vertex.normal = placement.turn_normal(piece->normals->vector(i));
-      if (view != nullptr && piece->places) {
-        vertex.u = piece->places->number(i, 0);
-        vertex.v = piece->places->number(i, 1);
-        if (view->has_transform)
-          move_on_texture(view->transform, vertex);
-      }
       if (colored)
         shape.colors[to] = to_color(piece->colors->number(i, 0) * look.factor[0],
                                     piece->colors->number(i, 1) * look.factor[1],
@@ -906,6 +1141,13 @@ private:
       shape.vertices[i].normal = shape.vertices[i].normal.normalized();
     return true;
   }
+  /// A vertex that is only where one of a piece is on its texture.
+  static render3d::Vertex on_texture(const Piece &piece, const cgltf_texture_view *view, size_t i) {
+    render3d::Vertex vertex{.u = piece.places->number(i, 0), .v = piece.places->number(i, 1)};
+    if (view->has_transform)
+      move_on_texture(view->transform, vertex);
+    return vertex;
+  }
   static void move_on_texture(const cgltf_texture_transform &by, render3d::Vertex &vertex) {
     // (The matrix in the text of KHR_texture_transform turns the other way than its description. It
     // is as Khronos' own renderer and others do it.)
@@ -915,39 +1157,36 @@ private:
     vertex.v = -sine * u + cosine * v + by.offset[1];
   }
 
-  /// The picture of a material, which is made once for all that have the same one and the same
+  /// Make the picture of a material, which is made once for all that have the same one and the same
   /// look. False only if there is no room.
-  bool make_picture(const cgltf_material &material, const Shrinker::Look &look,
-                    const Picture *&picture) {
-    Made &made = textures_[static_cast<size_t>(&material - data_->materials)];
+  bool make_picture(const cgltf_material &material) {
+    Made &made = made_[static_cast<size_t>(&material - data_->materials)];
     const cgltf_texture_view *const view = view_of(&material);
     const cgltf_image *const image = view != nullptr ? image_of(*view->texture) : nullptr;
-    if (image == nullptr)
+    if (image == nullptr || made.image != nullptr)
       return true;
-    if (made.image == nullptr) {
-      const Made *same = nullptr;
-      for (const Made &other : textures_) {
-        if (other.image != image)
-          continue;
-        if (other.look == look) {
-          same = &other;
-          break;
-        }
-        if (other.picture == nullptr) // it cannot be read, and so not with another look either
-          same = &other;
+    const Shrinker::Look look = look_of(&material);
+    const Made *same = nullptr;
+    for (const Made &other : made_) {
+      if (other.image != image)
+        continue;
+      if (other.look == look) {
+        same = &other;
+        break;
       }
-      const Picture *found = nullptr;
-      if (same != nullptr) {
-        found = same->picture;
-      } else {
-        found = decode(*image, look);
-        if (no_memory_)
-          return false;
-        model_.counts_.pictures_left_out += found == nullptr ? 1 : 0;
-      }
-      made = {image, look, found};
+      if (other.picture == nullptr) // it cannot be read, and so not with another look either
+        same = &other;
     }
-    picture = made.picture;
+    const Picture *found = nullptr;
+    if (same != nullptr) {
+      found = same->picture;
+    } else {
+      found = decode(*image, look);
+      if (no_memory_)
+        return false;
+      model_.counts_.pictures_left_out += found == nullptr ? 1 : 0;
+    }
+    made = {image, look, found};
     return true;
   }
   /// The picture of a texture. One of a kind that glTF itself does not have goes to the function
@@ -1005,11 +1244,16 @@ private:
     }
     if (no_memory_ || !shrinker || !shrinker->is_done())
       return nullptr;
-    Picture &picture = model_.pictures_[model_.counts_.textures++];
     shrinker->finish();
+    Buffer<uint8_t> opacity = shrinker->take_opacity();
+    if (opacity.size() > soft_) // (its colors take longer to find than those of others)
+      return nullptr;
+    soft_ -= opacity.size();
+    Picture &picture = model_.pictures_[model_.counts_.textures];
+    patches_[model_.counts_.textures++] = shrinker->take_patches();
     picture.texture = shrinker->texture();
     picture.texels = shrinker->take();
-    picture.opacity = shrinker->take_opacity();
+    picture.opacity = std::move(opacity);
     picture.opacity_of_all = shrinker->opacity_of_all();
     picture.texture.texels = picture.texels.begin();
     shrinker.reset(); // (so that there is room for a palette)
@@ -1189,11 +1433,13 @@ private:
   Buffer<bool> in_scene_{}; ///< of each node
   Buffer<Pieces> pieces_{}; ///< of each mesh
   Buffer<Drawn> drawn_{};
-  Buffer<Made> textures_{}; ///< of each material
-  size_t bytes_{0};         ///< how much the model takes until now
-  uint64_t work_{0};        ///< how many numbers there still are to look at
-  uint64_t pixels_{0};      ///< and pixels to decode
-  uint64_t beside_{0};      ///< and bytes of pictures that are no pixels
+  Buffer<Made> made_{};        ///< the picture of each material
+  Buffer<Bits> patches_{};     ///< of each picture
+  size_t bytes_{0};            ///< how much the model takes until now
+  uint64_t work_{0};           ///< how many numbers there still are to look at
+  uint64_t pixels_{0};         ///< and pixels to decode
+  uint64_t soft_{256 * 65536}; ///< and pixels of textures that are there in part
+  uint64_t beside_{0};         ///< and bytes of pictures that are no pixels
   bool no_memory_{false};
 };
 
@@ -1226,17 +1472,20 @@ bool Model::draw(render3d::Renderer &renderer, const render3d::Frame &frame) con
 
 bool Model::draw_shadow(render3d::Renderer &renderer, const render3d::Frame &frame,
                         const render3d::Shadow &shadow) const {
+  // Where there is a shadow already another one makes it no darker, so the darkest come first
   bool seen = false;
-  // Where there is a shadow already another one makes it no darker, so those of what can be seen
-  // through come last.
-  for (const bool through : {false, true}) {
-    for (const Part &part : parts_) {
-      if ((part.material.opacity < 1) != through)
+  const auto opacity_of = [&](size_t i) { return parts_[i].material.opacity * shapes_[i].there; };
+  for (float opacity = 1, next = 0; opacity > 0; opacity = next, next = 0) {
+    for (size_t i = 0; i < parts_.size(); i++) {
+      const float of_part = opacity_of(i);
+      if (of_part < opacity)
+        next = std::max(next, of_part);
+      if (of_part != opacity)
         continue;
-      render3d::Shadow of_part = shadow;
-      of_part.two_sided = shadow.two_sided || part.material.two_sided;
-      of_part.opacity = shadow.opacity * part.material.opacity;
-      seen = renderer.draw_shadow(part.mesh, frame, of_part) || seen;
+      render3d::Shadow its_own = shadow;
+      its_own.two_sided = shadow.two_sided || parts_[i].material.two_sided;
+      its_own.opacity = shadow.opacity * opacity;
+      seen = renderer.draw_shadow(parts_[i].mesh, frame, its_own) || seen;
     }
   }
   return seen;
