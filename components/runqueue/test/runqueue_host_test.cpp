@@ -1,0 +1,108 @@
+// Host tests for espp::RunQueue: the order of the functions, starting it again,
+// and that a function is queued until it is done.
+//
+//   ./run_host_tests.sh runqueue
+
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include <doctest/doctest.h>
+
+#include "runqueue.hpp"
+
+using namespace std::chrono_literals;
+using espp::RunQueue;
+
+namespace {
+RunQueue::Config config(bool auto_start) {
+  return {.auto_start = auto_start, .task_config = {.name = "runqueue"}};
+}
+
+// waits until it is so, for 10 s at the most
+template <typename Condition> bool comes_true(const Condition &condition) {
+  for (int i = 0; i < 10000 && !condition(); i++)
+    std::this_thread::sleep_for(1ms);
+  return condition();
+}
+} // namespace
+
+TEST_CASE("the highest priority runs first, and equal ones in the order they were added") {
+  RunQueue queue(config(false));
+  std::mutex mutex;
+  std::string order;
+  const auto add = [&](char name, RunQueue::Priority priority) {
+    return queue.add_function(
+        [&, name]() {
+          std::lock_guard<std::mutex> lock(mutex);
+          order += name;
+        },
+        priority);
+  };
+  const auto a = add('a', 1);
+  add('b', 1);
+  const auto c = add('c', 5);
+  add('d', 1);
+  add('e', 5);
+  const auto f = add('f', RunQueue::MIN_PRIORITY);
+  CHECK(queue.queue_size() == 6);
+  // the last one is the next to run
+  const auto ids = queue.get_queued_ids();
+  REQUIRE(ids.size() == 6);
+  CHECK(ids.back() == c);
+  CHECK(ids.front() == f);
+  CHECK(queue.remove_function(a));
+  CHECK(!queue.remove_function(a));
+  queue.start();
+  CHECK(comes_true([&] {
+    std::lock_guard<std::mutex> lock(mutex);
+    return order.size() == 5;
+  }));
+  std::lock_guard<std::mutex> lock(mutex);
+  CHECK(order == "cebdf");
+}
+
+TEST_CASE("it can be stopped and started again") {
+  RunQueue queue(config(true));
+  std::atomic<int> count{0};
+  for (int i = 1; i <= 3; i++) {
+    queue.add_function([&]() { count++; });
+    CHECK(comes_true([&] { return count == i; }));
+    queue.stop();
+    CHECK(!queue.is_running());
+    queue.start();
+    std::this_thread::sleep_for(50ms); // it has nothing to do, and must not end for that
+    CHECK(queue.is_running());
+  }
+  // what is added while it does not run waits for it
+  queue.stop();
+  queue.add_function([&]() { count++; });
+  std::this_thread::sleep_for(20ms);
+  CHECK(count == 3);
+  queue.start();
+  CHECK(comes_true([&] { return count == 4; }));
+  // stopping one that never ran is no reason for it to end later
+  RunQueue later(config(false));
+  later.stop();
+  later.start();
+  std::this_thread::sleep_for(50ms);
+  CHECK(later.is_running());
+}
+
+TEST_CASE("a function counts as queued until it is done") {
+  RunQueue queue(config(true));
+  int early = 0;
+  for (int i = 0; i < 2000; i++) {
+    std::atomic<bool> done{false};
+    const auto id = queue.add_function([&]() { done = true; });
+    while (queue.is_function_queued(id)) {
+    }
+    early += !done;
+    // (it refers to `done`, which is about to go)
+    while (!done) {
+    }
+  }
+  CHECK(early == 0);
+}

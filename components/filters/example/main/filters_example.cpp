@@ -27,7 +27,9 @@ extern "C" void app_main(void) {
     static constexpr float normalized_cutoff_frequency =
         2.0f * filter_cutoff_freq_hz / sample_freq_hz;
     espp::LowpassFilter lpf({
-        .normalized_cutoff_frequency = normalized_cutoff_frequency,
+        // this one takes the cutoff as a part of the sample frequency, and the
+        // others as a part of half of it
+        .normalized_cutoff_frequency = filter_cutoff_freq_hz / sample_freq_hz,
         .q_factor = 1.0f,
     });
     espp::SimpleLowpassFilter slpf({

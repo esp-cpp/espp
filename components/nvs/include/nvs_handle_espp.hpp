@@ -8,7 +8,6 @@
 #include <vector>
 
 #include <nvs.h>
-#include <nvs.hpp>
 #include <nvs_flash.h>
 #include <nvs_handle.hpp>
 
@@ -228,8 +227,13 @@ public:
     std::size_t len = 0;
     err = handle_->get_item_size(nvs::ItemType::SZ, key, len);
     if (err != ESP_OK) {
-      logger_.error("Error {} reading!", esp_err_to_name(err));
-      ec = make_error_code(NvsErrc::Read_NVS_Failed);
+      if (err == ESP_ERR_NVS_NOT_FOUND) {
+        ec = make_error_code(NvsErrc::Key_Not_Found);
+        logger_.error("The value is not initialized in NVS, key = '{}'", key);
+      } else {
+        ec = make_error_code(NvsErrc::Read_NVS_Failed);
+        logger_.error("Error {} reading!", esp_err_to_name(err));
+      }
       return;
     }
     value.resize(len);

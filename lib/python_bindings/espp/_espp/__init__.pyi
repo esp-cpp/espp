@@ -3273,26 +3273,11 @@ class RangeMapper_int:
      *        [center-deadband, center+deadband] to be the configured
      *        output_center (default 0).
      *
-     *        The RangeMapper can be optionally configured to invert the input,
-     *        so that it will compute the input w.r.t. the configured min/max of
-     *        the input range when mapping to the output range - this will mean
-     *        that a values within the ranges [minimum, minimum+deadband] and
-     *        [maximum-deadband, maximum] will all map to the output_center and
-     *        the input center will map to both output_max and output_min
-     *        depending on the sign of the input.
-     *
-     * @tparam T Numeric type to use for the input and output values.
-     *
-     * @note When inverting the input range, you are introducing a discontinuity
-     *       between the input distribution and the output distribution at the
-     *       input center. Noise around the input's center value will create
-     *       oscillations in the output which will jump between output maximum
-     *       and output minimum. Therefore it is advised to use \\p invert_input
-     *       sparignly, and to set the values robustly.
-     *
      *        The RangeMapper can be optionally configured to invert the output,
      *        so that after converting from the input range to the output range,
      *        it will flip the sign on the output.
+     *
+     * @tparam T Numeric type to use for the input and output values.
      *
      * \\section range_mapper_ex1 Example
      * \\snippet math_example.cpp range_mapper example
@@ -3478,26 +3463,11 @@ class RangeMapper_float:
      *        [center-deadband, center+deadband] to be the configured
      *        output_center (default 0).
      *
-     *        The RangeMapper can be optionally configured to invert the input,
-     *        so that it will compute the input w.r.t. the configured min/max of
-     *        the input range when mapping to the output range - this will mean
-     *        that a values within the ranges [minimum, minimum+deadband] and
-     *        [maximum-deadband, maximum] will all map to the output_center and
-     *        the input center will map to both output_max and output_min
-     *        depending on the sign of the input.
-     *
-     * @tparam T Numeric type to use for the input and output values.
-     *
-     * @note When inverting the input range, you are introducing a discontinuity
-     *       between the input distribution and the output distribution at the
-     *       input center. Noise around the input's center value will create
-     *       oscillations in the output which will jump between output maximum
-     *       and output minimum. Therefore it is advised to use \\p invert_input
-     *       sparignly, and to set the values robustly.
-     *
      *        The RangeMapper can be optionally configured to invert the output,
      *        so that after converting from the input range to the output range,
      *        it will flip the sign on the output.
+     *
+     * @tparam T Numeric type to use for the input and output values.
      *
      * \\section range_mapper_ex1 Example
      * \\snippet math_example.cpp range_mapper example
@@ -9157,7 +9127,7 @@ class LowpassFilter:
         @property
         def normalized_cutoff_frequency(self) -> float:
             """
-            *< Filter cutoff frequency in the range [0.0, 0.5] (normalizd to sample frequency, = 2 * f_cutoff / f_sample).
+            *< Filter cutoff frequency in the range [0.0, 0.5] (normalized to sample frequency, = f_cutoff / f_sample).
             """
         @normalized_cutoff_frequency.setter
         def normalized_cutoff_frequency(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:

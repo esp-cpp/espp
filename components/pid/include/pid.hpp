@@ -124,6 +124,7 @@ public:
     const float t = dt > 0 ? dt : 0;
     std::lock_guard<std::recursive_mutex> lk(mutex_);
     error_ = error;
+    const float previous_integrator = integrator_;
     float integrand = config_.ki * error_ * t;
     integrator_ =
         std::clamp(integrator_ + integrand, config_.integrator_min, config_.integrator_max);
@@ -135,7 +136,7 @@ public:
     previous_error_.store(error_);
     // ensure we don't continue growing integrator (windup) if the output is saturated
     if (output >= config_.output_max || output <= config_.output_min) {
-      integrator_ = integrator_ - integrand;
+      integrator_ = previous_integrator;
     }
     // clamp the output and return it
     return std::clamp(output, config_.output_min, config_.output_max);

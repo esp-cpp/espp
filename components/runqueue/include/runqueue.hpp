@@ -15,6 +15,8 @@ namespace espp {
 /// The functions can be added to the queue with a priority. The functions are
 /// executed in the order of their priority, but the currently executing
 /// function will run to completion before the next function is executed.
+/// Functions of the same priority are executed in the order in which they were
+/// added.
 ///
 /// The RunQueue is implemented as a Task that runs the functions in the queue.
 /// The Task will run the highest priority function in the queue (if any) and
@@ -202,7 +204,7 @@ protected:
   std::unique_ptr<espp::Task> runner_;
   std::atomic<Id> id_counter_{INVALID_ID};
   std::atomic<Id> running_id_{INVALID_ID};
-  std::mutex queue_mutex_;
+  mutable std::mutex queue_mutex_;
   std::condition_variable queue_cv_;
   bool queue_notified_ = false;
   std::multiset<PriorityFunction> priority_function_queue_;

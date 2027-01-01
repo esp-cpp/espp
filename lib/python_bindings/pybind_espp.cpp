@@ -2208,21 +2208,10 @@ void py_init_module_espp(py::module &m) {
       "maximum] range into a centered output range (default [-1,1]). If\n *        provided a "
       "non-zero deadband, it will convert all values within\n *        [center-deadband, "
       "center+deadband] to be the configured\n *        output_center (default 0).\n *\n *        "
-      "The RangeMapper can be optionally configured to invert the input,\n *        so that it "
-      "will compute the input w.r.t. the configured min/max of\n *        the input range when "
-      "mapping to the output range - this will mean\n *        that a values within the ranges "
-      "[minimum, minimum+deadband] and\n *        [maximum-deadband, maximum] will all map to the "
-      "output_center and\n *        the input center will map to both output_max and output_min\n "
-      "*        depending on the sign of the input.\n *\n * @tparam T Numeric type to use for the "
-      "input and output values.\n *\n * @note When inverting the input range, you are introducing "
-      "a discontinuity\n *       between the input distribution and the output distribution at "
-      "the\n *       input center. Noise around the input's center value will create\n *       "
-      "oscillations in the output which will jump between output maximum\n *       and output "
-      "minimum. Therefore it is advised to use \\p invert_input\n *       sparignly, and to set "
-      "the values robustly.\n *\n *        The RangeMapper can be optionally configured to invert "
-      "the output,\n *        so that after converting from the input range to the output range,\n "
-      "*        it will flip the sign on the output.\n *\n * \\section range_mapper_ex1 Example\n "
-      "* \\snippet math_example.cpp range_mapper example\n");
+      "The RangeMapper can be optionally configured to invert the output,\n *        so that after "
+      "converting from the input range to the output range,\n *        it will flip the sign on "
+      "the output.\n *\n * @tparam T Numeric type to use for the input and output values.\n *\n * "
+      "\\section range_mapper_ex1 Example\n * \\snippet math_example.cpp range_mapper example\n");
 
   { // inner classes & enums of RangeMapper_int
     auto pyClassRangeMapper_ClassConfig =
@@ -2329,21 +2318,10 @@ void py_init_module_espp(py::module &m) {
       "maximum] range into a centered output range (default [-1,1]). If\n *        provided a "
       "non-zero deadband, it will convert all values within\n *        [center-deadband, "
       "center+deadband] to be the configured\n *        output_center (default 0).\n *\n *        "
-      "The RangeMapper can be optionally configured to invert the input,\n *        so that it "
-      "will compute the input w.r.t. the configured min/max of\n *        the input range when "
-      "mapping to the output range - this will mean\n *        that a values within the ranges "
-      "[minimum, minimum+deadband] and\n *        [maximum-deadband, maximum] will all map to the "
-      "output_center and\n *        the input center will map to both output_max and output_min\n "
-      "*        depending on the sign of the input.\n *\n * @tparam T Numeric type to use for the "
-      "input and output values.\n *\n * @note When inverting the input range, you are introducing "
-      "a discontinuity\n *       between the input distribution and the output distribution at "
-      "the\n *       input center. Noise around the input's center value will create\n *       "
-      "oscillations in the output which will jump between output maximum\n *       and output "
-      "minimum. Therefore it is advised to use \\p invert_input\n *       sparignly, and to set "
-      "the values robustly.\n *\n *        The RangeMapper can be optionally configured to invert "
-      "the output,\n *        so that after converting from the input range to the output range,\n "
-      "*        it will flip the sign on the output.\n *\n * \\section range_mapper_ex1 Example\n "
-      "* \\snippet math_example.cpp range_mapper example\n");
+      "The RangeMapper can be optionally configured to invert the output,\n *        so that after "
+      "converting from the input range to the output range,\n *        it will flip the sign on "
+      "the output.\n *\n * @tparam T Numeric type to use for the input and output values.\n *\n * "
+      "\\section range_mapper_ex1 Example\n * \\snippet math_example.cpp range_mapper example\n");
 
   { // inner classes & enums of RangeMapper_float
     auto pyClassRangeMapper_ClassConfig =
@@ -5703,8 +5681,8 @@ void py_init_module_espp(py::module &m) {
                  py::arg("normalized_cutoff_frequency") = float(), py::arg("q_factor") = float())
             .def_readwrite("normalized_cutoff_frequency",
                            &espp::LowpassFilter::Config::normalized_cutoff_frequency,
-                           "*< Filter cutoff frequency in the range [0.0, 0.5] (normalizd to "
-                           "sample frequency, = 2 * f_cutoff / f_sample).")
+                           "*< Filter cutoff frequency in the range [0.0, 0.5] (normalized to "
+                           "sample frequency, = f_cutoff / f_sample).")
             .def_readwrite(
                 "q_factor", &espp::LowpassFilter::Config::q_factor,
                 "*< Quality (Q) factor of the filter. The higher the Q the better the filter.");

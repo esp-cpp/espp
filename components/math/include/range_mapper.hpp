@@ -11,26 +11,11 @@ namespace espp {
  *        [center-deadband, center+deadband] to be the configured
  *        output_center (default 0).
  *
- *        The RangeMapper can be optionally configured to invert the input,
- *        so that it will compute the input w.r.t. the configured min/max of
- *        the input range when mapping to the output range - this will mean
- *        that a values within the ranges [minimum, minimum+deadband] and
- *        [maximum-deadband, maximum] will all map to the output_center and
- *        the input center will map to both output_max and output_min
- *        depending on the sign of the input.
- *
- * @tparam T Numeric type to use for the input and output values.
- *
- * @note When inverting the input range, you are introducing a discontinuity
- *       between the input distribution and the output distribution at the
- *       input center. Noise around the input's center value will create
- *       oscillations in the output which will jump between output maximum
- *       and output minimum. Therefore it is advised to use \p invert_input
- *       sparignly, and to set the values robustly.
- *
  *        The RangeMapper can be optionally configured to invert the output,
  *        so that after converting from the input range to the output range,
  *        it will flip the sign on the output.
+ *
+ * @tparam T Numeric type to use for the input and output values.
  *
  * \section range_mapper_ex1 Example
  * \snippet math_example.cpp range_mapper example
@@ -78,6 +63,9 @@ public:
    *       will be ignored.
    */
   void configure(const Config &config) {
+    if (config.output_range == 0) {
+      return;
+    }
     center_ = config.center;
     center_deadband_ = std::abs(config.center_deadband);
     minimum_ = config.minimum;
@@ -87,14 +75,7 @@ public:
     output_range_ = std::abs(config.output_range);
     output_min_ = output_center_ - output_range_;
     output_max_ = output_center_ + output_range_;
-    // positive range is the range from the (center + center_deadband) to (max - range_deadband)
-    pos_range_ = output_range_
-                     ? (maximum_ - range_deadband_ - (center_ + center_deadband_)) / output_range_
-                     : 0;
-    // negative range is the range from the (center - center_deadband) to (min + range_deadband)
-    neg_range_ = output_range_
-                     ? (center_ - center_deadband_ - (minimum_ + range_deadband_)) / output_range_
-                     : 0;
+    update_ranges();
     invert_output_ = config.invert_output;
   }
 
@@ -172,7 +153,10 @@ public:
    * @note The deadband is applied around the center value of the input
    *       distribution.
    */
-  void set_center_deadband(T deadband) { center_deadband_ = std::abs(deadband); }
+  void set_center_deadband(T deadband) {
+    center_deadband_ = std::abs(deadband);
+    update_ranges();
+  }
 
   /**
    * @brief Set the deadband around the min/max of the input distribution.
@@ -182,7 +166,10 @@ public:
    * @note The deadband is applied around the min/max values of the input
    *       distribution.
    */
-  void set_range_deadband(T deadband) { range_deadband_ = std::abs(deadband); }
+  void set_range_deadband(T deadband) {
+    range_deadband_ = std::abs(deadband);
+    update_ranges();
+  }
 
   /**
    * @brief Map a value \p v from the input distribution into the configured
@@ -261,6 +248,18 @@ public:
   }
 
 protected:
+  // How much of the input is one of the output. To be called when the input, its
+  // deadbands or the output range have changed.
+  void update_ranges() {
+    if (output_range_ == 0) {
+      return;
+    }
+    // positive range is the range from the (center + center_deadband) to (max - range_deadband)
+    pos_range_ = (maximum_ - range_deadband_ - (center_ + center_deadband_)) / output_range_;
+    // negative range is the range from the (center - center_deadband) to (min + range_deadband)
+    neg_range_ = (center_ - center_deadband_ - (minimum_ + range_deadband_)) / output_range_;
+  }
+
   T center_{0};
   T center_deadband_{0};
   T minimum_{0};

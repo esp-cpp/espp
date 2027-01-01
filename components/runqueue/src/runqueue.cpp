@@ -16,12 +16,20 @@ RunQueue::RunQueue(const RunQueue::Config &config)
 
 RunQueue::~RunQueue() { stop(); }
 
-std::size_t RunQueue::queue_size() const { return priority_function_queue_.size(); }
+std::size_t RunQueue::queue_size() const {
+  std::unique_lock lock(queue_mutex_);
+  return priority_function_queue_.size();
+}
 
 bool RunQueue::is_running() const { return runner_->is_running(); }
 
 void RunQueue::start() {
   logger_.debug("Starting run queue");
+  if (!runner_->is_running()) {
+    // an earlier stop() told the runner to exit, which it must not do again
+    std::unique_lock lock(queue_mutex_);
+    queue_notified_ = false;
+  }
   runner_->start();
 }
 
@@ -45,7 +53,11 @@ RunQueue::Id RunQueue::add_function(const Function &function, Priority priority)
     id = ++id_counter_;
   }
   std::unique_lock lock(queue_mutex_);
-  priority_function_queue_.insert({priority, id, function});
+  // the runner takes functions from the end, so a new one goes before those of the
+  // same priority: they run in the order in which they were added
+  PriorityFunction priority_function{priority, id, function};
+  priority_function_queue_.insert(priority_function_queue_.lower_bound(priority_function),
+                                  std::move(priority_function));
   // notify the queue so that the runner wakes up and runs the function
   queue_cv_.notify_all();
   return id;
@@ -57,6 +69,7 @@ bool RunQueue::remove_function(RunQueue::Id id) {
     logger_.debug("Cannot remove function with id: {}, it is invalid", id);
     return false;
   }
+  std::unique_lock lock(queue_mutex_);
   // return false if the function is the one currently running, as we cannot
   // remove the running function
   if (id == running_id_) {
@@ -64,7 +77,6 @@ bool RunQueue::remove_function(RunQueue::Id id) {
     return false;
   }
   logger_.debug("Removing function from queue with id: {}", id);
-  std::unique_lock lock(queue_mutex_);
   auto it = std::find_if(priority_function_queue_.begin(), priority_function_queue_.end(),
                          [&](const auto &pf) { return pf.id == id; });
   if (it != priority_function_queue_.end()) {
@@ -80,12 +92,14 @@ bool RunQueue::is_function_queued(RunQueue::Id id) {
   if (id == INVALID_ID) {
     return false;
   }
+  // the runner moves a function from the queue to running_id_ under this lock, so
+  // it is always in one of them until it is done
+  std::unique_lock lock(queue_mutex_);
   // return true if the function is the one currently running
   if (id == running_id_) {
     return true;
   }
   // otherwise, check if the function is in the queue
-  std::unique_lock lock(queue_mutex_);
   auto it = std::find_if(priority_function_queue_.begin(), priority_function_queue_.end(),
                          [&](const auto &pf) { return pf.id == id; });
   // return whether or not the function was found
@@ -137,10 +151,9 @@ bool RunQueue::manage_queue() {
     highest_priority_function = *top;
     // remove the function from the queue
     priority_function_queue_.erase(std::next(top).base());
+    // set the running id
+    running_id_ = highest_priority_function.id;
   }
-
-  // set the running id
-  running_id_ = highest_priority_function.id;
 
   logger_.debug("Running function with priority: {}", highest_priority_function.priority);
   // run the function
@@ -154,7 +167,7 @@ bool RunQueue::manage_queue() {
   return !priority_function_queue_.empty();
 }
 
-bool RunQueue::task_fn(std::mutex &m, std::condition_variable &cv, bool &task_notified) {
+bool RunQueue::task_fn(std::mutex &m, std::condition_variable &, bool &task_notified) {
   // run manage queue, and if it returns false, then wait for the queue cv to be
   // notified
   if (!manage_queue()) {
