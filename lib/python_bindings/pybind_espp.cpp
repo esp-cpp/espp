@@ -2932,11 +2932,14 @@ void py_init_module_espp(py::module &m) {
                            "*< Stack Size (B) allocated to the task.")
             .def_readwrite(
                 "priority", &espp::Task::BaseConfig::priority,
-                "*< Priority of the task; 0 is the lowest, and espp uses the FreeRTOS convention "
-                "that ~25 is the highest useful \"real-time\" priority. Platform semantics: on ESP "
-                "this is the FreeRTOS task priority (clamped to configMAX_PRIORITIES - 1) and is "
-                "always applied. On host platforms (Linux / macOS / Windows) the priority is "
-                "stored but only applied to the OS thread when host_realtime is set - see below.")
+                "*< Priority of the task; 1 is the lowest that it can start with, and espp uses "
+                "the FreeRTOS convention that ~25 is the highest useful \"real-time\" priority. "
+                "Platform semantics: on ESP this is the FreeRTOS task priority (clamped to "
+                "configMAX_PRIORITIES - 1) and is always applied, except for 0 (the default): then "
+                "the task starts with the default priority of ESP-IDF's pthreads, "
+                "CONFIG_PTHREAD_TASK_PRIO_DEFAULT, which is 5 if it was not changed in menuconfig. "
+                "On host platforms (Linux / macOS / Windows) the priority is stored but only "
+                "applied to the OS thread when host_realtime is set - see below.")
             .def_readwrite("core_id", &espp::Task::BaseConfig::core_id,
                            "*< Core ID of the task, -1 means it is not pinned to any core.")
             .def_readwrite(
@@ -3016,18 +3019,19 @@ void py_init_module_espp(py::module &m) {
            "default\n   *          scheduling for priority 0) on Linux/macOS, and via\n   *        "
            "  SetThreadPriority() on Windows. See BaseConfig::priority for the\n   *          "
            "per-platform semantics (including the unprivileged-Linux graceful\n   *          "
-           "fallback).\n   * @param priority New priority (0 is lowest; see BaseConfig::priority). "
-           "It is\n   *          clamped to [0, configMAX_PRIORITIES - 1] on ESP.\n   * @return "
-           "True if the change was applied to the currently-running task; False\n   *          if "
-           "the task is not running (the new value still takes effect the\n   *          next time "
-           "the task is started) or the platform / privileges did\n   *          not allow "
-           "changing the live task's scheduling.\n")
+           "fallback).\n   * @param priority New priority (see BaseConfig::priority). It is "
+           "clamped to\n   *          [0, configMAX_PRIORITIES - 1] on ESP. A running task gets it "
+           "as it\n   *          is: 0 is the lowest priority there, and not the default.\n   * "
+           "@return True if the change was applied to the currently-running task; False\n   *      "
+           "    if the task is not running (the new value still takes effect the\n   *          "
+           "next time the task is started) or the platform / privileges did\n   *          not "
+           "allow changing the live task's scheduling.\n")
       .def("get_configured_priority", &espp::Task::get_configured_priority,
            "*\n   * @brief Get the priority stored in the task's configuration.\n   * @details "
            "This is the value set at construction or via set_priority(); it\n   *          is the "
            "priority the task will be started with (and, if the task\n   *          is running, "
-           "the priority that was last requested for it).\n   * @return The configured priority (0 "
-           "is lowest; see BaseConfig::priority).\n")
+           "the priority that was last requested for it).\n   * @return The configured priority "
+           "(see BaseConfig::priority).\n")
       .def(
           "set_core_id", &espp::Task::set_core_id, py::arg("core_id"),
           "*\n   * @brief Set the core affinity (core ID) of the task.\n   * @details The new core "
@@ -3719,8 +3723,9 @@ void py_init_module_espp(py::module &m) {
                            "/< If True, the timer will start automatically when constructed.")
             .def_readwrite("stack_size_bytes", &espp::Timer::Config::stack_size_bytes,
                            "/< The stack size of the task that runs the timer.")
-            .def_readwrite("priority", &espp::Timer::Config::priority,
-                           "/< Priority of the timer, 0 is lowest priority on ESP / FreeRTOS.")
+            .def_readwrite(
+                "priority", &espp::Timer::Config::priority,
+                "/< Priority of the timer, see Task::BaseConfig::priority for what 0 is.")
             .def_readwrite("core_id", &espp::Timer::Config::core_id,
                            "/< Core ID of the timer, -1 means it is not pinned to any core.")
             .def_readwrite("log_level", &espp::Timer::Config::log_level,

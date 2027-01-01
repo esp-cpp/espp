@@ -80,7 +80,7 @@ public:
     espp::Timer::callback_fn callback; ///< The callback function to call when the timer expires.
     bool auto_start{true}; ///< If true, the timer will start automatically when constructed.
     size_t stack_size_bytes{4096}; ///< The stack size of the task that runs the timer.
-    size_t priority{0}; ///< Priority of the timer, 0 is lowest priority on ESP / FreeRTOS.
+    size_t priority{0}; ///< Priority of the timer, see Task::BaseConfig::priority for what 0 is.
     int core_id{-1};    ///< Core ID of the timer, -1 means it is not pinned to any core.
     espp::Logger::Verbosity log_level =
         espp::Logger::Verbosity::WARN; ///< The log level for the timer.
