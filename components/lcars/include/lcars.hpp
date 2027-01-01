@@ -312,7 +312,9 @@ private:
   }
 
   const render2d::Font &band_font(int height) const {
-    return config_.font.height <= height ? config_.font : render2d::kSmallFont;
+    return config_.font.height <= height ? config_.font
+           : kPanelFont.height <= height ? kPanelFont
+                                         : render2d::kSmallFont;
   }
 
   // Font::letter substitutes the first glyph for missing characters. A substitution
@@ -339,9 +341,11 @@ private:
     const auto &font = band_font(height);
     // Leave space for the title even on the smallest display with a wide status tag.
     const auto tag_text = state.tag.empty() ? Fit{} : fit(font, state.tag, 40);
-    const int tag = state.tag.empty()     ? 0
-                    : font.glyphs.empty() ? 35
-                                          : std::max(35, tag_text.width + 11);
+    int tag = state.tag.empty() ? 0 : font.glyphs.empty() ? 35 : std::max(35, tag_text.width + 11);
+    // Keep room for a five-letter title such as POWER on the 192-pixel panel.
+    constexpr int title_space = 44 + 8 + 5 * render2d::kSmallFont.width;
+    if (tag > 35 && area.title.width - tag < title_space && &smaller(font, state.tag, 24) != &font)
+      tag = 35;
     const int end = area.title.width - tag;
     const int available = end - 44;
     const auto title = fit(font, page.title, available);
@@ -469,6 +473,24 @@ private:
     canvas.clipped(area).text(x, y, text, color, 1, font, 0);
   }
 
+  // Prefer a whole line in a smaller font to a part of it, if that font has its letters.
+  static const render2d::Font &smaller(const render2d::Font &face, std::string_view line,
+                                       int width) {
+    if (face.glyphs.empty())
+      return render2d::kSmallFont;
+    // Only inspect as much as could fit, plus one byte to detect overflow.
+    const auto limit = static_cast<size_t>(width / render2d::kSmallFont.width);
+    line = line.substr(0, limit + 1);
+    line = line.substr(0, line.find('\n'));
+    if (line.size() > limit ||
+        !std::all_of(line.begin(), line.end(), [](char c) { return c >= ' ' && c <= '~'; }))
+      return face;
+    return face.height >= kPanelFont.height &&
+                   line.size() <= static_cast<size_t>(width / kPanelFont.width)
+               ? kPanelFont
+               : render2d::kSmallFont;
+  }
+
   // Reuse header measurements when the entire title or tag fits with its margins.
   // Only the left-aligned status line has a rule below the text.
   void label(const render2d::Canvas auto &canvas, const render2d::Rect &area, std::string_view text,
@@ -480,10 +502,12 @@ private:
       return;
     const bool center = bottom == 0;
     const auto &face = band_font(area.height - bottom);
-    const auto &font = face.glyphs.empty() && text.size() > static_cast<size_t>(width / face.width)
-                           ? render2d::kSmallFont
-                           : face;
     if (measured.bytes != text.size() || measured.width > width)
+      measured = fit(face, text, width);
+    // Only a width limit calls for a different face. A newline always ends the label.
+    const bool overflow = measured.bytes < text.size() && text[measured.bytes] != '\n';
+    const auto &font = overflow ? smaller(face, text, width) : face;
+    if (&font != &face)
       measured = fit(font, text, width);
     if (measured.bytes == text.size()) {
       const int x = center ? area.x + area.width / 2 - measured.width / 2 : area.x + 4;

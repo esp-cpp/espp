@@ -68,9 +68,9 @@ until rendering finishes. In Python, pass `font=render2d.font16` to
 `lcars.Display`. The bindings keep the data alive.
 
 Proportional labels can contain UTF-8 such as `23 °C` when the font has those
-glyphs. Text that exceeds the available width ends in `..` at a character
-boundary. A font taller than the band, or fixed-width text too long for it,
-falls back to the small ASCII font. Font choice leaves the body and touch
+glyphs. A label that is too long is shown whole in the default lettering or in the
+small ASCII font if it fits there. Otherwise it ends in `..` at a character boundary.
+A font taller than the band falls back to these as well. Font choice leaves the body and touch
 targets in the same places. Include `.`, `<` and `>` in a custom font. Missing
 navigation arrows and truncation dots use built-in glyphs. Each label is a
 single line. A newline shortens it at that point.

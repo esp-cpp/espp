@@ -13,8 +13,10 @@ Set the display's ``Config::font`` to a :doc:`render2d` font to change the title
 badges, status and controls without moving touch targets. For example, include
 ``render2d_fonts.hpp`` and set ``.font = espp::render2d::kFont16`` to use
 proportional UTF-8 labels. Keep the underlying data alive through rendering.
-A 16-pixel face fits every band. Taller faces fall back to the small ASCII
-font where needed. The page numbers always use the small font. To create a
+A 16-pixel face fits every band. Taller faces fall back to the default
+lettering, then the small ASCII font. For a long proportional label the frame
+prefers a complete ASCII line in a smaller face to a shortened reading.
+Only the first line determines the font. The page numbers always use the small font. To create a
 proportional font from render2d strokes, run this from the repository root.
 
 .. code-block:: console

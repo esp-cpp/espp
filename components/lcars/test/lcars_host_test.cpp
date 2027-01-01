@@ -169,12 +169,44 @@ TEST_CASE("a proportional face changes labels without moving the controls") {
     state.message = "23  C";
     CHECK(pixels != draw_pixels(custom, state, smooth));
     Screen tall({.pages = kPages, .font = kDigits48});
-    Screen small({.pages = kPages, .font = kSmallFont});
-    CHECK(draw_pixels(tall, state, smooth) == draw_pixels(small, state, smooth));
+    CHECK(draw_pixels(tall, state, smooth) == draw_pixels(standard, state, smooth));
   }
   for (int x = 0; x < 240; ++x)
     CHECK(custom.hit_test(x, 205) == standard.hit_test(x, 205));
   CHECK(custom.tap(175, 205) == Action::Save);
+}
+
+TEST_CASE("a label that is too long is shown whole in a smaller font if that has its letters") {
+  const Screen standard({.pages = kPages}), custom({.pages = kPages, .font = kFont16});
+  // Only the message differs, as nothing else of the footer has letters but for the arrows.
+  const auto footer = [&](const Screen &screen, std::string_view message, bool smooth) {
+    const Status state{.message = message, .action = Visibility::Hidden};
+    auto pixels = draw_pixels(screen, state, smooth);
+    const auto area = screen.layout(state).message;
+    for (int y = 0; y < 240; ++y)
+      std::fill_n(pixels.begin() + y * 240, y < area.y ? 240 : area.x, uint16_t{0});
+    return pixels;
+  };
+  for (bool smooth : {false, true}) {
+    // 20 letters fit in the panel font, and 28 in the small one. Both are as with the default font.
+    for (const char *message : {"WARNING: MMMM 87 % M", "WARNING: MMMM 87 % MMMMMMMM"})
+      CHECK(footer(custom, message, smooth) == footer(standard, message, smooth));
+    // What comes after a line break changes nothing.
+    for (const auto *screen : {&standard, &custom})
+      CHECK(footer(*screen, "A\nBBBBBB", smooth) ==
+            footer(*screen, "A\n" + std::string(100, 'B'), smooth));
+  }
+}
+
+TEST_CASE("a narrow header keeps both POWER and HOLD") {
+  const Screen::Page pages[] = {{Page::Sensor, "POWER"}};
+  const Screen panel({.width = 192, .pages = pages});
+  const Screen custom({.width = 192, .pages = pages, .font = kFont16});
+  for (bool smooth : {false, true}) {
+    const auto expected = draw_pixels(panel, {.tag = "HOLD"}, smooth);
+    const auto actual = draw_pixels(custom, {.tag = "HOLD"}, smooth);
+    CHECK(std::equal(actual.begin(), actual.begin() + 18 * 192, expected.begin()));
+  }
 }
 
 TEST_CASE("truncation reserves both dots and keeps whole UTF-8 letters") {
