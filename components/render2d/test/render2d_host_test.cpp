@@ -1198,6 +1198,29 @@ TEST_CASE("each thing that is changed counts") {
   };
   render2d::Font other_font = render2d::kSmallFont;
   other_font.first = '!';
+  // the same letters with everything that a font can say, one after the other
+  const std::vector<uint8_t> dots(64, 0xe4);
+  const std::vector<render2d::Glyph> glyphs(100, {.advance = 9, .width = 8, .height = 8}),
+      other_glyphs(glyphs.begin(), glyphs.end());
+  const std::vector<char16_t> codes{0x100, 0x101}, other_codes(codes.begin(), codes.end());
+  const render2d::Font own{.lines = dots, .height = 9, .bits = 2, .glyphs = glyphs, .more = codes};
+  const std::vector<render2d::Font> fonts{
+      own,
+      with(own, [](auto &v) { v.bits = 1; }),
+      with(own, [](auto &v) { v.height = 10; }),
+      with(own, [&](auto &v) { v.lines = v.lines.first(63); }),
+      with(own, [&](auto &v) { v.lines = v.lines.subspan(1); }),
+      with(own, [&](auto &v) { v.glyphs = other_glyphs; }),
+      with(own, [&](auto &v) { v.glyphs = v.glyphs.first(99); }),
+      with(own, [&](auto &v) { v.more = other_codes; }),
+      with(own, [&](auto &v) { v.more = v.more.first(1); })};
+  std::vector<Draw> with_fonts;
+  std::transform(fonts.begin(), fonts.end(), std::back_inserter(with_fonts),
+                 [](const render2d::Font &font) -> Draw {
+                   return [&font](Renderer &renderer) {
+                     renderer.draw_text("ab", Vector(10, 10), {.color = 0x1234}, 1, font);
+                   };
+                 });
   const render2d::Paint paint{.color = 0x1234, .opacity = 0.5f};
   const Box2<float> box{.half = Vector(5, 5), .radius = 2};
   const std::vector<std::vector<Draw>> alternatives{
@@ -1257,7 +1280,8 @@ TEST_CASE("each thing that is changed counts") {
        text("ab", Vector(10, 10), {.color = 1, .opacity = 0.5f}, 1, &render2d::kSmallFont),
        text("ab", Vector(10, 10), {.color = 0x1234, .opacity = 0.7f}, 1, &render2d::kSmallFont),
        text("ab", Vector(10, 10), paint, 2, &render2d::kSmallFont),
-       text("ab", Vector(10, 10), paint, 1, &other_font)}};
+       text("ab", Vector(10, 10), paint, 1, &other_font)},
+      with_fonts};
   Renderer renderer({.width = 40, .height = 40, .strip_height = 40});
   std::vector<uint16_t> buffer(renderer.strip_pixels());
   for (size_t kind = 0; kind < alternatives.size(); kind++) {

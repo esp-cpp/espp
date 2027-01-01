@@ -73,12 +73,13 @@ public:
   /// @brief Draw text, whose pixels are those of the font.
   /// @param x First column of each line.
   /// @param y First row of the first line.
-  /// @param value Text to draw. Newlines advance by one scaled glyph height.
+  /// @param value Text to draw, in UTF-8 if the font has glyphs. Newlines advance by one scaled
+  ///        glyph height.
   /// @param color RGB565 color.
   /// @param scale Integer magnification, from 1 through 512.
-  /// @param font Bitmap font. Unknown bytes use the first glyph. The text is copied, but the lines
-  /// of
-  ///        the font have to stay where they are until the picture is rendered.
+  /// @param font Bitmap font. Unknown letters use the first glyph. The text is copied, but what the
+  ///        font looks at has to stay where it is until the picture is rendered. If the first or
+  ///        the last letter reaches beyond its place, that part is not drawn: see Glyph.
   /// @param before How many pixels of the text are before `x`, for one that is centered or ends
   ///        there. They are pixels of the picture, whatever the camera, as those of the text are.
   /// @return False for invalid font metrics, missing glyph data or an invalid scale.

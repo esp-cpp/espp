@@ -20,6 +20,8 @@ fit into a microcontroller's internal memory.
 * `Image`, `TileMap` and `Font` are what is drawn. They can stay in flash. An `Image` with a
   `Palette` takes a half or a quarter of the memory, and each of its colors can be more or
   less transparent.
+* ``render2d_fonts.hpp`` has larger fonts with smooth edges, and ``python/make_font.py`` makes
+  one of any size, with smooth or with hard edges. The small font needs neither.
 * `Frame` is where a thing is. It is the one that :doc:`collision <../math/collision>`
   uses, and its shapes are drawn as they are, so what is seen is what collides.
 
@@ -93,10 +95,21 @@ API Reference
 .. doxygenstruct:: espp::render2d::Font
    :members:
 
+.. doxygenstruct:: espp::render2d::Glyph
+   :members:
+
 .. doxygenstruct:: espp::render2d::Camera
    :members:
 
 .. doxygenvariable:: espp::render2d::kSmallFont
+
+.. doxygenvariable:: espp::render2d::kFont16
+
+.. doxygenvariable:: espp::render2d::kFont24
+
+.. doxygenvariable:: espp::render2d::kFont32
+
+.. doxygenvariable:: espp::render2d::kDigits48
 
 .. doxygenfunction:: espp::render2d::frame_at
 

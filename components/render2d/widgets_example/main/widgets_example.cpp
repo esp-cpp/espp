@@ -12,6 +12,7 @@
 #endif
 
 #include "render2d_canvas.hpp"
+#include "render2d_fonts.hpp"
 #include "render2d_widgets.hpp"
 
 namespace {
@@ -22,14 +23,29 @@ constexpr widgets::Theme kTheme{};
 std::array<uint16_t, kWidth * kStripHeight> pixels;
 std::array<float, 160> samples;
 
+/// What the texts are written with.
+struct Fonts {
+  Font label = kSmallFont; ///< Names and readouts.
+  Font title = kSmallFont; ///< The title and the value in the ring.
+  int scale = 2;           ///< Magnification of the title font.
+};
+
 /// Draw everything but the background on either canvas.
-void draw(const Canvas auto &canvas, int charge) {
+void draw(const Canvas auto &canvas, int charge, const Fonts &fonts) {
+  using widgets::Align, widgets::Label;
+  const int title_top = -fonts.title.height * fonts.scale / 2; // from the middle of the text
+  const auto label = [&](int x, int middle, Align align = Align::Left) {
+    return Label{.at = {x, middle - fonts.label.height / 2}, .align = align, .font = fonts.label};
+  };
   widgets::indicator(canvas, {264, 12, 7, 7}, true, kTheme);
   widgets::Panel{.bounds = {6, 30, 116, 140}, .radius = 8}.draw(canvas, 0x10e6);
   //! [widgets example]
   widgets::Ring{.center = {64, 100}, .radius = 34, .width = 6}.draw(canvas, charge / 100.f, kTheme);
-  widgets::Label{.at = {64, 92}, .align = widgets::Align::Center, .scale = 2}.readout(
-      canvas, charge, "%", kTheme.text);
+  Label{.at = {64, 100 + title_top},
+        .align = Align::Center,
+        .scale = fonts.scale,
+        .font = fonts.title}
+      .readout(canvas, charge, "%", kTheme.text);
   //! [widgets example]
   widgets::pill(canvas, {40, 149, 48, 5}, kBlue);
   widgets::Panel{.bounds = {128, 30, 186, 76}, .radius = 8}.draw(canvas, 0x10e6);
@@ -37,16 +53,15 @@ void draw(const Canvas auto &canvas, int charge) {
   widgets::Panel{.bounds = {128, 112, 186, 58}, .radius = 8}.draw(canvas, 0x10e6);
   widgets::Segments{.bounds = {139, 142, 166, 14}, .count = 15, .gap = 2}.draw(
       canvas, .6f, {.accent = kTheme.highlight});
-  widgets::Label{.at = {303, 42}, .align = widgets::Align::Right}.readout(canvas, -42, "DBM",
-                                                                          kTheme.accent);
-  widgets::Label{.at = {303, 123}, .align = widgets::Align::Right}.readout(canvas, 60, "%",
-                                                                           kTheme.highlight);
-  widgets::Label{.at = {10, 8}, .scale = 2}.draw(canvas, "ESPP", kTheme.text);
-  widgets::Label{.at = {69, 12}}.draw(canvas, "WIDGETS  /  01", kGrey);
-  widgets::Label{.at = {277, 12}}.draw(canvas, "LIVE", kTheme.accent);
-  widgets::Label{.at = {18, 42}}.draw(canvas, "CHARGE", kTheme.text);
-  widgets::Label{.at = {139, 42}}.draw(canvas, "SIGNAL", kTheme.text);
-  widgets::Label{.at = {139, 123}}.draw(canvas, "LEVEL", kTheme.text);
+  label(303, 46, Align::Right).readout(canvas, -42, "DBM", kTheme.accent);
+  label(303, 127, Align::Right).readout(canvas, 60, "%", kTheme.highlight);
+  Label{.at = {10, 16 + title_top}, .scale = fonts.scale, .font = fonts.title}.draw(canvas, "ESPP",
+                                                                                    kTheme.text);
+  label(69, 16).draw(canvas, "WIDGETS  /  01", kGrey);
+  label(277, 16).draw(canvas, "LIVE", kTheme.accent);
+  label(18, 46).draw(canvas, "CHARGE", kTheme.text);
+  label(139, 46).draw(canvas, "SIGNAL", kTheme.text);
+  label(139, 127).draw(canvas, "LEVEL", kTheme.text);
 }
 
 /// Draw one picture directly into each strip and pass it to send() before reusing its storage.
@@ -57,7 +72,7 @@ void draw_directly(int charge, auto send) {
       std::fill_n(pixels.data() + (row - y) * kWidth + x, count, color);
     });
     canvas.gradient({0, 0, kWidth, kHeight}, 0x0864, 0x1085);
-    draw(canvas, charge);
+    draw(canvas, charge, {});
     //! [raster example]
     send(y, pixels);
   }
@@ -69,7 +84,7 @@ void draw_smoothly(Renderer &renderer, int charge, auto send) {
   renderer.begin();
   const RendererCanvas canvas(renderer);
   canvas.gradient({0, 0, kWidth, kHeight}, 0x0864, 0x1085);
-  draw(canvas, charge);
+  draw(canvas, charge, {.label = kFont16, .title = kFont24, .scale = 1});
   for (size_t strip = 0; strip < renderer.strips(); ++strip)
     if (renderer.has_changed(strip) && renderer.render(strip, pixels))
       send(renderer.first_line(strip), pixels);
