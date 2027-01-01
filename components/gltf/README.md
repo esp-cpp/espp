@@ -72,6 +72,8 @@ color is in the file. [Such things](../render3d#glass-smoke-and-fire) are drawn 
 nothing. Where its picture is there only in part, as a pane in a frame or a glow is, each color of the texture has an opacity of
 its own. Only a palette can have that, so such a texture has one of 256 colors also with 16 `texture_bits`, and of 16 with 4.
 
+![A car with windows, a lamp, smoke, footprints in the snow, a block of ice and a tree](./pictures/glass.png)
+
 Many files say `BLEND` of what hides what is behind it, and that stays so, as it is right from every side then, and drawn in
 half the time:
 

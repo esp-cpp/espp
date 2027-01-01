@@ -873,6 +873,7 @@ private:
         left = here;
         here = right;
       }
+      soft.whole.rows++;
       count_row(picture, soft, y, 0, static_cast<uint32_t>(width), soft.whole);
     }
     return true;

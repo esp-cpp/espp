@@ -1779,7 +1779,7 @@ TEST_CASE("the shadow of glass is as dark as it is") {
     return Pixel{200, 200, 200, static_cast<uint8_t>(x < 8 ? 40 : 88)};
   });
   const Bytes pane = picture_from(16, 16, [](int x, int) {
-    return Pixel{200, 200, 200, static_cast<uint8_t>(x % 8 < 4 ? 255 : 64)};
+    return Pixel{200, 200, 200, static_cast<uint8_t>(x % 4 < 2 ? 255 : 64)};
   });
   const auto shadows_of = [&](const std::vector<std::string> &opacity) {
     File panes;
@@ -1796,11 +1796,13 @@ TEST_CASE("the shadow of glass is as dark as it is") {
                 ",\"material\":" + to_string(static_cast<int>(i)) + "}";
       materials +=
           comma + R"({"alphaMode":"BLEND","pbrMetallicRoughness":{)" +
-          (opacity[i] == "smoke"        ? R"("baseColorTexture":{"index":0})"
-           : opacity[i] == "pane"       ? R"("baseColorTexture":{"index":1})"
-           : opacity[i] == "many panes" ? R"("baseColorTexture":{"index":1,"extensions":)"
-                                          R"({"KHR_texture_transform":{"scale":[8,8]}}})"
-                                        : "\"baseColorFactor\":[1,1,1," + opacity[i] + "]") +
+          (opacity[i] == "smoke"             ? R"("baseColorTexture":{"index":0})"
+           : opacity[i] == "pane"            ? R"("baseColorTexture":{"index":1})"
+           : opacity[i] == "many panes"      ? R"("baseColorTexture":{"index":1,"extensions":)"
+                                               R"({"KHR_texture_transform":{"scale":[8,8]}}})"
+           : opacity[i] == "very many panes" ? R"("baseColorTexture":{"index":1,"extensions":)"
+                                               R"({"KHR_texture_transform":{"scale":[1e6,1e6]}}})"
+                                             : "\"baseColorFactor\":[1,1,1," + opacity[i] + "]") +
           "}}";
     }
     Model of_panes;
@@ -1828,6 +1830,7 @@ TEST_CASE("the shadow of glass is as dark as it is") {
   // (a half is solid, and the other one as the smoke: 24, but only some places are looked at)
   CHECK(std::abs(shadows_of({"pane"}) - 24) <= 3);
   CHECK(std::abs(shadows_of({"many panes"}) - 24) <= 3);
+  CHECK(std::abs(shadows_of({"very many panes"}) - 24) <= 3); // (as if it were all of the texture)
 
   // a large triangle counts for more than a small one: most of this is as faint as the smoke
   File two;
