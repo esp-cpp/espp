@@ -320,10 +320,7 @@ py::bytes picture_of(Renderer &r, int wanted_threads) {
   return bytes;
 }
 
-void bind_render3d(py::module &m) {
-  m.def("rgb565", &render3d::rgb565, py::arg("red"), py::arg("green"), py::arg("blue"),
-        "A color as displays take it: 5 bits of red, 6 of green and 5 of blue. Each is 0 to 255.");
-
+void bind_blend(py::module &m) {
   using render3d::Blend;
   py::enum_<Blend>(m, "Blend", "How a thing goes over what is behind it.")
       .value("Cover", Blend::Cover, "It hides it")
@@ -333,6 +330,12 @@ void bind_render3d(py::module &m) {
           "each color can be more or less opaque as well")
       .value("Add", Blend::Add,
              "Its color is added to it, so that it gets brighter: for fire, a beam or a glow");
+}
+
+void bind_render3d(py::module &m) {
+  using render3d::Blend;
+  m.def("rgb565", &render3d::rgb565, py::arg("red"), py::arg("green"), py::arg("blue"),
+        "A color as displays take it: 5 bits of red, 6 of green and 5 of blue. Each is 0 to 255.");
 
   using render3d::Lamp;
   py::class_<Lamp>(m, "Lamp",
@@ -869,6 +872,12 @@ void bind_gltf(py::module &m) {
       .def_property_readonly(
           "two_sided", [](const gltf::Part &p) { return p.material.two_sided; },
           "Whether it is seen from behind as well")
+      .def_property_readonly(
+          "blend", [](const gltf::Part &p) { return p.material.blend; },
+          "Whether it can be seen through: then it is Blend.Mix")
+      .def_property_readonly(
+          "opacity", [](const gltf::Part &p) { return p.material.opacity; },
+          "How much of its color there is then, 0 to 1. Each color of its texture may have less")
       .def("__repr__", [](const gltf::Part &p) {
         return py::str("<gltf.Part: {!r}, {} triangles>")
             .format(name_of(p), p.mesh.triangles.size() / 3);
@@ -1040,10 +1049,11 @@ void bind_png(py::module &m) {
 void py_init_render3d(py::module &m) {
   py::module png_module = m.def_submodule("png", "Reads PNG pictures.");
   bind_png(png_module);
-  // (its Model is named in the signatures of render3d, so it comes first)
+  // (Each of these two names something of the other one in its signatures, so that comes first)
   py::module gltf_module = m.def_submodule("gltf", "Reads 3D models from glTF 2.0 files.");
-  bind_gltf(gltf_module);
   py::module render_module =
       m.def_submodule("render3d", "A small 3D renderer that needs no frame buffer.");
+  bind_blend(render_module);
+  bind_gltf(gltf_module);
   bind_render3d(render_module);
 }

@@ -768,21 +768,21 @@ large.begin(view.camera)
 check(large.draw(model) and large.counts.vertices == SIDE**2 and large.counts.left_out == 0, "is drawn as well")
 
 
-def glb(picture, kind, name="W\\u00fcrfel", version="2.0", mode=4):
+def glb(picture, kind, name="W\\u00fcrfel", version="2.0", mode=4, look=""):
     """A square with a picture on it."""
     numbers = struct.pack("<12f", -1, 1, 0, -1, -1, 0, 1, -1, 0, 1, 1, 0) + struct.pack("<8f", 0, 0, 0, 1, 1, 1, 1, 0)
     numbers += struct.pack("<6H", 0, 1, 2, 0, 2, 3)
     text = (
         '{"asset":{"version":"%s"},"nodes":[{"mesh":0,"name":"%s"}],"meshes":[{"primitives":[{"mode":%d,"attributes":'
         '{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],"materials":[{"pbrMetallicRoughness":'
-        '{"baseColorTexture":{"index":0}},"extensions":{"KHR_materials_unlit":{}}}],"textures":[{"source":0}],'
+        '{"baseColorTexture":{"index":0}%s},"extensions":{"KHR_materials_unlit":{}}}],"textures":[{"source":0}],'
         '"images":[{"bufferView":3,"mimeType":"%s"}],"accessors":['
         '{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"},'
         '{"bufferView":1,"componentType":5126,"count":4,"type":"VEC2"},'
         '{"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}],"bufferViews":['
         '{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},'
         '{"buffer":0,"byteOffset":80,"byteLength":12},{"buffer":0,"byteOffset":92,"byteLength":%d}],'
-        '"buffers":[{"byteLength":%d}]}' % (version, name, mode, kind, len(picture), 92 + len(picture))
+        '"buffers":[{"byteLength":%d}]}' % (version, name, mode, look, kind, len(picture), 92 + len(picture))
     ).encode("utf-8", "surrogateescape")
     text += b" " * (-len(text) % 4)
     binary = numbers + picture + b"\0" * (-len(picture) % 4)
@@ -805,6 +805,13 @@ seen_corners = [(255, 0, 0), (0, 255, 0), (0, 0, 0), (255, 255, 255)]
 model = gltf.load(glb(data, "image/png"))
 check(corners(model) == seen_corners, "a PNG in a model")
 check(model.parts[0].name == "Würfel", "a name with an umlaut")
+check(model.parts[0].blend == render3d.Blend.Cover and model.parts[0].opacity == 1, "nothing can be seen through it")
+# (before blue, of which there is half left where it is half as opaque)
+glass = gltf.load(glb(data, "image/png", look=',"baseColorFactor":[1,1,1,0.5]},"alphaMode":"BLEND","extras":{'))
+check(glass.parts[0].blend == render3d.Blend.Mix and glass.parts[0].opacity == 0.5, "glass")
+of_glass = [(r // 2, g // 2, (b + 255) // 2) for r, g, b in seen_corners]
+of_glass[2] = (0, 0, 255)  # (a hole)
+check(all(abs(a - b) <= 8 for one, other in zip(corners(glass), of_glass) for a, b in zip(one, other)), "glass is mixed")
 # names are text, whatever a file has there (an emoji is often written as two halves)
 for name, is_so in (("\\ud83d\\ude80", "\U0001f680"), ("\U0001f680", "\U0001f680"), ("\\ud83d", "\ufffd"), ("a\udcff", "a\ufffd")):
     part = gltf.load(glb(data, "image/png", name)).parts[0]

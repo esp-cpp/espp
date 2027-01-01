@@ -3,6 +3,7 @@ Reads 3D models from glTF 2.0 files.
 """
 from __future__ import annotations
 import collections.abc
+import espp._espp.render3d
 import os
 import typing
 import typing_extensions
@@ -13,6 +14,11 @@ class Part:
     """
     def __repr__(self) -> str:
         ...
+    @property
+    def blend(self) -> espp._espp.render3d.Blend:
+        """
+        Whether it can be seen through: then it is Blend.Mix
+        """
     @property
     def color(self) -> int:
         """
@@ -27,6 +33,11 @@ class Part:
     def name(self) -> str:
         """
         Of the node it is from, or of its mesh
+        """
+    @property
+    def opacity(self) -> float:
+        """
+        How much of its color there is then, 0 to 1. Each color of its texture may have less
         """
     @property
     def textured(self) -> bool:

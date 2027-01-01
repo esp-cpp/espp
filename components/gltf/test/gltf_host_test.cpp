@@ -8,11 +8,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <random>
 #include <span>
@@ -469,16 +471,37 @@ TEST_CASE("materials") {
   CHECK(!material_of("\"extensions\":{\"KHR_materials_unlit\":{}}").lit);
   CHECK(material_of(R"("pbrMetallicRoughness":{"baseColorFactor":[1,0.2158605,0,1]})").color ==
         render3d::rgb565(255, 128, 0));
-  CHECK(material_of(R"("alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.6]})")
-            .color == 0xffff);
-  // what is hardly there is not
-  Model model;
-  CHECK(
-      model.load(file.glb(
-          one_mesh(attribute("POSITION", points), ",\"material\":0") +
-          R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.3]}}])")) ==
-      Result::Empty);
-  CHECK(model.parts().empty());
+
+  // how much of it there is counts only where the file says so
+  const auto of_opacity = [&](const std::string &mode, const std::string &opacity) {
+    return mode + R"("pbrMetallicRoughness":{"baseColorFactor":[1,0,1,)" + opacity + "]}";
+  };
+  for (const char *opacity : {"0.6", "0.3", "0.02"}) {
+    CAPTURE(opacity);
+    const auto glass = material_of(of_opacity(R"("alphaMode":"BLEND",)", opacity));
+    CHECK(glass.blend == render3d::Blend::Mix);
+    CHECK(glass.opacity == doctest::Approx(std::atof(opacity)));
+    CHECK(glass.color == 0xf81f);
+  }
+  for (const std::string &opaque :
+       {of_opacity(R"("alphaMode":"BLEND",)", "1"), of_opacity(R"("alphaMode":"BLEND",)", "7"),
+        std::string(R"("alphaMode":"BLEND")"), of_opacity("", "0.3"),
+        of_opacity(R"("alphaMode":"MASK",)", "0.6")}) {
+    CAPTURE(opaque);
+    CHECK(material_of(opaque).blend == render3d::Blend::Cover);
+    CHECK(material_of(opaque).opacity == 1);
+  }
+  // what is not there at all is left out, but there is nothing wrong with it
+  for (const std::string &gone :
+       {of_opacity(R"("alphaMode":"BLEND",)", "0"), of_opacity(R"("alphaMode":"BLEND",)", "-1"),
+        of_opacity(R"("alphaMode":"MASK",)", "0.3")}) {
+    CAPTURE(gone);
+    Model model;
+    CHECK(model.load(file.glb(one_mesh(attribute("POSITION", points), ",\"material\":0") +
+                              ",\"materials\":[{" + gone + "}]")) == Result::Empty);
+    CHECK(model.parts().empty());
+    CHECK(model.counts().left_out == 0);
+  }
 }
 
 TEST_CASE("textures of a power of two stay as they are") {
@@ -531,7 +554,7 @@ TEST_CASE("textures of a power of two stay as they are") {
   CHECK(holes("},\"alphaMode\":\"MASK\"") == 1);
   CHECK(holes("},\"alphaMode\":\"MASK\",\"alphaCutoff\":0.2") == 0);
   CHECK(holes("},\"alphaMode\":\"MASK\",\"alphaCutoff\":0.9") == 2);
-  CHECK(holes(",\"baseColorFactor\":[1,1,1,0.5]},\"alphaMode\":\"BLEND\"") == 2);
+  CHECK(holes(",\"baseColorFactor\":[1,1,1,0.5]},\"alphaMode\":\"MASK\"") == 2);
   // 127 of 255 is less than half, and 128 is not; above 1 there is nothing left
   REQUIRE(model.load(textured(png_of(2, 1, {{9, 9, 9, 127}, {9, 9, 9, 128}}),
                               "},\"alphaMode\":\"MASK\"")) == Result::Good);
@@ -745,6 +768,325 @@ TEST_CASE("textures with a palette") {
     CHECK(model.load(gray, {.texture_bits = bits}) == Result::Good);
 }
 
+namespace {
+const std::string kBlend = "},\"alphaMode\":\"BLEND\"";
+/// A picture, of what each of its pixels is.
+Bytes picture_from(int width, int height, const auto &pixel) {
+  std::vector<Pixel> pixels;
+  for (int y = 0; y < height; y++) {
+    for (int x = 0; x < width; x++)
+      pixels.push_back(pixel(x, y));
+  }
+  return png_of(width, height, pixels);
+}
+/// How opaque each pixel of a texture is drawn, in 32 parts.
+std::vector<int> opacity_of(const render3d::Material &material) {
+  const render3d::Texture &texture = *material.texture;
+  std::vector<int> all(static_cast<size_t>(texture.width() * texture.height()), 32);
+  if (texture.texels != nullptr) {
+    for (size_t i = 0; i < all.size(); i++)
+      all[i] = texture.texels[i] == texture.transparent ? 0 : 32;
+    return all;
+  }
+  const auto &opacity = texture.palette.opacity;
+  for (size_t i = 0; i < all.size(); i++) {
+    const size_t index = texture.bits == 8 ? texture.indices[i]
+                         : i % 2 == 0      ? texture.indices[i / 2] >> 4
+                                           : texture.indices[i / 2] & 15;
+    all[i] = index < opacity.size() ? (opacity[index] + 4) / 8 : 32;
+  }
+  return all;
+}
+} // namespace
+
+TEST_CASE("what is only cut out is no glass, whatever the file says") {
+  // A disc, a ring and letters, or whatever, with soft edges of up to some pixels
+  const auto disc = [](int size, float edge) {
+    return picture_from(size, size, [&](int x, int y) {
+      const float half = static_cast<float>(size) / 2, dx = static_cast<float>(x) + 0.5f - half,
+                  dy = static_cast<float>(y) + 0.5f - half;
+      const float inside = 0.8f * half - std::sqrt(dx * dx + dy * dy);
+      const float there = std::clamp(inside / edge + 0.5f, 0.0f, 1.0f);
+      return Pixel{200, static_cast<uint8_t>(x), 0, static_cast<uint8_t>(there * 255)};
+    });
+  };
+  for (const int size : {64, 128, 200, 512}) {
+    for (const int largest : {64, 128}) {
+      for (const int bits : {16, 8}) {
+        CAPTURE(size);
+        CAPTURE(largest);
+        CAPTURE(bits);
+        const Model::Config config{.largest_texture = largest, .texture_bits = bits};
+        // (what is as wide as a pixel of the texture is no edge)
+        const float edge = std::max(2.5f, 0.7f * static_cast<float>(size) / float(largest));
+        const Bytes picture = disc(size, edge);
+        Model model, cut;
+        REQUIRE(model.load(textured(picture, kBlend), config) == Result::Good);
+        REQUIRE(cut.load(textured(picture, "},\"alphaMode\":\"MASK\""), config) == Result::Good);
+        const auto &material = model.parts()[0].material;
+        CHECK(material.blend == render3d::Blend::Cover);
+        CHECK(material.opacity == 1);
+        CHECK(seen_on(*material.texture) == seen_on(*cut.parts()[0].material.texture));
+        CHECK(model.counts().bytes == cut.counts().bytes);
+        // the same as a whole is still glass, and that is no matter of its texture
+        REQUIRE(model.load(textured(picture, ",\"baseColorFactor\":[1,1,1,0.25]" + kBlend),
+                           config) == Result::Good);
+        CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+        CHECK(model.parts()[0].material.opacity == 0.25f);
+        CHECK(seen_on(*model.parts()[0].material.texture) ==
+              seen_on(*cut.parts()[0].material.texture));
+      }
+    }
+  }
+  // a wide edge is a soft one, as is a small patch somewhere, but not one that is hardly so
+  const auto is_soft = [&](const Bytes &picture, int largest = 64) {
+    Model model;
+    REQUIRE(model.load(textured(picture, kBlend), {.largest_texture = largest}) == Result::Good);
+    const auto &material = model.parts()[0].material;
+    CHECK((material.blend == render3d::Blend::Mix) == (material.texture->texels == nullptr));
+    return material.blend == render3d::Blend::Mix;
+  };
+  CHECK(is_soft(disc(128, 20)));
+  const auto patch = [](int size, int wide, int high, uint8_t there, int at = 10) {
+    return picture_from(size, size, [&](int x, int y) {
+      const bool in_it = x >= at && x < at + wide && y >= at && y < at + high;
+      return Pixel{9, 99, 199, in_it ? there : uint8_t(y % 3 == 0 ? 0 : 255)};
+    });
+  };
+  CHECK(is_soft(patch(64, 4, 4, 128)));
+  CHECK(is_soft(patch(64, 4, 4, 128, 60))); // (up to the last one)
+  CHECK(is_soft(patch(64, 4, 4, 16)));
+  CHECK(is_soft(patch(64, 4, 4, 239)));
+  CHECK(!is_soft(patch(64, 3, 64, 128)));
+  CHECK(!is_soft(patch(64, 64, 3, 128)));
+  CHECK(!is_soft(patch(64, 30, 30, 15)));
+  CHECK(!is_soft(patch(64, 30, 30, 240)));
+  // (also where it begins further down in each column, and where there is nothing else)
+  CHECK(is_soft(picture_from(64, 64, [](int x, int y) {
+    return Pixel{9, 99, 199, static_cast<uint8_t>(y >= x && y < x + 9 ? 128 : 0)};
+  })));
+  // one of a large picture has to be as large as a pixel of the texture
+  CHECK(is_soft(patch(512, 8, 8, 128)));
+  CHECK(!is_soft(patch(512, 7, 30, 128)));
+  CHECK(!is_soft(patch(512, 30, 7, 128)));
+  CHECK(is_soft(patch(512, 4, 4, 128), 256));
+  // and of a small one it is an eighth of it
+  CHECK(is_soft(patch(16, 2, 2, 128)));
+  CHECK(!is_soft(patch(16, 1, 6, 128)));
+  CHECK(is_soft(patch(8, 1, 1, 128, 3)));
+}
+
+TEST_CASE("textures that can be seen through in part") {
+  std::mt19937 random(8);
+  const auto below = [&](size_t count) { return static_cast<size_t>(random() % count); };
+  const auto byte = [&] { return static_cast<uint8_t>(random()); };
+  int exact = 0, halves = 0;
+  for (int run = 0; run < 300; run++) {
+    CAPTURE(run);
+    const int width = 1 << below(8), height = 1 << below(8);
+    const size_t some = std::array<size_t, 8>{2, 5, 14, 15, 16, 100, 254, 1000}[below(8)];
+    const bool even = below(4) == 0;
+    const auto there = static_cast<uint8_t>(20 + below(210));
+    std::vector<Pixel> colors(some);
+    for (auto &color : colors) {
+      color = {byte(), byte(), byte(), even ? there : byte()};
+      if (!even && below(5) == 0) // some are all there, or not at all
+        color[3] = below(2) == 0 ? 0 : 255;
+    }
+    if (below(4) == 0) { // only how opaque they are differs
+      for (auto &color : colors)
+        std::copy_n(colors[0].begin(), 3, color.begin());
+    }
+    // (each is in a patch, so some of those that are there in part are as well)
+    const Bytes picture = picture_from(width, height, [&](int x, int y) {
+      const auto place = static_cast<size_t>(x / 4 + y / 4 * 37);
+      return colors[place * 7919 % some];
+    });
+    const bool is_soft = even || std::any_of(colors.begin(), colors.end(), [](const Pixel &color) {
+                           return color[3] >= 16 && color[3] < 240;
+                         });
+    const int bits = std::array<int, 3>{16, 8, 4}[below(3)];
+    CAPTURE(bits);
+    Model model;
+    REQUIRE(model.load(textured(picture, kBlend), {.texture_bits = bits}) == Result::Good);
+    const auto &material = model.parts()[0].material;
+    const render3d::Texture &texture = *material.texture;
+    REQUIRE(texture.is_valid());
+    std::vector<Pixel> pixels; // as they are in the file
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++)
+        pixels.push_back(colors[static_cast<size_t>(x / 4 + y / 4 * 37) * 7919 % some]);
+    }
+    std::map<std::pair<int, int>, int> kinds; // (of colors as they are kept)
+    for (const Pixel &pixel : pixels)
+      kinds[{pixel[3] < 4 ? 0 : color_of(pixel), (pixel[3] + 4) / 8}]++;
+    const auto [least, most_there] = std::minmax_element(
+        pixels.begin(), pixels.end(), [](const Pixel &a, const Pixel &b) { return a[3] < b[3]; });
+    const int low = (*least)[3], high = (*most_there)[3];
+    if (!is_soft || (width < 4 && height < 4)) // (it may have no pixel that is there in part)
+      continue;
+    const auto found = opacity_of(material);
+    if (high - low < 8) {
+      // then it is the same for all of it, and every color stays as it is
+      if (low < 16 || high >= 240)
+        continue;
+      CHECK(material.blend == render3d::Blend::Mix);
+      CHECK(material.opacity == doctest::Approx((low + high) / 510.0).epsilon(0.001));
+      CHECK(texture.palette.opacity.empty());
+      CHECK(!texture.transparent.has_value());
+      if (bits == 16) {
+        for (size_t i = 0; i < pixels.size(); i++)
+          REQUIRE(texture.texels[i] == color_of(pixels[i]));
+      }
+      continue;
+    }
+    if (material.blend == render3d::Blend::Cover) // all of its patches are all there or not at all
+      continue;
+    CHECK(material.opacity == 1);
+    REQUIRE(texture.texels == nullptr); // (only colors of a palette can be there in part)
+    const size_t most = bits == 4 ? 16 : 256;
+    halves += texture.bits == 4;
+    CHECK(texture.bits == (bits == 4 || kinds.size() <= 16 ? 4 : 8));
+    const size_t after = (pixels.size() * texture.bits + 7) / 8 + (size_t{2} << texture.bits) +
+                         texture.palette.opacity.size();
+    Model plain;
+    REQUIRE(plain.load(textured(picture, "}")) == Result::Good);
+    CHECK(model.counts().bytes == plain.counts().bytes - 2 * pixels.size() + after);
+    CHECK(texture.palette.opacity.size() <= std::min(most, kinds.size()));
+    double error = 0;
+    for (size_t i = 0; i < pixels.size(); i++) {
+      const size_t index = texture.bits == 8 ? texture.indices[i]
+                           : i % 2 == 0      ? texture.indices[i / 2] >> 4
+                                             : texture.indices[i / 2] & 15;
+      const uint16_t color = texture.palette.colors[index];
+      const int steps = (pixels[i][3] + 4) / 8;
+      if (kinds.size() <= most) { // nothing is lost
+        REQUIRE(found[i] == steps);
+        if (steps > 0)
+          REQUIRE(color == color_of(pixels[i]));
+      }
+      CHECK((found[i] == 0) == (steps == 0)); // what is gone is gone, and nothing else
+      error += std::abs(found[i] - steps);
+    }
+    exact += kinds.size() <= most;
+    CHECK(error < (bits == 4 ? 5 : 1.5) * static_cast<double>(pixels.size()));
+  }
+  CHECK(exact > 80);
+  CHECK(halves > 30);
+
+  // what is as opaque everywhere but for less than can be seen needs no palette, and is its mean
+  for (const auto &[more, is_even] : {std::pair{7, true}, {8, false}}) {
+    CAPTURE(more);
+    Model model;
+    REQUIRE(model.load(textured(picture_from(32, 32,
+                                             [&](int x, int y) {
+                                               return Pixel{uint8_t(8 * x), uint8_t(8 * y), 0,
+                                                            uint8_t(x < 16 ? 100 : 100 + more)};
+                                             }),
+                                kBlend)) == Result::Good);
+    const auto &material = model.parts()[0].material;
+    CHECK(material.blend == render3d::Blend::Mix);
+    CHECK((material.texture->texels != nullptr) == is_even);
+    CHECK(material.opacity == (is_even ? doctest::Approx(103.5 / 255) : doctest::Approx(1)));
+  }
+}
+
+TEST_CASE("a model that can be seen through looks like what the file says of it") {
+  // A pane before a wall: the left half is a glow of an even color that is less there toward the
+  // edges, and the right one is glass with a frame
+  const Bytes picture = picture_from(64, 64, [](int x, int y) {
+    if (x < 32)
+      return Pixel{255, 120, 0, static_cast<uint8_t>(std::max(0, 255 - 9 * std::abs(y - 32) - x))};
+    const bool frame = x < 36 || x > 59 || y < 4 || y > 59;
+    return frame ? Pixel{90, 60, 30, 255} : Pixel{120, 200, 230, 70};
+  });
+  const std::array<uint16_t, 3> walls{0x0000, 0xffff, 0x51e8};
+  for (const int bits : {16, 8, 4}) {
+    for (const float all : {1.0f, 0.5f}) {
+      for (const uint16_t wall : walls) {
+        CAPTURE(bits);
+        CAPTURE(all);
+        CAPTURE(wall);
+        Model model;
+        REQUIRE(model.load(textured(picture, ",\"baseColorFactor\":[1,1,1," + to_string(all) + "]" +
+                                                 kBlend +
+                                                 R"(,"extensions":{"KHR_materials_unlit":{}})"),
+                           {.texture_bits = bits}) == Result::Good);
+        render3d::Renderer renderer(
+            {.width = 64, .height = 64, .strip_height = 64, .background = wall});
+        render3d::Camera camera = render3d::Camera::looking(V(0.5f, 0.5f, 3), V(0.5f, 0.5f, 0));
+        camera.field_of_view = 2 * std::atan(0.5f / 3); // (so a pixel of it is one of the picture)
+        renderer.begin(camera);
+        CHECK(model.draw(renderer, {}));
+        std::vector<uint16_t> pixels(renderer.strip_pixels()), depths(renderer.strip_pixels());
+        REQUIRE(renderer.render(0, pixels, depths));
+        double off = 0;
+        for (int y = 0; y < 64; y++) {
+          for (int x = 0; x < 64; x++) {
+            const double there = x < 32 ? std::max(0, 255 - 9 * std::abs(y - 32) - x) / 255.0
+                                        : (x < 36 || x > 59 || y < 4 || y > 59 ? 1 : 70 / 255.0);
+            const std::array<double, 3> is = x < 32       ? std::array<double, 3>{255, 120, 0}
+                                             : there == 1 ? std::array<double, 3>{90, 60, 30}
+                                                          : std::array<double, 3>{120, 200, 230};
+            const uint16_t seen = pixels[static_cast<size_t>(64 * y + x)];
+            const auto channels = [](uint16_t color) {
+              return std::array<double, 3>{(color >> 11) * 255 / 31.0,
+                                           (color >> 5 & 63) * 255 / 63.0,
+                                           (color & 31) * 255 / 31.0};
+            };
+            for (size_t c = 0; c < 3; c++) {
+              const double before = channels(wall)[c];
+              const double want = before + (is[c] - before) * there * double(all);
+              const double wrong = std::abs(channels(seen)[c] - want);
+              off += wrong;
+              // (a step of a color is 8, and one of how opaque it is up to 8 as well)
+              CHECK(wrong < (bits == 4 ? 40 : 17));
+            }
+          }
+        }
+        CHECK(off / (64 * 64 * 3) < (bits == 4 ? 7 : 4));
+      }
+    }
+  }
+}
+
+TEST_CASE("the shadow of glass is as dark as it is") {
+  // glass over the left half of something that is not
+  File file;
+  const int all = file.points({V(-1, 0, -1), V(-1, 0, 1), V(1, 0, 1), V(1, 0, -1)}),
+            half = file.points({V(-1, 1, -1), V(-1, 1, 1), V(0, 1, 1), V(0, 1, -1)}),
+            left = file.points({V(-3, 1, -1), V(-3, 1, 1), V(-2, 1, 1), V(-2, 1, -1)});
+  const int of = file.indices({0, 1, 2, 0, 2, 3});
+  const auto piece = [&](int points, int material) {
+    return "{\"attributes\":{" + attribute("POSITION", points) + "},\"indices\":" + to_string(of) +
+           ",\"material\":" + to_string(material) + "}";
+  };
+  Model model;
+  REQUIRE(model.load(file.glb("\"meshes\":[{\"primitives\":[" + piece(half, 1) + "," +
+                              piece(all, 0) + "," + piece(left, 1) +
+                              "]}],\"nodes\":[{\"mesh\":0}],\"materials\":[{},"
+                              R"({"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                              R"({"baseColorFactor":[1,1,1,0.25]}}])")) == Result::Good);
+  render3d::Renderer renderer(
+      {.width = 160, .height = 80, .strip_height = 80, .background = 0xffff});
+  const render3d::Camera camera = render3d::Camera::looking(V(-1, 9, 0), V(-1, 0, 0), V(0, 0, -1));
+  renderer.begin(camera, {.direction = V(0, 1, 0)});
+  const render3d::Shadow on_floor{.on = V(0, -0.5f, 0), .opacity = 0.5f};
+  CHECK(model.draw_shadow(renderer, {}, on_floor));
+  std::vector<uint16_t> pixels(renderer.strip_pixels()), depths(renderer.strip_pixels());
+  REQUIRE(renderer.render(0, pixels, depths));
+  std::map<uint16_t, int> colors;
+  for (const uint16_t color : pixels)
+    colors[color]++;
+  // only two kinds of it: half as bright all over the one, and 1/8 less beside it
+  REQUIRE(colors.size() == 3);
+  const int dark = colors[render3d::rgb565(132, 130, 132)],
+            faint = colors[render3d::rgb565(222, 223, 222)];
+  CHECK(dark > 200);
+  CHECK(faint > 100);
+  CHECK(dark == doctest::Approx(2 * faint).epsilon(0.1));
+}
+
 TEST_CASE("other textures are made to be of a power of two") {
   const auto size_of = [](int width, int height, int largest) {
     std::vector<Pixel> pixels(static_cast<size_t>(width * height), Pixel{200, 100, 50, 255});
@@ -902,12 +1244,14 @@ TEST_CASE("which part of a texture, and which look of a picture") {
       {"alphaMode":"BLEND","pbrMetallicRoughness":{#}}},
       {"alphaMode":"OPAQUE","alphaCutoff":0.7,"pbrMetallicRoughness":{#}}})");
   const auto texture = [&](size_t i) { return looks.parts()[i].material.texture; };
-  CHECK(looks.counts().textures == 3);
+  CHECK(looks.counts().textures == 4);
   CHECK(!texture(0)->transparent.has_value());
   CHECK(texture(1)->texels[0] == *texture(1)->transparent);
   CHECK(!texture(2)->transparent.has_value());
   CHECK(texture(2) != texture(0));
-  CHECK(texture(3) == texture(1)); // half there is the least for both
+  CHECK(texture(3) !=
+        texture(1)); // (half there is the least for one, and half of it for the other)
+  CHECK(looks.parts()[3].material.blend == render3d::Blend::Mix);
   CHECK(texture(4) == texture(0));
 }
 

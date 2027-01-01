@@ -164,11 +164,14 @@ struct Placement {
 /// part of the picture that it covers, as amounts of light.
 class Shrinker {
 public:
-  /// What a pixel becomes, and how opaque it has to be to be there.
+  /// What a pixel becomes.
   struct Look {
     std::array<float, 4> factor{1, 1, 1, 1};
-    bool holes{false};
-    float least{0.5f};
+    cgltf_alpha_mode mode{cgltf_alpha_mode_opaque};
+    float least{0.5f}; ///< how opaque it has to be to be there, if it can be a hole
+    bool operator==(const Look &) const = default;
+    bool has_holes() const { return mode != cgltf_alpha_mode_opaque; }
+    bool can_be_soft() const { return mode == cgltf_alpha_mode_blend; }
   };
 
   /// It is of use only if it is_good(): there was room for it.
@@ -180,8 +183,12 @@ public:
       , look_(look)
       , as_it_is_(width == width_ && height == height_ &&
                   look.factor == std::array<float, 4>{1, 1, 1, 1})
+      , patch_width_(patch(width, width_))
+      , patch_height_(patch(height, height_))
       , good_(texels_.make(static_cast<size_t>(width_) * static_cast<size_t>(height_)) &&
-              (as_it_is_ || make_tables())) {}
+              (as_it_is_ || make_tables()) &&
+              (!look.can_be_soft() ||
+               (opacity_.make(texels_.size()) && between_.make(static_cast<size_t>(width))))) {}
 
   /// Take the next row.
   bool add(int y, Bytes pixels) {
@@ -189,11 +196,13 @@ public:
         pixels.size() < 4 * static_cast<size_t>(from_width_))
       return false;
     rows_++;
+    if (look_.can_be_soft() && !soft_)
+      look_for_patch(pixels);
     if (as_it_is_) {
-      uint16_t *to = &texels_[static_cast<size_t>(made_++) * static_cast<size_t>(width_)];
+      size_t to = static_cast<size_t>(made_++) * static_cast<size_t>(width_);
       for (const uint8_t *pixel = pixels.data(), *end = pixel + 4 * width_; pixel != end;
            pixel += 4)
-        *to++ = texel(render3d::rgb565(pixel[0], pixel[1], pixel[2]), pixel[3]);
+        put(to++, render3d::rgb565(pixel[0], pixel[1], pixel[2]), pixel[3]);
       return true;
     }
     add_up(pixels);
@@ -217,7 +226,28 @@ public:
   bool is_good() const { return good_; }
   bool is_done() const { return made_ == height_; }
 
+  /// What there is to do when it is done. A picture that is not soft has only holes, and one that
+  /// is as opaque everywhere needs no opacity for each pixel.
+  void finish() {
+    if (!look_.can_be_soft())
+      return;
+    const auto [least, most] = std::minmax_element(opacity_.begin(), opacity_.end());
+    const bool even = *most - *least < 8; // (render3d has no steps that are smaller)
+    if (soft_ && !even)
+      return;
+    if (soft_) {
+      opacity_of_all_ = static_cast<float>(*least + *most) / (2 * 255);
+    } else {
+      for (size_t i = 0; i < texels_.size(); i++)
+        texels_[i] = or_hole(texels_[i], opacity_[i]);
+    }
+    opacity_.make(0);
+  }
   Buffer<uint16_t> take() { return std::move(texels_); }
+  /// How opaque each of them is, or nothing if the texture has only holes, or none.
+  Buffer<uint8_t> take_opacity() { return std::move(opacity_); }
+  /// How opaque all of it is, 0 to 1.
+  float opacity_of_all() const { return opacity_of_all_; }
   render3d::Texture texture() const {
     render3d::Texture texture{
         .texels = nullptr,
@@ -248,6 +278,27 @@ private:
     int first{0}, last{0};
     float first_share{0}, last_share{0}, all{0};
   };
+
+  /// How many pixels beside each other are not just an edge: as many as one of the texture is of,
+  /// but 4 at least, or in a small picture an eighth of it.
+  static int patch(int size, int to_size) {
+    return std::max(std::clamp(size / 8, 1, 4), size / to_size);
+  }
+  /// See whether there is a patch in the picture that is there in part: glass, smoke, a glow. Most
+  /// pictures of materials that could be seen through have none. They are of something that is cut
+  /// out, and only its edges are neither there nor not.
+  void look_for_patch(Bytes pixels) {
+    int beside = 0;
+    for (size_t x = 0; x < between_.size(); x++) {
+      const uint8_t opaque = pixels[4 * x + 3];
+      uint16_t &above = between_[x]; // how many such pixels there are one over the other until here
+      above = opaque < 16 || opaque >= 240
+                  ? uint16_t(0)
+                  : static_cast<uint16_t>(std::min(above + 1, patch_height_));
+      beside = above == patch_height_ ? beside + 1 : 0;
+      soft_ = soft_ || beside == patch_width_;
+    }
+  }
 
   bool make_tables() {
     const auto columns = static_cast<size_t>(width_);
@@ -295,7 +346,7 @@ private:
     for (const Column &column : columns_) {
       Sum sum;
       const auto count = [&](const uint8_t *pixel, float share) {
-        const float opaque = look_.holes ? share * static_cast<float>(pixel[3]) : share * 255;
+        const float opaque = look_.has_holes() ? share * static_cast<float>(pixel[3]) : share * 255;
         sum.red += lights[pixel[0]] * opaque;
         sum.green += lights[pixel[1]] * opaque;
         sum.blue += lights[pixel[2]] * opaque;
@@ -323,25 +374,32 @@ private:
     return look;
   }
   void make_row() {
-    uint16_t *to = &texels_[static_cast<size_t>(made_) * static_cast<size_t>(width_)];
+    size_t to = static_cast<size_t>(made_) * static_cast<size_t>(width_);
     const auto &factor = look_.factor;
     for (const Sum &sum : sums_) {
       if (!(sum.opaque > 0)) {
-        *to++ = texel(0, 0);
+        put(to++, 0, 0);
         continue;
       }
       const float share = 1 / sum.opaque;
       const uint16_t color = render3d::rgb565(look_of(sum.red * share * factor[0]),
                                               look_of(sum.green * share * factor[1]),
                                               look_of(sum.blue * share * factor[2]));
-      *to++ = texel(color, sum.opaque / sum.all * factor[3]);
+      put(to++, color, sum.opaque / sum.all * factor[3]);
+    }
+  }
+  /// Make a pixel of the texture, that is so opaque, 0 to 255.
+  void put(size_t at, uint16_t color, float opaque) {
+    if (look_.can_be_soft()) { // (until all of it is there nobody knows what it is)
+      texels_[at] = color;
+      opacity_[at] = static_cast<uint8_t>(std::min(opaque, 255.0f) + 0.5f);
+    } else {
+      texels_[at] = look_.has_holes() ? or_hole(color, opaque) : color;
     }
   }
   /// A color, or that of a hole if it is not opaque enough. (A hair less will do, for what is
   /// rounded.)
-  uint16_t texel(uint16_t color, float opaque) {
-    if (!look_.holes)
-      return color;
+  uint16_t or_hole(uint16_t color, float opaque) {
     if (!(opaque > 0) || opaque < look_.least * 255 - 0.01f) {
       has_holes_ = true;
       return kHole;
@@ -354,9 +412,14 @@ private:
   Look look_;
   bool as_it_is_; ///< the picture is the texture already
   bool has_holes_{false};
+  bool soft_{false}; ///< whether a patch of it is there only in part
+  int patch_width_, patch_height_;
+  float opacity_of_all_{1};
   int rows_{0}; ///< how many there were
   int made_{0}; ///< and how many of the texture are done
   Buffer<uint16_t> texels_{};
+  Buffer<uint8_t> opacity_{};  ///< of each of them, if it could be soft
+  Buffer<uint16_t> between_{}; ///< for each column of the picture, see look_for_patch()
   Buffer<Column> columns_{};
   Buffer<Sum> line_{}, sums_{};
   Buffer<float> lights_{};   ///< how much light each byte is
@@ -692,10 +755,20 @@ private:
       return look;
     if (material->has_pbr_metallic_roughness)
       std::copy_n(material->pbr_metallic_roughness.base_color_factor, 4, look.factor.begin());
-    look.holes = material->alpha_mode != cgltf_alpha_mode_opaque;
-    if (material->alpha_mode == cgltf_alpha_mode_mask)
+    look.mode = material->alpha_mode;
+    if (look.mode == cgltf_alpha_mode_mask)
       look.least = material->alpha_cutoff;
+    else
+      look.factor[3] = 1; // (that of one that can be seen through is its opacity_of())
     return look;
+  }
+  /// How much there is of a material, 0 to 1, if it can be seen through. Its texture may have less.
+  static float opacity_of(const cgltf_material *material) {
+    if (material == nullptr || material->alpha_mode != cgltf_alpha_mode_blend ||
+        !material->has_pbr_metallic_roughness)
+      return 1;
+    const float opacity = material->pbr_metallic_roughness.base_color_factor[3];
+    return opacity > 0 ? std::min(opacity, 1.0f) : 0; // (0 for what is no number)
   }
   /// @param drawn What there is to know about it, when it is to be drawn.
   Use look_at(const cgltf_primitive &from, Drawn &drawn) {
@@ -718,7 +791,10 @@ private:
         triangles == 0)
       return Use::LeaveOut;
     const Shrinker::Look look = look_of(from.material);
-    if (look.holes && view_of(from.material) == nullptr && look.factor[3] < look.least)
+    if (look.mode == cgltf_alpha_mode_mask && view_of(from.material) == nullptr &&
+        look.factor[3] < look.least)
+      return Use::Unseen;
+    if (opacity_of(from.material) == 0)
       return Use::Unseen;
     drawn = {.from = &from, .sources = sources, .triangles = triangles};
     return Use::Draw;
@@ -739,8 +815,20 @@ private:
     if (from.material != nullptr) {
       material.two_sided = from.material->double_sided != 0;
       material.lit = from.material->unlit == 0;
-      if (!make_texture(*from.material, look, material.texture))
+      const Picture *picture = nullptr;
+      if (!make_picture(*from.material, look, picture))
         return false;
+      material.opacity = opacity_of(from.material);
+      bool soft = false;
+      if (picture != nullptr) {
+        material.texture = &picture->texture;
+        material.opacity *= picture->opacity_of_all;
+        soft = picture->opacity.size() > 0;
+      }
+      // What nothing can be seen through is drawn as what it is: that is faster, and hides what is
+      // behind it. Many files say of such things that they can be seen through.
+      if (material.opacity < 1 || soft)
+        material.blend = render3d::Blend::Mix;
     }
 
     const size_t count = piece->positions->count();
@@ -827,10 +915,10 @@ private:
     vertex.v = -sine * u + cosine * v + by.offset[1];
   }
 
-  /// The texture of a material, which is made once for all that have the same picture and the same
+  /// The picture of a material, which is made once for all that have the same one and the same
   /// look. False only if there is no room.
-  bool make_texture(const cgltf_material &material, const Shrinker::Look &look,
-                    const render3d::Texture *&texture) {
+  bool make_picture(const cgltf_material &material, const Shrinker::Look &look,
+                    const Picture *&picture) {
     Made &made = textures_[static_cast<size_t>(&material - data_->materials)];
     const cgltf_texture_view *const view = view_of(&material);
     const cgltf_image *const image = view != nullptr ? image_of(*view->texture) : nullptr;
@@ -841,17 +929,16 @@ private:
       for (const Made &other : textures_) {
         if (other.image != image)
           continue;
-        if (other.look.factor == look.factor && other.look.holes == look.holes &&
-            (!look.holes || other.look.least == look.least)) {
+        if (other.look == look) {
           same = &other;
           break;
         }
-        if (other.texture == nullptr) // it cannot be read, and so not with another look either
+        if (other.picture == nullptr) // it cannot be read, and so not with another look either
           same = &other;
       }
-      const render3d::Texture *found = nullptr;
+      const Picture *found = nullptr;
       if (same != nullptr) {
-        found = same->texture;
+        found = same->picture;
       } else {
         found = decode(*image, look);
         if (no_memory_)
@@ -860,7 +947,7 @@ private:
       }
       made = {image, look, found};
     }
-    texture = made.texture;
+    picture = made.picture;
     return true;
   }
   /// The picture of a texture. One of a kind that glTF itself does not have goes to the function
@@ -870,28 +957,28 @@ private:
            : texture.webp_image != nullptr ? texture.webp_image
                                            : texture.basisu_image;
   }
-  const render3d::Texture *decode(const cgltf_image &image, const Shrinker::Look &look) {
+  const Picture *decode(const cgltf_image &image, const Shrinker::Look &look) {
     if (beside_ == 0)
       return nullptr;
     const uint64_t pixels = pixels_;
-    const render3d::Texture *texture = nullptr;
+    const Picture *picture = nullptr;
     uint64_t size = 0; // of what it is in the file
     if (const auto bytes = bytes_of(image.buffer_view)) {
-      texture = decode(*bytes, look);
+      picture = decode(*bytes, look);
       size = bytes->size();
     } else if (image.uri != nullptr) {
       Buffer<uint8_t> own;
       if (read_uri(image.uri, own))
-        texture = decode(own, look);
+        picture = decode(own, look);
       size = is_data(image.uri) ? std::strlen(image.uri) : 0;
     }
     // There is a limit to its pixels, but it may have a lot beside them (none has more than 8
     // bytes, which are 11 letters), and all of that is gone through again for each look.
     const uint64_t of_use = 11 * (pixels - pixels_);
     beside_ -= std::min(beside_, size > of_use ? size - of_use : 0);
-    return texture;
+    return picture;
   }
-  const render3d::Texture *decode(Bytes file, const Shrinker::Look &look) {
+  const Picture *decode(Bytes file, const Shrinker::Look &look) {
     if (file.empty())
       return nullptr;
     std::optional<Shrinker> shrinker;
@@ -919,39 +1006,57 @@ private:
     if (no_memory_ || !shrinker || !shrinker->is_done())
       return nullptr;
     Picture &picture = model_.pictures_[model_.counts_.textures++];
-    picture.texels = shrinker->take();
+    shrinker->finish();
     picture.texture = shrinker->texture();
+    picture.texels = shrinker->take();
+    picture.opacity = shrinker->take_opacity();
+    picture.opacity_of_all = shrinker->opacity_of_all();
     picture.texture.texels = picture.texels.begin();
     shrinker.reset(); // (so that there is room for a palette)
-    if (config_.texture_bits < 16 && !is_room(find_palette(picture)))
+    if ((config_.texture_bits < 16 || picture.opacity.size() > 0) &&
+        !is_room(find_palette(picture)))
       return nullptr;
-    bytes_ += picture.texels.size() * sizeof(uint16_t) + picture.indices.size();
+    bytes_ +=
+        picture.texels.size() * sizeof(uint16_t) + picture.indices.size() + picture.opacity.size();
     if (!is_room(bytes_ <= config_.most_bytes))
       return nullptr;
-    return &picture.texture;
+    return &picture;
   }
-  /// Give a texture a palette, if it is smaller with one. False only if there is no room.
+  /// Give a texture a palette, if it is smaller with one, or if it is soft: only a color of a
+  /// palette can be there in part. False only if there is no room.
   bool find_palette(Picture &picture) const {
+    using detail::FewerColors;
     render3d::Texture &texture = picture.texture;
     const Buffer<uint16_t> &texels = picture.texels;
+    const Buffer<uint8_t> &opacity = picture.opacity; // of each pixel until now
+    const bool soft = opacity.size() > 0;
     const auto hole = texture.transparent;
-    const size_t holes = hole ? 1 : 0; // (it is the first one)
-    detail::FewerColors found;
-    if (!found.make(texels, hole, (config_.texture_bits >= 8 ? 256 : 16) - holes))
+    const auto is_gone = [](uint8_t of) { return FewerColors::steps_of(of) == 0; };
+    // (it is the first one)
+    const size_t holes = hole || std::any_of(opacity.begin(), opacity.end(), is_gone) ? 1 : 0;
+    const size_t most = (config_.texture_bits >= 8 ? 256 : 16) - holes;
+    FewerColors found;
+    if (!(soft ? found.make(texels, opacity, most) : found.make(texels, hole, most)))
       return false;
     const int bits = found.size() + holes <= 16 ? 4 : 8;
     const size_t colors = size_t{1} << bits,
                  bytes = (texels.size() * static_cast<size_t>(bits) + 7) / 8;
-    if (bytes + colors * sizeof(uint16_t) >= texels.size() * sizeof(uint16_t))
+    if (!soft && bytes + colors * sizeof(uint16_t) >= texels.size() * sizeof(uint16_t))
       return true;
-    Buffer<uint8_t> indices;
+    Buffer<uint8_t> indices, opacities;
     Buffer<uint16_t> palette;
-    if (!indices.make(bytes) || !palette.make(colors))
+    if (!indices.make(bytes) || !palette.make(colors) ||
+        !opacities.make(soft ? holes + found.size() : 0))
       return false;
-    for (size_t i = 0; i < found.size(); i++)
+    for (size_t i = 0; i < found.size(); i++) {
       palette[holes + i] = found[i];
+      if (soft)
+        opacities[holes + i] = static_cast<uint8_t>(std::min(found.opacity(i) * 8, 255));
+    }
     for (size_t i = 0; i < texels.size(); i++) {
-      const size_t index = texels[i] == hole ? 0 : holes + found.find(texels[i]);
+      const bool gone = soft ? is_gone(opacity[i]) : texels[i] == hole;
+      const uint8_t steps = soft ? FewerColors::steps_of(opacity[i]) : FewerColors::kAll;
+      const size_t index = gone ? 0 : holes + found.find(texels[i], steps);
       if (bits == 8)
         indices[i] = static_cast<uint8_t>(index);
       else // the left one of two is the upper half
@@ -964,7 +1069,8 @@ private:
     texture.transparent.reset();
     texture.indices = picture.indices.begin();
     texture.bits = static_cast<uint8_t>(bits);
-    texture.palette = {.colors = picture.texels};
+    picture.opacity = std::move(opacities);
+    texture.palette = {.colors = picture.texels, .opacity = picture.opacity};
     if (hole)
       texture.palette.opacity = kFirstIsHole;
     return true;
@@ -1073,7 +1179,7 @@ private:
   struct Made {
     const cgltf_image *image{nullptr};
     Shrinker::Look look{};
-    const render3d::Texture *texture{nullptr};
+    const Picture *picture{nullptr};
   };
 
   Model &model_;
@@ -1121,10 +1227,17 @@ bool Model::draw(render3d::Renderer &renderer, const render3d::Frame &frame) con
 bool Model::draw_shadow(render3d::Renderer &renderer, const render3d::Frame &frame,
                         const render3d::Shadow &shadow) const {
   bool seen = false;
-  for (const Part &part : parts_) {
-    render3d::Shadow of_part = shadow;
-    of_part.two_sided = shadow.two_sided || part.material.two_sided;
-    seen = renderer.draw_shadow(part.mesh, frame, of_part) || seen;
+  // Where there is a shadow already another one makes it no darker, so those of what can be seen
+  // through come last.
+  for (const bool through : {false, true}) {
+    for (const Part &part : parts_) {
+      if ((part.material.opacity < 1) != through)
+        continue;
+      render3d::Shadow of_part = shadow;
+      of_part.two_sided = shadow.two_sided || part.material.two_sided;
+      of_part.opacity = shadow.opacity * part.material.opacity;
+      seen = renderer.draw_shadow(part.mesh, frame, of_part) || seen;
+    }
   }
   return seen;
 }
