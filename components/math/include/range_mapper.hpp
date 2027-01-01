@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <type_traits>
 
 namespace espp {
 /**
@@ -206,7 +208,7 @@ public:
     // remove the deadband from the calibrated value
     calibrated = positive_input ? calibrated - center_deadband_ : calibrated + center_deadband_;
 
-    T output = positive_input ? calibrated / pos_range_ : calibrated / neg_range_;
+    T output = to_output(calibrated, positive_input ? pos_range_ : neg_range_);
     if (invert_output_) {
       output = -output;
     }
@@ -242,24 +244,48 @@ public:
     bool positive_output = clamped >= output_center_;
     T calibrated{0};
     if (positive_output) {
-      calibrated = (clamped - output_center_) * pos_range_ + center_ + center_deadband_;
+      calibrated = to_input(clamped - output_center_, pos_range_) + center_ + center_deadband_;
     } else {
-      calibrated = (clamped - output_center_) * neg_range_ + center_ - center_deadband_;
+      calibrated = to_input(clamped - output_center_, neg_range_) + center_ - center_deadband_;
     }
     return std::clamp(calibrated, minimum_, maximum_);
   }
 
 protected:
-  // How much of the input is one of the output. To be called when the input, its
-  // deadbands or the output range have changed.
+  // To be called when the input, its deadbands or the output range have changed.
   void update_ranges() {
     if (output_range_ == 0) {
       return;
     }
     // positive range is the range from the (center + center_deadband) to (max - range_deadband)
-    pos_range_ = (maximum_ - range_deadband_ - (center_ + center_deadband_)) / output_range_;
+    pos_range_ = maximum_ - range_deadband_ - (center_ + center_deadband_);
     // negative range is the range from the (center - center_deadband) to (min + range_deadband)
-    neg_range_ = (center_ - center_deadband_ - (minimum_ + range_deadband_)) / output_range_;
+    neg_range_ = center_ - center_deadband_ - (minimum_ + range_deadband_);
+    if constexpr (!std::is_integral_v<T>) {
+      // how much of the input is one of the output. As an integer this would be too
+      // coarse, or 0
+      pos_range_ /= output_range_;
+      neg_range_ /= output_range_;
+    }
+  }
+
+  // From a distance to the center of the input to one of the output. The range is
+  // pos_range_ or neg_range_
+  T to_output(T input, T range) const {
+    if constexpr (std::is_integral_v<T>) {
+      return static_cast<T>(static_cast<int64_t>(input) * output_range_ / range);
+    } else {
+      return input / range;
+    }
+  }
+
+  // And back
+  T to_input(T output, T range) const {
+    if constexpr (std::is_integral_v<T>) {
+      return static_cast<T>(static_cast<int64_t>(output) * range / output_range_);
+    } else {
+      return output * range;
+    }
   }
 
   T center_{0};

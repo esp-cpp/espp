@@ -3,6 +3,8 @@
 //
 //   ./run_host_tests.sh math
 
+#include <cmath>
+
 #include <doctest/doctest.h>
 
 #include "range_mapper.hpp"
@@ -52,5 +54,50 @@ TEST_CASE("the center can be at an end, also without any deadband") {
     CHECK(to_center.map(0) == -1);
     CHECK(from_center.map(0) == 0);
     CHECK(from_center.map(3300) == 1);
+  }
+}
+
+TEST_CASE("the one for integers maps like the one for floats") {
+  using espp::IntRangeMapper;
+  IntRangeMapper down({.center = 0, .minimum = -1000, .maximum = 1000, .output_range = 600});
+  CHECK(down.map(300) == 180);
+  CHECK(down.unmap(180) == 300);
+  IntRangeMapper up({.center = 0, .minimum = -100, .maximum = 100, .output_range = 1000});
+  CHECK(up.map(50) == 500);
+  CHECK(up.map(-7) == -70);
+  CHECK(up.unmap(500) == 50);
+  const int wide = 2000000000;
+  IntRangeMapper large({.center = 0, .minimum = -wide, .maximum = wide, .output_range = wide});
+  CHECK(large.map(wide / 2) == wide / 2);
+
+  for (int center : {-100, 0, 60, 100}) {
+    for (int output_range : {1, 7, 100, 1000}) {
+      for (bool invert : {false, true}) {
+        IntRangeMapper integers({.center = center,
+                                 .minimum = -100,
+                                 .maximum = 100,
+                                 .output_center = 3,
+                                 .output_range = output_range,
+                                 .invert_output = invert});
+        Mapper floats({.center = float(center),
+                       .minimum = -100,
+                       .maximum = 100,
+                       .output_center = 3,
+                       .output_range = float(output_range),
+                       .invert_output = invert});
+        for (int deadband : {0, 5, 20, 100}) {
+          for (int range_deadband : {0, 10, 100}) {
+            integers.set_center_deadband(deadband);
+            integers.set_range_deadband(range_deadband);
+            floats.set_center_deadband(float(deadband));
+            floats.set_range_deadband(float(range_deadband));
+            bool equal = true;
+            for (int input = -110; input <= 110; input++)
+              equal = equal && std::abs(integers.map(input) - floats.map(float(input))) <= 1;
+            CHECK(equal);
+          }
+        }
+      }
+    }
   }
 }

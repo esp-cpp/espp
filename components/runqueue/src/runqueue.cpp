@@ -23,8 +23,20 @@ std::size_t RunQueue::queue_size() const {
 
 bool RunQueue::is_running() const { return runner_->is_running(); }
 
+bool RunQueue::is_called_by_function() const {
+  return function_task_ == espp::Task::get_current_id();
+}
+
 void RunQueue::start() {
   logger_.debug("Starting run queue");
+  if (is_called_by_function()) {
+    // either it is running, or stop() was called, and this function is the last thing
+    // that its task does
+    logger_.warn("A function of the queue cannot start it");
+    return;
+  }
+  // one after the other: each stop() is for the runner that it sees
+  std::lock_guard start_stop_lock(start_stop_mutex_);
   if (!runner_->is_running()) {
     // an earlier stop() told the runner to exit, which it must not do again
     std::unique_lock lock(queue_mutex_);
@@ -35,6 +47,10 @@ void RunQueue::start() {
 
 void RunQueue::stop() {
   logger_.debug("Stopping run queue");
+  std::unique_lock start_stop_lock(start_stop_mutex_, std::defer_lock);
+  if (!is_called_by_function()) {
+    start_stop_lock.lock();
+  }
   // notify the queue so that the runner wakes up and exits
   {
     std::unique_lock lock(queue_mutex_);
@@ -159,7 +175,9 @@ bool RunQueue::manage_queue() {
 
   logger_.debug("Running function with priority: {}", highest_priority_function.priority);
   // run the function
+  function_task_ = espp::Task::get_current_id();
   highest_priority_function.function();
+  function_task_ = espp::Task::task_id_t{};
 
   // clear the running id
   running_id_ = INVALID_ID;
@@ -175,8 +193,14 @@ bool RunQueue::task_fn(std::mutex &m, std::condition_variable &, bool &task_noti
   if (!manage_queue()) {
     logger_.debug("Waiting for queue to be notified");
     std::unique_lock lock(queue_mutex_);
-    queue_cv_.wait(lock, [&] { return queue_notified_ || !priority_function_queue_.empty(); });
-    if (queue_notified_) {
+    // A function may have called stop(), and then start() has reset queue_notified_ and
+    // waits for this runner to end. task_notified stays set until then
+    const auto is_stopping = [&] {
+      std::lock_guard task_lock(m);
+      return queue_notified_ || task_notified;
+    };
+    queue_cv_.wait(lock, [&] { return is_stopping() || !priority_function_queue_.empty(); });
+    if (is_stopping()) {
       // the queue was notified, so we should return true to indicate that the
       // task is being stopped
       return true;

@@ -201,7 +201,13 @@ protected:
 
   bool task_fn(std::mutex &m, std::condition_variable &cv, bool &task_notified);
 
+  /// \brief Check if this is called by a function of the queue.
+  bool is_called_by_function() const;
+
   std::unique_ptr<espp::Task> runner_;
+  std::mutex start_stop_mutex_; ///< Held by start() and stop(), which wait for the runner to end.
+                                ///< So a function of the queue must not wait for it.
+  std::atomic<espp::Task::task_id_t> function_task_{}; ///< The task of the running function.
   std::atomic<Id> id_counter_{INVALID_ID};
   std::atomic<Id> running_id_{INVALID_ID};
   mutable std::mutex queue_mutex_;

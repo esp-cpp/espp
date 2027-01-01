@@ -91,6 +91,46 @@ TEST_CASE("it can be stopped and started again") {
   CHECK(later.is_running());
 }
 
+TEST_CASE("a function of the queue can stop it, and it can be started while that one runs") {
+  RunQueue queue(config(true));
+  std::atomic<int> count{0};
+  for (int i = 1; i <= 5; i++) {
+    std::atomic<bool> stopped{false};
+    queue.add_function([&]() {
+      queue.stop();
+      queue.start(); // it cannot do this: nothing happens
+      stopped = true;
+      std::this_thread::sleep_for(20ms);
+    });
+    while (!stopped) {
+    }
+    CHECK(!queue.is_running());
+    queue.start(); // waits for that function
+    queue.add_function([&]() { count++; });
+    CHECK(comes_true([&] { return count == i; }));
+    CHECK(queue.is_running());
+  }
+}
+
+TEST_CASE("several tasks can start and stop it") {
+  RunQueue queue(config(true));
+  for (int i = 0; i < 300; i++) {
+    std::thread stop([&] { queue.stop(); }), start([&] { queue.start(); });
+    std::thread both([&] {
+      queue.stop();
+      queue.start();
+    });
+    stop.join();
+    start.join();
+    both.join();
+  }
+  queue.stop();
+  queue.start();
+  std::atomic<bool> done{false};
+  queue.add_function([&]() { done = true; });
+  CHECK(comes_true([&] { return done == true; }));
+}
+
 TEST_CASE("a function counts as queued until it is done") {
   RunQueue queue(config(true));
   int early = 0;
