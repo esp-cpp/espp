@@ -7,70 +7,130 @@ Ping::Ping(const Config &config)
   config_ = config;
 }
 
-Ping::~Ping() { destroy_session(); }
+Ping::~Ping() { stop(); }
 
 bool Ping::run(std::error_code &ec) { return run_sync(ec); }
 
 bool Ping::run_async(std::error_code &ec) {
-  std::unique_lock<std::mutex> slk(state_mutex_);
-  if (session_active_) {
-    ec = std::make_error_code(std::errc::device_or_resource_busy);
-    return false;
+  {
+    std::lock_guard<std::mutex> slk(state_mutex_);
+    if (session_active_) {
+      ec = std::make_error_code(std::errc::device_or_resource_busy);
+      return false;
+    }
+    session_active_ = true;
+    stop_requested_ = false;
+    delete_handle(); // of a session that has ended
   }
   // reset the stats
   {
     std::lock_guard<std::mutex> clk(stats_mutex_);
     stats_ = Stats{};
+    total_ms_ = 0;
   }
   // create a new session
-  if (!create_session(ec))
-    return false;
-  {
-    std::lock_guard<std::mutex> clk(config_mutex_);
-    if (config_.callbacks.on_session_start)
-      config_.callbacks.on_session_start();
+  const SessionPtr session = create_session(ec);
+  if (session) {
+    session_start_cb_t on_session_start;
+    {
+      std::lock_guard<std::mutex> clk(config_mutex_);
+      on_session_start = config_.callbacks.on_session_start;
+    }
+    if (on_session_start)
+      on_session_start();
   }
-  session_active_ = true;
-  session_completed_ = false;
-  esp_err_t err = esp_ping_start(handle_);
-  if (err != ESP_OK) {
+
+  std::lock_guard<std::mutex> slk(state_mutex_);
+  if (session && session_ != session) {
+    // the callback, or another task, has stopped it
+    ec = std::make_error_code(std::errc::operation_canceled);
+    return false;
+  }
+  if (session && stop_requested_) {
+    ec = std::make_error_code(std::errc::operation_canceled);
+  } else if (session) {
+    esp_err_t err = esp_ping_start(handle_);
+    if (err == ESP_OK) {
+      // it belongs to the task of the session now: see on_ping_end()
+      [[maybe_unused]] auto argument = session_argument_.release();
+      ec.clear();
+      return true;
+    }
     logger_.error("esp_ping_start failed: {}", (int)err);
     ec = std::make_error_code(std::errc::io_error);
-    destroy_session();
-    session_active_ = false;
-    state_cv_.notify_all();
-    return false;
   }
-  ec.clear();
-  return true;
+  session_.reset();
+  session_argument_.reset();
+  delete_handle();
+  session_active_ = false;
+  state_cv_.notify_all();
+  return false;
 }
 
 bool Ping::run_sync(std::error_code &ec) {
   if (!run_async(ec))
     return false;
-  {
-    std::unique_lock<std::mutex> slk(state_mutex_);
-    state_cv_.wait(slk, [&] { return session_completed_ || !session_active_; });
-  }
-  // Delete the session here, in the caller's context — NOT inside handle_end()
-  // (which runs in the esp_ping thread). esp_ping_delete_session() only clears
-  // the init flag, so the ping thread frees itself on its next loop iteration.
-  {
-    std::lock_guard<std::mutex> slk(state_mutex_);
-    destroy_session();
-  }
+  std::unique_lock<std::mutex> slk(state_mutex_);
+  state_cv_.wait(slk, [&] { return !session_active_; });
+  delete_handle();
   ec.clear();
   return true;
 }
 
 void Ping::stop() {
-  std::lock_guard<std::mutex> slk(state_mutex_);
-  if (handle_) {
-    destroy_session();
-    session_active_ = false;
-    session_completed_ = true;
-    state_cv_.notify_all();
+  SessionPtr session;
+  {
+    std::lock_guard<std::mutex> slk(state_mutex_);
+    session = session_;
+    stop_requested_ = true; // for one that is being created
+    if (!session && !session_active_)
+      delete_handle(); // of a session that has ended
   }
+  if (!session)
+    return;
+  bool has_ended = false;
+  {
+    // from here on its callbacks do nothing. This waits for one that runs, unless it
+    // is the one that calls this
+    std::lock_guard<std::recursive_mutex> lock(session->mutex);
+    has_ended = session->ended;
+    if (!has_ended)
+      session->owner = nullptr;
+  }
+  bool was_started = false;
+  {
+    std::lock_guard<std::mutex> slk(state_mutex_);
+    if (has_ended || session_ != session) {
+      // it has ended by itself meanwhile, or this is called from its on_end, or another
+      // task stops it too
+      if (!session_active_)
+        delete_handle();
+      return;
+    }
+    was_started = !session_argument_;
+    if (was_started) {
+      // its task ends after the current request and the interval. It calls
+      // on_ping_end() then, which deletes the argument
+      esp_ping_stop(handle_);
+    }
+    session_argument_.reset();
+    session_.reset();
+    delete_handle();
+  }
+  if (was_started) {
+    finish_stats();
+    end_cb_t on_end;
+    {
+      std::lock_guard<std::mutex> clk(config_mutex_);
+      on_end = config_.callbacks.on_end;
+    }
+    if (on_end)
+      on_end(get_stats());
+  }
+  // this was the active one until now, so there cannot be another one yet
+  std::lock_guard<std::mutex> slk(state_mutex_);
+  session_active_ = false;
+  state_cv_.notify_all();
 }
 
 bool Ping::is_running() const {
@@ -296,28 +356,35 @@ std::unique_ptr<cli::Menu> Ping::Menu::get(std::string_view name, std::string_vi
 }
 
 void Ping::on_ping_success(void *h, void *args) {
-  auto *self = static_cast<Ping *>(args);
-  if (!self)
-    return;
-  self->handle_success(h);
+  const auto session = *static_cast<SessionPtr *>(args);
+  std::lock_guard<std::recursive_mutex> lock(session->mutex);
+  if (session->owner)
+    session->owner->handle_success(h);
 }
 
 void Ping::on_ping_timeout(void *h, void *args) {
-  auto *self = static_cast<Ping *>(args);
-  if (!self)
-    return;
-  self->handle_timeout(h);
+  const auto session = *static_cast<SessionPtr *>(args);
+  std::lock_guard<std::recursive_mutex> lock(session->mutex);
+  if (session->owner)
+    session->owner->handle_timeout(h);
 }
 
-void Ping::on_ping_end(void *h, void *args) {
-  auto *self = static_cast<Ping *>(args);
-  if (!self)
-    return;
-  self->handle_end(h);
+void Ping::on_ping_end(void *, void *args) {
+  // this is the last call for the session
+  const std::unique_ptr<SessionPtr> argument(static_cast<SessionPtr *>(args));
+  const auto session = *argument;
+  std::lock_guard<std::recursive_mutex> lock(session->mutex);
+  if (session->owner) {
+    session->ended = true;
+    session->owner->handle_end();
+  }
 }
 
 void Ping::handle_success(void *h) {
-  uint32_t seqno, ttl, elapsed_time, data_size;
+  // (esp_ping has the first two in 16 and 8 bits)
+  uint16_t seqno = 0;
+  uint8_t ttl = 0;
+  uint32_t elapsed_time = 0, data_size = 0;
   esp_ping_get_profile(h, ESP_PING_PROF_SEQNO, &seqno, sizeof(seqno));
   esp_ping_get_profile(h, ESP_PING_PROF_TTL, &ttl, sizeof(ttl));
   esp_ping_get_profile(h, ESP_PING_PROF_TIMEGAP, &elapsed_time, sizeof(elapsed_time));
@@ -327,20 +394,23 @@ void Ping::handle_success(void *h) {
     std::lock_guard<std::mutex> slk(stats_mutex_);
     stats_.transmitted++;
     stats_.received++;
+    total_ms_ += elapsed_time;
     // min is std::numeric_limits<uint32_t>::max() initially, so we can just take min()
     stats_.min_ms = std::min(stats_.min_ms, elapsed_time);
     stats_.max_ms = std::max(stats_.max_ms, elapsed_time);
   }
   // call user callback
+  reply_cb_t on_reply;
   {
     std::lock_guard<std::mutex> clk(config_mutex_);
-    if (config_.callbacks.on_reply)
-      config_.callbacks.on_reply(seqno, ttl, elapsed_time, data_size);
+    on_reply = config_.callbacks.on_reply;
   }
+  if (on_reply)
+    on_reply(seqno, ttl, elapsed_time, data_size);
 }
 
 void Ping::handle_timeout(void *h) {
-  uint32_t seqno = 0;
+  uint16_t seqno = 0;
   esp_ping_get_profile(h, ESP_PING_PROF_SEQNO, &seqno, sizeof(seqno));
   logger_.debug("Request timed out for seq={}", seqno);
   // update stats
@@ -349,63 +419,53 @@ void Ping::handle_timeout(void *h) {
     stats_.transmitted++;
   }
   // call user callback
-  std::lock_guard<std::mutex> clk(config_mutex_);
-  if (config_.callbacks.on_timeout)
-    config_.callbacks.on_timeout();
-}
-
-void Ping::handle_end(void *h) {
-  logger_.debug("Ping session ended");
-  // Summarize
-  uint32_t transmitted = 0, received = 0;
-  uint32_t avg_time = 0;
-  esp_ping_get_profile(h, ESP_PING_PROF_REQUEST, &transmitted, sizeof(transmitted));
-  esp_ping_get_profile(h, ESP_PING_PROF_REPLY, &received, sizeof(received));
-  esp_ping_get_profile(h, ESP_PING_PROF_TIMEGAP, &avg_time, sizeof(avg_time));
-  float loss_pct = transmitted == 0 ? 0 : (100.0f * (transmitted - received)) / transmitted;
-  // udpate stats
-  Stats stats_copy;
-  {
-    std::lock_guard<std::mutex> slk(stats_mutex_);
-    stats_.transmitted = transmitted;
-    stats_.received = received;
-    stats_.loss_pct = loss_pct;
-    stats_.avg_ms = avg_time;
-    // don't update min/max here, they were updated on each success
-    stats_copy = stats_;
-  }
-  // call user callback
+  timeout_cb_t on_timeout;
   {
     std::lock_guard<std::mutex> clk(config_mutex_);
-    if (config_.callbacks.on_end)
-      config_.callbacks.on_end(stats_copy);
+    on_timeout = config_.callbacks.on_timeout;
   }
+  if (on_timeout)
+    on_timeout();
+}
+
+void Ping::finish_stats() {
+  std::lock_guard<std::mutex> slk(stats_mutex_);
+  if (stats_.transmitted > 0)
+    stats_.loss_pct = 100.0f * (stats_.transmitted - stats_.received) / stats_.transmitted;
+  if (stats_.received > 0)
+    stats_.avg_ms = static_cast<uint32_t>((total_ms_ + stats_.received / 2) / stats_.received);
+}
+
+void Ping::handle_end() {
+  logger_.debug("Ping session ended");
+  finish_stats();
+  // call user callback
+  end_cb_t on_end;
   {
-    std::lock_guard<std::mutex> slk(state_mutex_);
-    session_completed_ = true;
-    session_active_ = false;
+    std::lock_guard<std::mutex> clk(config_mutex_);
+    on_end = config_.callbacks.on_end;
   }
-  // IMPORTANT: do NOT touch any member (including destroy_session()) after this
-  // point. handle_end() runs in the esp_ping thread; notify_all() can wake a
-  // run_sync() caller that immediately destroys this Ping object, so any access
-  // to 'this' afterwards is a use-after-free. The session is deleted by the
-  // caller (run_sync) / stop() / the destructor instead, and notify_all() must
-  // be the last statement here.
+  if (on_end)
+    on_end(get_stats());
+  // IMPORTANT: do NOT touch any member after this. It runs in the esp_ping task, and a
+  // run_sync() that waits may destroy this object as soon as it has the lock. That is
+  // also why it is notified while the lock is held.
+  std::lock_guard<std::mutex> slk(state_mutex_);
+  session_.reset();
+  session_active_ = false;
   state_cv_.notify_all();
 }
 
-bool Ping::create_session(std::error_code &ec) {
-  destroy_session();
+Ping::SessionPtr Ping::create_session(std::error_code &ec) {
   ip_addr_t target = resolve_target(ec);
   if (ec)
-    return false;
+    return nullptr;
 
   esp_ping_config_t ping_config = ESP_PING_DEFAULT_CONFIG();
   {
     std::lock_guard<std::mutex> clk(config_mutex_);
     const auto &s = config_.session;
-    if (s.count > 0)
-      ping_config.count = s.count;
+    ping_config.count = s.count; // 0 is ESP_PING_COUNT_INFINITE
     if (s.interval_ms > 0)
       ping_config.interval_ms = s.interval_ms;
     if (s.timeout_ms > 0)
@@ -425,20 +485,29 @@ bool Ping::create_session(std::error_code &ec) {
   cbs.on_ping_success = &Ping::on_ping_success;
   cbs.on_ping_timeout = &Ping::on_ping_timeout;
   cbs.on_ping_end = &Ping::on_ping_end;
-  cbs.cb_args = this;
+  auto session = std::make_shared<Session>();
+  session->owner = this;
+  auto argument = std::make_unique<SessionPtr>(session);
+  cbs.cb_args = argument.get();
 
-  esp_err_t err = esp_ping_new_session(&ping_config, &cbs, &handle_);
+  esp_ping_handle_t handle = nullptr;
+  esp_err_t err = esp_ping_new_session(&ping_config, &cbs, &handle);
   if (err != ESP_OK) {
     logger_.error("esp_ping_new_session failed: {}", (int)err);
     ec = std::make_error_code(std::errc::io_error);
-    return false;
+    return nullptr;
   }
+  std::lock_guard<std::mutex> slk(state_mutex_);
+  handle_ = handle;
+  session_ = session;
+  session_argument_ = std::move(argument);
   ec.clear();
-  return true;
+  return session;
 }
 
-void Ping::destroy_session() {
+void Ping::delete_handle() {
   if (handle_) {
+    // its task frees itself when it sees this
     esp_ping_delete_session(handle_);
     handle_ = nullptr;
   }

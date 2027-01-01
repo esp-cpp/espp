@@ -48,8 +48,9 @@ if (!ping.run(ec)) {
 }
 ```
 
-Do not call the getters and setters of the configuration from a callback: they
-wait for a lock which is held during the callback.
+The callbacks run in the task of the ping session. They can use the object, and
+also stop the session. With a `count` of 0 it goes on until `stop()` is called,
+which ends it at once: `on_end` is called from there, and no callback after it.
 
 ## Example
 
