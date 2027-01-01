@@ -193,14 +193,11 @@ public:
   void play_waveform(std::ostream &out, uint8_t waveform_id) {
     for (auto &driver : drivers_) {
       std::error_code ec;
-      // stop any playing waveforms
-      driver->stop(ec);
-      // set the waveform to play
-      driver->set_waveform(0, static_cast<Driver::Waveform>(waveform_id), ec);
-      driver->set_waveform(1, Driver::Waveform::END, ec);
-      // play the waveform on each driver
-      driver->start(ec);
-      if (ec) {
+      // stop any playing waveforms, set the waveform to play, and play it on each driver.
+      // Each call sets or clears the error code, so stop at the first error
+      if (!driver->stop(ec) ||
+          !driver->set_waveform(0, static_cast<Driver::Waveform>(waveform_id), ec) ||
+          !driver->set_waveform(1, Driver::Waveform::END, ec) || !driver->start(ec)) {
         out << "Error playing waveform " << (int)waveform_id << ": " << ec.message() << "\n";
       } else {
         out << "Started waveform " << (int)waveform_id << " successfully.\n";
@@ -217,17 +214,18 @@ public:
   void set_waveforms(std::ostream &out, const std::vector<uint8_t> &waveforms) {
     for (auto &driver : drivers_) {
       std::error_code ec;
-      // stop any playing waveforms
-      driver->stop(ec);
+      // stop any playing waveforms. Each call sets or clears the error code, so this goes
+      // on to the first error
+      bool success = driver->stop(ec);
       // set the waveforms to play
-      for (size_t i = 0; i < waveforms.size(); ++i) {
-        driver->set_waveform(i, static_cast<Driver::Waveform>(waveforms[i]), ec);
+      for (size_t i = 0; success && i < waveforms.size(); ++i) {
+        success = driver->set_waveform(i, static_cast<Driver::Waveform>(waveforms[i]), ec);
       }
       // end the waveform list, if it does not fill all slots
-      if (waveforms.size() < Driver::NUM_WAVEFORM_SLOTS) {
-        driver->set_waveform(waveforms.size(), Driver::Waveform::END, ec);
+      if (success && waveforms.size() < Driver::NUM_WAVEFORM_SLOTS) {
+        success = driver->set_waveform(waveforms.size(), Driver::Waveform::END, ec);
       }
-      if (ec) {
+      if (!success) {
         out << "Error setting waveforms: " << ec.message() << "\n";
       } else {
         out << "Set waveforms successfully: ";

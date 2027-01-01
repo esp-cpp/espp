@@ -122,7 +122,9 @@ public:
    *          of 3:
    *            - rated_voltage = V_rms * sqrt(1 - 0.0015 * f) / 0.02071
    *            - overdrive_clamp = V_peak / 0.02196
-   *          and for an ERM rated_voltage = V / 0.02133.
+   *          and for an ERM rated_voltage = V / 0.02133. The overdrive_clamp of an ERM
+   *          also depends on the drive time (equation 6 of the data sheet). Set it in
+   *          any case: the default of 0 allows no voltage at all.
    */
   struct BaseCalibrationSettings {
     uint8_t fb_brake_factor : 3 = 2; /**< Feedback brake factor, 0-7. */
@@ -392,7 +394,8 @@ public:
    *          data will be stored in the <tt>cal_data_out</tt> parameter. At the
    *          end the mode is the one from before again, also after an error.
    * @note This moves the motor and blocks until the DRV2605 is done, which takes
-   *       up to 1.2 seconds (see BaseCalibrationSettings::auto_cal_time).
+   *       up to 1.2 seconds (see BaseCalibrationSettings::auto_cal_time). It does
+   *       not work in standby: see set_standby().
    * @param cal_conf The calibration settings to use.
    * @param cal_data_out The structure to store the calibration data.
    * @param ec Error code to set if there is an error. It is
@@ -422,7 +425,8 @@ public:
    *          data will be stored in the <tt>cal_data_out</tt> parameter. At the
    *          end the mode is the one from before again, also after an error.
    * @note This moves the motor and blocks until the DRV2605 is done, which takes
-   *       up to 1.2 seconds (see BaseCalibrationSettings::auto_cal_time).
+   *       up to 1.2 seconds (see BaseCalibrationSettings::auto_cal_time). It does
+   *       not work in standby: see set_standby().
    * @param cal_conf The calibration settings to use.
    * @param cal_data_out The structure to store the calibration data.
    * @param ec Error code to set if there is an error. It is
