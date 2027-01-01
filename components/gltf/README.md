@@ -115,7 +115,7 @@ It takes 10 to 20 ms more to load one of 128 x 128. To find its colors takes 12 
 the new pixels are beside the old ones for a moment. For most textures of 128 x 128 that is no more than what it takes to
 decode the picture. A larger one, or one with very many colors, can need more memory for that than with 16 bits. For one that
 can be seen through in part it is up to 5 bytes for each pixel, and less where pixels beside each other are the same. One of
-64 x 64 takes 10 to 25 ms more then.
+64 x 64 takes 10 to 30 ms more then.
 
 ## What it does not read
 
@@ -145,7 +145,7 @@ Measured on an ESP32-S3-BOX-3 at 240 MHz, built with `-O2`:
 | the same, with palettes of 256 colors | 174 KB | 628 | 10 of 256 x 256 | 0.8 s | 367 KB | 537 KB |
 
 `load_file()` needs as much more as the file has while it reads it. Reading takes 2 to 3 KB of stack.
-**Flash:** 69 KB with `png`.
+**Flash:** 70 KB with `png`.
 
 It uses [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) for the text of the file, with
 [fixes](https://github.com/esp-cpp/cgltf/tree/espp) for when there is no memory left and for
