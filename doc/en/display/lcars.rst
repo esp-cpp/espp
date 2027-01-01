@@ -9,6 +9,13 @@ page and, when space permits, the page count. Short labels use the condensed
 ``kPanelFont``. For custom content, get the usable rectangle from ``layout().body``
 instead of assuming that the plot is centered on the panel.
 
+Set the display's ``Config::font`` to a :doc:`render2d` font to change the titles,
+badges, status and controls without moving touch targets. For example, include
+``render2d_fonts.hpp`` and set ``.font = espp::render2d::kFont16`` to use
+proportional UTF-8 labels. Keep the underlying data alive through rendering.
+A 16-pixel face fits every band. Taller faces fall back to the small ASCII
+font where needed. The page numbers always use the small font.
+
 With a :doc:`render2d` Raster, call ``draw()`` once per strip with a fixed snapshot.
 The callback receives the selected ID, a clipped canvas, the body bounds in absolute
 coordinates and the theme. With a RendererCanvas, draw once after ``begin()`` and

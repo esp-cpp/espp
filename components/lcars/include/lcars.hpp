@@ -61,8 +61,8 @@ enum class Visibility {
 };
 
 /// @brief Values for one picture. Keep them unchanged while drawing the strips of that picture.
-/// Use printable ASCII for the badge, message and tag. The bitmap fonts treat each byte
-/// outside this range as a space. Labels too long for the small font end in two dots.
+/// The default font accepts printable ASCII. Proportional fonts accept UTF-8.
+/// Truncated labels end in two dots.
 struct Status {
   std::string_view badge{};                ///< Short mode label in the top right.
   std::string_view message{};              ///< Status or measurement in the footer.
@@ -101,7 +101,7 @@ struct Layout {
 template <typename Id, typename Action> class Display {
 public:
   /// @brief One entry in the navigation order. The label and action go together.
-  /// Use printable ASCII for the title and button. Each unsupported byte draws as a space.
+  /// Use printable ASCII with the default font or UTF-8 with a proportional font.
   struct Page {
     Id id{};                        ///< Unique stable ID.
     std::string_view title{};       ///< Single-line title.
@@ -116,6 +116,9 @@ public:
     std::span<const Page> pages{}; ///< Nonempty table. Keep it and all strings alive and unchanged.
     Theme theme{};                 ///< Colors copied at construction.
     bool navigation = true;        ///< Show previous and next buttons for touch navigation.
+    /// Frame labels including the action key. The small page numbers keep their own font.
+    /// Keep the font data alive through rendering. A 16-pixel face fits all the bands.
+    render2d::Font font = kPanelFont;
   };
 
   /// @brief Start on the first page.
@@ -124,7 +127,8 @@ public:
       : config_(config)
       , valid_(validate(config)) {}
 
-  /// @brief Check dimensions, page count and unique IDs. Invalid displays ignore drawing and input.
+  /// @brief Check dimensions, font, page count and unique IDs. Invalid displays ignore drawing and
+  /// input.
   constexpr bool is_valid() const { return valid_; }
 
   /// @brief Return the geometry, page table and colors used by this display.
@@ -266,7 +270,7 @@ public:
 private:
   static constexpr bool validate(const Config &config) {
     if (config.width < 192 || config.width > 32767 || config.height < 128 ||
-        config.height > 32767 || config.pages.empty())
+        config.height > 32767 || config.pages.empty() || !config.font.is_valid())
       return false;
     for (size_t i = 0; i < config.pages.size(); ++i)
       for (size_t j = 0; j < i; ++j)
@@ -280,6 +284,33 @@ private:
     return state.action != Visibility::Hidden && page.action && !page.button.empty();
   }
 
+  struct Fit {
+    size_t bytes{};
+    int width{};
+  };
+
+  // Stop at the first letter that does not fit. An advance is in pixels, a prefix in bytes.
+  static Fit fit(const render2d::Font &font, std::string_view text, int width) {
+    if (font.glyphs.empty()) {
+      const auto n = std::min(text.size(), static_cast<size_t>(width / font.width));
+      return {n, static_cast<int>(n) * font.width};
+    }
+    Fit result;
+    while (!text.empty()) {
+      const auto before = text.size();
+      const int advance = font.letter(font.take(text)).advance;
+      if (result.width + advance > width)
+        break;
+      result.bytes += before - text.size();
+      result.width += advance;
+    }
+    return result;
+  }
+
+  const render2d::Font &band_font(int height) const {
+    return config_.font.height <= height ? config_.font : render2d::kSmallFont;
+  }
+
   // Keep the body intact even on a precomposed image. Each inside curve ends in the gap
   // between the horizontal band and the body, never in the body itself.
   void draw_header(const render2d::Canvas auto &canvas, const Layout &area, const Page &page,
@@ -288,13 +319,19 @@ private:
       return;
     const auto &colors = config_.theme;
     const int height = area.title.height;
-    const int tag = state.tag.empty() ? 0 : 35;
+    const auto &font = band_font(height);
+    // Leave space for the title even on the smallest display with a wide status tag.
+    int tag = 0;
+    if (!state.tag.empty()) {
+      tag = 35;
+      if (!font.glyphs.empty())
+        tag = std::max(tag, fit(font, state.tag, 40).width + 11);
+    }
     const int end = area.title.width - tag;
-    const int max_letters = (end - 44) / kPanelFont.width;
+    const int available = end - 44;
+    const auto title = fit(font, page.title, available);
     const int width =
-        page.title.size() >= static_cast<size_t>(max_letters)
-            ? end - 44
-            : std::min(end - 44, static_cast<int>(page.title.size()) * kPanelFont.width + 10);
+        title.bytes == page.title.size() ? std::min(available, title.width + 10) : available;
     const int start = end - width;
     const auto band = canvas.clipped({0, 0, 44, area.body.y});
     band.rounded({0, 0, 44, 48}, {22, 0, 0, 0}, colors.header);
@@ -396,30 +433,36 @@ private:
     label(canvas, message, state.message, colors.footer, false);
   }
 
-  static void label(const render2d::Canvas auto &canvas, const render2d::Rect &area,
-                    std::string_view text, uint16_t color, bool center = true) {
+  void label(const render2d::Canvas auto &canvas, const render2d::Rect &area, std::string_view text,
+             uint16_t color, bool center = true) const {
     using namespace render2d::widgets;
     if (!canvas.visible(area) || text.empty())
       return;
     const int width = area.width - 8;
-    const auto &font = text.size() <= static_cast<size_t>(width / kPanelFont.width)
-                           ? kPanelFont
-                           : render2d::kSmallFont;
-    const int fits = width / font.width;
-    const int y = area.y + (area.height - font.height) / 2 + 1;
-    const auto write_text = [&](int x, Align align, std::string_view part) {
-      Label{.at = {x, y}, .align = align, .font = font}.draw(canvas.clipped(area), part, color);
-    };
-    if (text.size() <= static_cast<size_t>(fits)) {
-      write_text(center ? area.x + area.width / 2 : area.x + 4,
-                 center ? Align::Center : Align::Left, text);
+    if (width <= 0)
       return;
-    }
-    // A clipped measurement can look like a different reading. Reserve the last two cells.
-    const int first = center ? area.x + area.width / 2 - fits * font.width / 2 : area.x + 4;
-    const int prefix = fits - 2;
-    write_text(first, Align::Left, text.substr(0, prefix));
-    write_text(first + prefix * font.width, Align::Left, "..");
+    const auto &face = band_font(area.height);
+    // Retain the compact fallback for fixed-width labels. Proportional labels can use
+    // characters that the small ASCII font does not have.
+    const auto &font = face.glyphs.empty() && text.size() > static_cast<size_t>(width / face.width)
+                           ? render2d::kSmallFont
+                           : face;
+    auto prefix = fit(font, text, width);
+    const bool shortened = prefix.bytes != text.size();
+    const int dots_width = shortened ? font.letter('.').advance * 2 : 0;
+    const auto &dots = dots_width > 0 && dots_width <= width ? font : render2d::kSmallFont;
+    const int suffix = shortened ? dots.letter('.').advance * 2 : 0;
+    if (shortened)
+      prefix = fit(font, text, std::max(0, width - suffix));
+    const int x = center ? area.x + area.width / 2 - (prefix.width + suffix) / 2 : area.x + 4;
+    const auto write_text = [&](int left, const render2d::Font &f, std::string_view part) {
+      const int margin = area.height - f.height;
+      const int y = area.y + margin / 2 + (f.glyphs.empty() && margin >= 2 ? 1 : 0);
+      Label{.at = {left, y}, .font = f}.draw(canvas.clipped(area), part, color);
+    };
+    write_text(x, font, text.substr(0, prefix.bytes));
+    if (shortened)
+      write_text(x + prefix.width, dots, "..");
   }
 
   void action_button(const render2d::Canvas auto &canvas, const render2d::Rect &area,

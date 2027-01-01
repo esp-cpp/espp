@@ -14,6 +14,23 @@ def make_display():
 
 
 class TestDisplay(unittest.TestCase):
+    def test_display_font(self):
+        def picture(font=None):
+            display = lcars.Display(240, 240, [lcars.Page("a", "A")], font=font)
+            renderer = render2d.Renderer(240, 240)
+            del font
+            gc.collect()
+            renderer.begin()
+            display.draw_frame(renderer, lcars.Status("A", "A"))
+            del display
+            gc.collect()
+            return renderer.picture()
+
+        self.assertNotEqual(picture(), picture(render2d.font16))
+        solid = picture(render2d.Font(8, 8, b"\xff" * 8, first="A"))
+        blank = picture(render2d.Font(8, 8, bytes(8), first="A"))
+        self.assertNotEqual(solid, blank)
+
     def test_page_fields_are_read_only(self):
         page = lcars.Page("a", "ALPHA", "SAVE", "save")
         fields = dict(id="a", title="ALPHA", button="SAVE", action="save")

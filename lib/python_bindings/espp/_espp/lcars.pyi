@@ -189,7 +189,7 @@ class Display:
     """
     Page navigation shared by logical keys and taps.
     """
-    def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, pages: collections.abc.Sequence[Page], theme: Theme = ..., navigation: bool = True) -> None:
+    def __init__(self, width: typing.SupportsInt | typing.SupportsIndex, height: typing.SupportsInt | typing.SupportsIndex, pages: collections.abc.Sequence[Page], theme: Theme = ..., navigation: bool = True, font: espp._espp.render2d.Font | None = None) -> None:
         ...
     def draw_frame(self, renderer: espp._espp.render2d.Renderer, status: Status = ...) -> None:
         """

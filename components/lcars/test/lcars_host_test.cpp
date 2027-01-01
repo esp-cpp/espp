@@ -9,6 +9,7 @@
 
 #include "lcars.hpp"
 #include "render2d_canvas.hpp"
+#include "render2d_fonts.hpp"
 
 namespace {
 using namespace espp::lcars;
@@ -44,7 +45,8 @@ std::vector<uint16_t> draw_pixels(const Screen &screen, const Status &status, bo
 TEST_CASE("invalid configurations neither dispatch nor draw") {
   constexpr Screen::Page duplicate[] = {kPages[0], kPages[0]};
   for (auto config :
-       {Screen::Config{}, Screen::Config{.width = 191, .pages = kPages},
+       {Screen::Config{}, Screen::Config{.pages = kPages, .font = {}},
+        Screen::Config{.width = 191, .pages = kPages},
         Screen::Config{.height = 127, .pages = kPages},
         Screen::Config{.width = 32768, .pages = kPages},
         Screen::Config{.height = 32768, .pages = kPages}, Screen::Config{.pages = duplicate}}) {
@@ -151,6 +153,44 @@ TEST_CASE("truncated readings and centered badges end in two dots on both canvas
       CHECK(picture({.badge = "123456789"}) != picture({.badge = "1234567.."}));
     }
   }
+}
+
+TEST_CASE("a proportional face changes labels without moving the controls") {
+  Screen standard({.pages = kPages});
+  Screen custom({.pages = kPages, .font = kFont16});
+  REQUIRE(custom.is_valid());
+  for (bool smooth : {false, true}) {
+    Status state{.badge = "SCI",
+                 .message = "23 \xc2\xb0"
+                            "C",
+                 .tag = "HOLD"};
+    const auto pixels = draw_pixels(custom, state, smooth);
+    CHECK(pixels != draw_pixels(standard, state, smooth));
+    state.message = "23  C";
+    CHECK(pixels != draw_pixels(custom, state, smooth));
+    Screen tall({.pages = kPages, .font = kDigits48});
+    Screen small({.pages = kPages, .font = kSmallFont});
+    CHECK(draw_pixels(tall, state, smooth) == draw_pixels(small, state, smooth));
+  }
+  for (int x = 0; x < 240; ++x)
+    CHECK(custom.hit_test(x, 205) == standard.hit_test(x, 205));
+  CHECK(custom.tap(175, 205) == Action::Save);
+}
+
+TEST_CASE("truncation reserves both dots and keeps whole UTF-8 letters") {
+  Screen screen({.width = 192, .pages = kPages, .font = kFont16});
+  const int width = screen.layout().message.width - 8;
+  const std::string micro = "\xc2\xb5";
+  REQUIRE(kFont16.letter(0xb5).width > 0);
+  std::string prefix;
+  while (kFont16.size_of(prefix + micro + "..").x() <= width)
+    prefix += micro;
+  REQUIRE_FALSE(prefix.empty());
+  const auto expected = prefix + "..";
+  const auto text = prefix + micro + "WWWW";
+  for (bool smooth : {false, true})
+    CHECK(draw_pixels(screen, {.message = text}, smooth) ==
+          draw_pixels(screen, {.message = expected}, smooth));
 }
 
 TEST_CASE("the rail marker starts at 168 pixels tall") {

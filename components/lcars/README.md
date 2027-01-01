@@ -49,11 +49,29 @@ Use `hit_test` and `Status::pressed` to highlight a pending press. With
 The C++ display borrows the page table and its strings. Keep them stable and check
 `is_valid()`. Sizes start at 192 × 128. Fixed-height bands and buttons leave
 extra room for content on larger panels. The two numbers on the left show the current page and total page
-count when space permits. Condensed labels use `kPanelFont`, derived from render2d's
-small bitmap font. Use printable ASCII for page and status text. Each unsupported
-byte draws as a space, so spell out units such as `deg C` or `uA`. Labels that
-still overflow in the small font end in `..`. The moving rail marker appears
-on displays at least 168 pixels high when you set `Status::tick`.
+count when space permits. The moving rail marker appears on displays at least
+168 pixels high when you set `Status::tick`.
+
+### Choosing a font
+
+The default `kPanelFont` uses printable ASCII. To use a proportional face for
+the title, badge, tag, status and buttons, include `render2d_fonts.hpp` and
+pass a font when you create the display.
+
+```cpp
+Screen instrument({.pages = pages, .font = espp::render2d::kFont16});
+```
+
+A 16-pixel font fits every band. The page numbers keep their compact lettering.
+The display copies the font descriptor. Keep its glyph and pixel arrays alive
+until rendering finishes. In Python, pass `font=render2d.font16` to
+`lcars.Display`. The bindings keep the data alive.
+
+Proportional labels can contain UTF-8 such as `23 °C` when the font has those
+glyphs. Text that exceeds the available width ends in `..` at a character
+boundary. A font taller than the band, or fixed-width text too long for it,
+falls back to the small ASCII font. Font choice leaves the body and touch
+targets in the same places.
 
 For a precomposed picture, draw the content first
 and call `draw_frame` to add the controls.

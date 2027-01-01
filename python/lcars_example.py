@@ -9,7 +9,7 @@ def main():
     pages = [lcars.Page("power", "POWER"), lcars.Page("radio", "RADIO", "GAIN", "gain")]
     theme = lcars.Theme()
     theme.accent = render2d.rgb565(110, 232, 200)
-    display = lcars.Display(320, 176, pages, theme)
+    display = lcars.Display(320, 176, pages, theme, font=render2d.font16)
     renderer = render2d.Renderer(320, 176, background=theme.background)
     display.press(lcars.Key.Next)
     status = lcars.Status("LIVE", "LOW GAIN", tick=4)

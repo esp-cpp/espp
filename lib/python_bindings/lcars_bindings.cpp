@@ -1,4 +1,5 @@
 // Keep the page labels alive for the display and issue commands to the same renderer as render2d.
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -35,13 +36,16 @@ struct Status {
 
 class Display {
 public:
-  Display(int width, int height, std::vector<Page> pages, lcars::Theme theme, bool navigation)
+  Display(int width, int height, std::vector<Page> pages, lcars::Theme theme, bool navigation,
+          std::shared_ptr<python_2d::Font> font)
       : pages_(std::move(pages))
       , views_(make_views(pages_))
-      , panel_({width, height, views_, theme, navigation}) {
+      , font_(std::move(font))
+      , panel_(
+            {width, height, views_, theme, navigation, font_ ? font_->look : lcars::kPanelFont}) {
     if (!panel_.is_valid())
       throw py::value_error("Expected width >= 192, height >= 128, both <= 32767 and one or more "
-                            "pages with unique IDs");
+                            "pages with unique IDs and a valid font");
   }
   Display(const Display &) = delete;
   Display &operator=(const Display &) = delete;
@@ -57,6 +61,8 @@ public:
     const auto &config = target.renderer.config();
     if (config.width != panel_.config().width || config.height != panel_.config().height)
       throw py::value_error("Display and renderer sizes must agree");
+    if (font_)
+      target.keep(font_->lines);
     panel_.draw_frame(render2d::RendererCanvas(target.renderer), state.view());
   }
 
@@ -71,6 +77,7 @@ private:
 
   const std::vector<Page> pages_;
   const std::vector<Panel::Page> views_;
+  const std::shared_ptr<python_2d::Font> font_;
   Panel panel_;
 };
 } // namespace espp::python_lcars
@@ -121,8 +128,10 @@ void py_init_lcars(py::module &m) {
       .def_readwrite("badge_color", &Status::badge_color)
       .def_readwrite("tick", &Status::tick);
   py::class_<Display>(lcars, "Display", "Page navigation shared by logical keys and taps.")
-      .def(py::init<int, int, std::vector<Page>, Theme, bool>(), "width"_a, "height"_a, "pages"_a,
-           "theme"_a = Theme{}, "navigation"_a = true)
+      .def(py::init<int, int, std::vector<Page>, Theme, bool,
+                    std::shared_ptr<espp::python_2d::Font>>(),
+           "width"_a, "height"_a, "pages"_a, "theme"_a = Theme{}, "navigation"_a = true,
+           "font"_a = py::none())
       .def_property_readonly(
           "current", [](Display &d) { return d.panel().current()->id; }, "Selected page ID.")
       .def_property_readonly("body", &Display::body, "Content rectangle (x, y, width, height).")
