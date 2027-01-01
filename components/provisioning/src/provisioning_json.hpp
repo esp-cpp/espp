@@ -1,0 +1,193 @@
+#pragma once
+
+// The little JSON that the web page of the provisioning needs. It is in a file of
+// its own for the host test.
+
+#include <charconv>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace espp::provisioning_detail {
+/// Escape a text, to put it between the quotation marks of a JSON string.
+inline std::string json_escape(const std::string &str) {
+  std::string escaped;
+  escaped.reserve(str.size());
+  for (char c : str) {
+    switch (c) {
+    case '"':
+      escaped += "\\\"";
+      break;
+    case '\\':
+      escaped += "\\\\";
+      break;
+    case '\b':
+      escaped += "\\b";
+      break;
+    case '\f':
+      escaped += "\\f";
+      break;
+    case '\n':
+      escaped += "\\n";
+      break;
+    case '\r':
+      escaped += "\\r";
+      break;
+    case '\t':
+      escaped += "\\t";
+      break;
+    default:
+      if (static_cast<unsigned char>(c) < 0x20) {
+        // Control characters - escape as \uXXXX
+        char buf[7];
+        snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned char>(c));
+        escaped += buf;
+      } else {
+        escaped += c;
+      }
+    }
+  }
+  return escaped;
+}
+
+/// Append a character as UTF-8.
+inline void append_utf8(std::string &text, uint32_t code) {
+  const auto append = [&text](uint32_t byte) { text += static_cast<char>(byte); };
+  if (code < 0x80) {
+    append(code);
+  } else if (code < 0x800) {
+    append(0xC0 | code >> 6);
+    append(0x80 | (code & 0x3F));
+  } else if (code < 0x10000) {
+    append(0xE0 | code >> 12);
+    append(0x80 | (code >> 6 & 0x3F));
+    append(0x80 | (code & 0x3F));
+  } else {
+    append(0xF0 | code >> 18);
+    append(0x80 | (code >> 12 & 0x3F));
+    append(0x80 | (code >> 6 & 0x3F));
+    append(0x80 | (code & 0x3F));
+  }
+}
+
+/// Parse a JSON object whose values are strings, numbers, true, false or null.
+/// @param json The text.
+/// @return The values by their names. Strings are without their quotation marks and
+///         escapes, the others are as they are in the text. Or std::nullopt if it is
+///         something else, for example an object with arrays or objects in it.
+inline std::optional<std::map<std::string, std::string>> parse_json_object(std::string_view json) {
+  size_t at = 0;
+  const auto skip_space = [&]() {
+    while (at < json.size() && std::string_view(" \t\r\n").find(json[at]) != std::string_view::npos)
+      at++;
+  };
+  // is this the next character, apart from space?
+  const auto take = [&](char c) {
+    skip_space();
+    if (at >= json.size() || json[at] != c)
+      return false;
+    at++;
+    return true;
+  };
+  const auto parse_hex = [&]() -> std::optional<uint32_t> {
+    uint32_t value = 0;
+    if (json.size() - at < 4)
+      return std::nullopt;
+    const char *end = json.data() + at + 4;
+    const auto result = std::from_chars(json.data() + at, end, value, 16);
+    if (result.ec != std::errc{} || result.ptr != end)
+      return std::nullopt;
+    at += 4;
+    return value;
+  };
+  // after its first quotation mark
+  const auto parse_string = [&]() -> std::optional<std::string> {
+    std::string text;
+    while (at < json.size()) {
+      const char c = json[at++];
+      if (c == '"')
+        return text;
+      if (c != '\\') {
+        text += c;
+        continue;
+      }
+      if (at >= json.size())
+        return std::nullopt;
+      const char escaped = json[at++];
+      switch (escaped) {
+      case '"':
+      case '\\':
+      case '/':
+        text += escaped;
+        break;
+      case 'b':
+        text += '\b';
+        break;
+      case 'f':
+        text += '\f';
+        break;
+      case 'n':
+        text += '\n';
+        break;
+      case 'r':
+        text += '\r';
+        break;
+      case 't':
+        text += '\t';
+        break;
+      case 'u': {
+        auto code = parse_hex();
+        if (!code)
+          return std::nullopt;
+        if (*code >= 0xD800 && *code < 0xDC00 && json.substr(at, 2) == "\\u") {
+          // a character beyond 0xFFFF is two of them
+          at += 2;
+          const auto low = parse_hex();
+          if (!low || *low < 0xDC00 || *low > 0xDFFF)
+            return std::nullopt;
+          code = 0x10000 + ((*code - 0xD800) << 10) + (*low - 0xDC00);
+        }
+        append_utf8(text, *code);
+        break;
+      }
+      default:
+        return std::nullopt;
+      }
+    }
+    return std::nullopt;
+  };
+
+  std::map<std::string, std::string> values;
+  if (!take('{'))
+    return std::nullopt;
+  if (!take('}')) {
+    do {
+      if (!take('"'))
+        return std::nullopt;
+      const auto name = parse_string();
+      if (!name || !take(':'))
+        return std::nullopt;
+      if (take('"')) {
+        const auto text = parse_string();
+        if (!text)
+          return std::nullopt;
+        values[*name] = *text;
+      } else {
+        const auto end = json.find_first_of(" \t\r\n,}", at);
+        const auto text = json.substr(at, end == std::string_view::npos ? end : end - at);
+        if (text.empty() || text.find_first_of("[]{\"\\:") != std::string_view::npos)
+          return std::nullopt;
+        values[*name] = std::string(text);
+        at += text.size();
+      }
+    } while (take(','));
+    if (!take('}'))
+      return std::nullopt;
+  }
+  skip_space();
+  return at == json.size() ? std::optional(values) : std::nullopt;
+}
+} // namespace espp::provisioning_detail

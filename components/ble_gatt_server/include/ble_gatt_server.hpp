@@ -830,7 +830,8 @@ public:
     std::vector<NimBLEAddress> unpaired_devices;
     auto num_bonds = NimBLEDevice::getNumBonds();
     logger_.debug("Unpairing {} devices", num_bonds);
-    for (int i = 0; i < num_bonds; i++) {
+    // from the last one to the first, as the ones after a bond move up when it goes
+    for (int i = num_bonds - 1; i >= 0; i--) {
       auto bond_addr = NimBLEDevice::getBondedAddress(i);
       logger_.debug("Unpairing device {}", bond_addr.toString());
       bool success = NimBLEDevice::deleteBond(bond_addr);

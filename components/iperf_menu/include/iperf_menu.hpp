@@ -2,11 +2,16 @@
 
 #include <sdkconfig.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <iperf.h>
+#include <lwip/netdb.h>
+#include <lwip/sockets.h>
 
 #include "cli.hpp"
 #include "format.hpp"
@@ -84,7 +89,7 @@ public:
     // - "client": Run as a client, connecting to a <host>
     // - "server": Run as a server
     // - "udp": Run in UDP mode, default is TCP
-    // - "port": Set the port to use, default is 5000
+    // - "port": Set the port to use, default is 5001
     // - "length": Set the length of the buffer to use, default is IPERF_DEFAULT_TCP_TX_LEN for TCP,
     // or IPERF_DEFAULT_IPV4_UDP_TX_LEN / IPERF_DEFAULT_IPV6_UDP_TX_LEN for UDP
     // - "interval": Set the interval for reporting results, default is 1 second
@@ -176,11 +181,11 @@ public:
         "Run an iperf client, connecting to the specified host and port.");
     menu->Insert(
         "client", {"host", "port", "bandwidth"},
-        [this](std::ostream &out, const std::string &host, int port, int length) {
-          iperf_client(out, host, port, length);
+        [this](std::ostream &out, const std::string &host, int port, int bandwidth) {
+          iperf_client(out, host, port, bandwidth);
         },
-        "Run an iperf client, connecting to the specified host and port. Uses the "
-        "passed length as the buffer length for data transmission.");
+        "Run an iperf client, connecting to the specified host and port. Limits the "
+        "bandwidth to the specified one, or not at all if it is <= 0.");
 
     //////////////////
     //// Server
@@ -336,10 +341,9 @@ public:
 
   /// @brief Start an iperf client.
   /// @param out The output stream to write the result to.
-
   /// @param host The host to connect to. Can be an IP address in IPv4 or IPv6
-  ///             format, or a hostname that resolves to an IP address.
-  /// @param port The port to connect to. If 0, the default port (5000) is used.
+  ///             format, or a hostname that resolves to an IPv4 address.
+  /// @param port The port to connect to. If 0, the default port (5001) is used.
   /// @param bandwidth The bandwidth limit for UDP tests. If <= 0, no limit is set.
   void iperf_client(std::ostream &out, const std::string &host, int port = 0,
                     int bandwidth = IPERF_DEFAULT_NO_BW_LIMIT) {
@@ -350,15 +354,20 @@ public:
 
     // set the destination host
     host_ = host;
+    bool found = true;
 #if IPERF_IPV6_ENABLED
     if (use_ipv6_) {
       cfg_.destination_ip6 = (char *)host_.c_str(); // Set the IPv6 host
     } else {
-      cfg_.destination_ip4 = esp_ip4addr_aton(host_.c_str()); // Set the IPv4 host
+      found = resolve_ip4(host_, cfg_.destination_ip4); // Set the IPv4 host
     }
 #else
-    cfg_.destination_ip4 = esp_ip4addr_aton(host_.c_str());
+    found = resolve_ip4(host_, cfg_.destination_ip4);
 #endif
+    if (!found) {
+      out << "Could not find the host " << host_ << ".\n";
+      return;
+    }
 
     // make sure the source is cleared
 #if IPERF_IPV6_ENABLED
@@ -390,25 +399,35 @@ public:
   /// @param out The output stream to write the result to.
   /// @param source The source IP address to bind to. Can be an IP address in
   ///               IPv4 or IPv6 format. If empty, binds to all interfaces.
-  /// @param port The port to listen on. If 0, the default port (5000) is used.
+  /// @param port The port to listen on. If 0, the default port (5001) is used.
   void iperf_server(std::ostream &out, const std::string &source = "", int port = 0) {
     // Set the server flag
     cfg_.flag |= IPERF_FLAG_SERVER;
     // ensure the client flag is cleared
     cfg_.flag &= ~IPERF_FLAG_CLIENT;
 
-    // set the source
+    // set the source, or clear the one of the test before: then it listens on all
+    // interfaces
     source_ = source;
+#if IPERF_IPV6_ENABLED
+    cfg_.source_ip6 = nullptr;
+#endif
+    cfg_.source_ip4 = 0;
+    bool found = true;
     if (!source.empty()) {
 #if IPERF_IPV6_ENABLED
       if (use_ipv6_) {
         cfg_.source_ip6 = (char *)source_.c_str(); // Set the IPv6 source
       } else {
-        cfg_.source_ip4 = esp_ip4addr_aton(source_.c_str()); // Set the IPv4 source
+        found = resolve_ip4(source_, cfg_.source_ip4); // Set the IPv4 source
       }
 #else
-      cfg_.source_ip4 = esp_ip4addr_aton(source_.c_str());
+      found = resolve_ip4(source_, cfg_.source_ip4);
 #endif
+    }
+    if (!found) {
+      out << "Not an address: " << source_ << ".\n";
+      return;
     }
 
     // make sure the destination is cleared
@@ -435,6 +454,24 @@ public:
   }
 
 protected:
+  /// @brief Get an IPv4 address.
+  /// @param host The address as a text, or a hostname.
+  /// @param address Set to the address, in network byte order.
+  /// @return True if there is one.
+  static bool resolve_ip4(const std::string &host, uint32_t &address) {
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    addrinfo *result = nullptr;
+    const bool found = getaddrinfo(host.c_str(), nullptr, &hints, &result) == 0 && result;
+    if (found) {
+      address = reinterpret_cast<const sockaddr_in *>(result->ai_addr)->sin_addr.s_addr;
+    }
+    if (result) {
+      freeaddrinfo(result);
+    }
+    return found;
+  }
+
   iperf_cfg_t cfg_{};
 
   std::string host_{""};

@@ -113,7 +113,7 @@ Commands available:
  - client <host> <port>
 	Run an iperf client, connecting to the specified host and port.
  - client <host> <port> <bandwidth>
-	Run an iperf client, connecting to the specified host and port. Uses the passed length as the buffer length for data transmission.
+	Run an iperf client, connecting to the specified host and port. Limits the bandwidth to the specified one, or not at all if it is <= 0.
  - server
 	Run an iperf server listening with the default port.
  - server <source>

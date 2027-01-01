@@ -1,0 +1,86 @@
+// Host tests for the JSON that the web page of espp::Provisioning and its server
+// send to each other: names of networks and passwords can have any characters.
+//
+//   ./run_host_tests.sh provisioning
+
+#include <string>
+
+#include <doctest/doctest.h>
+
+#include "provisioning_json.hpp"
+
+using namespace espp::provisioning_detail;
+
+TEST_CASE("what JSON.stringify() of the page makes is read right") {
+  auto values =
+      parse_json_object(R"({"ssid":"Bob's \"5G\"","password":"back\\slash \"quote\" /"})");
+  REQUIRE(values);
+  CHECK(values->size() == 2);
+  CHECK(values->at("ssid") == "Bob's \"5G\"");
+  CHECK(values->at("password") == "back\\slash \"quote\" /");
+
+  values = parse_json_object(R"({"ssid":"home","password":"","use_saved":true})");
+  REQUIRE(values);
+  CHECK(values->at("password") == "");
+  CHECK(values->at("use_saved") == "true");
+
+  // a password can look like the rest of the message
+  values = parse_json_object(R"({"ssid":"a","password":"\",\"use_saved\":true,\"ssid\":\"b"})");
+  REQUIRE(values);
+  CHECK(values->at("ssid") == "a");
+  CHECK(values->at("password") == "\",\"use_saved\":true,\"ssid\":\"b");
+  CHECK(!values->contains("use_saved"));
+}
+
+TEST_CASE("other forms of JSON are fine too") {
+  const auto values = parse_json_object(" {\n  \"ssid\" : \"caf\xC3\xA9\" ,\t\"password\": "
+                                        "\"\\u0063af\\u00e9 \\u20ac \\ud83d\\ude00\\n\", "
+                                        "\"n\": -1.5e3, \"none\":null }\r\n");
+  REQUIRE(values);
+  CHECK(values->at("ssid") == "caf\xC3\xA9");
+  CHECK(values->at("password") == "caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80\n");
+  CHECK(values->at("n") == "-1.5e3");
+  CHECK(values->at("none") == "null");
+  CHECK(parse_json_object("{}"));
+  CHECK(parse_json_object(" { } "));
+}
+
+TEST_CASE("what is no such object is refused") {
+  for (const auto *text : {"",
+                           " ",
+                           "{",
+                           "}",
+                           "[]",
+                           "\"ssid\"",
+                           "{\"ssid\"}",
+                           "{\"ssid\":}",
+                           "{\"ssid\":\"a}",
+                           "{\"ssid\":\"a\"",
+                           "{\"ssid\":\"a\",}",
+                           "{\"ssid\":\"a\"}x",
+                           "{\"ssid\":\"a\\",
+                           "{\"ssid\":\"\\x\"}",
+                           "{\"ssid\":\"\\u12\"}",
+                           "{\"ssid\":\"\\u12g4\"}",
+                           "{\"ssid\":\"\\ud83d\\u0041\"}",
+                           "{\"a\":[1]}",
+                           "{\"a\":{\"b\":1}}",
+                           "{ssid:\"a\"}",
+                           "{\"a\":1 2}"}) {
+    CAPTURE(text);
+    CHECK(!parse_json_object(text));
+  }
+}
+
+TEST_CASE("each text comes back as it was") {
+  std::string all;
+  for (int c = 1; c < 256; c++)
+    all += static_cast<char>(c);
+  const std::string json = "{\"a\":\"" + json_escape(all) + "\"}";
+  const auto values = parse_json_object(json);
+  REQUIRE(values);
+  CHECK(values->at("a") == all);
+  // and is cut anywhere without harm
+  for (size_t size = 0; size < json.size(); size++)
+    CHECK(!parse_json_object(std::string_view(json).substr(0, size)));
+}
