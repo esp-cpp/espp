@@ -35,12 +35,11 @@ std::string content_of(const fs::path &path) {
 
 // A directory with a root for the server, and something beside it
 struct Place {
-  fs::path base;
-  fs::path root;
+  fs::path base{fs::canonical(fs::temp_directory_path()) /
+                ("espp_ftp_" + std::to_string(random_port()))};
+  fs::path root{base / "root"};
   Place() {
-    base = fs::canonical(fs::temp_directory_path()) / ("espp_ftp_" + std::to_string(random_port()));
     fs::remove_all(base);
-    root = base / "root";
     fs::create_directories(root / "sub" / "deep");
     fs::create_directories(base / "private");
     fs::create_directories(base / "root2");
