@@ -40,9 +40,10 @@ The `FtpClientSession` class implements the FTP protocol. It is responsible for
 handling the commands and sending the responses.
 
 Note that the FTP server does not implement any authentication mechanism. It
-accepts any username and password. The connection is not encrypted. The root
-directory you give it is where each session starts; clients can change to
-directories outside of it.
+accepts any username and password. The connection is not encrypted. Clients
+can reach what is in the root directory you give it, and nothing else. They see
+its real path, for example `/littlefs`. With `/` as the root they can reach all
+file systems, such as `/littlefs` and `/sdcard`.
 
 ## FTP Client
 

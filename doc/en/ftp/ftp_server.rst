@@ -9,8 +9,8 @@ The `FtpClientSession` class implements the FTP protocol. It is responsible for
 handling the commands and sending the responses.
 
 Note that the FTP server does not implement any authentication mechanism. It
-accepts any username and password. The connection is not encrypted, and clients
-can change to directories outside of the root directory.
+accepts any username and password. The connection is not encrypted. Clients can
+reach what is in the root directory, and nothing else.
 
 - Upload, download, delete and rename files, and get their size.
 - List, create, change and remove directories.

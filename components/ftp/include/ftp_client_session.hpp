@@ -1,16 +1,27 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <charconv>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #include <sys/types.h>
+#if !defined(_WIN32)
+#include <sys/select.h>
+#endif
 
 #if defined(ESP_PLATFORM)
 #include "esp_random.h"
@@ -34,7 +45,8 @@ public:
       : BaseComponent("FtpClientSession " + std::to_string(id))
       , id_(id)
       , local_ip_address_(local_address)
-      , current_directory_(root_path)
+      , root_path_(absolute(root_path))
+      , current_directory_(root_path_)
       , socket_(std::move(socket))
       , passive_socket_({.log_level = Logger::Verbosity::WARN}) {
     logger_.debug("Client session {} created", id_);
@@ -87,7 +99,50 @@ public:
   /// \return True if the client session is alive, false otherwise.
   bool is_alive() const { return task_ && task_->is_started(); }
 
+  /// \brief Wait until there is something to read from a socket, or a connection to
+  ///     accept.
+  /// \details It does not wait for long, so that a task that calls it again and
+  ///     again can be stopped.
+  /// \param socket The socket.
+  /// \return True if there is, also if the connection was closed. False if not.
+  static bool wait_readable(const Socket &socket) {
+    const auto handle = socket.native_handle();
+#if !defined(_WIN32)
+    if (handle < 0 || handle >= FD_SETSIZE) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      return handle >= 0; // one that select() cannot take: then the caller waits
+    }
+#endif
+    fd_set handles;
+    FD_ZERO(&handles);
+    FD_SET(handle, &handles);
+    timeval timeout{};
+    timeout.tv_usec = 200 * 1000;
+    const int count = select(static_cast<int>(handle) + 1, &handles, nullptr, nullptr, &timeout);
+    if (count < 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return count > 0;
+  }
+
 protected:
+  /// \brief How long to wait for a client that does not connect, or sends nothing
+  ///     more, on a data connection.
+  static constexpr std::chrono::seconds DATA_TIMEOUT{30};
+
+  /// \brief Resolve each `.` and `..` in a path, and remove a slash at its end.
+  static std::filesystem::path normalize(const std::filesystem::path &path) {
+    auto normal = path.lexically_normal();
+    return normal.has_filename() || !normal.has_relative_path() ? normal : normal.parent_path();
+  }
+
+  /// \brief Get a path as an absolute and normalized one.
+  static std::filesystem::path absolute(const std::filesystem::path &path) {
+    std::error_code ec;
+    const auto full = path.is_absolute() ? path : std::filesystem::absolute(path, ec);
+    return normalize(ec ? path : full);
+  }
+
   /// \brief Function which handles requests from the client.
   /// \details This function is called by the task to handle requests from
   ///     the client. This function is called in a loop until it returns
@@ -164,44 +219,121 @@ protected:
     return true;
   }
 
+  /// \brief Get the path that an argument of a command means.
+  /// \details The argument is relative to the current directory, or absolute. In
+  ///     the result each `.` and `..` is resolved.
+  /// \param argument The argument of the command.
+  /// \return The path, or std::nullopt if it is not in the root directory.
+  std::optional<std::filesystem::path> resolve_path(std::string_view argument) const {
+    auto path = normalize(current_directory_ / std::filesystem::path{argument});
+    const auto [end, next] =
+        std::mismatch(root_path_.begin(), root_path_.end(), path.begin(), path.end());
+    if (end != root_path_.end()) {
+      return std::nullopt;
+    }
+    return path;
+  }
+
+  /// \brief Get the path in the arguments of a command, or tell the client
+  ///     what is wrong with it.
+  /// \param arguments The arguments of the command, with the end of the line.
+  /// \param path The path, see resolve_path().
+  /// \return True if there is a path. If not, the response was sent.
+  bool get_path(std::string_view arguments, std::filesystem::path &path) {
+    auto path_end = arguments.find("\r\n");
+    if (path_end == std::string_view::npos) {
+      logger_.error("Failed to parse path");
+      send_response(501, "Syntax error in parameters or arguments.");
+      return false;
+    }
+    const auto resolved = resolve_path(arguments.substr(0, path_end));
+    if (!resolved) {
+      logger_.warn("Not in the root directory: {}", arguments.substr(0, path_end));
+      send_response(550, "Not in the root directory of the server.");
+      return false;
+    }
+    path = *resolved;
+    return true;
+  }
+
+  /// \brief Check if the client has said how to connect for data.
+  /// \return True if so. If not, the response was sent.
+  bool check_data_connection() {
+    if (is_passive_data_connection_ || data_socket_) {
+      return true;
+    }
+    send_response(425, "Use PORT or PASV first.");
+    return false;
+  }
+
+  /// \brief Connect to the client for data, or wait until it has connected,
+  ///     depending on the mode.
+  /// \return True if data_socket_ is connected.
+  bool open_data_connection() {
+    if (is_passive_data_connection_) {
+      if (!passive_socket_.is_valid()) {
+        logger_.error("Passive socket is invalid");
+        return false;
+      }
+      // accept the connection
+      const auto end = std::chrono::steady_clock::now() + DATA_TIMEOUT;
+      while (!wait_readable(passive_socket_)) {
+        if (!is_alive() || std::chrono::steady_clock::now() > end) {
+          logger_.error("The client did not connect");
+          return false;
+        }
+      }
+      data_socket_ = passive_socket_.accept();
+      if (!data_socket_ || !data_socket_->is_valid()) {
+        logger_.error("Failed to accept data connection");
+        data_socket_.reset();
+        return false;
+      }
+    } else {
+      // connect to the client
+      if (!data_socket_ ||
+          !data_socket_->connect({.ip_address = data_ip_address_, .port = data_port_})) {
+        logger_.error("Failed to connect to client");
+        data_socket_.reset();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// \brief Receive the next data from the data connection.
+  /// \param buffer Where to put it.
+  /// \return The number of bytes. It is 0 at the end, which is when data_socket_ is
+  ///     not connected any more, and if nothing came for too long.
+  std::size_t receive_block(std::vector<uint8_t> &buffer) {
+    const auto end = std::chrono::steady_clock::now() + DATA_TIMEOUT;
+    while (!wait_readable(*data_socket_)) {
+      if (!is_alive() || std::chrono::steady_clock::now() > end) {
+        logger_.error("No data from the client");
+        return 0;
+      }
+    }
+    return data_socket_->receive(buffer.data(), buffer.size());
+  }
+
   /// \brief Receive data from the client.
   /// \return The data received from the client, or std::nullopt if
   ///         receiving the data failed.
   std::optional<std::vector<uint8_t>> receive_data() {
-    if (is_passive_data_connection_) {
-      if (!passive_socket_.is_valid()) {
-        logger_.error("Passive socket is invalid");
-        return {};
-      }
-      // accept the connection
-      data_socket_ = passive_socket_.accept();
-      if (!data_socket_) {
-        logger_.error("Failed to accept data connection");
-        return {};
-      }
-      if (!data_socket_->is_valid()) {
-        logger_.error("Failed to accept data connection");
-        return {};
-      }
-    } else {
-      // connect to the client
-      if (!data_socket_->connect({.ip_address = data_ip_address_, .port = data_port_})) {
-        logger_.error("Failed to connect to client");
-        return {};
-      }
+    if (!open_data_connection()) {
+      return {};
     }
     // receive the data
     std::vector<uint8_t> data;
-    while (true) {
-      std::vector<uint8_t> buffer(1024);
-      std::size_t received = data_socket_->receive(buffer.data(), buffer.size());
-      if (received == 0) {
-        break;
-      }
+    std::vector<uint8_t> buffer(1024);
+    while (std::size_t received = receive_block(buffer)) {
       data.insert(data.end(), buffer.begin(), buffer.begin() + received);
     }
-    data_socket_->close();
+    const bool complete = !data_socket_->is_connected();
     data_socket_.reset();
+    if (!complete) {
+      return {};
+    }
     return data;
   }
 
@@ -212,33 +344,13 @@ protected:
   /// \param data The data to send.
   /// \return True if the data was sent successfully, false otherwise.
   bool send_data(std::string_view data) {
-    if (is_passive_data_connection_) {
-      if (!passive_socket_.is_valid()) {
-        logger_.error("Passive socket is invalid");
-        return false;
-      }
-      // accept the connection
-      data_socket_ = passive_socket_.accept();
-      if (!data_socket_) {
-        logger_.error("Failed to accept data connection");
-        return false;
-      }
-      if (!data_socket_->is_valid()) {
-        logger_.error("Failed to accept data connection");
-        return false;
-      }
-    } else {
-      // connect to the client
-      if (!data_socket_->connect({.ip_address = data_ip_address_, .port = data_port_})) {
-        logger_.error("Failed to connect to client");
-        return false;
-      }
+    if (!open_data_connection()) {
+      return false;
     }
     // send the data
     TcpSocket::TransmitConfig config{};
     bool success = data_socket_->transmit(data, config);
     // close the data socket
-    data_socket_->close();
     data_socket_.reset();
     return success;
   }
@@ -247,52 +359,30 @@ protected:
   /// \details This function receives a file from the client. This function
   ///     uses the data socket and not the control socket, and handles both
   ///     active and passive mode.
-  /// \note This function has to be used instaed of receive_data() because
+  /// \note This function has to be used instead of receive_data() because
   ///     receive_data() needs the whole data in memory, which is not possible
   ///     for large files.
   /// \param file_path The path to the file to store the data in.
   /// \return True if the file was received successfully, false otherwise.
   bool receive_file(std::filesystem::path &file_path) {
-    if (is_passive_data_connection_) {
-      if (!passive_socket_.is_valid()) {
-        logger_.error("Passive socket is invalid");
-        return false;
-      }
-      // accept the connection
-      data_socket_ = passive_socket_.accept();
-      if (!data_socket_) {
-        logger_.error("Failed to accept data connection");
-        return false;
-      }
-      if (!data_socket_->is_valid()) {
-        logger_.error("Failed to accept data connection");
-        return false;
-      }
-    } else {
-      // connect to the client
-      if (!data_socket_->connect({.ip_address = data_ip_address_, .port = data_port_})) {
-        logger_.error("Failed to connect to client");
-        return false;
-      }
+    if (!open_data_connection()) {
+      return false;
     }
     // open the file
     std::ofstream file(file_path, std::ios::binary);
     if (!file.is_open()) {
       logger_.error("Failed to open file");
+      data_socket_.reset();
       return false;
     }
 
     auto start = std::chrono::high_resolution_clock::now();
     size_t total_size = 0;
     // receive the data
-    while (true) {
-      std::vector<uint8_t> buffer(1024);
-      std::size_t received = data_socket_->receive(buffer.data(), buffer.size());
-      if (received == 0) {
-        break;
-      }
+    std::vector<uint8_t> buffer(1024);
+    while (std::size_t received = receive_block(buffer)) {
       total_size += received;
-      // write it to the filen
+      // write it to the file
       logger_.debug("Writing {} bytes", received);
       file.write(reinterpret_cast<char *>(buffer.data()), received);
     }
@@ -301,43 +391,24 @@ protected:
     logger_.info("Received {} bytes in {:.2f} seconds ({:.2f} bytes/s)", total_size, elapsed,
                  total_size / elapsed);
     file.close();
-    file.flush();
-    data_socket_->close();
+    // the client closes the connection at the end of the file
+    const bool complete = !data_socket_->is_connected();
     data_socket_.reset();
-    return true;
+    return complete;
   }
 
   /// \brief Send a file to the client.
   /// \details This function sends a file to the client. This function uses
   ///     the data socket and not the control socket, and handles both active
   ///     and passive mode.
-  /// \note This function has to be used instaed of send_data() because
+  /// \note This function has to be used instead of send_data() because
   ///     send_data() needs the whole data in memory, which is not possible
   ///     for large files.
   /// \param file_path The path to the file to send.
   /// \return True if the file was sent successfully, false otherwise.
   bool send_file(std::filesystem::path &file_path) {
-    if (is_passive_data_connection_) {
-      if (!passive_socket_.is_valid()) {
-        logger_.error("Passive socket is invalid");
-        return false;
-      }
-      // accept the connection
-      data_socket_ = passive_socket_.accept();
-      if (!data_socket_) {
-        logger_.error("Failed to accept data connection");
-        return false;
-      }
-      if (!data_socket_->is_valid()) {
-        logger_.error("Failed to accept data connection");
-        return false;
-      }
-    } else {
-      // connect to the client
-      if (!data_socket_->connect({.ip_address = data_ip_address_, .port = data_port_})) {
-        logger_.error("Failed to connect to client");
-        return false;
-      }
+    if (!open_data_connection()) {
+      return false;
     }
 
     TcpSocket::TransmitConfig config{};
@@ -345,6 +416,7 @@ protected:
     std::ifstream file(file_path, std::ios::in | std::ios::binary);
     if (!file.is_open()) {
       logger_.error("Failed to open file");
+      data_socket_.reset();
       return false;
     }
     // get the file size
@@ -366,6 +438,7 @@ protected:
       std::string_view data(buffer.get(), bytes_read);
       if (!data_socket_->transmit(data, config)) {
         logger_.error("Failed to send file");
+        data_socket_.reset();
         return false;
       }
       total_size += bytes_read;
@@ -377,7 +450,6 @@ protected:
                  total_size / elapsed);
 
     // close the data socket
-    data_socket_->close();
     data_socket_.reset();
     return true;
   }
@@ -425,6 +497,12 @@ protected:
       logger_.error("Failed to parse FTP command");
       return false;
     }
+    // commands are case insensitive
+    std::string upper_case(command);
+    std::transform(upper_case.begin(), upper_case.end(), upper_case.begin(), [](char letter) {
+      return letter >= 'a' && letter <= 'z' ? static_cast<char>(letter - 'a' + 'A') : letter;
+    });
+    command = upper_case;
     if (command == "USER") {
       return handle_user(arguments);
     }
@@ -601,28 +679,28 @@ protected:
   }
 
   /// \brief Handle the CWD command.
-  /// \details The CWD command changes the current directory.
+  /// \details The CWD command changes the current directory. It cannot leave the root
+  ///     directory of the server.
   /// \param arguments The arguments to the CWD command.
   /// \return True if the command was handled, false otherwise.
   bool handle_cwd(std::string_view arguments) {
     logger_.info("Handling cwd: {}", arguments);
-    // parse the directory
-    auto directory_end = arguments.find("\r\n");
-    if (directory_end == std::string_view::npos) {
-      logger_.error("Failed to parse directory");
-      return false;
+    return change_directory(arguments);
+  }
+
+  /// \brief Change the current directory, and tell the client.
+  /// \param arguments The directory, with the end of the line.
+  /// \return True if the response was sent successfully, false otherwise.
+  bool change_directory(std::string_view arguments) {
+    std::filesystem::path new_directory;
+    if (!get_path(arguments, new_directory)) {
+      return true;
     }
-    std::string_view directory = arguments.substr(0, directory_end);
-    // change the current directory
-    std::filesystem::path new_directory(directory);
-    if (new_directory.is_relative()) {
-      logger_.debug("Relative path");
-      new_directory = current_directory_ / new_directory;
-    }
-    if (!std::filesystem::exists(new_directory)) {
+    std::error_code ec;
+    if (!std::filesystem::exists(new_directory, ec)) {
       return send_response(550, "Directory does not exist.");
     }
-    if (!std::filesystem::is_directory(new_directory)) {
+    if (!std::filesystem::is_directory(new_directory, ec)) {
       return send_response(550, "Not a directory.");
     }
     current_directory_ = new_directory;
@@ -637,10 +715,7 @@ protected:
   /// \return True if the command was handled, false otherwise.
   bool handle_cdup(std::string_view arguments) {
     logger_.info("Handling cdup: {}", arguments);
-    // change the current directory
-    current_directory_ = current_directory_.parent_path();
-    logger_.debug("Current directory: {}", current_directory_.string());
-    return send_response(250, "Directory successfully changed.");
+    return change_directory("..\r\n");
   }
 
   /// \brief Handle the TYPE command.
@@ -701,6 +776,7 @@ protected:
     passive_socket_.reinit();
     // ensure the data connection is closed
     data_socket_.reset();
+    is_passive_data_connection_ = false;
     // create the data connection socket and listen on it
     if (!passive_socket_.bind(port)) {
       logger_.error("Failed to bind data socket");
@@ -731,29 +807,21 @@ protected:
   /// \return True if the command was handled, false otherwise.
   bool handle_port(std::string_view arguments) {
     logger_.info("Handling port: {}", arguments);
-    // check if the arguments are valid
-    std::array<std::string_view, 6> parts;
-    auto part = arguments.begin();
-    for (int i = 0; i < 5; ++i) {
-      auto comma = std::find(part, arguments.end(), ',');
-      if (comma == arguments.end()) {
+    // six numbers: four of the address, two of the port
+    std::array<unsigned, 6> numbers{};
+    const char *next = arguments.data();
+    const char *const arguments_end = next + arguments.size();
+    for (size_t i = 0; i < numbers.size(); i++) {
+      const auto [end, error] = std::from_chars(next, arguments_end, numbers[i]);
+      const char separator = i + 1 < numbers.size() ? ',' : '\r';
+      if (error != std::errc{} || numbers[i] > 255 || end == arguments_end || *end != separator) {
         logger_.error("Failed to parse port");
         return send_response(501, "Syntax error in parameters or arguments.");
       }
-      parts[i] = std::string_view(&*part, std::distance(part, comma));
-      part = comma + 1;
+      next = end + 1;
     }
-    parts[5] = std::string_view(&*part, std::distance(part, arguments.end()));
-    // parse the IP address
-    data_ip_address_.clear();
-    for (int i = 0; i < 4; ++i) {
-      data_ip_address_ += parts[i];
-      if (i < 3) {
-        data_ip_address_ += '.';
-      }
-    }
-    // parse the port
-    data_port_ = std::stoi(std::string{parts[4]}) * 256 + std::stoi(std::string{parts[5]});
+    data_ip_address_ = fmt::format("{}.{}.{}.{}", numbers[0], numbers[1], numbers[2], numbers[3]);
+    data_port_ = static_cast<uint16_t>(numbers[4] * 256 + numbers[5]);
     logger_.info("IP address: {}", data_ip_address_);
     logger_.info("Port: {}", data_port_);
     // create the data socket and connect to it
@@ -770,6 +838,9 @@ protected:
   /// @return True if the command was handled successfully, false otherwise
   bool handle_list(std::string_view arguments) {
     logger_.info("Handling list: {}", arguments);
+    if (!check_data_connection()) {
+      return true;
+    }
     if (!send_response(150, "File status okay; about to open data connection.")) {
       logger_.error("Failed to send response");
       return false;
@@ -794,25 +865,21 @@ protected:
   /// @return True if the command was handled successfully, false otherwise
   bool handle_size(std::string_view arguments) {
     logger_.info("Handling size: {}", arguments);
-    // get the path of the file to retrieve
-    auto path_end = arguments.find("\r\n");
-    if (path_end == std::string_view::npos) {
-      logger_.error("Failed to parse path");
-      return send_response(501, "Syntax error in parameters or arguments.");
+    std::filesystem::path full_path;
+    if (!get_path(arguments, full_path)) {
+      return true;
     }
-    std::string_view path = arguments.substr(0, path_end);
-    std::filesystem::path full_path = current_directory_ / std::filesystem::path{path};
-    if (!std::filesystem::exists(full_path)) {
+    std::error_code ec;
+    if (!std::filesystem::exists(full_path, ec)) {
       return send_response(550, "File does not exist.");
     }
-    if (!std::filesystem::is_regular_file(full_path)) {
+    if (!std::filesystem::is_regular_file(full_path, ec)) {
       return send_response(550, "Not a regular file.");
     }
     // get the size of the file
-    std::error_code error;
-    auto size = std::filesystem::file_size(full_path.string().data(), error);
-    if (error) {
-      logger_.error("Failed to get file size: {}", error.message());
+    auto size = std::filesystem::file_size(full_path, ec);
+    if (ec) {
+      logger_.error("Failed to get file size: {}", ec.message());
       return send_response(550, "Failed to get file size.");
     }
     // send the response
@@ -825,19 +892,19 @@ protected:
   /// @return True if the command was handled successfully, false otherwise
   bool handle_retr(std::string_view arguments) {
     logger_.info("Handling retr: {}", arguments);
-    // get the path of the file to retrieve
-    auto path_end = arguments.find("\r\n");
-    if (path_end == std::string_view::npos) {
-      logger_.error("Failed to parse path");
-      return send_response(501, "Syntax error in parameters or arguments.");
+    std::filesystem::path full_path;
+    if (!get_path(arguments, full_path)) {
+      return true;
     }
-    std::string_view path = arguments.substr(0, path_end);
-    std::filesystem::path full_path = current_directory_ / std::filesystem::path{path};
-    if (!std::filesystem::exists(full_path)) {
+    std::error_code ec;
+    if (!std::filesystem::exists(full_path, ec)) {
       return send_response(550, "File does not exist.");
     }
-    if (!std::filesystem::is_regular_file(full_path)) {
+    if (!std::filesystem::is_regular_file(full_path, ec)) {
       return send_response(550, "Not a regular file.");
+    }
+    if (!check_data_connection()) {
+      return true;
     }
     if (!send_response(150, "File status okay; about to open data connection.")) {
       logger_.error("Failed to send response");
@@ -857,15 +924,14 @@ protected:
   /// @return True if the command was handled successfully, false otherwise
   bool handle_stor(std::string_view arguments) {
     logger_.info("Handling stor: {}", arguments);
-    // get the path of the file to store
-    auto path_end = arguments.find("\r\n");
-    if (path_end == std::string_view::npos) {
-      logger_.error("Failed to parse path");
-      return send_response(501, "Syntax error in parameters or arguments.");
+    std::filesystem::path full_path;
+    if (!get_path(arguments, full_path)) {
+      return true;
     }
-    std::string_view path = arguments.substr(0, path_end);
-    std::filesystem::path full_path = current_directory_ / std::filesystem::path{path};
     // NOTE: we don't check if the file exists, because we want to overwrite it
+    if (!check_data_connection()) {
+      return true;
+    }
     if (!send_response(150, "File status okay; about to open data connection.")) {
       logger_.error("Failed to send response");
       return false;
@@ -900,20 +966,17 @@ protected:
   /// @return True if the command was handled successfully, false otherwise
   bool handle_dele(std::string_view arguments) {
     logger_.info("Handling dele: {}", arguments);
-    auto path_end = arguments.find("\r\n");
-    if (path_end == std::string_view::npos) {
-      logger_.error("Failed to parse path");
-      return send_response(501, "Syntax error in parameters or arguments.");
-    }
-    std::string_view path = arguments.substr(0, path_end);
-    std::filesystem::path full_path = current_directory_ / std::filesystem::path{path};
-    if (!std::filesystem::exists(full_path)) {
-      return send_response(550, "File does not exist.");
-    }
-    if (!std::filesystem::is_regular_file(full_path)) {
-      return send_response(550, "Not a regular file.");
+    std::filesystem::path full_path;
+    if (!get_path(arguments, full_path)) {
+      return true;
     }
     std::error_code ec;
+    if (!std::filesystem::exists(full_path, ec)) {
+      return send_response(550, "File does not exist.");
+    }
+    if (!std::filesystem::is_regular_file(full_path, ec)) {
+      return send_response(550, "Not a regular file.");
+    }
     espp::FileSystem::get().remove(full_path, ec);
     if (ec) {
       logger_.error("Failed to delete file: {}", ec.message());
@@ -928,20 +991,20 @@ protected:
   /// @return True if the command was handled successfully, false otherwise
   bool handle_rmd(std::string_view arguments) {
     logger_.info("Handling rmd: {}", arguments);
-    auto path_end = arguments.find("\r\n");
-    if (path_end == std::string_view::npos) {
-      logger_.error("Failed to parse path");
-      return send_response(501, "Syntax error in parameters or arguments.");
+    std::filesystem::path full_path;
+    if (!get_path(arguments, full_path)) {
+      return true;
     }
-    std::string_view path = arguments.substr(0, path_end);
-    std::filesystem::path full_path = current_directory_ / std::filesystem::path{path};
-    if (!std::filesystem::exists(full_path)) {
-      return send_response(550, "File does not exist.");
-    }
-    if (!std::filesystem::is_directory(full_path)) {
-      return send_response(550, "Not a directory.");
+    if (full_path == root_path_) {
+      return send_response(550, "The root directory cannot be removed.");
     }
     std::error_code ec;
+    if (!std::filesystem::exists(full_path, ec)) {
+      return send_response(550, "File does not exist.");
+    }
+    if (!std::filesystem::is_directory(full_path, ec)) {
+      return send_response(550, "Not a directory.");
+    }
     espp::FileSystem::get().remove(full_path, ec);
     if (ec) {
       logger_.error("Failed to delete directory: {}", ec.message());
@@ -956,17 +1019,18 @@ protected:
   /// @return True if the command was handled successfully, false otherwise
   bool handle_mkd(std::string_view arguments) {
     logger_.info("Handling mkd: {}", arguments);
-    auto path_end = arguments.find("\r\n");
-    if (path_end == std::string_view::npos) {
-      logger_.error("Failed to parse path");
-      return send_response(501, "Syntax error in parameters or arguments.");
+    std::filesystem::path full_path;
+    if (!get_path(arguments, full_path)) {
+      return true;
     }
-    std::string_view path = arguments.substr(0, path_end);
-    std::filesystem::path full_path = current_directory_ / std::filesystem::path{path};
-    if (std::filesystem::exists(full_path)) {
+    std::error_code ec;
+    if (std::filesystem::exists(full_path, ec)) {
       return send_response(550, "File already exists.");
     }
-    std::filesystem::create_directory(full_path);
+    if (!std::filesystem::create_directory(full_path, ec)) {
+      logger_.error("Failed to create directory: {}", ec.message());
+      return send_response(550, "Failed to create directory.");
+    }
     std::string message = full_path.string() + " created.";
     return send_response(257, message);
   }
@@ -977,14 +1041,15 @@ protected:
   /// @return True if the command was handled successfully, false otherwise
   bool handle_rnfr(std::string_view arguments) {
     logger_.info("Handling rnfr: {}", arguments);
-    auto path_end = arguments.find("\r\n");
-    if (path_end == std::string_view::npos) {
-      logger_.error("Failed to parse path");
-      return send_response(501, "Syntax error in parameters or arguments.");
+    std::filesystem::path full_path;
+    if (!get_path(arguments, full_path)) {
+      return true;
     }
-    std::string_view path = arguments.substr(0, path_end);
-    std::filesystem::path full_path = current_directory_ / std::filesystem::path{path};
-    if (!std::filesystem::exists(full_path)) {
+    if (full_path == root_path_) {
+      return send_response(550, "The root directory cannot be renamed.");
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(full_path, ec)) {
       return send_response(550, "File does not exist.");
     }
     rename_from_ = full_path.string();
@@ -1000,17 +1065,14 @@ protected:
     if (rename_from_.empty()) {
       return send_response(503, "Bad sequence of commands.");
     }
-    auto path_end = arguments.find("\r\n");
-    if (path_end == std::string_view::npos) {
-      logger_.error("Failed to parse path");
-      return send_response(501, "Syntax error in parameters or arguments.");
-    }
-    std::string_view path = arguments.substr(0, path_end);
-    std::filesystem::path full_path = current_directory_ / std::filesystem::path{path};
-    if (std::filesystem::exists(full_path)) {
-      return send_response(550, "File already exists.");
+    std::filesystem::path full_path;
+    if (!get_path(arguments, full_path)) {
+      return true;
     }
     std::error_code ec;
+    if (std::filesystem::exists(full_path, ec)) {
+      return send_response(550, "File already exists.");
+    }
     std::filesystem::rename(rename_from_.string(), full_path.string(), ec);
     if (ec) {
       logger_.error("Failed to rename file: {}", ec.message());
@@ -1033,7 +1095,7 @@ protected:
   /// @param request The request to handle
   /// @return True if the command was handled successfully, false otherwise
   bool handle_unknown(std::string_view request) {
-    logger_.error("Unknown reqeust: '{}'", request);
+    logger_.error("Unknown request: '{}'", request);
     return send_response(500, "Syntax error, command unrecognized.");
   }
 
@@ -1045,6 +1107,7 @@ private:
   std::string username_;
   std::string password_;
 
+  std::filesystem::path root_path_; ///< absolute and normalized, as is the next one
   std::filesystem::path current_directory_;
 
   std::filesystem::path rename_from_;

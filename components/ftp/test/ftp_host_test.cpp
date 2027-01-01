@@ -1,0 +1,300 @@
+// Host tests for espp::FtpServer, with a client that talks to it over the
+// loopback interface: that no client can leave the root directory or bring the
+// server down, that files arrive, and that the server can be stopped.
+//
+//   ./run_host_tests.sh ftp
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "ftp_server.hpp"
+
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+namespace {
+int random_port() {
+  static std::mt19937 generator{std::random_device{}()};
+  return std::uniform_int_distribution<int>(20000, 45000)(generator);
+}
+
+std::string content_of(const fs::path &path) {
+  std::ifstream file(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(file), {}};
+}
+
+// A directory with a root for the server, and something beside it
+struct Place {
+  fs::path base;
+  fs::path root;
+  Place() {
+    base = fs::canonical(fs::temp_directory_path()) / ("espp_ftp_" + std::to_string(random_port()));
+    fs::remove_all(base);
+    root = base / "root";
+    fs::create_directories(root / "sub" / "deep");
+    fs::create_directories(base / "private");
+    fs::create_directories(base / "root2");
+    std::ofstream(base / "private" / "secret.txt") << "top secret";
+    std::ofstream(root / "a.txt") << "aaa";
+  }
+  ~Place() {
+    std::error_code ec;
+    fs::remove_all(base, ec);
+  }
+};
+
+struct Server {
+  int port{0};
+  std::unique_ptr<espp::FtpServer> ftp;
+  explicit Server(const fs::path &root) {
+    for (int i = 0; i < 20; i++) { // until there is a free port
+      port = random_port();
+      ftp = std::make_unique<espp::FtpServer>("127.0.0.1", static_cast<uint16_t>(port), root);
+      if (ftp->start())
+        return;
+    }
+    FAIL("no free port");
+  }
+};
+
+// What comes from a socket until `done(text)`, or for 5 s
+template <typename Done> std::string read_until(espp::TcpSocket &socket, const Done &done) {
+  std::string text;
+  socket.set_receive_timeout(0.1s);
+  for (int i = 0; i < 50 && !done(text) && socket.is_connected(); i++) {
+    std::vector<uint8_t> data;
+    if (socket.receive(data, 2000))
+      text.append(data.begin(), data.end());
+  }
+  return text;
+}
+
+struct Client {
+  espp::TcpSocket control{{.log_level = espp::Logger::Verbosity::NONE}};
+  espp::TcpSocket listener{{.log_level = espp::Logger::Verbosity::NONE}}; ///< in the active mode
+  std::unique_ptr<espp::TcpSocket> data;
+  std::string rest; ///< of what was received
+
+  explicit Client(const Server &server) {
+    REQUIRE(control.connect({.ip_address = "127.0.0.1", .port = static_cast<size_t>(server.port)}));
+    CHECK(response() == "220 Welcome to espp FTP server");
+  }
+  /// The next line that the server sends, or "" if there is none
+  std::string response() {
+    const auto is_line = [this](const std::string &text) {
+      return (rest + text).find("\r\n") != std::string::npos;
+    };
+    rest += read_until(control, is_line);
+    const auto end = rest.find("\r\n");
+    if (end == std::string::npos)
+      return "";
+    const auto line = rest.substr(0, end);
+    rest.erase(0, end + 2);
+    return line;
+  }
+  void send(const std::string &command) { CHECK(control.transmit(command + "\r\n", {})); }
+  std::string operator()(const std::string &command) {
+    send(command);
+    return response();
+  }
+  int code(const std::string &command) { return std::atoi((*this)(command).c_str()); }
+  /// Sends PASV, and connects to where the server says
+  void passive() {
+    std::string answer;
+    for (int i = 0; i < 10 && answer.substr(0, 3) != "227"; i++) // until there is a free port
+      answer = (*this)("PASV");
+    int high = 0, low = 0;
+    const auto at = answer.find("(127,0,0,1,");
+    REQUIRE(at != std::string::npos);
+    REQUIRE(std::sscanf(answer.c_str() + at, "(127,0,0,1,%d,%d)", &high, &low) == 2);
+    data = std::make_unique<espp::TcpSocket>(
+        espp::TcpSocket::Config{.log_level = espp::Logger::Verbosity::NONE});
+    REQUIRE(data->connect({.ip_address = "127.0.0.1", .port = size_t(high * 256 + low)}));
+  }
+  /// Sends PORT, and listens there
+  void active() {
+    int port = 0;
+    for (int i = 0; i < 20; i++) {
+      port = random_port();
+      listener.reinit();
+      if (listener.bind(port) && listener.listen(1))
+        break;
+    }
+    REQUIRE(code("PORT 127,0,0,1," + std::to_string(port / 256) + "," +
+                 std::to_string(port % 256)) == 200);
+    data.reset();
+  }
+  /// What a command sends over the data connection
+  std::string receive(const std::string &command) {
+    CHECK(code(command) == 150);
+    if (!data)
+      data = listener.accept();
+    REQUIRE(data);
+    const auto text = read_until(*data, [](const std::string &) { return false; });
+    data.reset();
+    CHECK(response().substr(0, 3) == "226");
+    return text;
+  }
+  void store(const std::string &name, const std::string &text) {
+    CHECK(code("STOR " + name) == 150);
+    if (!data)
+      data = listener.accept();
+    REQUIRE(data);
+    CHECK(data->transmit(text, {}));
+    data.reset();
+    CHECK(response().substr(0, 3) == "226");
+  }
+  std::string directory() {
+    const auto answer = (*this)("PWD");
+    return answer.substr(5, answer.find('"', 5) - 5);
+  }
+};
+} // namespace
+
+TEST_CASE("a client cannot leave the root directory") {
+  const Place place;
+  const Server server(place.root);
+  Client client(server);
+  const auto root = place.root.string(), secret = (place.base / "private" / "secret.txt").string();
+  CHECK(client.directory() == root);
+  CHECK(client.code("CDUP") == 550);
+  CHECK(client.code("CWD ..") == 550);
+  CHECK(client.code("CWD ../private") == 550);
+  CHECK(client.code("CWD sub/../../private") == 550);
+  CHECK(client.code("CWD " + place.base.string()) == 550);
+  CHECK(client.code("CWD /") == 550);
+  CHECK(client.code("CWD " + (place.base / "root2").string()) == 550); // begins like the root
+  CHECK(client.directory() == root);
+  for (const auto &path : {std::string("../private/secret.txt"), secret}) {
+    CHECK(client.code("SIZE " + path) == 550);
+    CHECK(client.code("RETR " + path) == 550);
+    CHECK(client.code("DELE " + path) == 550);
+    CHECK(client.code("RNFR " + path) == 550);
+  }
+  CHECK(client.code("STOR ../new.txt") == 550);
+  CHECK(client.code("MKD ../new") == 550);
+  CHECK(client.code("RMD ../private") == 550);
+  CHECK(client.code("RNFR a.txt") == 350);
+  CHECK(client.code("RNTO ../private/a.txt") == 550);
+  CHECK(content_of(secret) == "top secret");
+  CHECK(!fs::exists(place.base / "new"));
+  CHECK(!fs::exists(place.base / "new.txt"));
+  // the root itself stays, too
+  CHECK(client.code("RMD .") == 550);
+  CHECK(client.code("RMD " + root) == 550);
+  CHECK(client.code("RNFR .") == 550);
+  CHECK(content_of(place.root / "a.txt") == "aaa");
+}
+
+TEST_CASE("a client can go around in the root directory") {
+  const Place place;
+  const Server server(place.root);
+  Client client(server);
+  const auto root = place.root.string(), sub = (place.root / "sub").string(),
+             deep = (place.root / "sub" / "deep").string();
+  CHECK(client.code("CWD sub") == 250);
+  CHECK(client.code("CWD deep") == 250);
+  CHECK(client.directory() == deep);
+  CHECK(client.code("CWD ..") == 250);
+  CHECK(client.directory() == sub);
+  CHECK(client.code("CDUP") == 250); // and not down into deep again
+  CHECK(client.directory() == root);
+  CHECK(client.code("CWD sub/") == 250);
+  CHECK(client.directory() == sub);
+  CHECK(client.code("CDUP") == 250);
+  CHECK(client.directory() == root);
+  CHECK(client.code("CWD " + deep) == 250);
+  CHECK(client("SIZE ../../a.txt") == "213 3");
+  CHECK(client.code("CWD " + root) == 250);
+  CHECK(client.code("cwd sub") == 250); // commands are case insensitive
+  CHECK(client("pwd") == client("PWD"));
+  CHECK(client.code("CWD nowhere") == 550);
+  CHECK(client.code("CWD ../a.txt") == 550);
+}
+
+TEST_CASE("no command brings the server down") {
+  const Place place;
+  const Server server(place.root);
+  Client client(server);
+  CHECK(client.code("LIST") == 425); // where to?
+  CHECK(client.code("RETR a.txt") == 425);
+  CHECK(client.code("STOR b.txt") == 425);
+  for (const auto *port : {"", " ", " a,b,c,d,e,f", " 1,2,3,4,5,", " 1,2,3,4,5", " 127,0,0,1,256,1",
+                           " 127,0,0,1,4,1,7", " 127,0,0,1,99999999999,1", " -1,0,0,1,4,1"}) {
+    CAPTURE(port);
+    CHECK(client.code(std::string("PORT") + port) == 501);
+  }
+  CHECK(client.code("MKD no/such") == 550);
+  CHECK(client.code("MKD sub") == 550); // there is one
+  const std::string long_name(300, 'x');
+  for (const auto *command : {"SIZE ", "RETR ", "DELE ", "CWD ", "MKD ", "RMD ", "RNFR "})
+    CHECK(client.code(command + long_name) == 550);
+  CHECK(client.code("SIZE") == 501);
+  CHECK(client.code("SIZE ") == 550);
+  CHECK(client.code("HELLO") == 500);
+  CHECK(client.code("NOOP") == 200);
+}
+
+TEST_CASE("files go in both directions, in both modes") {
+  const Place place;
+  const Server server(place.root);
+  Client client(server);
+  std::string text(50000, ' ');
+  for (size_t i = 0; i < text.size(); i++)
+    text[i] = static_cast<char>(i * 7 + i / 256);
+  for (const bool passive : {true, false}) {
+    CAPTURE(passive);
+    const auto connect = [&] { passive ? client.passive() : client.active(); };
+    connect();
+    client.store("sub/new.bin", text);
+    CHECK(content_of(place.root / "sub" / "new.bin") == text);
+    CHECK(client("SIZE sub/new.bin") == "213 50000");
+    connect();
+    CHECK(client.receive("RETR sub/new.bin") == text);
+    connect();
+    const auto listing = client.receive("LIST");
+    CHECK(listing.find("a.txt") != std::string::npos);
+    CHECK(listing.find("sub") != std::string::npos);
+    CHECK(client.code("RNFR sub/new.bin") == 350);
+    CHECK(client.code("RNTO sub/deep/old.bin") == 250);
+    CHECK(content_of(place.root / "sub" / "deep" / "old.bin") == text);
+    CHECK(client.code("DELE sub/deep/old.bin") == 250);
+    CHECK(!fs::exists(place.root / "sub" / "deep" / "old.bin"));
+    CHECK(client.code("MKD sub/other") == 257);
+    CHECK(client.code("RMD sub/other") == 250);
+    CHECK(!fs::exists(place.root / "sub" / "other"));
+  }
+}
+
+TEST_CASE("the server can be stopped and started again, whatever its clients do") {
+  const Place place;
+  Server server(place.root);
+  const auto stop = [&] {
+    const auto start = std::chrono::steady_clock::now();
+    server.ftp->stop();
+    CHECK(std::chrono::steady_clock::now() - start < 5s);
+  };
+  stop(); // without a client
+  CHECK(server.ftp->start());
+  {
+    Client idle(server), waiting(server), sending(server);
+    CHECK(waiting.code("PASV") == 227);
+    CHECK(waiting.code("LIST") == 150); // but it does not connect
+    sending.passive();
+    CHECK(sending.code("STOR b.txt") == 150); // but nothing comes
+    stop();
+  }
+  CHECK(server.ftp->start());
+  Client client(server);
+  CHECK(client.code("NOOP") == 200);
+}

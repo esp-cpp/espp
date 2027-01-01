@@ -51,6 +51,10 @@ public:
       return false;
     }
 
+    if (!server_.is_valid()) {
+      server_.reinit(); // after stop()
+    }
+
     if (!server_.bind(port_)) {
       logger_.error("Failed to bind to port {}", port_);
       return false;
@@ -78,8 +82,9 @@ public:
 
   /// \brief Stop the FTP server.
   void stop() {
-    clear_clients();
     stop_accepting();
+    clear_clients();
+    server_.close();
   }
 
 protected:
@@ -96,6 +101,10 @@ protected:
   }
 
   bool accept_task_function(std::mutex &m, std::condition_variable &cv, bool &task_notified) {
+    // wait only for a while, so that this task can be stopped
+    if (!FtpClientSession::wait_readable(server_)) {
+      return false;
+    }
     auto client_ptr = server_.accept();
     if (!client_ptr) {
       logger_.error("Could not accept connection");

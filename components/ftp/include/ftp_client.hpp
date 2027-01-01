@@ -23,10 +23,10 @@ public:
 
   /// \brief A struct which represents the FTP server information.
   struct ServerInfo {
-    std::string host;     ///< The hostname or IP address of the FTP server.
-    std::string port{21}; ///< The port number of the FTP server.
-    std::string path;     ///< The current working directory on the FTP server.
-    std::string filename; ///< The filename of the file to download.
+    std::string host;       ///< The hostname or IP address of the FTP server.
+    std::string port{"21"}; ///< The port number of the FTP server.
+    std::string path;       ///< The current working directory on the FTP server.
+    std::string filename;   ///< The filename of the file to download.
   };
 
   /// \brief A struct which represents a file on the FTP server.
