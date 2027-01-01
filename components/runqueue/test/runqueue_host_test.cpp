@@ -112,6 +112,35 @@ TEST_CASE("a function of the queue can stop it, and it can be started while that
   }
 }
 
+TEST_CASE("it can be started or stopped at any moment of a function that stops it") {
+  for (int i = 0; i < 2000; i++) {
+    std::atomic<bool> begun{false}, done{false}, next{false};
+    RunQueue queue(config(true));
+    queue.add_function([&]() {
+      begun = true;
+      queue.stop();
+      for (int k = 0; k < i % 7 * 100; k++)
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+      done = true;
+    });
+    while (i % 2 ? !begun : queue.is_running()) {
+    }
+    if (i % 3 == 0) {
+      queue.stop(); // it waits for the function too
+      CHECK(done);
+    } else if (i % 3 == 1) {
+      queue.add_function([&]() { next = true; });
+      // (the first ones may come before the stop() of the function)
+      CHECK(comes_true([&] {
+        queue.start();
+        return next == true;
+      }));
+      CHECK(done);
+    }
+    // else the destructor waits for it
+  }
+}
+
 TEST_CASE("several tasks can start and stop it") {
   RunQueue queue(config(true));
   for (int i = 0; i < 300; i++) {

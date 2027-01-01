@@ -21,7 +21,10 @@ std::size_t RunQueue::queue_size() const {
   return priority_function_queue_.size();
 }
 
-bool RunQueue::is_running() const { return runner_->is_running(); }
+bool RunQueue::is_running() const {
+  std::unique_lock lock(queue_mutex_);
+  return runner_->is_running() && !stop_requested_;
+}
 
 bool RunQueue::is_called_by_function() const {
   return function_task_ == espp::Task::get_current_id();
@@ -37,26 +40,33 @@ void RunQueue::start() {
   }
   // one after the other: each stop() is for the runner that it sees
   std::lock_guard start_stop_lock(start_stop_mutex_);
-  if (!runner_->is_running()) {
-    // an earlier stop() told the runner to exit, which it must not do again
+  if (!is_running()) {
+    // wait for a function that has called stop() and is still running
+    runner_->stop();
     std::unique_lock lock(queue_mutex_);
-    queue_notified_ = false;
+    stop_requested_ = false;
   }
   runner_->start();
 }
 
 void RunQueue::stop() {
   logger_.debug("Stopping run queue");
-  std::unique_lock start_stop_lock(start_stop_mutex_, std::defer_lock);
-  if (!is_called_by_function()) {
-    start_stop_lock.lock();
+  const auto request_stop = [this]() {
+    {
+      std::unique_lock lock(queue_mutex_);
+      stop_requested_ = true;
+    }
+    // so that the runner wakes up and exits
+    queue_cv_.notify_all();
+  };
+  if (is_called_by_function()) {
+    // The runner exits after this function. It cannot wait for itself: the next start()
+    // or stop(), or the destructor, does that
+    request_stop();
+    return;
   }
-  // notify the queue so that the runner wakes up and exits
-  {
-    std::unique_lock lock(queue_mutex_);
-    queue_notified_ = true;
-  }
-  queue_cv_.notify_all();
+  std::lock_guard start_stop_lock(start_stop_mutex_);
+  request_stop();
   runner_->stop();
 }
 
@@ -187,32 +197,18 @@ bool RunQueue::manage_queue() {
   return !priority_function_queue_.empty();
 }
 
-bool RunQueue::task_fn(std::mutex &m, std::condition_variable &, bool &task_notified) {
+bool RunQueue::task_fn(std::mutex &, std::condition_variable &, bool &) {
   // run manage queue, and if it returns false, then wait for the queue cv to be
   // notified
-  if (!manage_queue()) {
+  const bool has_more = manage_queue();
+  std::unique_lock lock(queue_mutex_);
+  if (!has_more) {
     logger_.debug("Waiting for queue to be notified");
-    std::unique_lock lock(queue_mutex_);
-    // A function may have called stop(), and then start() has reset queue_notified_ and
-    // waits for this runner to end. task_notified stays set until then
-    const auto is_stopping = [&] {
-      std::lock_guard task_lock(m);
-      return queue_notified_ || task_notified;
-    };
-    queue_cv_.wait(lock, [&] { return is_stopping() || !priority_function_queue_.empty(); });
-    if (is_stopping()) {
-      // the queue was notified, so we should return true to indicate that the
-      // task is being stopped
-      return true;
-    }
+    queue_cv_.wait(lock, [&] { return stop_requested_ || !priority_function_queue_.empty(); });
   }
 
   // NOTE: we should probably sleep here to ensure we don't consume all the CPU
 
-  // return whether or not the task was notified. if the task was notified, that
-  // means the task is being stopped, so we will simply return it (true)
-  // indicating we are ready to stop.
-  std::unique_lock lock(m); // lock before access to task_notified
-  logger_.debug("Task notified: {}", task_notified);
-  return task_notified;
+  // return true if the task is being stopped, to indicate that we are ready for that
+  return stop_requested_;
 }

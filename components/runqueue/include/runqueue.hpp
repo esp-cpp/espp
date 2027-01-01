@@ -135,11 +135,15 @@ public:
   bool is_running() const;
 
   /// Start the run queue.
+  /// \note If a function of the queue has called stop() and is still running, this
+  ///       waits for it. A function of the queue cannot call this.
   void start();
 
   /// Stop the run queue.
   /// \note This must wait until the currently running function (if any) has
-  ///       completed before stopping the run queue.
+  ///       completed before stopping the run queue. Only if it is that function
+  ///       which calls this, it returns at once. Then the run queue stops when the
+  ///       function returns.
   void stop();
 
   /// Add a function to the queue.
@@ -212,7 +216,7 @@ protected:
   std::atomic<Id> running_id_{INVALID_ID};
   mutable std::mutex queue_mutex_;
   std::condition_variable queue_cv_;
-  bool queue_notified_ = false;
+  bool stop_requested_ = false; ///< By stop(), until the next start().
   std::multiset<PriorityFunction> priority_function_queue_;
 }; // class RunQueue
 } // namespace espp
