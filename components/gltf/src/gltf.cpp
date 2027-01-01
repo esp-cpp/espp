@@ -795,64 +795,86 @@ private:
     uint32_t rows{0}; ///< that were looked at
     uint32_t pixels{0};
     uint32_t there{0};   ///< where there is anything,
-    uint32_t solid{0};   ///< where nothing can be seen through it,
+    uint32_t loose{0};   ///< where that is so only in part, and it is no edge,
     uint32_t patches{0}; ///< and where it is glass
+    uint32_t places{0};  ///< some of them,
+    uint32_t opacity{0}; ///< and how opaque all of those are together
   };
   /// A texture that is there only in part at some places, and which pixels are of which kind.
   struct Soft {
-    Bits there{}, solid{}, patches{};
-    Seen whole{};     ///< of all of it
-    float opacity{1}; ///< how opaque what is neither solid nor a hole is, at the mean
-
-    /// Add those of a row from one on, of so many. It repeats beyond its edges.
-    void add(const render3d::Texture &texture, int row, int from, uint32_t count,
-             Seen &seen) const {
-      const auto width = static_cast<size_t>(texture.width());
-      const size_t first = (static_cast<size_t>(row) & (texture.height() - 1U))
-                           << texture.log2_width,
-                   left = static_cast<size_t>(from) & (width - 1);
-      const size_t part = count % width, until_edge = std::min(part, width - left);
-      const auto of = [&](const Bits &kind) {
-        const uint32_t of_all =
-            count < width ? 0 : kind.count(first, width) * static_cast<uint32_t>(count / width);
-        return of_all + kind.count(first + left, until_edge) + kind.count(first, part - until_edge);
-      };
-      seen.rows++;
-      seen.pixels += count;
-      seen.there += of(there);
-      seen.solid += of(solid);
-      seen.patches += of(patches);
-    }
+    Bits there{}, loose{}, patches{};
+    Seen whole{}; ///< of all of it
   };
   const Soft &soft_of(const Picture &picture) const {
     return softs_[static_cast<size_t>(&picture - model_.pictures_.begin())];
   }
+  /// How opaque a pixel of a soft texture is.
+  static uint8_t opacity_at(const Picture &picture, size_t at) {
+    const render3d::Texture &texture = picture.texture;
+    const size_t index = texture.bits == 8 ? texture.indices[at]
+                         : at % 2 == 0     ? texture.indices[at / 2] >> 4
+                                           : texture.indices[at / 2] & 15;
+    return picture.opacity[index];
+  }
+  /// Count the pixels of a part of a row, which repeats beyond its edges.
+  static void count_row(const Picture &picture, const Soft &soft, int row, int from, uint32_t count,
+                        Seen &seen) {
+    const render3d::Texture &texture = picture.texture;
+    const auto width = static_cast<size_t>(texture.width());
+    const size_t first = (static_cast<size_t>(row) & (texture.height() - 1U)) << texture.log2_width,
+                 left = static_cast<size_t>(from) & (width - 1);
+    const size_t part = count % width, until_edge = std::min(part, width - left);
+    const auto of = [&](const Bits &kind) {
+      const uint32_t of_all =
+          count < width ? 0 : kind.count(first, width) * static_cast<uint32_t>(count / width);
+      return of_all + kind.count(first + left, until_edge) + kind.count(first, part - until_edge);
+    };
+    seen.pixels += count;
+    seen.there += of(soft.there);
+    seen.loose += of(soft.loose);
+    seen.patches += of(soft.patches);
+    // (four of them, which are others in each row, so that they are not the same ones of a texture
+    // that repeats)
+    for (uint32_t i = 0; i < 4; i++) {
+      const size_t at = (i * count / 4 + seen.rows * 37) % count;
+      seen.opacity += opacity_at(picture, first + ((left + at) & (width - 1)));
+      seen.places++;
+    }
+  }
   /// See which pixels of a soft texture are of which kind. False only if there is no room.
   static bool sort_pixels(const Picture &picture, Soft &soft) {
-    const render3d::Texture &texture = picture.texture;
-    const size_t count =
-        static_cast<size_t>(texture.width()) * static_cast<size_t>(texture.height());
-    if (!soft.there.make(count) || !soft.solid.make(count))
+    const int width = picture.texture.width(), height = picture.texture.height();
+    const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+    Bits in_part;
+    if (!soft.there.make(pixels) || !soft.loose.make(pixels) || !in_part.make(pixels))
       return false;
-    uint32_t in_part = 0, opacity = 0;
-    for (size_t at = 0; at < count; at++) {
-      const size_t index = texture.bits == 8 ? texture.indices[at]
-                           : at % 2 == 0     ? texture.indices[at / 2] >> 4
-                                             : texture.indices[at / 2] & 15;
-      const uint8_t of = picture.opacity[index];
-      if (of > 0)
+    for (size_t at = 0; at < pixels; at++) {
+      const uint8_t opacity = opacity_at(picture, at);
+      if (opacity > 0)
         soft.there.set(at);
-      if (of >= 240) {
-        soft.solid.set(at);
-      } else if (of > 0) {
-        in_part++;
-        opacity += of;
-      }
+      if (opacity > 0 && opacity < 240)
+        in_part.set(at);
     }
-    for (int row = 0; row < texture.height(); row++)
-      soft.add(texture, row, 0, static_cast<uint32_t>(texture.width()), soft.whole);
-    soft.opacity =
-        static_cast<float>(opacity) / (255.0f * static_cast<float>(std::max(in_part, uint32_t{1})));
+    // The edge of something is a line of such pixels. But in hair, smoke or rough water there are
+    // others all round: so of it and those beside it there are 6 of 9
+    const auto in_column = [&](int column, int row) {
+      int sum = 0;
+      for (int y = row - 1; y <= row + 1; y++)
+        sum += in_part[static_cast<size_t>((y & (height - 1)) * width + (column & (width - 1)))];
+      return sum;
+    };
+    for (int y = 0; y < height; y++) {
+      int left = in_column(-1, y), here = in_column(0, y);
+      for (int x = 0; x < width; x++) {
+        const int right = in_column(x + 1, y);
+        const auto at = static_cast<size_t>(y * width + x);
+        if (in_part[at] && left + here + right >= 6)
+          soft.loose.set(at);
+        left = here;
+        here = right;
+      }
+      count_row(picture, soft, y, 0, static_cast<uint32_t>(width), soft.whole);
+    }
     return true;
   }
   /// How many rows of a texture are looked at on a triangle. A taller one has only the first of
@@ -882,6 +904,7 @@ private:
     const auto first = [](float from) { return static_cast<int>(std::ceil(from - 0.5f)); };
     Seen seen;
     for (int row = first(top); static_cast<float>(row) + 0.5f < bottom; row += step) {
+      seen.rows++; // (also those on which it is so narrow that it is between two pixels)
       const float middle = static_cast<float>(row) + 0.5f;
       float left = std::numeric_limits<float>::max(), right = -left;
       for (size_t i = 0, j = 2; i < 3; j = i++) {
@@ -893,11 +916,11 @@ private:
       }
       const int from = first(left), to = first(right);
       if (to > from)
-        soft.add(texture, row, from, static_cast<uint32_t>(to - from), seen);
+        count_row(picture, soft, row, from, static_cast<uint32_t>(to - from), seen);
     }
     if (seen.pixels == 0) // it is so small that it is between them
-      soft.add(texture, static_cast<int>((y[0] + y[1] + y[2]) / 3),
-               static_cast<int>((x[0] + x[1] + x[2]) / 3), 1, seen);
+      count_row(picture, soft, static_cast<int>((y[0] + y[1] + y[2]) / 3),
+                static_cast<int>((x[0] + x[1] + x[2]) / 3), 1, seen);
     return seen;
   }
   /// See what can be seen through of those pieces that have a texture that is there in part at some
@@ -959,7 +982,7 @@ private:
     Buffer<uint32_t> all_corners, new_place; // and its corners, and where a vertex is in its part
     if (!is_room(is_clear.make(solid.triangles) && all_corners.make(3 * solid.triangles)))
       return false;
-    uint64_t pixels = 0, solid_ones = 0, in_part = 0; // of all that is clear
+    float opacity = 0, pixels = 0; // of all that is clear
     bool is_glass = false, is_done = true;
     size_t triangle = 0, clear_ones = 0;
     for_each_triangle(*solid.from, piece->indices, count, [&](const std::array<size_t, 3> &of) {
@@ -969,21 +992,23 @@ private:
         if (piece->places)
           corners[c] = on_texture(*piece, view, of[c]);
       }
-      is_done = is_done && work_ > 2 * kMostRows + 10;
+      is_done = is_done && work_ > 0;
       if (!is_done)
         return;
       int step = 1;
       const Seen here = look_at(picture, corners, step);
-      work_ -= 2 * here.rows + 8;
-      is_glass = is_glass || here.patches > 0;
-      // If there is glass on any of them, only what is solid all over stays so. Of hair or rough
-      // water some triangles have none that is as even as glass, and are beside others that have.
-      if (here.patches > 0 || 16 * uint64_t{here.solid} < 15 * uint64_t{here.pixels}) {
+      work_ -= std::min<uint64_t>(work_, 2 * uint64_t{here.rows} + 8);
+      // Of hair or rough water some triangles have no place that is as even as glass, and are
+      // beside others that have. So they are clear as well, unless it is only edges that are there
+      // in part
+      const bool is_soft = here.patches > 0 || 16 * uint64_t{here.loose} > here.there;
+      is_glass = is_glass || is_soft;
+      if (is_soft || here.there == 0) { // (one with nothing on it hides nothing either)
         is_clear[triangle] = 1;
         clear_ones++;
-        pixels += uint64_t{here.pixels} * static_cast<uint32_t>(step);
-        solid_ones += uint64_t{here.solid} * static_cast<uint32_t>(step);
-        in_part += uint64_t{here.there - here.solid} * static_cast<uint32_t>(step);
+        const float size = static_cast<float>(here.pixels) * static_cast<float>(step);
+        opacity += size * static_cast<float>(here.opacity) / static_cast<float>(here.places);
+        pixels += size;
       }
       triangle++;
     });
@@ -993,9 +1018,7 @@ private:
     }
     if (!is_glass)
       return true;
-    const float there =
-        (static_cast<float>(solid_ones) + static_cast<float>(in_part) * soft_of(picture).opacity) /
-        static_cast<float>(pixels);
+    const float there = opacity / (255 * pixels);
     if (clear_ones == solid.triangles) {
       everything(there);
       return true;

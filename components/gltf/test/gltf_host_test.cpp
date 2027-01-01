@@ -18,6 +18,7 @@
 #include <numbers>
 #include <numeric>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string>
 #include <vector>
@@ -1303,6 +1304,38 @@ TEST_CASE("what is soft is so all over it, and only what is solid stays solid") 
   }
 }
 
+TEST_CASE("the edges of what is solid are no glass, and what is rough beside glass is") {
+  // a round island of a body, with nothing round it, and a pane of glass in a corner
+  const auto picture = [](uint8_t body) {
+    return picture_from(64, 64, [&](int x, int y) {
+      const float dx = static_cast<float>(x) - 30, dy = static_cast<float>(y) - 30;
+      const float there = std::clamp(24.5f - std::sqrt(dx * dx + dy * dy), 0.0f, 1.0f);
+      return Pixel{200, 90, 30,
+                   x >= 54 && y >= 54 ? uint8_t(90) : static_cast<uint8_t>(there * float(body))};
+    });
+  };
+  for (const uint8_t body : {uint8_t(255), uint8_t(245)}) { // (nobody sees through the second one)
+    CAPTURE(body);
+    Model model;
+    REQUIRE(model.load(sheet_of(picture(body), 16)) == Result::Good);
+    REQUIRE(model.parts().size() == 2);
+    // only what has some of the pane on it, or nothing at all, is not solid
+    for (const auto &vertex : model.parts()[1].mesh.vertices) {
+      const float dx = vertex.u * 64 - 30.5f, dy = vertex.v * 64 - 30.5f;
+      CHECK((dx * dx + dy * dy > 20 * 20));
+    }
+    CHECK(model.parts()[0].mesh.triangles.size() > 3 * 200);
+  }
+  // Half of this one is a pane, and the other half is so rough that no place of it is like one
+  const Bytes rough = picture_from(64, 64, [](int x, int y) {
+    return Pixel{90, 90, 200, x >= 32 ? uint8_t(90) : uint8_t((x + y) % 2 == 0 ? 30 : 220)};
+  });
+  Model model;
+  REQUIRE(model.load(textured(rough, kBlend, {0, 0, 0, 1, 0.45f, 1, 0.45f, 0})) == Result::Good);
+  CHECK(model.parts().size() == 1);
+  CHECK(model.parts()[0].material.blend == render3d::Blend::Mix);
+}
+
 TEST_CASE("a triangle is glass if there is any on it, wherever on a texture that is") {
   // some windows in a wall, and one triangle after the other somewhere on it
   std::mt19937 random(14);
@@ -1364,6 +1397,18 @@ TEST_CASE("a triangle is glass if there is any on it, wherever on a texture that
           in_patch[static_cast<size_t>((y + k / wide) * width + x + k % wide)] = true;
       }
     }
+    // and which are in part and have others all round, also beyond an edge
+    std::vector<bool> is_loose(there.size());
+    for (int y = 0; y < height; y++) {
+      for (int x = 0; x < width; x++) {
+        int beside = 0;
+        for (int k = 0; k < 9; k++)
+          beside += there[static_cast<size_t>((y + k / 3 - 1 + height) % height * width +
+                                              (x + k % 3 - 1 + width) % width)] == 90;
+        const auto at = static_cast<size_t>(y * width + x);
+        is_loose[at] = there[at] == 90 && beside >= 6;
+      }
+    }
     for (int i = 0; i < kCount; i++) {
       CAPTURE(i);
       std::array<double, 3> x, y;
@@ -1372,7 +1417,7 @@ TEST_CASE("a triangle is glass if there is any on it, wherever on a texture that
         y[c] = double(places[static_cast<size_t>(6 * i) + 2 * c + 1]) * height;
       }
       // count the middles of pixels that are in it, and leave out those that are on its edge
-      int pixels = 0, patches = 0, not_solid = 0, unsure = 0;
+      int pixels = 0, patches = 0, loose = 0, unsure = 0;
       for (int row = static_cast<int>(std::floor(std::min({y[0], y[1], y[2]})));
            row <= static_cast<int>(std::max({y[0], y[1], y[2]})) + 1; row++) {
         for (int column = static_cast<int>(std::floor(std::min({x[0], x[1], x[2]})));
@@ -1391,7 +1436,7 @@ TEST_CASE("a triangle is glass if there is any on it, wherever on a texture that
           if (least > 0.001 || most < -0.001) {
             pixels++;
             patches += in_patch[at];
-            not_solid += there[at] < 240;
+            loose += is_loose[at];
           } else if ((least > -0.001 && least <= 0.001) || (most < 0.001 && most >= -0.001)) {
             unsure++;
           }
@@ -1399,7 +1444,7 @@ TEST_CASE("a triangle is glass if there is any on it, wherever on a texture that
       }
       if (unsure > 0 || pixels == 0)
         continue;
-      const bool expected = patches > 0 || 16 * not_solid > pixels;
+      const bool expected = patches > 0 || 16 * loose > pixels;
       CHECK(is_glass[static_cast<size_t>(i)] == expected);
       (expected ? glass : solid)++;
     }
@@ -1408,18 +1453,54 @@ TEST_CASE("a triangle is glass if there is any on it, wherever on a texture that
   CHECK(solid > 1000);
 }
 
-TEST_CASE("triangles that are very long on a picture take no longer than others") {
-  const Bytes picture = picture_from(64, 64, [](int x, int) {
-    return Pixel{90, 60, 30, x < 32 ? uint8_t(255) : uint8_t(80)};
+TEST_CASE("there is a limit to how long glass is looked for") {
+  const Bytes picture = picture_from(16, 16, [](int x, int) {
+    return Pixel{90, 60, 30, x < 8 ? uint8_t(255) : uint8_t(80)};
   });
-  // (a picture is there 15000 times, in one row of its pixels)
-  Model model;
+  std::vector<V> points;
+  std::vector<float> places;
+  const auto load = [&](const std::string &mode) {
+    File file;
+    const int a = file.points(points), b = file.numbers(places, File::kFloat, "VEC2", 2),
+              image = file.view(picture);
+    Model model;
+    REQUIRE(model.load(
+                file.glb(one_mesh(attribute("POSITION", a) + "," + attribute("TEXCOORD_0", b),
+                                  ",\"material\":0" + mode) +
+                         R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+                         R"({"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":)"
+                         R"([{"mimeType":"image/png","bufferView":)" +
+                         to_string(image) + "}]")) == Result::Good);
+    return model;
+  };
+  // A triangle that is 60000 pictures long in one row of its pixels takes no longer than others
   const auto begin = std::chrono::steady_clock::now();
-  for (int i = 0; i < 300; i++) {
-    for (const auto &[x, y] : {std::pair{15000.0f, 1e-5f}, {1e-5f, 15000.0f}, {15000.0f, 15000.0f}})
-      REQUIRE(model.load(textured(picture, kBlend, {0, 0, 0, y, x, y, x, 0})) == Result::Good);
+  for (int i = 0; i < 1000; i++) {
+    for (int c = 0; c < 3; c++) {
+      points.push_back(V(static_cast<float>(i), c == 1 ? 1.0f : 0.0f, c == 2 ? 1.0f : 0.0f));
+      places.insert(places.end(), {c == 1 ? 60000.0f : 0.0f, (c == 2 ? 0.51f : 0.49f) / 16});
+    }
   }
+  const Model long_ones = load("");
+  REQUIRE(long_ones.parts().size() == 1);
+  CHECK(long_ones.parts()[0].material.blend == render3d::Blend::Mix);
   CHECK(std::chrono::steady_clock::now() - begin < std::chrono::seconds(20));
+  // Of a strip each triangle is nearly 2000 rows high, and all of it is solid. Where that is more
+  // than is looked at it is taken for glass, and not only now and then: a file of another length
+  // has another limit
+  for (const int count : {100, 1500, 1511, 1522, 1533, 1544}) {
+    CAPTURE(count);
+    points.clear();
+    places.clear();
+    for (int i = 0; i < count; i++) {
+      points.push_back(V(static_cast<float>(i), static_cast<float>(i % 2), 0));
+      places.insert(places.end(),
+                    {0.1f + 0.1f * static_cast<float>(i % 3), i % 2 == 0 ? 0.0f : 124.0f});
+    }
+    const Model strip = load(",\"mode\":5");
+    REQUIRE(strip.parts().size() == 1);
+    CHECK((strip.parts()[0].material.blend == render3d::Blend::Mix) == (count > 100));
+  }
 }
 
 TEST_CASE("each pixel of a window is glass, and none beside it") {
@@ -1713,11 +1794,14 @@ TEST_CASE("the shadow of glass is as dark as it is") {
       pieces += comma + "{\"attributes\":{" + attribute("POSITION", points) + "," +
                 attribute("TEXCOORD_0", places) + "},\"indices\":" + to_string(corners) +
                 ",\"material\":" + to_string(static_cast<int>(i)) + "}";
-      materials += comma + R"({"alphaMode":"BLEND","pbrMetallicRoughness":{)" +
-                   (opacity[i] == "smoke"  ? R"("baseColorTexture":{"index":0})"
-                    : opacity[i] == "pane" ? R"("baseColorTexture":{"index":1})"
-                                           : "\"baseColorFactor\":[1,1,1," + opacity[i] + "]") +
-                   "}}";
+      materials +=
+          comma + R"({"alphaMode":"BLEND","pbrMetallicRoughness":{)" +
+          (opacity[i] == "smoke"        ? R"("baseColorTexture":{"index":0})"
+           : opacity[i] == "pane"       ? R"("baseColorTexture":{"index":1})"
+           : opacity[i] == "many panes" ? R"("baseColorTexture":{"index":1,"extensions":)"
+                                          R"({"KHR_texture_transform":{"scale":[8,8]}}})"
+                                        : "\"baseColorFactor\":[1,1,1," + opacity[i] + "]") +
+          "}}";
     }
     Model of_panes;
     REQUIRE(of_panes.load(panes.glb(
@@ -1741,7 +1825,35 @@ TEST_CASE("the shadow of glass is as dark as it is") {
            {"0.75"}, {"0.25", "0.75"}, {"0.75", "0.25"}, {"0.25", "0.5", "0.75", "0.1"}})
     CHECK(shadows_of(panes) == 16);
   CHECK(shadows_of({"smoke"}) == 47); // (64 of 255)
-  CHECK(shadows_of({"pane"}) == 24);  // (a half is solid, and the other one as the smoke)
+  // (a half is solid, and the other one as the smoke: 24, but only some places are looked at)
+  CHECK(std::abs(shadows_of({"pane"}) - 24) <= 3);
+  CHECK(std::abs(shadows_of({"many panes"}) - 24) <= 3);
+
+  // a large triangle counts for more than a small one: most of this is as faint as the smoke
+  File two;
+  const int points = two.points({V(-1, 0, -1), V(-1, 0, 1), V(1, 0, 1), V(0.8f, 0, -1),
+                                 V(0.9f, 0, -0.9f), V(1, 0, -1)}),
+            places = two.numbers(
+                std::vector<float>{0, 0, 0, 1, 0.45f, 1, 0.6f, 0, 0.65f, 0.05f, 0.7f, 0},
+                File::kFloat, "VEC2", 2),
+            image = two.view(picture_from(64, 64, [](int x, int) {
+              return Pixel{200, 200, 200, x < 32 ? uint8_t(64) : uint8_t(230)};
+            }));
+  REQUIRE(model.load(two.glb(
+              one_mesh(attribute("POSITION", points) + "," + attribute("TEXCOORD_0", places),
+                       ",\"material\":0") +
+              R"(,"materials":[{"alphaMode":"BLEND","pbrMetallicRoughness":)"
+              R"({"baseColorTexture":{"index":0}}}],"textures":[{"source":0}],"images":)"
+              R"([{"mimeType":"image/png","bufferView":)" +
+              to_string(image) + "}]")) == Result::Good);
+  REQUIRE(model.parts().size() == 1);
+  renderer.begin(camera, {.direction = V(0, 1, 0)});
+  CHECK(model.draw_shadow(renderer, {}, {.on = V(0, -0.5f, 0), .opacity = 1}));
+  REQUIRE(renderer.render(0, pixels, depths));
+  const int darkest = std::ranges::min(
+      pixels | std::views::transform([](uint16_t color) { return color >> 5 & 63; }));
+  CHECK(darkest >= 44);
+  CHECK(darkest <= 48);
   CHECK(shadows_of({"smoke", "0.75"}) == 16);
 }
 
