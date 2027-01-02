@@ -65,20 +65,20 @@ public:
    *       will be ignored.
    */
   void configure(const Config &config) {
-    if (config.output_range == 0) {
-      return;
+    // (not with an early return, which the parser for the python bindings cannot read here)
+    if (config.output_range != 0) {
+      center_ = config.center;
+      center_deadband_ = std::abs(config.center_deadband);
+      minimum_ = config.minimum;
+      maximum_ = config.maximum;
+      range_deadband_ = std::abs(config.range_deadband);
+      output_center_ = config.output_center;
+      output_range_ = std::abs(config.output_range);
+      output_min_ = output_center_ - output_range_;
+      output_max_ = output_center_ + output_range_;
+      update_ranges();
+      invert_output_ = config.invert_output;
     }
-    center_ = config.center;
-    center_deadband_ = std::abs(config.center_deadband);
-    minimum_ = config.minimum;
-    maximum_ = config.maximum;
-    range_deadband_ = std::abs(config.range_deadband);
-    output_center_ = config.output_center;
-    output_range_ = std::abs(config.output_range);
-    output_min_ = output_center_ - output_range_;
-    output_max_ = output_center_ + output_range_;
-    update_ranges();
-    invert_output_ = config.invert_output;
   }
 
   /**
