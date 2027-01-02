@@ -101,8 +101,9 @@ int send_datagram(sock_type_t fd, std::span<const uint8_t> data,
   if (has_port(fd)) {
     return send_to(fd, data, address);
   }
-  // one at a time: another thread may be sending with this socket for the first time, too
-  static std::mutex mutex;
+  // one at a time: another thread may be sending with this socket for the first time, too.
+  // (Never destroyed: the destructor of a static object may send)
+  static std::mutex &mutex = *new std::mutex;
   std::lock_guard<std::mutex> lock(mutex);
   if (has_port(fd)) {
     return send_to(fd, data, address);
