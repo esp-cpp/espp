@@ -234,7 +234,8 @@ TEST_CASE("a count of 0 goes on until stop(), which ends it at once") {
 TEST_CASE("another task can stop a run()") {
   Ping ping({.session = session_of(0, 5)});
   std::thread other([&] {
-    std::this_thread::sleep_for(50ms);
+    // (not after some time: a busy machine may need long for the second one)
+    CHECK(comes_true([&] { return ping.get_stats().transmitted > 1; }));
     ping.stop();
   });
   std::error_code ec;
