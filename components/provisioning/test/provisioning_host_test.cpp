@@ -96,6 +96,28 @@ TEST_CASE("numbers are what JSON says") {
   }
 }
 
+TEST_CASE("names of networks that are not UTF-8 come back too") {
+  CHECK(json_escape("caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80") ==
+        "caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80");
+  CHECK(json_escape("caf\xE9") == "caf\\udce9"); // Latin-1
+  const auto values = parse_json_object(R"({"ssid":"caf\udce9","other":"\ud83d\udc80"})");
+  REQUIRE(values);
+  CHECK(values->at("ssid") == "caf\xE9");
+  CHECK(values->at("other") == "\xF0\x9F\x92\x80"); // one character, and no such byte
+  // too long, half a character, more than there are, cut off, and only the rest of one
+  for (const auto *text :
+       {"\xC0\xAF", "\xE0\x80\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\xF8\x88\x80\x80", "\xFF",
+        "\xE2\x82", "\xF0\x9F\x98", "\xA9", "\xC3\xC3\xA9", "\xE2\x82 \xC3\xA9"}) {
+    const std::string json = "{\"a\":\"" + json_escape(text) + "\"}";
+    CAPTURE(json);
+    for (size_t at = 0; at < json.size(); at += utf8_size(std::string_view(json).substr(at)))
+      REQUIRE(utf8_size(std::string_view(json).substr(at)) > 0);
+    const auto again = parse_json_object(json);
+    REQUIRE(again);
+    CHECK(again->at("a") == text);
+  }
+}
+
 TEST_CASE("each text comes back as it was") {
   std::string all;
   for (int c = 1; c < 256; c++)

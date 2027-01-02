@@ -13,11 +13,38 @@
 #include <string_view>
 
 namespace espp::provisioning_detail {
+/// How many bytes does the character at the start of the text have, as UTF-8? 0 if it is
+/// not UTF-8.
+inline size_t utf8_size(std::string_view text) {
+  const auto byte = [&](size_t i) -> uint32_t {
+    return i < text.size() ? static_cast<unsigned char>(text[i]) : 0;
+  };
+  const uint32_t first = byte(0);
+  const size_t size = first < 0x80 ? 1 : first < 0xC0 ? 0 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
+  if (size < 2)
+    return size;
+  uint32_t code = first & (0x7F >> size);
+  for (size_t i = 1; i < size; i++) {
+    if ((byte(i) & 0xC0) != 0x80)
+      return 0;
+    code = code << 6 | (byte(i) & 0x3F);
+  }
+  const uint32_t least = size == 2 ? 0x80 : size == 3 ? 0x800 : 0x10000;
+  return first < 0xF8 && code >= least && code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF)
+             ? size
+             : 0;
+}
+
 /// Escape a text, to put it between the quotation marks of a JSON string.
+/// @details The name of a network does not have to be UTF-8, but JSON does. A byte that
+///          is not becomes half of a character, \udc80 to \udcff, which stands for nothing
+///          else. The page sends it back like that, and parse_json_object() makes the byte
+///          of it again.
 inline std::string json_escape(const std::string &str) {
   std::string escaped;
   escaped.reserve(str.size());
-  for (char c : str) {
+  for (size_t at = 0; at < str.size(); at++) {
+    const char c = str[at];
     switch (c) {
     case '"':
       escaped += "\\\"";
@@ -46,8 +73,13 @@ inline std::string json_escape(const std::string &str) {
         char buf[7];
         snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned char>(c));
         escaped += buf;
+      } else if (const size_t size = utf8_size(std::string_view(str).substr(at)); size > 0) {
+        escaped.append(str, at, size);
+        at += size - 1;
       } else {
-        escaped += c;
+        char buf[7];
+        snprintf(buf, sizeof(buf), "\\udc%02x", static_cast<unsigned char>(c));
+        escaped += buf;
       }
     }
   }
@@ -173,6 +205,10 @@ inline std::optional<std::map<std::string, std::string>> parse_json_object(std::
         auto code = parse_hex();
         if (!code)
           return std::nullopt;
+        if (*code >= 0xDC80 && *code <= 0xDCFF) {
+          text += static_cast<char>(*code - 0xDC00); // see json_escape()
+          break;
+        }
         if (*code >= 0xDC00 && *code <= 0xDFFF)
           return std::nullopt; // the second half of a character, without the first
         if (*code >= 0xD800 && *code < 0xDC00) {
