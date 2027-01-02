@@ -9,6 +9,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -414,7 +415,14 @@ protected:
   /// \return The path, or std::nullopt if it is not in the root directory, or too long.
   std::optional<std::filesystem::path> resolve_path(std::string_view argument) const {
 #if defined(_WIN32)
+    if (argument.size() > MAX_PATH_LENGTH) {
+      return std::nullopt;
+    }
     auto path = normalize(current_directory_ / std::filesystem::path{argument});
+    if (path.native().size() > MAX_PATH_LENGTH ||
+        static_cast<size_t>(std::distance(path.begin(), path.end())) > MAX_PATH_LEVELS) {
+      return std::nullopt;
+    }
 #else
     // This is done with the text, as a std::filesystem::path needs much more memory: it also
     // stores each part of itself
