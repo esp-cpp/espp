@@ -1,15 +1,20 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 #if defined(ESP_PLATFORM)
+#include <esp_heap_caps.h>
 #include <esp_random.h>
 #else
 #include <random>
@@ -51,6 +56,10 @@ public:
       return false;
     }
 
+    if (!server_.is_valid()) {
+      server_.reinit(); // after stop()
+    }
+
     if (!server_.bind(port_)) {
       logger_.error("Failed to bind to port {}", port_);
       return false;
@@ -62,13 +71,15 @@ public:
       return false;
     }
 
+    FtpClientSession::prepare(server_);
+
     using namespace std::placeholders;
     accept_task_ = std::make_unique<Task>(Task::Config{
         .callback = std::bind(&FtpServer::accept_task_function, this, _1, _2, _3),
         .task_config =
             {
                 .name = "FtpServer::accept_task",
-                .stack_size_bytes = 1024 * 4,
+                .stack_size_bytes = 1024 * 6,
             },
         .log_level = Logger::Verbosity::WARN,
     });
@@ -78,8 +89,9 @@ public:
 
   /// \brief Stop the FTP server.
   void stop() {
-    clear_clients();
     stop_accepting();
+    clear_clients();
+    server_.close();
   }
 
 protected:
@@ -95,7 +107,70 @@ protected:
     clients_.clear();
   }
 
+  /// \brief The number of clients that can be connected at the same time.
+  /// \details On a chip there are only a few sockets. A client needs two, and one more
+  ///     while it transfers something in the passive mode, and the server needs one.
+#if defined(CONFIG_LWIP_MAX_SOCKETS)
+  static constexpr size_t MAX_CLIENTS =
+      std::clamp<size_t>((std::max(CONFIG_LWIP_MAX_SOCKETS, 4) - 2) / 2, 1, 10);
+#else
+  static constexpr size_t MAX_CLIENTS = 10;
+#endif
+
+  /// \brief Check if there can be another client.
+  bool has_room_for_client() {
+    size_t num_clients = 0;
+    {
+      std::lock_guard<std::mutex> lk(clients_mutex_);
+      num_clients = clients_.size();
+    }
+    if (num_clients >= MAX_CLIENTS) {
+      return false;
+    }
+#if defined(ESP_PLATFORM)
+    // The program ends if the task of the session, or something that it does, gets no
+    // memory. So there has to be enough for commands of all clients at the same time: most
+    // need up to 5 KB each, RMD 10 KB, and a download up to 16 KB, with the cache of FAT for
+    // the file and the data that is on its way
+    static constexpr size_t SESSION_MEMORY = FtpClientSession::STACK_SIZE + 1024 * 2;
+    static constexpr size_t COMMAND_MEMORY = 1024 * 16;
+    return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >=
+               SESSION_MEMORY &&
+           heap_caps_get_free_size(MALLOC_CAP_DEFAULT) >=
+               SESSION_MEMORY + COMMAND_MEMORY * (num_clients + 1);
+#else
+    return true;
+#endif
+  }
+
+  /// \brief Remove the clients that have disconnected.
+  void remove_disconnected_clients() {
+    std::lock_guard<std::mutex> lk(clients_mutex_);
+    for (auto it = clients_.begin(); it != clients_.end();) {
+      if (!it->second->is_connected() || !it->second->is_alive()) {
+        logger_.info("Client {} disconnected, removing", it->first);
+        it = clients_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
   bool accept_task_function(std::mutex &m, std::condition_variable &cv, bool &task_notified) {
+    // now, and not only when the next client comes, as they still have memory
+    remove_disconnected_clients();
+    // wait only for a while, so that this task can be stopped
+    if (!FtpClientSession::wait_readable(server_)) {
+      return false;
+    }
+    // A client may have left just now, maybe to come back with this connection. Its session
+    // needs a moment to see that. (The new connection waits without a socket until accept().
+    // On a chip another client may need the last one for its data)
+    remove_disconnected_clients();
+    for (int i = 0; i < 10 && !has_room_for_client(); i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      remove_disconnected_clients();
+    }
     auto client_ptr = server_.accept();
     if (!client_ptr) {
       logger_.error("Could not accept connection");
@@ -106,6 +181,15 @@ protected:
       cv.wait_for(lk, 1ms, [&task_notified] { return task_notified; });
       task_notified = false;
       // don't want to stop the task
+      return false;
+    }
+
+    if (!has_room_for_client()) {
+      logger_.warn("Too many clients, or not enough memory for another one");
+      FtpClientSession::prepare(*client_ptr);
+      static constexpr std::string_view RESPONSE = "421 Too many connections, try again later.\r\n";
+      ::send(client_ptr->native_handle(), RESPONSE.data(), static_cast<int>(RESPONSE.size()),
+             FtpClientSession::SEND_FLAGS);
       return false;
     }
 
@@ -120,15 +204,6 @@ protected:
 
     // add the client session to the map of clients
     std::lock_guard<std::mutex> lk(clients_mutex_);
-    // clean up any clients that have disconnected
-    for (auto it = clients_.begin(); it != clients_.end();) {
-      if (!it->second->is_connected() || !it->second->is_alive()) {
-        logger_.info("Client {} disconnected, removing", it->first);
-        it = clients_.erase(it);
-      } else {
-        ++it;
-      }
-    }
     // add the new client
     clients_[client_id] = std::move(client_session_ptr);
 

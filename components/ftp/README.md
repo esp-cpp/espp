@@ -36,13 +36,24 @@ The `FtpServer` class implements a simple FTP server. It accepts new connections
 and spawns a new `FtpClientSession` for each one. Each session is handled in its
 own thread.
 
+There can be 10 clients at the most, and on a chip fewer. There the limit
+depends on the sockets (`CONFIG_LWIP_MAX_SOCKETS`, whose default of 10 is enough
+for 4 clients) and on the memory: 26 KB have to be free when the first client
+connects, and 16 KB more for each one that is connected already. A connected
+client takes about 10 KB itself, and up to 16 KB more while it transfers
+something. So there is room for 2 with 60 KB free before the first one, and for 4
+with 110 KB, if the others are idle when one connects. Any other client gets the
+response `421`.
+
 The `FtpClientSession` class implements the FTP protocol. It is responsible for
 handling the commands and sending the responses.
 
 Note that the FTP server does not implement any authentication mechanism. It
-accepts any username and password. The connection is not encrypted. The root
-directory you give it is where each session starts; clients can change to
-directories outside of it.
+accepts any username and password. The connection is not encrypted. Clients
+can reach what is in the root directory you give it, and nothing else. (On a
+computer, symbolic links in it are followed. Clients cannot make any.) They see
+its real path, for example `/littlefs`. For more than one file system, make a
+server for each, with a port of its own.
 
 ## FTP Client
 

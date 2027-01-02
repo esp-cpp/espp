@@ -1,8 +1,70 @@
 #include "file_system.hpp"
 
 #include <cerrno>
+#include <limits>
+#include <memory>
+#include <set>
 
 using namespace espp;
+
+namespace {
+#if defined(ESP_PLATFORM)
+// Closes the directory in any case
+struct DirectoryCloser {
+  void operator()(DIR *directory) const { closedir(directory); }
+};
+using Directory = std::unique_ptr<DIR, DirectoryCloser>;
+#endif
+
+// Text of a path, as the system has it. Much smaller than a std::filesystem::path, which
+// also stores each of its components
+using NativePath = std::filesystem::path::string_type;
+constexpr auto SEPARATOR = std::filesystem::path::preferred_separator;
+
+/// Call a function with the name of each entry of a directory, until it returns false.
+template <typename Function>
+void for_each_name(const NativePath &path, const Function &function, std::error_code &ec) {
+#if defined(ESP_PLATFORM)
+  const Directory directory(opendir(path.c_str()));
+  if (!directory) {
+    ec = std::error_code(errno, std::generic_category());
+    return;
+  }
+  ec.clear();
+  while (true) {
+    errno = 0;
+    const struct dirent *entry = readdir(directory.get());
+    if (!entry) {
+      if (errno != 0) {
+        // not the end, so there may be more
+        ec = std::error_code(errno, std::generic_category());
+      }
+      return;
+    }
+    if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0 &&
+        !function(NativePath(entry->d_name))) {
+      return;
+    }
+  }
+#else
+  namespace fs = std::filesystem;
+  for (auto it = fs::directory_iterator(path, ec); !ec && it != fs::directory_iterator();
+       it.increment(ec)) {
+    if (!function(it->path().filename().native())) {
+      break;
+    }
+  }
+#endif
+}
+
+/// A directory whose contents are being removed
+struct Level {
+  size_t remaining{0};          ///< How many entries to try yet. So it comes to an end
+                                ///< also if others are added all the time
+  std::set<NativePath> skipped; ///< Entries that could not be removed
+  bool complete{true};          ///< False if something else may be left
+};
+} // namespace
 
 bool FileSystem::read_only_ = false;
 bool FileSystem::grow_on_mount_ = true;
@@ -178,21 +240,20 @@ std::vector<std::filesystem::path> FileSystem::get_files_in_path(const std::file
 #if defined(ESP_PLATFORM)
   // NOTE: we cannot use std::filesystem::directory_iterator because it is not implemented in
   // esp-idf
-  DIR *dir = opendir(path.c_str());
-  if (dir == nullptr) {
+  const Directory directory(opendir(path.c_str()));
+  if (!directory) {
     ec = std::error_code(errno, std::generic_category());
     logger_.error("Failed to open directory: {}: {}", path.string(), ec.message());
     return {};
   }
   struct dirent *entry;
-  while ((entry = readdir(dir)) != nullptr) {
+  while ((entry = readdir(directory.get())) != nullptr) {
     // skip the current and parent directories
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
       continue;
     }
     add_entry(fs::path{path} / entry->d_name);
   }
-  closedir(dir);
 #else
   // the non-throwing overloads: e.g. a directory without read permission is
   // an error, not an exception
@@ -282,32 +343,128 @@ bool FileSystem::remove_contents(const std::filesystem::path &path, std::error_c
     ec = std::make_error_code(std::errc::not_a_directory);
     return false;
   }
-  bool include_directories = true;
-  bool recursive = false; // don't want recursive since we'll already recurse
-  auto files = get_files_in_path(path, include_directories, recursive, ec);
+  // Not by recursion, as directories can be in each other deeper than the stack of a task
+  // allows, and not with a list of all names, as there can be more than fit into memory:
+  // some files at a time, or one directory
+  static constexpr size_t MAX_FILES = 32;
+#if defined(ESP_PLATFORM)
+  static constexpr size_t MAX_SKIPPED = 32;
+#else
+  static constexpr size_t MAX_SKIPPED = std::numeric_limits<size_t>::max();
+#endif
+#if defined(_WIN32)
+  // "C:" is the current directory of a drive, but what follows "C:\\" is in its root
+  NativePath current = fs::absolute(path, ec).native();
   if (ec) {
-    // e.g. the directory cannot be read: its contents are unknown
-    logger_.error("Failed to list contents of directory: {}", path.string());
     return false;
   }
-  bool success = true;
+#else
+  NativePath current = path.native();
+#endif
+  std::vector<Level> levels;
   std::error_code first_error;
-  for (const auto &file : files) {
-    if (!remove(file, ec)) {
-      if (!ec || ec == std::errc::no_such_file_or_directory) {
-        // it was removed by someone else since it was listed
-        continue;
+  const auto report = [&](const std::error_code &error) {
+    if (!first_error) {
+      first_error = error;
+    }
+  };
+  // Leave the current level, although there may be something in it
+  const auto give_up = [&](const std::error_code &error) {
+    levels.back().complete = false;
+    report(error);
+  };
+  // Do not try an entry of the current level again
+  const auto skip = [&](const NativePath &name) {
+    levels.back().skipped.insert(name);
+    if (levels.back().skipped.size() > MAX_SKIPPED) {
+      give_up(std::make_error_code(std::errc::directory_not_empty));
+    }
+  };
+  // After trying to remove an entry of the current level. (If it does not exist, it was
+  // removed by someone else since it was listed)
+  const auto check = [&](const NativePath &name) {
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+      logger_.error("Failed to remove: {}: {}", fs::path(current + SEPARATOR + name).string(),
+                    ec.message());
+      report(ec);
+      skip(name);
+    }
+  };
+  // List the current level, which does not have to exist any more either
+  const auto list = [&](const auto &function) {
+    for_each_name(current, function, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+      // e.g. the directory cannot be read: its contents are unknown
+      logger_.error("Failed to list directory: {}: {}", fs::path(current).string(), ec.message());
+      give_up(ec);
+    }
+  };
+  const auto enter = [&]() {
+    levels.emplace_back();
+    size_t count = 0;
+    list([&count](const NativePath &) {
+      count++;
+      return true;
+    });
+    levels.back().remaining = count + count / 2 + 100; // some more, for what others add
+  };
+  enter();
+  while (true) {
+    auto &level = levels.back();
+    std::vector<NativePath> files;
+    NativePath directory;
+    if (level.complete) {
+      list([&](const NativePath &name) {
+        if (level.skipped.contains(name)) {
+          return true;
+        }
+        // (not following a symbolic link, which is removed itself)
+        std::error_code status_ec;
+        if (fs::is_directory(fs::symlink_status(current + SEPARATOR + name, status_ec))) {
+          directory = name;
+          return false;
+        }
+        files.push_back(name);
+        return files.size() < MAX_FILES;
+      });
+    }
+    const size_t count = files.size() + (directory.empty() ? 0 : 1);
+    if (level.complete && count > level.remaining) {
+      // others add entries all the time
+      give_up(std::make_error_code(std::errc::directory_not_empty));
+    }
+    if (level.complete && count > 0) {
+      level.remaining -= count;
+      for (const auto &file : files) {
+        remove_file(current + SEPARATOR + file, ec);
+        check(file);
       }
-      logger_.error("Failed to remove file: {}", file.string());
-      success = false;
-      // report the first failure: a later removal that succeeds clears ec
-      if (!first_error) {
-        first_error = ec;
+      if (!directory.empty() && level.complete) {
+        current += SEPARATOR + directory;
+        enter();
       }
+      continue;
+    }
+    // this level is done
+    const bool complete = level.complete;
+    levels.pop_back();
+    if (levels.empty()) {
+      break; // the directory itself stays
+    }
+    const auto end = current.rfind(SEPARATOR);
+    const NativePath name = current.substr(end + 1);
+    if (complete) {
+      remove_directory(current, ec);
+    }
+    current.resize(end);
+    if (complete) {
+      check(name);
+    } else {
+      skip(name); // the reason was reported
     }
   }
   ec = first_error;
-  return success;
+  return !ec;
 }
 
 std::string FileSystem::file_entry_string(const std::filesystem::path &file_path,
@@ -335,7 +492,8 @@ std::string FileSystem::file_entry_string(const std::filesystem::path &file_path
     result += " ";
   }
   if (config.number_of_links) {
-    result += std::to_string(fs::hard_link_count(file_path)) + " ";
+    const auto count = fs::hard_link_count(file_path, ec);
+    result += std::to_string(ec ? 1 : count) + " ";
   }
   if (config.owner) {
     // NOTE std::filesystem has no way to get file owner
@@ -347,7 +505,8 @@ std::string FileSystem::file_entry_string(const std::filesystem::path &file_path
   }
   if (config.size) {
     if (fs::is_regular_file(file_status)) {
-      result += fmt::format("{:>8} ", human_readable(fs::file_size(file_path, ec)));
+      const auto size = fs::file_size(file_path, ec);
+      result += fmt::format("{:>8} ", human_readable(ec ? 0 : size));
     } else {
       result += fmt::format("{:>8} ", "");
     }
@@ -365,41 +524,58 @@ std::string FileSystem::file_entry_string(const std::filesystem::path &file_path
 std::string FileSystem::list_directory(const std::string &path, const ListConfig &config,
                                        const std::string &prefix) {
   std::string result;
+  list_directory(
+      path, config,
+      [&result](const std::string &entry) {
+        result += entry;
+        return true;
+      },
+      prefix);
+  return result;
+}
+
+bool FileSystem::list_directory(const std::string &path, const ListConfig &config,
+                                const std::function<bool(const std::string &)> &on_entry,
+                                const std::string &prefix) {
   namespace fs = std::filesystem;
+  const auto add = [&](const fs::path &file_path) {
+    if (!on_entry(file_entry_string(file_path, config, prefix))) {
+      return false;
+    }
+    std::error_code ec;
+    if (config.recursive && fs::is_directory(fs::status(file_path, ec))) {
+      const std::string relative_name =
+          (prefix.size() ? prefix + "/" : "") + file_path.filename().string();
+      return list_directory(file_path.string(), config, on_entry, relative_name);
+    }
+    return true;
+  };
 #if defined(ESP_PLATFORM)
-  DIR *dir = opendir(path.c_str());
-  if (dir == nullptr) {
-    return result;
+  const Directory directory(opendir(path.c_str()));
+  if (!directory) {
+    return true;
   }
   struct dirent *entry;
-  while ((entry = readdir(dir)) != nullptr) {
+  while ((entry = readdir(directory.get())) != nullptr) {
     // skip the current and parent directories
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
       continue;
     }
-    std::error_code ec;
-    namespace fs = std::filesystem;
-    auto file_path = fs::path{path} / entry->d_name;
-    auto file_status = fs::status(file_path, ec);
-    result += file_entry_string(file_path, config, prefix);
-    if (config.recursive && fs::is_directory(file_status)) {
-      std::string relative_name = (prefix.size() ? prefix + "/" : "") + entry->d_name;
-      result += list_directory(file_path, config, relative_name);
+    if (!add(fs::path{path} / entry->d_name)) {
+      return false;
     }
   }
-  closedir(dir);
 #else
-  for (const auto &entry : fs::directory_iterator(path)) {
-    auto file_path = entry.path();
-    result += file_entry_string(file_path, config, prefix);
-    if (config.recursive && fs::is_directory(entry.status())) {
-      std::string relative_name =
-          (prefix.size() ? prefix + "/" : "") + file_path.filename().string();
-      result += list_directory(entry.path().string(), config, relative_name);
+  // the overloads that do not throw: the directory, or an entry, may be gone meanwhile
+  std::error_code ec;
+  for (auto it = fs::directory_iterator(path, ec); !ec && it != fs::directory_iterator();
+       it.increment(ec)) {
+    if (!add(it->path())) {
+      return false;
     }
   }
 #endif
-  return result;
+  return true;
 }
 
 void FileSystem::init() {
