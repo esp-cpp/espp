@@ -470,6 +470,14 @@ protected:
       send_response(501, "Syntax error in parameters or arguments.");
       return false;
     }
+#if defined(ESP_PLATFORM)
+    if (arguments.substr(0, path_end).find('\\') != std::string_view::npos) {
+      // it separates directories on FAT, as '/' does, so the checks would not see them
+      logger_.error("Path with a backslash");
+      send_response(550, "File name not allowed.");
+      return false;
+    }
+#endif
     const auto resolved = resolve_path(arguments.substr(0, path_end));
     if (!resolved) {
       logger_.warn("Not in the root directory, or too long: {}", arguments.substr(0, path_end));

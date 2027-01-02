@@ -1,9 +1,9 @@
 #include "file_system.hpp"
 
-#include <algorithm>
 #include <cerrno>
 #include <limits>
 #include <memory>
+#include <set>
 
 using namespace espp;
 
@@ -50,10 +50,10 @@ void for_each_name(const NativePath &path, const Function &function, std::error_
 
 /// A directory whose contents are being removed
 struct Level {
-  size_t remaining{0};             ///< How many entries to try yet. So it comes to an end
-                                   ///< also if others are added all the time
-  std::vector<NativePath> skipped; ///< Entries that could not be removed
-  bool complete{true};             ///< All of them were tried
+  size_t remaining{0};          ///< How many entries to try yet. So it comes to an end
+                                ///< also if others are added all the time
+  std::set<NativePath> skipped; ///< Entries that could not be removed
+  bool complete{true};          ///< False if something else may be left
 };
 } // namespace
 
@@ -343,88 +343,98 @@ bool FileSystem::remove_contents(const std::filesystem::path &path, std::error_c
 #else
   static constexpr size_t MAX_SKIPPED = std::numeric_limits<size_t>::max();
 #endif
+#if defined(_WIN32)
+  // "C:" is the current directory of a drive, but what follows "C:\\" is in its root
+  NativePath current = fs::absolute(path, ec).native();
+  if (ec) {
+    return false;
+  }
+#else
   NativePath current = path.native();
+#endif
   std::vector<Level> levels;
   std::error_code first_error;
-  // After trying to remove an entry of the current level: remember it if it is still there,
-  // and report the first failure. (A later removal that succeeds clears ec)
+  const auto report = [&](const std::error_code &error) {
+    if (!first_error) {
+      first_error = error;
+    }
+  };
+  // Leave the current level, although there may be something in it
+  const auto give_up = [&](const std::error_code &error) {
+    levels.back().complete = false;
+    report(error);
+  };
+  // Do not try an entry of the current level again
+  const auto skip = [&](const NativePath &name) {
+    levels.back().skipped.insert(name);
+    if (levels.back().skipped.size() > MAX_SKIPPED) {
+      give_up(std::make_error_code(std::errc::directory_not_empty));
+    }
+  };
+  // After trying to remove an entry of the current level. (If it does not exist, it was
+  // removed by someone else since it was listed)
   const auto check = [&](const NativePath &name) {
-    if (!ec) {
-      return;
-    }
-    auto &level = levels.back();
-    level.skipped.push_back(name);
-    if (level.skipped.size() > MAX_SKIPPED) {
-      level.remaining = 0;
-      level.complete = false;
-    }
-    // (if it does not exist it was removed by someone else since it was listed)
-    if (ec != std::errc::no_such_file_or_directory) {
+    if (ec && ec != std::errc::no_such_file_or_directory) {
       logger_.error("Failed to remove: {}: {}", fs::path(current + SEPARATOR + name).string(),
                     ec.message());
-      if (!first_error) {
-        first_error = ec;
-      }
+      report(ec);
+      skip(name);
+    }
+  };
+  // List the current level, which does not have to exist any more either
+  const auto list = [&](const auto &function) {
+    for_each_name(current, function, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+      // e.g. the directory cannot be read: its contents are unknown
+      logger_.error("Failed to list directory: {}: {}", fs::path(current).string(), ec.message());
+      give_up(ec);
     }
   };
   const auto enter = [&]() {
-    Level level;
-    for_each_name(
-        current,
-        [&level](const NativePath &) {
-          level.remaining++;
-          return true;
-        },
-        ec);
-    if (ec) {
-      // e.g. the directory cannot be read: its contents are unknown
-      level = {.remaining = 0, .skipped = {}, .complete = false};
-      logger_.error("Failed to list directory: {}: {}", fs::path(current).string(), ec.message());
-      if (!first_error) {
-        first_error = ec;
-      }
-    }
-    levels.push_back(std::move(level));
+    levels.emplace_back();
+    size_t count = 0;
+    list([&count](const NativePath &) {
+      count++;
+      return true;
+    });
+    levels.back().remaining = count + count / 2 + 100; // some more, for what others add
   };
   enter();
   while (true) {
     auto &level = levels.back();
     std::vector<NativePath> files;
     NativePath directory;
-    if (level.remaining > 0) {
-      for_each_name(
-          current,
-          [&](const NativePath &name) {
-            if (std::find(level.skipped.begin(), level.skipped.end(), name) !=
-                level.skipped.end()) {
-              return true;
-            }
-            // (not following a symbolic link, which is removed itself)
-            std::error_code status_ec;
-            if (fs::is_directory(fs::symlink_status(current + SEPARATOR + name, status_ec))) {
-              directory = name;
-              return false;
-            }
-            files.push_back(name);
-            return files.size() < MAX_FILES;
-          },
-          ec);
+    if (level.complete) {
+      list([&](const NativePath &name) {
+        if (level.skipped.contains(name)) {
+          return true;
+        }
+        // (not following a symbolic link, which is removed itself)
+        std::error_code status_ec;
+        if (fs::is_directory(fs::symlink_status(current + SEPARATOR + name, status_ec))) {
+          directory = name;
+          return false;
+        }
+        files.push_back(name);
+        return files.size() < MAX_FILES;
+      });
     }
-    for (const auto &file : files) {
-      if (level.remaining > 0) {
-        level.remaining--;
+    const size_t count = files.size() + (directory.empty() ? 0 : 1);
+    if (level.complete && count > level.remaining) {
+      // others add entries all the time
+      give_up(std::make_error_code(std::errc::directory_not_empty));
+    }
+    if (level.complete && count > 0) {
+      level.remaining -= count;
+      for (const auto &file : files) {
         remove_file(current + SEPARATOR + file, ec);
         check(file);
       }
-    }
-    if (!directory.empty() && level.remaining > 0) {
-      level.remaining--;
-      current += SEPARATOR + directory;
-      enter();
+      if (!directory.empty() && level.complete) {
+        current += SEPARATOR + directory;
+        enter();
+      }
       continue;
-    }
-    if (!files.empty() && level.remaining > 0) {
-      continue; // there are more
     }
     // this level is done
     const bool complete = level.complete;
@@ -436,12 +446,13 @@ bool FileSystem::remove_contents(const std::filesystem::path &path, std::error_c
     const NativePath name = current.substr(end + 1);
     if (complete) {
       remove_directory(current, ec);
-    } else {
-      // (the reason was reported)
-      ec = std::make_error_code(std::errc::no_such_file_or_directory);
     }
     current.resize(end);
-    check(name);
+    if (complete) {
+      check(name);
+    } else {
+      skip(name); // the reason was reported
+    }
   }
   ec = first_error;
   return !ec;
