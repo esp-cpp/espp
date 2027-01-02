@@ -248,6 +248,8 @@ public:
    *       timer (the ESP-IDF API requires the timer to be in the init state to
    *       attach event callbacks), so register it during setup before the motor
    *       is spinning.
+   * @note This waits while another task is in enable(), disable() or this function. Not
+   *       for interrupts, and so not for the callback itself.
    */
   bool register_pwm_sample_callback(std::function<void()> callback) {
     // The TEP interrupt may be calling the current callback right now (on the
