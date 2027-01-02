@@ -269,11 +269,46 @@ protected:
     }
   }
 
+  // a * b / c of integers, without an overflow in between
+  static int64_t multiply_divide(int64_t a, int64_t b, int64_t c) {
+    if constexpr (sizeof(T) < sizeof(int64_t)) {
+      return a * b / c;
+    } else {
+      // the product can need up to 128 bits, so this is the multiplication of a times b / c,
+      // bit by bit, with the remainder
+      const auto magnitude = [](int64_t value) {
+        return value < 0 ? 0 - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
+      };
+      const uint64_t factor = magnitude(a);
+      const uint64_t divisor = magnitude(c);
+      const uint64_t whole = magnitude(b) / divisor;
+      const uint64_t rest = magnitude(b) % divisor;
+      uint64_t quotient = 0;
+      uint64_t remainder = 0; // always less than the divisor, which is 2^63 at the most
+      const auto add = [&](uint64_t more_whole, uint64_t more_rest) {
+        quotient += more_whole;
+        remainder += more_rest;
+        if (remainder >= divisor) {
+          remainder -= divisor;
+          quotient++;
+        }
+      };
+      for (int bit = 63; bit >= 0; bit--) {
+        add(quotient, remainder); // twice as much
+        if ((factor >> bit) & 1) {
+          add(whole, rest);
+        }
+      }
+      const bool is_negative = ((a < 0) != (b < 0)) != (c < 0);
+      return static_cast<int64_t>(is_negative ? 0 - quotient : quotient);
+    }
+  }
+
   // From a distance to the center of the input to one of the output. The range is
   // pos_range_ or neg_range_
   T to_output(T input, T range) const {
     if constexpr (std::is_integral_v<T>) {
-      return static_cast<T>(static_cast<int64_t>(input) * output_range_ / range);
+      return static_cast<T>(multiply_divide(input, output_range_, range));
     } else {
       return input / range;
     }
@@ -282,7 +317,7 @@ protected:
   // And back
   T to_input(T output, T range) const {
     if constexpr (std::is_integral_v<T>) {
-      return static_cast<T>(static_cast<int64_t>(output) * range / output_range_);
+      return static_cast<T>(multiply_divide(output, range, output_range_));
     } else {
       return output * range;
     }

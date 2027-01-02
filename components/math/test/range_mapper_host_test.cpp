@@ -4,6 +4,8 @@
 //   ./run_host_tests.sh math
 
 #include <cmath>
+#include <cstdint>
+#include <random>
 
 #include <doctest/doctest.h>
 
@@ -100,4 +102,45 @@ TEST_CASE("the one for integers maps like the one for floats") {
       }
     }
   }
+}
+
+TEST_CASE("the product of 64-bit integers does not overflow") {
+  using Mapper64 = espp::RangeMapper<int64_t>;
+  const int64_t range = 4'000'000'000;
+  Mapper64 same({.center = 0, .minimum = -range, .maximum = range, .output_range = range});
+  for (int64_t input : {int64_t{0}, int64_t{1}, int64_t{-1}, range / 2, range - 1, -range, range}) {
+    CAPTURE(input);
+    CHECK(same.map(input) == input);
+    CHECK(same.unmap(input) == input);
+  }
+  const int64_t wide = 4'000'000'000'000'000'000;
+  Mapper64 narrower({.center = 0, .minimum = -wide, .maximum = wide, .output_range = wide / 4});
+  CHECK(narrower.map(wide / 2) == wide / 8);
+  CHECK(narrower.map(-wide) == -wide / 4);
+  CHECK(narrower.map(7) == 1); // toward 0, as the division of integers
+  CHECK(narrower.map(-7) == -1);
+  CHECK(narrower.unmap(wide / 8) == wide / 2);
+  CHECK(narrower.unmap(-3) == -12);
+
+#if defined(__SIZEOF_INT128__)
+  // the same as with integers that are wide enough
+  __extension__ using Wide = __int128;
+  std::mt19937_64 random(1);
+  for (int i = 0; i < 20000; i++) {
+    const auto number = [&](int bits) { return static_cast<int64_t>(random() >> (64 - bits)); };
+    const int64_t maximum = 1 + number(1 + i % 62);
+    const int64_t output_range = 1 + number(1 + i / 62 % 62);
+    Mapper64 mapper(
+        {.center = 0, .minimum = -maximum, .maximum = maximum, .output_range = output_range});
+    const int64_t input = static_cast<int64_t>(random() % (2 * uint64_t(maximum) + 1)) - maximum;
+    CAPTURE(maximum);
+    CAPTURE(output_range);
+    CAPTURE(input);
+    CHECK(mapper.map(input) == static_cast<int64_t>(Wide(input) * output_range / maximum));
+    const int64_t output =
+        static_cast<int64_t>(random() % (2 * uint64_t(output_range) + 1)) - output_range;
+    CAPTURE(output);
+    CHECK(mapper.unmap(output) == static_cast<int64_t>(Wide(output) * maximum / output_range));
+  }
+#endif
 }
