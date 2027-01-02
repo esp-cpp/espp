@@ -142,9 +142,7 @@ public:
   /// @param ec The error code if the function fails.
   /// @details This function will log an error if it fails to update the I2C
   ///         address of the device.
-  ///         The I2C address is a 7-bit value.
-  ///         The 7-bit I2C address is shifted left by 1 bit and the least
-  ///         significant bit is set to 0.
+  ///         The I2C address is a 7-bit value, and is written as it is.
   void update_address(uint8_t new_address, std::error_code &ec) {
     write_u8_to_register((uint8_t)Registers::CHANGE_ADDRESS, new_address, ec);
     if (ec) {

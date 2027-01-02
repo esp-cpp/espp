@@ -73,30 +73,9 @@ public:
     }
 
     bool new_data = false;
-    switch (data_len) {
-    case 2:
-      // no available data
-      break;
-    case 7:
-    case 17:
-    case 27: {
-      // touch event
-      const auto report_data = reinterpret_cast<const TouchReport *>(data);
-      const auto *touch_records = reinterpret_cast<const TouchRecord *>(data + sizeof(TouchReport));
-      state = touch_state();
-      state.num_touch_points =
-          std::min<uint8_t>(report_data->record_num, TouchState::MAX_TOUCH_POINTS);
-      for (size_t i = 0; i < state.num_touch_points; i++) {
-        state.points[i] = {.x = touch_records[i].x, .y = touch_records[i].y};
-      }
-      if (state.num_touch_points > 0) {
-        logger_.debug("Touch event: #={}, [0]=({}, {})", state.num_touch_points, state.points[0].x,
-                      state.points[0].y);
-      }
-      new_data = true;
-      break;
-    }
-    case 14: {
+    // a button report has 14 bytes, and a touch report 7 and 10 for each finger
+    static constexpr uint16_t button_report_len = 14;
+    if (data_len == button_report_len) {
       // button event
       const auto button_data = reinterpret_cast<const ButtonRecord *>(data);
       state = touch_state();
@@ -105,10 +84,23 @@ public:
       logger_.debug("Button event({}): {}, {}", static_cast<int>(button_data->length),
                     state.btn_state, btn_signal);
       new_data = true;
-      break;
-    }
-    default:
-      break;
+    } else if (data_len >= sizeof(TouchReport) &&
+               (data_len - sizeof(TouchReport)) % sizeof(TouchRecord) == 0) {
+      // touch event
+      const auto report_data = reinterpret_cast<const TouchReport *>(data);
+      const auto *touch_records = reinterpret_cast<const TouchRecord *>(data + sizeof(TouchReport));
+      state = touch_state();
+      const size_t num_records = (data_len - sizeof(TouchReport)) / sizeof(TouchRecord);
+      state.num_touch_points =
+          std::min<size_t>({report_data->record_num, num_records, TouchState::MAX_TOUCH_POINTS});
+      for (size_t i = 0; i < state.num_touch_points; i++) {
+        state.points[i] = {.x = touch_records[i].x, .y = touch_records[i].y};
+      }
+      if (state.num_touch_points > 0) {
+        logger_.debug("Touch event: #={}, [0]=({}, {})", state.num_touch_points, state.points[0].x,
+                      state.points[0].y);
+      }
+      new_data = true;
     }
     if (new_data) {
       std::lock_guard<std::recursive_mutex> lock(base_mutex_);

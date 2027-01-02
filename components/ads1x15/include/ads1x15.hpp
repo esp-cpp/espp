@@ -81,7 +81,7 @@ public:
   };
 
   /**
-   * @brief Construct Ads1x15 specficially for ADS1015.
+   * @brief Construct Ads1x15 specifically for ADS1015.
    * @param config Configuration structure.
    */
   explicit Ads1x15(const Ads1015Config &config)
@@ -93,7 +93,7 @@ public:
       , bit_shift_(4) {}
 
   /**
-   * @brief Construct Ads1x15 specficially for ADS1115.
+   * @brief Construct Ads1x15 specifically for ADS1115.
    * @param config Configuration structure.
    */
   explicit Ads1x15(const Ads1115Config &config)
@@ -107,7 +107,7 @@ public:
   /**
    * @brief Communicate with the ADC to sample the channel and return the
    *        sampled value.
-   * @param channel Which channel of the ADC to sample
+   * @param channel Which channel of the ADC to sample, 0 to 3
    * @param ec Error code to set if there is an error.
    * @return The voltage (in mV) sampled on the channel.
    */

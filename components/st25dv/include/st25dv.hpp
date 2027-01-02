@@ -406,24 +406,26 @@ protected:
     return uuid_;
   }
 
-  uint8_t read_block_size_bytes(std::error_code &ec) {
-    uint8_t block_size_bytes = 0;
-    read_syst_register(Registers::MEM_SIZE, &block_size_bytes, 1, ec);
+  uint16_t read_block_size_bytes(std::error_code &ec) {
+    uint8_t value = 0;
+    read_syst_register(Registers::BLK_SIZE, &value, 1, ec);
     if (ec) {
       return 0;
     }
+    // the register has the size less one
+    uint16_t block_size_bytes = value + 1;
     logger_.debug("Block size (B): {}", block_size_bytes);
     return block_size_bytes;
   }
 
-  uint16_t read_memory_size_blocks(std::error_code &ec) {
+  uint32_t read_memory_size_blocks(std::error_code &ec) {
     uint8_t buffer[2];
-    read_syst_register(Registers::BLK_SIZE, buffer, 2, ec);
+    read_syst_register(Registers::MEM_SIZE, buffer, 2, ec);
     if (ec) {
       return 0;
     }
-    uint16_t memory_size_blocks = 0;
-    memory_size_blocks = (buffer[0] << 8) | buffer[1];
+    // the registers have the number of blocks less one, the lower byte first
+    uint32_t memory_size_blocks = ((buffer[1] << 8) | buffer[0]) + 1;
     logger_.debug("Memory size (blocks): {}", memory_size_blocks);
     return memory_size_blocks;
   }

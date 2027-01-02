@@ -53,6 +53,12 @@ extern "C" void app_main(void) {
     // update, so whatever rate we use here is the rate at which the state will
     // update.
     auto task_fn = [&quit_test, &mcp23x17](std::mutex &m, std::condition_variable &cv) {
+      // NOTE: sleeping in this way allows the sleep to exit early when the
+      // task is being stopped / destroyed
+      {
+        std::unique_lock<std::mutex> lk(m);
+        cv.wait_for(lk, 50ms);
+      }
       static auto start = std::chrono::high_resolution_clock::now();
       auto now = std::chrono::high_resolution_clock::now();
       auto seconds = std::chrono::duration<float>(now - start).count();
@@ -79,12 +85,6 @@ extern "C" void app_main(void) {
       }
       fmt::print("{:.3f}, {:#x}, {:#x}\n", seconds, a_pins, b_pins);
       quit_test = !(b_pins & (1 << 7));
-      // NOTE: sleeping in this way allows the sleep to exit early when the
-      // task is being stopped / destroyed
-      {
-        std::unique_lock<std::mutex> lk(m);
-        cv.wait_for(lk, 50ms);
-      }
       // don't want to stop the task
       return false;
     };

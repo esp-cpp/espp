@@ -42,13 +42,14 @@ extern "C" void app_main(void) {
                       .read = espp::make_i2c_addressed_read(rtc_device)});
 
   // set the time
-  std::tm time;
+  std::tm time{};
   time.tm_sec = 0;
   time.tm_min = 0;
   time.tm_hour = 0;
   time.tm_mday = 1;
   time.tm_mon = 0;
   time.tm_year = 2023 - 1900;
+  time.tm_wday = 0; // it was a Sunday
   rtc.set_time(time, ec);
   if (ec) {
     logger.error("Failed to set time: {}", ec.message());

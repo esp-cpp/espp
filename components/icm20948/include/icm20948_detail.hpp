@@ -68,7 +68,7 @@ enum class GyroscopeRange : uint8_t {
 /// Digital Motion Processor (DMP) output data rate
 enum class DmpODR : uint8_t {
   ODR_25_HZ = 0,  ///< 25 Hz
-  ODR_400_HZ = 1, ///< 200 Hz
+  ODR_400_HZ = 1, ///< 400 Hz
   ODR_50_HZ = 2,  ///< 50 Hz
   ODR_100_HZ = 3, ///< 100 Hz
 };

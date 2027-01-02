@@ -33,12 +33,8 @@ extern "C" void app_main(void) {
     // This code is a custom encoder that encodes WS2812B data. It uses two
     // encoders, a bytes encoder and a copy encoder. The bytes encoder encodes
     // the RGB data into the RMT peripheral and the copy encoder encodes the
-    // reset code. The reset code is a special code that is sent after the RGB
-    // data to reset the WS2812B LEDs. The reset code is a 50us low pulse
-    // followed by a 50us high pulse. The reset code is sent after the RGB data
-    // to ensure that the WS2812B LEDs latch the RGB data. The reset code is
-    // sent after the RGB data because the WS2812B LEDs latch the RGB data on
-    // the rising edge of the reset code.
+    // reset code. The reset code is the line being low for 50us after the data:
+    // that is when the WS2812B LEDs take over the color that they received.
     //
     // This code is copied from the led_stip example in the esp-idf
     // (https://github.com/espressif/esp-idf/tree/master/examples/peripherals/rmt/led_strip/main)
@@ -129,10 +125,10 @@ extern "C" void app_main(void) {
       uint8_t blue = std::clamp(int(rgb.b * 255), 0, 255);
       uint8_t red = std::clamp(int(rgb.r * 255), 0, 255);
       // NOTE: we only have one LED so we only need to send one set of RGB data
-      uint8_t data[3] = {green, blue, red};
+      uint8_t data[3] = {green, red, blue};
       // now we can send the data to the WS2812B LED
       rmt.transmit(data, sizeof(data));
-      fmt::print("hsv->rgb->uint: {} -> {} -> {} {} {}\n", hsv, rgb, green, blue, red);
+      fmt::print("hsv->rgb->uint: {} -> {} -> {} {} {}\n", hsv, rgb, red, green, blue);
       // NOTE: sleeping in this way allows the sleep to exit early when the
       // task is being stopped / destroyed
       {

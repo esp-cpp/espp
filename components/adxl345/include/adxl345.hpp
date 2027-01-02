@@ -175,6 +175,11 @@ public:
     data_format &= ~0x03;
     data_format |= static_cast<std::uint8_t>(range);
 
+    // Full resolution: one step is 3.9 mg in every range. Without it the values
+    // always have 10 bits, and a step gets larger with the range.
+    static constexpr std::uint8_t full_resolution = (1 << 3);
+    data_format |= full_resolution;
+
     // Write new data format
     write_u8_to_register(Register::DATA_FORMAT, data_format, ec);
     if (ec) {
@@ -693,7 +698,8 @@ public:
   }
 
 protected:
-  static constexpr float sensitivity_{1.0f / 0.0039f}; ///< Sensitivity in LSB/g
+  static constexpr float sensitivity_{1.0f / 0.0039f}; ///< Sensitivity in LSB/g,
+                                                       ///< with full resolution in every range
 
   /// @brief Register addresses
   enum Register {

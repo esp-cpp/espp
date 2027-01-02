@@ -13,8 +13,9 @@
 namespace espp {
 /**
  * @brief Class for reading values from the ADS7138 family of ADC chips.
- * @details The ADS7138 is a 16-bit, 8-channel ADC with 8 digital I/O pins. It
- *          supports a variety of sampling modes, including autonomous
+ * @details The ADS7138 is a 12-bit, 8-channel ADC (16-bit with averaging) with
+ *          8 digital I/O pins. It supports a variety of sampling modes,
+ *          including autonomous
  *          sampling, manual sampling, and auto sequence sampling. It also
  *          supports oversampling ratios of 2, 4, 8, 16, 32, 64, and 128. It
  *          additionally allows the user to configure the analog or digital
@@ -283,8 +284,8 @@ public:
    * @param ec Error code to set if an error occurs.
    * @return A vector of the voltages (in mV) read from each channel.
    * @note The channels must have been configured as analog inputs.
-   * @note The vector will be in the order of the channels configured in the
-   *       constructor.
+   * @note The vector is in the order of the channel numbers, whatever their
+   *       order in the constructor.
    * @note The vector will be the same length as the number of channels
    *       configured in the constructor.
    * @note If the ADC is in autonomous mode, this function will simply read
@@ -338,7 +339,7 @@ public:
   void configure_alert(OutputMode output_mode, AlertLogic alert_logic, std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     // set the ALERT_PIN_CFG register
-    if (output_mode == OutputMode::OPEN_DRAIN) {
+    if (output_mode == OutputMode::PUSH_PULL) {
       set_bits_(Register::ALERT_PIN_CFG, ALERT_DRIVE, ec);
     } else {
       clear_bits_(Register::ALERT_PIN_CFG, ALERT_DRIVE, ec);
@@ -382,7 +383,7 @@ public:
     set_event_region(static_cast<uint8_t>(channel), event, ec);
     if (ec)
       return;
-    configure_event(channel, high_threshold_mv, low_threshold_mv, event_count, ec);
+    configure_event(channel, low_threshold_mv, high_threshold_mv, event_count, ec);
     if (ec)
       return;
     // ensure we have enabled threshold comparison
@@ -1257,6 +1258,16 @@ protected:
     return static_cast<uint16_t>(mv / avdd_mv_ * 65536);
   }
 
+  /**
+   * @brief Convert a voltage in mV to a threshold for the alerts.
+   * @param mv Voltage in mV.
+   * @return The threshold. It has 12 bits, as the chip compares it with the
+   *         upper 12 bits of a conversion, also if that is an average.
+   */
+  uint16_t mv_to_threshold(float mv) const {
+    return static_cast<uint16_t>(std::clamp(mv / avdd_mv_ * 4096, 0.0f, 4095.0f));
+  }
+
   bool conversion_complete(std::error_code &ec) {
     if (data_format_ == DataFormat::RAW) {
       // TODO: figure out how to know when the conversion is complete in RAW
@@ -1323,7 +1334,7 @@ protected:
 
   void set_analog_high_threshold(int channel, float mv, std::error_code &ec) {
     logger_.info("Setting high threshold for channel {} to {} mV", channel, mv);
-    uint16_t threshold = mv_to_raw(mv);
+    uint16_t threshold = mv_to_threshold(mv);
     // write the 8 MSBs of the 12 bit value to the high threshold register
     write_one_(static_cast<Register>(static_cast<uint8_t>(Register::HIGH_TH_CH0) + channel * 4),
                threshold >> 4, ec);
@@ -1341,7 +1352,7 @@ protected:
 
   void set_analog_low_threshold(int channel, float mv, std::error_code &ec) {
     logger_.info("Setting low threshold for channel {} to {} mV", channel, mv);
-    uint16_t threshold = mv_to_raw(mv);
+    uint16_t threshold = mv_to_threshold(mv);
     // write the 8 MSBs of the 12 bit value to the low threshold register
     write_one_(static_cast<Register>(static_cast<uint8_t>(Register::LOW_TH_CH0) + channel * 4),
                threshold >> 4, ec);
@@ -1426,8 +1437,8 @@ protected:
                  ch, low_threshold_mv, high_threshold_mv, event_count);
     int channel = static_cast<int>(ch);
     // convert the thresholds to raw values
-    uint16_t low_threshold = mv_to_raw(low_threshold_mv);
-    uint16_t high_threshold = mv_to_raw(high_threshold_mv);
+    uint16_t low_threshold = mv_to_threshold(low_threshold_mv);
+    uint16_t high_threshold = mv_to_threshold(high_threshold_mv);
     uint8_t data[] = {
         // hysteresis register contains hyseresis and 4 lsb high threshold
         static_cast<uint8_t>((high_threshold & 0x0F)

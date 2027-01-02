@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <vector>
 
 #include "base_component.hpp"
@@ -255,18 +256,28 @@ protected:
             .count());
   }
 
-  /// Read every setting back from the sensor (sensor mutex held).
+  /// Read every setting back from the sensor (sensor mutex held). One that cannot be
+  /// read stays as it is.
   void refresh_settings_locked() {
-    std::error_code ec;
-    settings_.zones = static_cast<uint8_t>(sensor_.get_resolution(ec));
-    settings_.frequency_hz = sensor_.get_ranging_frequency_hz(ec);
-    settings_.integration_ms = sensor_.get_integration_time_ms(ec);
-    settings_.sharpener = sensor_.get_sharpener_percent(ec);
-    settings_.target_order = static_cast<uint8_t>(sensor_.get_target_order(ec));
-    settings_.ranging_mode = static_cast<uint8_t>(sensor_.get_ranging_mode(ec));
-    settings_.power_mode = static_cast<uint8_t>(sensor_.get_power_mode(ec));
-    if (ec)
-      logger_.warn("reading the settings back failed: {}", ec.message());
+    std::error_code error; // the last one: each call sets or clears its error code
+    const auto read = [&error](auto &setting, const auto &getter) {
+      std::error_code ec;
+      const auto value = getter(ec);
+      if (ec) {
+        error = ec;
+      } else {
+        setting = static_cast<std::remove_reference_t<decltype(setting)>>(value);
+      }
+    };
+    read(settings_.zones, [&](auto &ec) { return sensor_.get_resolution(ec); });
+    read(settings_.frequency_hz, [&](auto &ec) { return sensor_.get_ranging_frequency_hz(ec); });
+    read(settings_.integration_ms, [&](auto &ec) { return sensor_.get_integration_time_ms(ec); });
+    read(settings_.sharpener, [&](auto &ec) { return sensor_.get_sharpener_percent(ec); });
+    read(settings_.target_order, [&](auto &ec) { return sensor_.get_target_order(ec); });
+    read(settings_.ranging_mode, [&](auto &ec) { return sensor_.get_ranging_mode(ec); });
+    read(settings_.power_mode, [&](auto &ec) { return sensor_.get_power_mode(ec); });
+    if (error)
+      logger_.warn("reading the settings back failed: {}", error.message());
   }
 
   /// Execute one request against the driver (under the sensor mutex) and

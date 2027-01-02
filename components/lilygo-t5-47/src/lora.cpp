@@ -23,10 +23,19 @@ bool LilyGoT547::initialize_lora(const espp::Sx126x::RadioConfig &radio_config) 
   {
     static constexpr uint8_t P00 = 0x01; // port 0, bit 0 = LoRa/GPS power enable
     std::error_code ec;
+    // each call sets or clears the error code, so stop at the first error: a direction
+    // that could not be read must not make all pins of the port outputs
     uint8_t dir = io_expander_->get_direction(espp::Pca9535::Port::PORT0, ec);
-    io_expander_->set_direction(espp::Pca9535::Port::PORT0, dir & ~P00, ec); // P00 -> output
-    uint8_t out = io_expander_->get_output(espp::Pca9535::Port::PORT0, ec);
-    io_expander_->set_pins(espp::Pca9535::Port::PORT0, out | P00, ec); // P00 -> high (on)
+    if (!ec) {
+      io_expander_->set_direction(espp::Pca9535::Port::PORT0, dir & ~P00, ec); // P00 -> output
+    }
+    uint8_t out = 0;
+    if (!ec) {
+      out = io_expander_->get_output(espp::Pca9535::Port::PORT0, ec);
+    }
+    if (!ec) {
+      io_expander_->set_pins(espp::Pca9535::Port::PORT0, out | P00, ec); // P00 -> high (on)
+    }
     if (ec) {
       logger_.warn("Could not enable LoRa power via the expander (P00): {}", ec.message());
     } else {

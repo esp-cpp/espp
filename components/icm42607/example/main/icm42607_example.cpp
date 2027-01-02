@@ -199,7 +199,7 @@ extern "C" void app_main(void) {
   // print the header for the IMU data (for plotting)
   fmt::print("% Time (s), "
              // raw IMU data (accel, gyro, temp)
-             "Accel X (m/s^2), Accel Y (m/s^2), Accel Z (m/s^2), "
+             "Accel X (g), Accel Y (g), Accel Z (g), "
              "Gyro X (rad/s), Gyro Y (rad/s), Gyro Z (rad/s), "
              "Temp (C), "
              // kalman filter outputs

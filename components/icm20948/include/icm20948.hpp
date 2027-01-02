@@ -542,7 +542,6 @@ public:
   // Interrupts
   /////////////////////////////////
 protected:
-  static constexpr float RAD_TO_DEG = 57.27272727f;   ///< Radians to degrees
   static constexpr float DEG_TO_RAD = 0.01745329252f; ///< Degrees to radians
 
   static constexpr float TEMP_SENS = 333.87f; ///< Temperature sensitivity

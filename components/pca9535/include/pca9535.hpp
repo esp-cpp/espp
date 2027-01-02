@@ -67,7 +67,7 @@ public:
       , port_1_polarity_mask_(config.port_1_polarity_mask) {
     if (config.auto_init) {
       std::error_code ec;
-      init(ec);
+      initialize(ec); // logs an error
     }
   }
 

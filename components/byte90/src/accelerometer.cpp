@@ -41,26 +41,30 @@ bool Byte90::initialize_accelerometer(const Byte90::accel_callback_t &callback) 
       .log_level = espp::Logger::Verbosity::WARN,
   });
 
-  // Disable measurement mode initially, so we can configure interrupts and such
-  accelerometer_->set_measurement_mode(false, ec);
-
   // add the accelerometer interrupt pin config to the interrupt manager
   interrupts_.add_interrupt(accelerometer_interrupt_pin_);
 
-  // Configure the ADXL345
-  accelerometer_->set_fifo_mode(espp::Adxl345::FifoMode::STREAM,
-                                ec); // discard old data when FIFO is full
-  bool active_high = false;
-  accelerometer_->set_interrupt_polarity(active_high,
-                                         ec); // set interrupt polarity to active low (default)
-  // configure the interrupt to trigger on watermark on INT1 pin
-  accelerometer_->set_interrupt_mapping(espp::Adxl345::InterruptType::WATERMARK,
-                                        espp::Adxl345::InterruptPin::INT1, ec);
-  // enable the watermark interrupt
-  accelerometer_->configure_interrupt(espp::Adxl345::InterruptType::WATERMARK, true, ec);
+  // Configure the ADXL345. Each call sets or clears the error code, so this stops at
+  // the first error
+  static constexpr bool active_high = false;
+  using Interrupt = espp::Adxl345::InterruptType;
+  const bool success =
+      // Disable measurement mode initially, so we can configure interrupts and such
+      accelerometer_->set_measurement_mode(false, ec) &&
+      // discard old data when FIFO is full
+      accelerometer_->set_fifo_mode(espp::Adxl345::FifoMode::STREAM, ec) &&
+      // set interrupt polarity to active low (default)
+      accelerometer_->set_interrupt_polarity(active_high, ec) &&
+      // configure the interrupt to trigger on watermark on INT1 pin
+      accelerometer_->set_interrupt_mapping(Interrupt::WATERMARK, espp::Adxl345::InterruptPin::INT1,
+                                            ec) &&
+      // enable the watermark interrupt
+      accelerometer_->configure_interrupt(Interrupt::WATERMARK, true, ec) &&
+      // enable the accelerometer
+      accelerometer_->set_measurement_mode(true, ec);
+  if (!success) {
+    logger_.error("Could not configure the accelerometer: {}", ec.message());
+  }
 
-  // enable the accelerometer
-  accelerometer_->set_measurement_mode(true, ec);
-
-  return !ec;
+  return success;
 }

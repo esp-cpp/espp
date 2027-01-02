@@ -116,7 +116,7 @@ extern "C" void app_main(void) {
         {.unit = ADC_UNIT, .channel = ADC_CHANNEL_X, .attenuation = ADC_ATTEN_DB_12},
         {.unit = ADC_UNIT, .channel = ADC_CHANNEL_Y, .attenuation = ADC_ATTEN_DB_12}};
     espp::OneshotAdc adc({
-        .unit = ADC_UNIT_2,
+        .unit = ADC_UNIT,
         .channels = channels,
     });
     auto read_joystick = [&adc, &channels](float *x, float *y) -> bool {

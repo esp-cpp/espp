@@ -709,7 +709,8 @@ Icm20948<I>::Value Icm20948<I>::read_magnetometer(std::error_code &ec) {
 
 template <espp::icm20948::Interface I> float Icm20948<I>::read_temperature(std::error_code &ec) {
   std::lock_guard<std::recursive_mutex> lock(base_mutex_);
-  uint16_t raw = get_temperature_raw(ec);
+  // two's complement: it is negative below 21 °C
+  auto raw = static_cast<int16_t>(get_temperature_raw(ec));
   if (ec) {
     return 0.0f;
   }
@@ -853,6 +854,9 @@ template <espp::icm20948::Interface I> bool Icm20948<I>::reset_fifo(std::error_c
   // assert and de-assert to reset fifo
   uint8_t bitmask = 0x1F;
   set_bits_in_register_by_mask(static_cast<uint8_t>(RegisterBank0::FIFO_RST), bitmask, bitmask, ec);
+  if (ec) {
+    return false;
+  }
   set_bits_in_register_by_mask(static_cast<uint8_t>(RegisterBank0::FIFO_RST), bitmask, 0, ec);
   return !ec;
 }
@@ -927,13 +931,16 @@ uint8_t Icm20948<I>::read_from_magnetometer(const Icm20948<I>::Ak09916Register &
     return false;
   }
   write_u8_to_register(static_cast<uint8_t>(RegisterBank3::I2C_SLV4_CTRL), I2C_SLVX_EN, ec);
+  if (ec) {
+    return false;
+  }
 
-  // wait for the write to complete
+  // wait for the write to complete. (A read that fails returns 0, and ends this too)
   while (read_u8_from_register(static_cast<uint8_t>(RegisterBank3::I2C_SLV4_CTRL), ec) &
          I2C_SLVX_EN) {
-    if (ec) {
-      return false;
-    }
+  }
+  if (ec) {
+    return false;
   }
 
   // read the data
@@ -963,16 +970,19 @@ bool Icm20948<I>::write_to_magnetometer(const Icm20948<I>::Ak09916Register &reg,
     return false;
   }
   write_u8_to_register(static_cast<uint8_t>(RegisterBank3::I2C_SLV4_CTRL), I2C_SLVX_EN, ec);
-
-  // wait for the write to complete
-  while (read_u8_from_register(static_cast<uint8_t>(RegisterBank3::I2C_SLV4_CTRL), ec) &
-         I2C_SLVX_EN) {
-    if (ec) {
-      return false;
-    }
+  if (ec) {
+    return false;
   }
 
-  return !ec;
+  // wait for the write to complete. (A read that fails returns 0, and ends this too)
+  while (read_u8_from_register(static_cast<uint8_t>(RegisterBank3::I2C_SLV4_CTRL), ec) &
+         I2C_SLVX_EN) {
+  }
+  if (ec) {
+    return false;
+  }
+
+  return true;
 }
 
 template <espp::icm20948::Interface I>

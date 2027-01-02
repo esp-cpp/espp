@@ -30,7 +30,7 @@ public:
    * The output drive mode configuration for PORT 0 pins.
    */
   enum class OutputDriveModeP0 : int {
-    OPEN_DRAIN = 0, ///< In this mode it needs a pull-up reistor. This is the default mode.
+    OPEN_DRAIN = 0, ///< In this mode it needs a pull-up resistor. This is the default mode.
     PUSH_PULL = 1,  ///< In this mode it needs no pull-up resistor.
   };
 
@@ -453,7 +453,7 @@ public:
 
 protected:
   /**
-   * @brief Register map for the MT23X17
+   * @brief Register map for the AW9523
    */
   enum class Registers : uint8_t {
     INPORT0 = 0x00,    ///< Read input values for Port 0

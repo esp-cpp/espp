@@ -10,7 +10,7 @@ using namespace std::chrono_literals;
 
 extern "C" void app_main(void) {
   {
-    fmt::print("Starting tt2100 example\n");
+    fmt::print("Starting bm8563 example\n");
     //! [bm8563 example]
     // make the I2C that we'll use to communicate
     espp::I2c i2c({

@@ -45,6 +45,12 @@ extern "C" void app_main(void) {
     // and finally, make the task to periodically poll the cst816 and print
     // the state
     auto task_fn = [&cst816](std::mutex &m, std::condition_variable &cv) {
+      // NOTE: sleeping in this way allows the sleep to exit early when the
+      // task is being stopped / destroyed
+      {
+        std::unique_lock<std::mutex> lk(m);
+        cv.wait_for(lk, 50ms);
+      }
       std::error_code ec;
       // update the state
       bool new_data = cst816.update(ec);
@@ -63,12 +69,6 @@ extern "C" void app_main(void) {
       uint16_t x = 0, y = 0;
       cst816.get_touch_point(&num_touch_points, &x, &y);
       fmt::print("num_touch_points: {}, x: {}, y: {}\n", num_touch_points, x, y);
-      // NOTE: sleeping in this way allows the sleep to exit early when the
-      // task is being stopped / destroyed
-      {
-        std::unique_lock<std::mutex> lk(m);
-        cv.wait_for(lk, 50ms);
-      }
       return false; // don't stop the task
     };
     auto task = espp::Task({.callback = task_fn,

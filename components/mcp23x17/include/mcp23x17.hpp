@@ -15,7 +15,7 @@ namespace espp {
 class Mcp23x17 : public BasePeripheral<> {
 public:
   static constexpr uint8_t DEFAULT_ADDRESS =
-      0b0100000; ///< Lower 3 bits are A2, A2, A0 pins on the chip.
+      0b0100000; ///< Lower 3 bits are A2, A1, A0 pins on the chip.
 
   /**
    * The two GPIO ports the MCP23x17 has.
@@ -57,7 +57,7 @@ public:
       , port_1_interrupt_mask_(config.port_1_interrupt_mask) {
     if (config.auto_init) {
       std::error_code ec;
-      init(ec);
+      initialize(ec); // logs an error
     }
   }
 
@@ -139,7 +139,17 @@ public:
    */
   void set_interrupt_on_change(Port port, uint8_t mask, std::error_code &ec) {
     logger_.debug("Setting interrupt on change for {} pins {}", (uint8_t)port, mask);
-    auto addr = port == Port::PORT0 ? Registers::GPINTENA : Registers::GPINTENB;
+    std::lock_guard<std::recursive_mutex> lock(base_mutex_);
+    // compare the pins with what they were before, and not with DEFVAL, as
+    // set_interrupt_on_value() may have set them up (the chip keeps that as long
+    // as it has power). All pins of the port, as GPINTEN is written for all too
+    auto addr = port == Port::PORT0 ? Registers::INTCONA : Registers::INTCONB;
+    write_u8_to_register((uint8_t)addr, 0, ec);
+    if (ec) {
+      logger_.error("Failed to set pin interrupt on change: {}", ec.message());
+      return;
+    }
+    addr = port == Port::PORT0 ? Registers::GPINTENA : Registers::GPINTENB;
     write_u8_to_register((uint8_t)addr, mask, ec);
   }
 
@@ -147,7 +157,8 @@ public:
    * @brief Configure the provided pins to interrupt on value.
    * @param port The port associated with the provided pin mask.
    * @param pin_mask The pin mask to configure for interrupt (1=interrupt).
-   * @param val_mask The value mask for the pin level to trigger interrupt.
+   * @param val_mask The normal level of the pins. A pin interrupts while it has
+   *        the opposite one.
    * @param ec Error code to set if there is an error.
    */
   void set_interrupt_on_value(Port port, uint8_t pin_mask, uint8_t val_mask, std::error_code &ec) {
@@ -249,7 +260,7 @@ public:
 
 protected:
   /**
-   * @brief Register map for the MT23X17
+   * @brief Register map for the MCP23X17
    */
   enum class Registers : uint8_t {
     IODIRA = 0x00,   ///< Direction (port A) 1 = input, 0 = output
@@ -266,10 +277,10 @@ protected:
     DEFVALB = 0x07,  ///< Default compare register for interrupt on change (port B) - if enabled via
                      ///< GPINTEN and INTCON to compare against DEFVAL, an opposite value on the
                      ///< associated pin will cause an interrupt to occur.
-    INTCONA = 0x08, ///< How the pin value is compared for interrupt on chage (port A) - 1 = compare
-                    ///< against DEFVAL, 0 = compare against previous.
-    INTCONB = 0x09, ///< How the pin value is compared for interrupt on chage (port B) - 1 = compare
-                    ///< against DEFVAL, 0 = compare against previous.
+    INTCONA = 0x08,  ///< How the pin value is compared for interrupt on change (port A) - 1 =
+                     ///< compare against DEFVAL, 0 = compare against previous.
+    INTCONB = 0x09,  ///< How the pin value is compared for interrupt on change (port B) - 1 =
+                     ///< compare against DEFVAL, 0 = compare against previous.
     IOCON = 0x0A, ///< Bit mask of control flags for configuring the device. BANK | MIRROR | SEQOP |
                   ///< DISSLW | HAEN | ODR | INTPOL | ---
     IOCON_0 = 0x0B, ///< Same as IOCON
@@ -288,7 +299,7 @@ protected:
   };
 
   enum class ConfigBit : int {
-    INTPOL = 1, ///< Polarity of the input pin (0 (default) = active low, 1 = active high)
+    INTPOL = 1, ///< Polarity of the INT pins (0 (default) = active low, 1 = active high)
     ODR = 2,    ///< Configures INT pin as open-drain output (1 = open drain, 0 = active driver)
     HAEN = 3,   ///< Hardware address enable (MCP23S17 only) (1 = enabled)
     DISSLW = 4, ///< Slew rate control for SDA output (1 = disabled)

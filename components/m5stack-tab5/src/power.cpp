@@ -161,10 +161,14 @@ bool M5StackTab5::update_battery_status() {
 
   std::error_code ec;
   std::lock_guard<std::mutex> lock(battery_mutex_);
+  // each call sets or clears the error code, so stop at the first error: a voltage
+  // that could not be read must not count as 0 V
+  float current_a = 0, power_w = 0;
   float vbus = battery_monitor_->bus_voltage_volts(ec);
-  [[maybe_unused]] float vshunt = battery_monitor_->shunt_voltage_volts(ec);
-  float current_a = battery_monitor_->current_amps(ec);
-  float power_w = battery_monitor_->power_watts(ec);
+  if (!ec)
+    current_a = battery_monitor_->current_amps(ec);
+  if (!ec)
+    power_w = battery_monitor_->power_watts(ec);
   if (!ec) {
     logger_.debug("Battery status updated");
     battery_status_.voltage_v = vbus;

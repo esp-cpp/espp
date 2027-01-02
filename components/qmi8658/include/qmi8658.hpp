@@ -144,10 +144,20 @@ public:
   /// Reset the device
   /// @param ec The error code to set if an error occurs
   /// @return True if the device was reset successfully, false otherwise
+  /// @note This waits for 20 ms, after which a QMI8658A is ready again. The data
+  ///       sheet of the QMI8658C gives up to 1.75 s for it, so wait longer with
+  ///       that one. The sensors are off then and the settings are the default
+  ///       ones, so call init() next.
   bool reset(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
-    write_u8_to_register(static_cast<uint8_t>(Register::CTRL1), 0x80, ec);
-    return !ec;
+    static constexpr uint8_t RESET_COMMAND = 0xB0;
+    write_u8_to_register(static_cast<uint8_t>(Register::RESET), RESET_COMMAND, ec);
+    if (ec) {
+      return false;
+    }
+    // the data sheet of the QMI8658A gives 15 ms at the most
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    return true;
   }
 
   /// Get the device ID
@@ -234,14 +244,14 @@ public:
   }
 
   /// Get the accelerometer sensitivity from memory
-  /// @return The accelerometer sensitivity in g/LSB
+  /// @return The accelerometer sensitivity in LSB/g
   float get_accelerometer_sensitivity() const {
     return accelerometer_range_to_sensitivty(imu_config_.accelerometer_range);
   }
 
   /// Read the accelerometer sensitivity
   /// @param ec The error code to set if an error occurs
-  /// @return The accelerometer sensitivity in g/LSB
+  /// @return The accelerometer sensitivity in LSB/g
   float read_accelerometer_sensitivity(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
     // read the byte from the register
@@ -258,14 +268,14 @@ public:
   }
 
   /// Get the gyroscope sensitivity from memory
-  /// @return The gyroscope sensitivity in °/s/LSB
+  /// @return The gyroscope sensitivity in LSB/(°/s)
   float get_gyroscope_sensitivity() const {
     return gyroscope_range_to_sensitivty(imu_config_.gyroscope_range);
   }
 
   /// Read the gyroscope sensitivity
   /// @param ec The error code to set if an error occurs
-  /// @return The gyroscope sensitivity in °/s/LSB
+  /// @return The gyroscope sensitivity in LSB/(°/s)
   float read_gyroscope_sensitivity(std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
     // read the byte from the register
@@ -446,7 +456,6 @@ public:
   }
 
 protected:
-  static constexpr float RAD_TO_DEG = 57.27272727f;   ///< Radians to degrees
   static constexpr float DEG_TO_RAD = 0.01745329252f; ///< Degrees to radians
 
   static constexpr uint8_t WHO_AM_I_ID = 0x05; ///< QMI8658 ID
@@ -491,6 +500,8 @@ protected:
     FIFO_CTRL = 0x4C,
     FIFO_DATA = 0x4E,
     FIFO_STATUS = 0x4D,
+
+    RESET = 0x60,
   };
 
   static float accelerometer_range_to_sensitivty(const AccelerometerRange &range) {

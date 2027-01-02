@@ -91,7 +91,7 @@ bool Vl53l5cx::read_byte(uint16_t reg, uint8_t &value, std::error_code &ec) {
 
 bool Vl53l5cx::write_multi(uint16_t reg, const uint8_t *data, size_t length, std::error_code &ec) {
   // a stale error from an earlier call must not survive a transfer that
-  // succeeds (the base class's separate write / read path only sets ec)
+  // succeeds
   ec.clear();
   // the register address auto-increments, so a long write (the firmware image)
   // can go out in bounded transactions; the base class stages each one on the
