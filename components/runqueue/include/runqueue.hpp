@@ -15,6 +15,8 @@ namespace espp {
 /// The functions can be added to the queue with a priority. The functions are
 /// executed in the order of their priority, but the currently executing
 /// function will run to completion before the next function is executed.
+/// Functions of the same priority are executed in the order in which they were
+/// added.
 ///
 /// The RunQueue is implemented as a Task that runs the functions in the queue.
 /// The Task will run the highest priority function in the queue (if any) and
@@ -46,6 +48,10 @@ namespace espp {
 /// \warning Care should be taken to ensure that no functions in the queue are
 ///          blocking on each other, and all functions in the queue must return
 ///          (they cannot be infinite loops).
+///
+/// \warning stop() waits for the function that is running. So a function must not stop
+///          another RunQueue whose functions may stop this one, or wait for it: they
+///          would wait for each other.
 ///
 /// \warning Functions take a long time to run may delay or prevent the
 ///          execution of other functions in the queue. For this reason it's
@@ -133,11 +139,15 @@ public:
   bool is_running() const;
 
   /// Start the run queue.
+  /// \note If a function of the queue has called stop() and is still running, this
+  ///       waits for it. A function of the queue cannot call this.
   void start();
 
   /// Stop the run queue.
   /// \note This must wait until the currently running function (if any) has
-  ///       completed before stopping the run queue.
+  ///       completed before stopping the run queue. Only if it is that function
+  ///       which calls this, it returns at once. Then the run queue stops when the
+  ///       function returns.
   void stop();
 
   /// Add a function to the queue.
@@ -199,12 +209,18 @@ protected:
 
   bool task_fn(std::mutex &m, std::condition_variable &cv, bool &task_notified);
 
+  /// \brief Check if this is called by a function of the queue.
+  bool is_called_by_function() const;
+
   std::unique_ptr<espp::Task> runner_;
+  std::mutex start_stop_mutex_; ///< Held by start() and stop(), which wait for the runner to end.
+                                ///< So a function of the queue must not wait for it.
+  std::atomic<espp::Task::task_id_t> function_task_{}; ///< The task of the running function.
   std::atomic<Id> id_counter_{INVALID_ID};
   std::atomic<Id> running_id_{INVALID_ID};
-  std::mutex queue_mutex_;
+  mutable std::mutex queue_mutex_;
   std::condition_variable queue_cv_;
-  bool queue_notified_ = false;
+  bool stop_requested_ = false; ///< By stop(), until the next start().
   std::multiset<PriorityFunction> priority_function_queue_;
 }; // class RunQueue
 } // namespace espp

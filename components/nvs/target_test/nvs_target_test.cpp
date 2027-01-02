@@ -10,6 +10,8 @@
 
 #include <doctest/doctest.h>
 
+#include "nvs_handle_espp.hpp" // first, as it has to compile without the other one
+
 #include "nvs.hpp"
 
 namespace {
@@ -109,6 +111,20 @@ TEST_CASE("an erased key reads as an error, not a stale value") {
   uint32_t v = 0;
   n.get_var(kNs, "gone", v, ec);
   CHECK(ec); // missing
+}
+
+TEST_CASE("a key that is missing is reported as such, whatever its type") {
+  auto &n = test_nvs();
+  const int missing = static_cast<int>(NvsErrc::Key_Not_Found);
+  std::error_code ec;
+  int32_t number = 0;
+  n.get_var(kNs, "missing", number, ec);
+  CHECK(ec.value() == missing);
+  ec.clear();
+  std::string text = "before";
+  n.get_var(kNs, "missing", text, ec);
+  CHECK(ec.value() == missing);
+  CHECK(text == "before");
 }
 
 TEST_CASE("a std::string_view key or namespace need not be NUL-terminated") {

@@ -23,9 +23,9 @@ public:
    *  @brief Butterworth configuration.
    */
   struct Config {
-    float
-        normalized_cutoff_frequency; /**< Filter cutoff frequency in the range [0.0, 0.5] (normalizd
-                                        to sample frequency, = 2 * f_cutoff / f_sample). */
+    float normalized_cutoff_frequency; /**< Filter cutoff frequency in the range [0.0, 1.0]
+                                          (normalized to half of the sample frequency, = 2 *
+                                          f_cutoff / f_sample). */
   };
 
   /**

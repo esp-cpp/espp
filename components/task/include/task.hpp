@@ -158,10 +158,13 @@ public:
   struct BaseConfig {
     std::string name;              /**< Name of the task */
     size_t stack_size_bytes{4096}; /**< Stack Size (B) allocated to the task. */
-    size_t priority{0}; /**< Priority of the task; 0 is the lowest, and espp uses the FreeRTOS
-                           convention that ~25 is the highest useful "real-time" priority.
-                           Platform semantics: on ESP this is the FreeRTOS task priority (clamped
-                           to configMAX_PRIORITIES - 1) and is always applied. On host platforms
+    size_t priority{0}; /**< Priority of the task; 1 is the lowest that it can start with, and espp
+                           uses the FreeRTOS convention that ~25 is the highest useful "real-time"
+                           priority. Platform semantics: on ESP this is the FreeRTOS task priority
+                           (clamped to configMAX_PRIORITIES - 1) and is always applied, except for
+                           0 (the default): then the task starts with the default priority of
+                           ESP-IDF's pthreads, CONFIG_PTHREAD_TASK_PRIO_DEFAULT, which is 5 if it
+                           was not changed in menuconfig. On host platforms
                            (Linux / macOS / Windows) the priority is stored but only applied to
                            the OS thread when host_realtime is set - see below. */
     int core_id{-1};    /**< Core ID of the task, -1 means it is not pinned to any core.  */
@@ -311,8 +314,9 @@ public:
    *          SetThreadPriority() on Windows. See BaseConfig::priority for the
    *          per-platform semantics (including the unprivileged-Linux graceful
    *          fallback).
-   * @param priority New priority (0 is lowest; see BaseConfig::priority). It is
-   *          clamped to [0, configMAX_PRIORITIES - 1] on ESP.
+   * @param priority New priority (see BaseConfig::priority). It is clamped to
+   *          [0, configMAX_PRIORITIES - 1] on ESP. A running task gets it as it
+   *          is: 0 is the lowest priority there, and not the default.
    * @return true if the change was applied to the currently-running task; false
    *          if the task is not running (the new value still takes effect the
    *          next time the task is started) or the platform / privileges did
@@ -325,7 +329,7 @@ public:
    * @details This is the value set at construction or via set_priority(); it
    *          is the priority the task will be started with (and, if the task
    *          is running, the priority that was last requested for it).
-   * @return The configured priority (0 is lowest; see BaseConfig::priority).
+   * @return The configured priority (see BaseConfig::priority).
    */
   size_t get_configured_priority() const { return priority_; }
 

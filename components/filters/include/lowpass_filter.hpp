@@ -19,8 +19,8 @@ public:
    */
   struct Config {
     float
-        normalized_cutoff_frequency; /**< Filter cutoff frequency in the range [0.0, 0.5] (normalizd
-                                        to sample frequency, = 2 * f_cutoff / f_sample). */
+        normalized_cutoff_frequency; /**< Filter cutoff frequency in the range [0.0, 0.5]
+                                        (normalized to sample frequency, = f_cutoff / f_sample). */
     float
         q_factor; /**< Quality (Q) factor of the filter. The higher the Q the better the filter. */
   };

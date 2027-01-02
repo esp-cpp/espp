@@ -21,15 +21,11 @@ float LowpassFilter::update(const float input) {
 #if defined(ESP_PLATFORM)
   dsps_biquad_f32(&input, &output, 1, coeffs_, state_);
 #else
-  // shift the input into the state buffer
-  state_[4] = state_[3];
-  state_[3] = state_[2];
-  state_[2] = state_[1];
+  // the same as dsps_biquad_f32(): direct form 2, with two values of state
+  const float d0 = input - coeffs_[3] * state_[0] - coeffs_[4] * state_[1];
+  output = coeffs_[0] * d0 + coeffs_[1] * state_[0] + coeffs_[2] * state_[1];
   state_[1] = state_[0];
-  state_[0] = input;
-  // calculate the output
-  output = coeffs_[0] * state_[0] + coeffs_[1] * state_[1] + coeffs_[2] * state_[2] +
-           coeffs_[3] * state_[3] + coeffs_[4] * state_[4];
+  state_[0] = d0;
 #endif
   return output;
 }

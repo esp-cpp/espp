@@ -2208,21 +2208,10 @@ void py_init_module_espp(py::module &m) {
       "maximum] range into a centered output range (default [-1,1]). If\n *        provided a "
       "non-zero deadband, it will convert all values within\n *        [center-deadband, "
       "center+deadband] to be the configured\n *        output_center (default 0).\n *\n *        "
-      "The RangeMapper can be optionally configured to invert the input,\n *        so that it "
-      "will compute the input w.r.t. the configured min/max of\n *        the input range when "
-      "mapping to the output range - this will mean\n *        that a values within the ranges "
-      "[minimum, minimum+deadband] and\n *        [maximum-deadband, maximum] will all map to the "
-      "output_center and\n *        the input center will map to both output_max and output_min\n "
-      "*        depending on the sign of the input.\n *\n * @tparam T Numeric type to use for the "
-      "input and output values.\n *\n * @note When inverting the input range, you are introducing "
-      "a discontinuity\n *       between the input distribution and the output distribution at "
-      "the\n *       input center. Noise around the input's center value will create\n *       "
-      "oscillations in the output which will jump between output maximum\n *       and output "
-      "minimum. Therefore it is advised to use \\p invert_input\n *       sparignly, and to set "
-      "the values robustly.\n *\n *        The RangeMapper can be optionally configured to invert "
-      "the output,\n *        so that after converting from the input range to the output range,\n "
-      "*        it will flip the sign on the output.\n *\n * \\section range_mapper_ex1 Example\n "
-      "* \\snippet math_example.cpp range_mapper example\n");
+      "The RangeMapper can be optionally configured to invert the output,\n *        so that after "
+      "converting from the input range to the output range,\n *        it will flip the sign on "
+      "the output.\n *\n * @tparam T Numeric type to use for the input and output values.\n *\n * "
+      "\\section range_mapper_ex1 Example\n * \\snippet math_example.cpp range_mapper example\n");
 
   { // inner classes & enums of RangeMapper_int
     auto pyClassRangeMapper_ClassConfig =
@@ -2329,21 +2318,10 @@ void py_init_module_espp(py::module &m) {
       "maximum] range into a centered output range (default [-1,1]). If\n *        provided a "
       "non-zero deadband, it will convert all values within\n *        [center-deadband, "
       "center+deadband] to be the configured\n *        output_center (default 0).\n *\n *        "
-      "The RangeMapper can be optionally configured to invert the input,\n *        so that it "
-      "will compute the input w.r.t. the configured min/max of\n *        the input range when "
-      "mapping to the output range - this will mean\n *        that a values within the ranges "
-      "[minimum, minimum+deadband] and\n *        [maximum-deadband, maximum] will all map to the "
-      "output_center and\n *        the input center will map to both output_max and output_min\n "
-      "*        depending on the sign of the input.\n *\n * @tparam T Numeric type to use for the "
-      "input and output values.\n *\n * @note When inverting the input range, you are introducing "
-      "a discontinuity\n *       between the input distribution and the output distribution at "
-      "the\n *       input center. Noise around the input's center value will create\n *       "
-      "oscillations in the output which will jump between output maximum\n *       and output "
-      "minimum. Therefore it is advised to use \\p invert_input\n *       sparignly, and to set "
-      "the values robustly.\n *\n *        The RangeMapper can be optionally configured to invert "
-      "the output,\n *        so that after converting from the input range to the output range,\n "
-      "*        it will flip the sign on the output.\n *\n * \\section range_mapper_ex1 Example\n "
-      "* \\snippet math_example.cpp range_mapper example\n");
+      "The RangeMapper can be optionally configured to invert the output,\n *        so that after "
+      "converting from the input range to the output range,\n *        it will flip the sign on "
+      "the output.\n *\n * @tparam T Numeric type to use for the input and output values.\n *\n * "
+      "\\section range_mapper_ex1 Example\n * \\snippet math_example.cpp range_mapper example\n");
 
   { // inner classes & enums of RangeMapper_float
     auto pyClassRangeMapper_ClassConfig =
@@ -2954,11 +2932,14 @@ void py_init_module_espp(py::module &m) {
                            "*< Stack Size (B) allocated to the task.")
             .def_readwrite(
                 "priority", &espp::Task::BaseConfig::priority,
-                "*< Priority of the task; 0 is the lowest, and espp uses the FreeRTOS convention "
-                "that ~25 is the highest useful \"real-time\" priority. Platform semantics: on ESP "
-                "this is the FreeRTOS task priority (clamped to configMAX_PRIORITIES - 1) and is "
-                "always applied. On host platforms (Linux / macOS / Windows) the priority is "
-                "stored but only applied to the OS thread when host_realtime is set - see below.")
+                "*< Priority of the task; 1 is the lowest that it can start with, and espp uses "
+                "the FreeRTOS convention that ~25 is the highest useful \"real-time\" priority. "
+                "Platform semantics: on ESP this is the FreeRTOS task priority (clamped to "
+                "configMAX_PRIORITIES - 1) and is always applied, except for 0 (the default): then "
+                "the task starts with the default priority of ESP-IDF's pthreads, "
+                "CONFIG_PTHREAD_TASK_PRIO_DEFAULT, which is 5 if it was not changed in menuconfig. "
+                "On host platforms (Linux / macOS / Windows) the priority is stored but only "
+                "applied to the OS thread when host_realtime is set - see below.")
             .def_readwrite("core_id", &espp::Task::BaseConfig::core_id,
                            "*< Core ID of the task, -1 means it is not pinned to any core.")
             .def_readwrite(
@@ -3038,18 +3019,19 @@ void py_init_module_espp(py::module &m) {
            "default\n   *          scheduling for priority 0) on Linux/macOS, and via\n   *        "
            "  SetThreadPriority() on Windows. See BaseConfig::priority for the\n   *          "
            "per-platform semantics (including the unprivileged-Linux graceful\n   *          "
-           "fallback).\n   * @param priority New priority (0 is lowest; see BaseConfig::priority). "
-           "It is\n   *          clamped to [0, configMAX_PRIORITIES - 1] on ESP.\n   * @return "
-           "True if the change was applied to the currently-running task; False\n   *          if "
-           "the task is not running (the new value still takes effect the\n   *          next time "
-           "the task is started) or the platform / privileges did\n   *          not allow "
-           "changing the live task's scheduling.\n")
+           "fallback).\n   * @param priority New priority (see BaseConfig::priority). It is "
+           "clamped to\n   *          [0, configMAX_PRIORITIES - 1] on ESP. A running task gets it "
+           "as it\n   *          is: 0 is the lowest priority there, and not the default.\n   * "
+           "@return True if the change was applied to the currently-running task; False\n   *      "
+           "    if the task is not running (the new value still takes effect the\n   *          "
+           "next time the task is started) or the platform / privileges did\n   *          not "
+           "allow changing the live task's scheduling.\n")
       .def("get_configured_priority", &espp::Task::get_configured_priority,
            "*\n   * @brief Get the priority stored in the task's configuration.\n   * @details "
            "This is the value set at construction or via set_priority(); it\n   *          is the "
            "priority the task will be started with (and, if the task\n   *          is running, "
-           "the priority that was last requested for it).\n   * @return The configured priority (0 "
-           "is lowest; see BaseConfig::priority).\n")
+           "the priority that was last requested for it).\n   * @return The configured priority "
+           "(see BaseConfig::priority).\n")
       .def(
           "set_core_id", &espp::Task::set_core_id, py::arg("core_id"),
           "*\n   * @brief Set the core affinity (core ID) of the task.\n   * @details The new core "
@@ -3741,8 +3723,9 @@ void py_init_module_espp(py::module &m) {
                            "/< If True, the timer will start automatically when constructed.")
             .def_readwrite("stack_size_bytes", &espp::Timer::Config::stack_size_bytes,
                            "/< The stack size of the task that runs the timer.")
-            .def_readwrite("priority", &espp::Timer::Config::priority,
-                           "/< Priority of the timer, 0 is lowest priority on ESP / FreeRTOS.")
+            .def_readwrite(
+                "priority", &espp::Timer::Config::priority,
+                "/< Priority of the timer, see Task::BaseConfig::priority for what 0 is.")
             .def_readwrite("core_id", &espp::Timer::Config::core_id,
                            "/< Core ID of the timer, -1 means it is not pinned to any core.")
             .def_readwrite("log_level", &espp::Timer::Config::log_level,
@@ -5703,8 +5686,8 @@ void py_init_module_espp(py::module &m) {
                  py::arg("normalized_cutoff_frequency") = float(), py::arg("q_factor") = float())
             .def_readwrite("normalized_cutoff_frequency",
                            &espp::LowpassFilter::Config::normalized_cutoff_frequency,
-                           "*< Filter cutoff frequency in the range [0.0, 0.5] (normalizd to "
-                           "sample frequency, = 2 * f_cutoff / f_sample).")
+                           "*< Filter cutoff frequency in the range [0.0, 0.5] (normalized to "
+                           "sample frequency, = f_cutoff / f_sample).")
             .def_readwrite(
                 "q_factor", &espp::LowpassFilter::Config::q_factor,
                 "*< Quality (Q) factor of the filter. The higher the Q the better the filter.");

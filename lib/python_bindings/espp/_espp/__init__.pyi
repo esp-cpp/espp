@@ -3273,26 +3273,11 @@ class RangeMapper_int:
      *        [center-deadband, center+deadband] to be the configured
      *        output_center (default 0).
      *
-     *        The RangeMapper can be optionally configured to invert the input,
-     *        so that it will compute the input w.r.t. the configured min/max of
-     *        the input range when mapping to the output range - this will mean
-     *        that a values within the ranges [minimum, minimum+deadband] and
-     *        [maximum-deadband, maximum] will all map to the output_center and
-     *        the input center will map to both output_max and output_min
-     *        depending on the sign of the input.
-     *
-     * @tparam T Numeric type to use for the input and output values.
-     *
-     * @note When inverting the input range, you are introducing a discontinuity
-     *       between the input distribution and the output distribution at the
-     *       input center. Noise around the input's center value will create
-     *       oscillations in the output which will jump between output maximum
-     *       and output minimum. Therefore it is advised to use \\p invert_input
-     *       sparignly, and to set the values robustly.
-     *
      *        The RangeMapper can be optionally configured to invert the output,
      *        so that after converting from the input range to the output range,
      *        it will flip the sign on the output.
+     *
+     * @tparam T Numeric type to use for the input and output values.
      *
      * \\section range_mapper_ex1 Example
      * \\snippet math_example.cpp range_mapper example
@@ -3478,26 +3463,11 @@ class RangeMapper_float:
      *        [center-deadband, center+deadband] to be the configured
      *        output_center (default 0).
      *
-     *        The RangeMapper can be optionally configured to invert the input,
-     *        so that it will compute the input w.r.t. the configured min/max of
-     *        the input range when mapping to the output range - this will mean
-     *        that a values within the ranges [minimum, minimum+deadband] and
-     *        [maximum-deadband, maximum] will all map to the output_center and
-     *        the input center will map to both output_max and output_min
-     *        depending on the sign of the input.
-     *
-     * @tparam T Numeric type to use for the input and output values.
-     *
-     * @note When inverting the input range, you are introducing a discontinuity
-     *       between the input distribution and the output distribution at the
-     *       input center. Noise around the input's center value will create
-     *       oscillations in the output which will jump between output maximum
-     *       and output minimum. Therefore it is advised to use \\p invert_input
-     *       sparignly, and to set the values robustly.
-     *
      *        The RangeMapper can be optionally configured to invert the output,
      *        so that after converting from the input range to the output range,
      *        it will flip the sign on the output.
+     *
+     * @tparam T Numeric type to use for the input and output values.
      *
      * \\section range_mapper_ex1 Example
      * \\snippet math_example.cpp range_mapper example
@@ -5134,7 +5104,7 @@ class Task:
         @property
         def priority(self) -> int:
             """
-            *< Priority of the task; 0 is the lowest, and espp uses the FreeRTOS convention that ~25 is the highest useful "real-time" priority. Platform semantics: on ESP this is the FreeRTOS task priority (clamped to configMAX_PRIORITIES - 1) and is always applied. On host platforms (Linux / macOS / Windows) the priority is stored but only applied to the OS thread when host_realtime is set - see below.
+            *< Priority of the task; 1 is the lowest that it can start with, and espp uses the FreeRTOS convention that ~25 is the highest useful "real-time" priority. Platform semantics: on ESP this is the FreeRTOS task priority (clamped to configMAX_PRIORITIES - 1) and is always applied, except for 0 (the default): then the task starts with the default priority of ESP-IDF's pthreads, CONFIG_PTHREAD_TASK_PRIO_DEFAULT, which is 5 if it was not changed in menuconfig. On host platforms (Linux / macOS / Windows) the priority is stored but only applied to the OS thread when host_realtime is set - see below.
             """
         @priority.setter
         def priority(self, arg0: typing.SupportsInt | typing.SupportsIndex) -> None:
@@ -5208,7 +5178,7 @@ class Task:
            * @details This is the value set at construction or via set_priority(); it
            *          is the priority the task will be started with (and, if the task
            *          is running, the priority that was last requested for it).
-           * @return The configured priority (0 is lowest; see BaseConfig::priority).
+           * @return The configured priority (see BaseConfig::priority).
         """
     def get_id(self) -> typing.Any:
         """
@@ -5263,8 +5233,9 @@ class Task:
            *          SetThreadPriority() on Windows. See BaseConfig::priority for the
            *          per-platform semantics (including the unprivileged-Linux graceful
            *          fallback).
-           * @param priority New priority (0 is lowest; see BaseConfig::priority). It is
-           *          clamped to [0, configMAX_PRIORITIES - 1] on ESP.
+           * @param priority New priority (see BaseConfig::priority). It is clamped to
+           *          [0, configMAX_PRIORITIES - 1] on ESP. A running task gets it as it
+           *          is: 0 is the lowest priority there, and not the default.
            * @return True if the change was applied to the currently-running task; False
            *          if the task is not running (the new value still takes effect the
            *          next time the task is started) or the platform / privileges did
@@ -6367,7 +6338,7 @@ class Timer:
         @property
         def priority(self) -> int:
             """
-            /< Priority of the timer, 0 is lowest priority on ESP / FreeRTOS.
+            /< Priority of the timer, see Task::BaseConfig::priority for what 0 is.
             """
         @priority.setter
         def priority(self, arg0: typing.SupportsInt | typing.SupportsIndex) -> None:
@@ -9157,7 +9128,7 @@ class LowpassFilter:
         @property
         def normalized_cutoff_frequency(self) -> float:
             """
-            *< Filter cutoff frequency in the range [0.0, 0.5] (normalizd to sample frequency, = 2 * f_cutoff / f_sample).
+            *< Filter cutoff frequency in the range [0.0, 0.5] (normalized to sample frequency, = f_cutoff / f_sample).
             """
         @normalized_cutoff_frequency.setter
         def normalized_cutoff_frequency(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:

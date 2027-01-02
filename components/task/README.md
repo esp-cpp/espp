@@ -14,7 +14,9 @@ core id and other esp-specific paramters.
 ## Priority semantics per platform
 
 - **ESP (FreeRTOS)**: `BaseConfig::priority` is the FreeRTOS task priority
-  (clamped to `configMAX_PRIORITIES - 1`) and is always applied.
+  (clamped to `configMAX_PRIORITIES - 1`) and is always applied. With 0, the
+  default, a task starts with `CONFIG_PTHREAD_TASK_PRIO_DEFAULT` (5 if it was not
+  changed in menuconfig), and not with the lowest priority.
 - **Host platforms (Linux / macOS / Windows)**: the priority is stored, but only
   applied to the OS thread when `BaseConfig::host_realtime` is set (default
   `false`, preserving the historical behavior of running at the OS default

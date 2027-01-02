@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <type_traits>
 
 namespace espp {
 /**
@@ -11,26 +13,11 @@ namespace espp {
  *        [center-deadband, center+deadband] to be the configured
  *        output_center (default 0).
  *
- *        The RangeMapper can be optionally configured to invert the input,
- *        so that it will compute the input w.r.t. the configured min/max of
- *        the input range when mapping to the output range - this will mean
- *        that a values within the ranges [minimum, minimum+deadband] and
- *        [maximum-deadband, maximum] will all map to the output_center and
- *        the input center will map to both output_max and output_min
- *        depending on the sign of the input.
- *
- * @tparam T Numeric type to use for the input and output values.
- *
- * @note When inverting the input range, you are introducing a discontinuity
- *       between the input distribution and the output distribution at the
- *       input center. Noise around the input's center value will create
- *       oscillations in the output which will jump between output maximum
- *       and output minimum. Therefore it is advised to use \p invert_input
- *       sparignly, and to set the values robustly.
- *
  *        The RangeMapper can be optionally configured to invert the output,
  *        so that after converting from the input range to the output range,
  *        it will flip the sign on the output.
+ *
+ * @tparam T Numeric type to use for the input and output values.
  *
  * \section range_mapper_ex1 Example
  * \snippet math_example.cpp range_mapper example
@@ -78,24 +65,20 @@ public:
    *       will be ignored.
    */
   void configure(const Config &config) {
-    center_ = config.center;
-    center_deadband_ = std::abs(config.center_deadband);
-    minimum_ = config.minimum;
-    maximum_ = config.maximum;
-    range_deadband_ = std::abs(config.range_deadband);
-    output_center_ = config.output_center;
-    output_range_ = std::abs(config.output_range);
-    output_min_ = output_center_ - output_range_;
-    output_max_ = output_center_ + output_range_;
-    // positive range is the range from the (center + center_deadband) to (max - range_deadband)
-    pos_range_ = output_range_
-                     ? (maximum_ - range_deadband_ - (center_ + center_deadband_)) / output_range_
-                     : 0;
-    // negative range is the range from the (center - center_deadband) to (min + range_deadband)
-    neg_range_ = output_range_
-                     ? (center_ - center_deadband_ - (minimum_ + range_deadband_)) / output_range_
-                     : 0;
-    invert_output_ = config.invert_output;
+    // (not with an early return, which the parser for the python bindings cannot read here)
+    if (config.output_range != 0) {
+      center_ = config.center;
+      center_deadband_ = std::abs(config.center_deadband);
+      minimum_ = config.minimum;
+      maximum_ = config.maximum;
+      range_deadband_ = std::abs(config.range_deadband);
+      output_center_ = config.output_center;
+      output_range_ = std::abs(config.output_range);
+      output_min_ = output_center_ - output_range_;
+      output_max_ = output_center_ + output_range_;
+      update_ranges();
+      invert_output_ = config.invert_output;
+    }
   }
 
   /**
@@ -172,7 +155,10 @@ public:
    * @note The deadband is applied around the center value of the input
    *       distribution.
    */
-  void set_center_deadband(T deadband) { center_deadband_ = std::abs(deadband); }
+  void set_center_deadband(T deadband) {
+    center_deadband_ = std::abs(deadband);
+    update_ranges();
+  }
 
   /**
    * @brief Set the deadband around the min/max of the input distribution.
@@ -182,7 +168,10 @@ public:
    * @note The deadband is applied around the min/max values of the input
    *       distribution.
    */
-  void set_range_deadband(T deadband) { range_deadband_ = std::abs(deadband); }
+  void set_range_deadband(T deadband) {
+    range_deadband_ = std::abs(deadband);
+    update_ranges();
+  }
 
   /**
    * @brief Map a value \p v from the input distribution into the configured
@@ -205,7 +194,9 @@ public:
     // the range deadband.
     bool within_max_deadband = !max_eq_center && clamped >= (maximum_ - range_deadband_);
     bool within_min_deadband = !min_eq_center && clamped <= (minimum_ + range_deadband_);
-    if (within_center_deadband) {
+    // (without a deadband the center is not within it, and there may be no range on
+    // that side of it)
+    if (within_center_deadband || calibrated == 0) {
       return output_center_;
     } else if (within_min_deadband) {
       return invert_output_ ? output_max_ : output_min_;
@@ -217,7 +208,7 @@ public:
     // remove the deadband from the calibrated value
     calibrated = positive_input ? calibrated - center_deadband_ : calibrated + center_deadband_;
 
-    T output = positive_input ? calibrated / pos_range_ : calibrated / neg_range_;
+    T output = to_output(calibrated, positive_input ? pos_range_ : neg_range_);
     if (invert_output_) {
       output = -output;
     }
@@ -253,14 +244,85 @@ public:
     bool positive_output = clamped >= output_center_;
     T calibrated{0};
     if (positive_output) {
-      calibrated = (clamped - output_center_) * pos_range_ + center_ + center_deadband_;
+      calibrated = to_input(clamped - output_center_, pos_range_) + center_ + center_deadband_;
     } else {
-      calibrated = (clamped - output_center_) * neg_range_ + center_ - center_deadband_;
+      calibrated = to_input(clamped - output_center_, neg_range_) + center_ - center_deadband_;
     }
     return std::clamp(calibrated, minimum_, maximum_);
   }
 
 protected:
+  // To be called when the input, its deadbands or the output range have changed.
+  void update_ranges() {
+    if (output_range_ == 0) {
+      return;
+    }
+    // positive range is the range from the (center + center_deadband) to (max - range_deadband)
+    pos_range_ = maximum_ - range_deadband_ - (center_ + center_deadband_);
+    // negative range is the range from the (center - center_deadband) to (min + range_deadband)
+    neg_range_ = center_ - center_deadband_ - (minimum_ + range_deadband_);
+    if constexpr (!std::is_integral_v<T>) {
+      // how much of the input is one of the output. As an integer this would be too
+      // coarse, or 0
+      pos_range_ /= output_range_;
+      neg_range_ /= output_range_;
+    }
+  }
+
+  // a * b / c of integers, without an overflow in between
+  static int64_t multiply_divide(int64_t a, int64_t b, int64_t c) {
+    if constexpr (sizeof(T) < sizeof(int64_t)) {
+      return a * b / c;
+    } else {
+      // the product can need up to 128 bits, so this is the multiplication of a times b / c,
+      // bit by bit, with the remainder
+      const auto magnitude = [](int64_t value) {
+        return value < 0 ? 0 - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
+      };
+      const uint64_t factor = magnitude(a);
+      const uint64_t divisor = magnitude(c);
+      const uint64_t whole = magnitude(b) / divisor;
+      const uint64_t rest = magnitude(b) % divisor;
+      uint64_t quotient = 0;
+      uint64_t remainder = 0; // always less than the divisor, which is 2^63 at the most
+      const auto add = [&](uint64_t more_whole, uint64_t more_rest) {
+        quotient += more_whole;
+        remainder += more_rest;
+        if (remainder >= divisor) {
+          remainder -= divisor;
+          quotient++;
+        }
+      };
+      for (int bit = 63; bit >= 0; bit--) {
+        add(quotient, remainder); // twice as much
+        if ((factor >> bit) & 1) {
+          add(whole, rest);
+        }
+      }
+      const bool is_negative = ((a < 0) != (b < 0)) != (c < 0);
+      return static_cast<int64_t>(is_negative ? 0 - quotient : quotient);
+    }
+  }
+
+  // From a distance to the center of the input to one of the output. The range is
+  // pos_range_ or neg_range_
+  T to_output(T input, T range) const {
+    if constexpr (std::is_integral_v<T>) {
+      return static_cast<T>(multiply_divide(input, output_range_, range));
+    } else {
+      return input / range;
+    }
+  }
+
+  // And back
+  T to_input(T output, T range) const {
+    if constexpr (std::is_integral_v<T>) {
+      return static_cast<T>(multiply_divide(output, range, output_range_));
+    } else {
+      return output * range;
+    }
+  }
+
   T center_{0};
   T center_deadband_{0};
   T minimum_{0};
