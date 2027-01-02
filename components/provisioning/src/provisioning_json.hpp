@@ -3,6 +3,7 @@
 // The little JSON that the web page of the provisioning needs. It is in a file of
 // its own for the host test.
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
@@ -73,6 +74,34 @@ inline void append_utf8(std::string &text, uint32_t code) {
   }
 }
 
+/// Is this a number as JSON writes it, such as -1.5e3?
+inline bool is_json_number(std::string_view text) {
+  size_t at = 0;
+  const auto take = [&](std::string_view any_of) {
+    if (at >= text.size() || any_of.find(text[at]) == std::string_view::npos)
+      return false;
+    at++;
+    return true;
+  };
+  const auto take_digits = [&]() {
+    const auto end = std::min(text.find_first_not_of("0123456789", at), text.size());
+    const bool any = end > at;
+    at = end;
+    return any;
+  };
+  take("-");
+  if (!take("0") && !take_digits())
+    return false;
+  if (take(".") && !take_digits())
+    return false;
+  if (take("eE")) {
+    take("+-");
+    if (!take_digits())
+      return false;
+  }
+  return at == text.size();
+}
+
 /// Parse a JSON object whose values are strings, numbers, true, false or null.
 /// @param json The text.
 /// @return The values by their names. Strings are without their quotation marks and
@@ -110,6 +139,8 @@ inline std::optional<std::map<std::string, std::string>> parse_json_object(std::
       const char c = json[at++];
       if (c == '"')
         return text;
+      if (static_cast<unsigned char>(c) < 0x20)
+        return std::nullopt; // has to be escaped
       if (c != '\\') {
         text += c;
         continue;
@@ -142,8 +173,12 @@ inline std::optional<std::map<std::string, std::string>> parse_json_object(std::
         auto code = parse_hex();
         if (!code)
           return std::nullopt;
-        if (*code >= 0xD800 && *code < 0xDC00 && json.substr(at, 2) == "\\u") {
+        if (*code >= 0xDC00 && *code <= 0xDFFF)
+          return std::nullopt; // the second half of a character, without the first
+        if (*code >= 0xD800 && *code < 0xDC00) {
           // a character beyond 0xFFFF is two of them
+          if (json.substr(at, 2) != "\\u")
+            return std::nullopt;
           at += 2;
           const auto low = parse_hex();
           if (!low || *low < 0xDC00 || *low > 0xDFFF)
@@ -178,7 +213,7 @@ inline std::optional<std::map<std::string, std::string>> parse_json_object(std::
       } else {
         const auto end = json.find_first_of(" \t\r\n,}", at);
         const auto text = json.substr(at, end == std::string_view::npos ? end : end - at);
-        if (text.empty() || text.find_first_of("[]{\"\\:") != std::string_view::npos)
+        if (text != "true" && text != "false" && text != "null" && !is_json_number(text))
           return std::nullopt;
         values[*name] = std::string(text);
         at += text.size();

@@ -63,12 +63,36 @@ TEST_CASE("what is no such object is refused") {
                            "{\"ssid\":\"\\u12\"}",
                            "{\"ssid\":\"\\u12g4\"}",
                            "{\"ssid\":\"\\ud83d\\u0041\"}",
+                           "{\"ssid\":\"\\ud83d\"}",
+                           "{\"ssid\":\"\\ud83dx\"}",
+                           "{\"ssid\":\"\\ud83d\\n\"}",
+                           "{\"ssid\":\"\\ude00\"}",
+                           "{\"ssid\":\"a\nb\"}",
+                           "{\"ssid\":\"a\tb\"}",
+                           "{\"ss\nid\":\"a\"}",
+                           "{\"ssid\":a}",
+                           "{\"use_saved\":tru}",
+                           "{\"use_saved\":True}",
+                           "{\"use_saved\":truefalse}",
                            "{\"a\":[1]}",
                            "{\"a\":{\"b\":1}}",
                            "{ssid:\"a\"}",
                            "{\"a\":1 2}"}) {
     CAPTURE(text);
     CHECK(!parse_json_object(text));
+  }
+}
+
+TEST_CASE("numbers are what JSON says") {
+  for (const auto *text : {"0", "-0", "7", "42", "-1.5e3", "0.25", "1E+2", "1e-07", "10.0"}) {
+    CAPTURE(text);
+    CHECK(is_json_number(text));
+    CHECK(parse_json_object(std::string("{\"a\":") + text + "}"));
+  }
+  for (const auto *text : {"", "-", "+1", "01", "-01", ".5", "1.", "1.e2", "1e", "1e+", "1 ",
+                           "0x10", "NaN", "Infinity", "1.2.3", "--1", "1e2.5"}) {
+    CAPTURE(text);
+    CHECK(!is_json_number(text));
   }
 }
 
