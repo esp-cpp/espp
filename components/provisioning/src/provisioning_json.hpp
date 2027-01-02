@@ -138,7 +138,8 @@ inline bool is_json_number(std::string_view text) {
 /// @param json The text.
 /// @return The values by their names. Strings are without their quotation marks and
 ///         escapes, the others are as they are in the text. Or std::nullopt if it is
-///         something else, for example an object with arrays or objects in it.
+///         something else, for example an object with arrays or objects in it, or a
+///         string with a zero.
 inline std::optional<std::map<std::string, std::string>> parse_json_object(std::string_view json) {
   size_t at = 0;
   const auto skip_space = [&]() {
@@ -203,7 +204,8 @@ inline std::optional<std::map<std::string, std::string>> parse_json_object(std::
         break;
       case 'u': {
         auto code = parse_hex();
-        if (!code)
+        // (a name or a password would end at a zero for what takes it as a C string)
+        if (!code || *code == 0)
           return std::nullopt;
         if (*code >= 0xDC80 && *code <= 0xDCFF) {
           text += static_cast<char>(*code - 0xDC00); // see json_escape()

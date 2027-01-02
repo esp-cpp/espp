@@ -61,6 +61,7 @@ TEST_CASE("what is no such object is refused") {
                            "{\"ssid\":\"a\\",
                            "{\"ssid\":\"\\x\"}",
                            "{\"ssid\":\"\\u12\"}",
+                           "{\"ssid\":\"home\\u0000x\"}",
                            "{\"ssid\":\"\\u12g4\"}",
                            "{\"ssid\":\"\\ud83d\\u0041\"}",
                            "{\"ssid\":\"\\ud83d\"}",
