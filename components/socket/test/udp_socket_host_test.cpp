@@ -57,6 +57,9 @@ TEST_CASE("the port that the system chooses for a socket is its own") {
   int shared = 0, without = 0;
   for (int i = 0; i < 2000; i++) {
     const auto client = make_socket();
+    if (i % 2) {
+      REQUIRE(client->set_reuse_address(false)); // (there is SO_REUSEPORT, too)
+    }
     REQUIRE(client->send("x", to_server));
     const auto port = port_of(*client);
     shared += taken.count(port) > 0;

@@ -1,5 +1,7 @@
 #include "udp_socket.hpp"
 
+#include <array>
+#include <mutex>
 #include <thread>
 
 #if !defined(_WIN32) && !defined(ESP_PLATFORM)
@@ -37,6 +39,13 @@ int last_socket_error() { return WSAGetLastError(); }
 #else
 int last_socket_error() { return errno; }
 #endif
+#if !defined(ESP_PLATFORM)
+#ifdef _WIN32
+void set_last_socket_error(int err) { WSASetLastError(err); }
+#else
+void set_last_socket_error(int err) { errno = err; }
+#endif
+#endif
 
 bool is_transient_send_error(int err) {
 #ifdef _WIN32
@@ -49,24 +58,6 @@ bool is_transient_send_error(int err) {
 constexpr int transient_send_retry_count = 5;
 constexpr auto transient_send_retry_delay = std::chrono::milliseconds(2);
 
-#if !defined(ESP_PLATFORM)
-// Whether the socket has a port: the system chooses one for the first send of a socket that
-// was not bound
-bool has_port(sock_type_t fd) {
-  struct sockaddr_in address {};
-  socklen_t size = sizeof(address);
-  return ::getsockname(fd, reinterpret_cast<struct sockaddr *>(&address), &size) == 0 &&
-         address.sin_port != 0;
-}
-
-bool has_reuse(sock_type_t fd) {
-  int value = 0;
-  socklen_t size = sizeof(value);
-  return ::getsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<char *>(&value), &size) == 0 &&
-         value != 0;
-}
-#endif
-
 int transient_send_retry_limit(int err) {
 #if defined(ESP_PLATFORM)
   if (err == ENOBUFS || err == ENOMEM) {
@@ -75,6 +66,69 @@ int transient_send_retry_limit(int err) {
 #endif
   return transient_send_retry_count;
 }
+
+int send_to(sock_type_t fd, std::span<const uint8_t> data, const struct sockaddr_in &address) {
+  return static_cast<int>(::sendto(fd, reinterpret_cast<const char *>(data.data()), data.size(), 0,
+                                   reinterpret_cast<const struct sockaddr *>(&address),
+                                   sizeof(address)));
+}
+
+#if defined(ESP_PLATFORM)
+int send_datagram(sock_type_t fd, std::span<const uint8_t> data,
+                  const struct sockaddr_in &address) {
+  return send_to(fd, data, address);
+}
+#else
+bool has_port(sock_type_t fd) {
+  struct sockaddr_in address {};
+  socklen_t size = sizeof(address);
+  return ::getsockname(fd, reinterpret_cast<struct sockaddr *>(&address), &size) == 0 &&
+         address.sin_port != 0;
+}
+
+#if defined(_WIN32)
+constexpr std::array reuse_options{SO_REUSEADDR};
+#else
+constexpr std::array reuse_options{SO_REUSEADDR, SO_REUSEPORT};
+#endif
+
+// The system chooses the port of a socket that was not bound when it sends for the first time.
+// With address reuse, which is on for every socket, that can be a port that another socket has
+// as well, which would get the responses then. So reuse is off for that one call. (lwIP only
+// chooses ports that are free.)
+int send_datagram(sock_type_t fd, std::span<const uint8_t> data,
+                  const struct sockaddr_in &address) {
+  if (has_port(fd)) {
+    return send_to(fd, data, address);
+  }
+  // one at a time: another thread may be sending with this socket for the first time, too
+  static std::mutex mutex;
+  std::lock_guard<std::mutex> lock(mutex);
+  if (has_port(fd)) {
+    return send_to(fd, data, address);
+  }
+  std::array<int, reuse_options.size()> before{};
+  for (size_t i = 0; i < before.size(); i++) {
+    socklen_t size = sizeof(before[i]);
+    ::getsockopt(fd, SOL_SOCKET, reuse_options[i], reinterpret_cast<char *>(&before[i]), &size);
+    const int off = 0;
+    ::setsockopt(fd, SOL_SOCKET, reuse_options[i], reinterpret_cast<const char *>(&off),
+                 sizeof(off));
+  }
+  const int num_bytes_sent = send_to(fd, data, address);
+  const int err = last_socket_error();
+  if (num_bytes_sent < 0 && !has_port(fd)) {
+    // it can still be bound to a port that others have
+    for (size_t i = 0; i < before.size(); i++) {
+      const int on = before[i] != 0;
+      ::setsockopt(fd, SOL_SOCKET, reuse_options[i], reinterpret_cast<const char *>(&on),
+                   sizeof(on));
+    }
+  }
+  set_last_socket_error(err); // for the caller
+  return num_bytes_sent;
+}
+#endif
 } // namespace
 
 UdpSocket::UdpSocket(const UdpSocket::Config &config)
@@ -123,28 +177,6 @@ bool UdpSocket::send(std::span<const uint8_t> data, const UdpSocket::SendConfig 
       return false;
     }
   }
-#if !defined(ESP_PLATFORM)
-  // With address reuse, which is on for every socket, the port that the system chooses can be
-  // one that another socket has as well, and that one would get the responses. (lwIP only
-  // chooses free ones)
-  struct OwnPort {
-    UdpSocket &socket;
-    bool reuse_was_on;
-    explicit OwnPort(UdpSocket &udp_socket)
-        : socket(udp_socket)
-        , reuse_was_on(!has_port(udp_socket.socket_) && has_reuse(udp_socket.socket_)) {
-      if (reuse_was_on) {
-        socket.disable_reuse();
-      }
-    }
-    ~OwnPort() {
-      // nothing was sent, and the socket can still be bound to a port that others have
-      if (reuse_was_on && !has_port(socket.socket_)) {
-        socket.enable_reuse();
-      }
-    }
-  } own_port(*this);
-#endif
   // sendto
   Socket::Info server_info;
   server_info.init_ipv4(send_config.ip_address, send_config.port);
@@ -153,9 +185,7 @@ bool UdpSocket::send(std::span<const uint8_t> data, const UdpSocket::SendConfig 
                send_config.port);
   int num_bytes_sent = -1;
   for (int attempt = 0; attempt <= transient_send_retry_count; attempt++) {
-    num_bytes_sent =
-        sendto(socket_, reinterpret_cast<const char *>(data.data()), data.size(), 0,
-               reinterpret_cast<struct sockaddr *>(server_address), sizeof(*server_address));
+    num_bytes_sent = send_datagram(socket_, data, *server_address);
     if (num_bytes_sent >= 0) {
       break;
     }
