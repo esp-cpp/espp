@@ -163,6 +163,14 @@ protected:
     if (!FtpClientSession::wait_readable(server_)) {
       return false;
     }
+    // A client may have left just now, maybe to come back with this connection. Its session
+    // needs a moment to see that. (The new connection waits without a socket until accept().
+    // On a chip another client may need the last one for its data)
+    remove_disconnected_clients();
+    for (int i = 0; i < 10 && !has_room_for_client(); i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      remove_disconnected_clients();
+    }
     auto client_ptr = server_.accept();
     if (!client_ptr) {
       logger_.error("Could not accept connection");
@@ -176,13 +184,6 @@ protected:
       return false;
     }
 
-    // one may have left just now, maybe to come back with this connection. Its session needs
-    // a moment to see that
-    remove_disconnected_clients();
-    for (int i = 0; i < 10 && !has_room_for_client(); i++) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-      remove_disconnected_clients();
-    }
     if (!has_room_for_client()) {
       logger_.warn("Too many clients, or not enough memory for another one");
       FtpClientSession::prepare(*client_ptr);
