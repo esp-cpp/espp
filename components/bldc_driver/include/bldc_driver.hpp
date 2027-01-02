@@ -257,6 +257,9 @@ public:
     portENTER_CRITICAL(&sample_callback_lock_);
     std::swap(pwm_sample_callback_, callback);
     portEXIT_CRITICAL(&sample_callback_lock_);
+    // (another task that registers a callback, or disables the driver, waits until this is
+    // done. So its disable() is not undone here)
+    std::lock_guard<std::recursive_mutex> lock(enable_mutex_);
     // the trampoline only needs to be attached once; subsequent calls just swap
     // the stored std::function.
     if (sample_cbs_registered_) {
@@ -264,9 +267,7 @@ public:
     }
     // the ESP-IDF MCPWM API requires the timer to be in the init (disabled)
     // state to register event callbacks, so disable it if necessary and
-    // re-enable afterwards. (A disable() of another task waits for that, and so is not
-    // undone by it.)
-    std::lock_guard<std::recursive_mutex> lock(enable_mutex_);
+    // re-enable afterwards.
     bool was_enabled = enabled_;
     if (was_enabled) {
       disable();
@@ -688,7 +689,8 @@ protected:
   std::atomic<float> limit_voltage_;
   uint64_t dead_zone_ns_;
   int group_id_{0};
-  std::recursive_mutex enable_mutex_; // held while the driver is enabled or disabled
+  // held while the driver is enabled or disabled, or a callback is registered
+  std::recursive_mutex enable_mutex_;
   std::atomic<bool> enabled_{false};
   mcpwm_timer_handle_t timer_{nullptr};
   std::array<mcpwm_oper_handle_t, 3> operators_{};
