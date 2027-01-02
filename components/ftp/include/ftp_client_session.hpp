@@ -23,6 +23,7 @@
 #if !defined(_WIN32)
 #include <cerrno>
 #include <fcntl.h>
+#include <sys/poll.h>
 #include <sys/select.h>
 #endif
 
@@ -171,9 +172,11 @@ protected:
     const auto handle = socket.native_handle();
 #if !defined(_WIN32)
     if (handle < 0 || handle >= FD_SETSIZE) {
-      // select() cannot take it
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-      return handle >= 0;
+      // select() cannot take it. (With a negative one this only waits)
+      pollfd waiting{};
+      waiting.fd = handle;
+      waiting.events = what == Wait::RECEIVE ? POLLIN : POLLOUT;
+      return poll(&waiting, 1, 100) > 0;
     }
 #endif
     fd_set handles, errors;

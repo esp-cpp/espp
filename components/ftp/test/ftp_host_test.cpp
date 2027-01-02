@@ -4,6 +4,7 @@
 //
 //   ./run_host_tests.sh ftp
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -17,6 +18,8 @@
 
 #if !defined(_WIN32)
 #include <fcntl.h>
+#include <sys/resource.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -346,6 +349,20 @@ TEST_CASE("there is a limit for the number of clients") {
   CHECK(code == "220");
 }
 
+TEST_CASE("a client that has left makes room for the next one at once") {
+  const Place place;
+  const Server server(place.root);
+  std::vector<std::unique_ptr<Client>> others;
+  for (int i = 0; i < 9; i++)
+    others.push_back(std::make_unique<Client>(server));
+  for (int i = 0; i < 30; i++) {
+    CAPTURE(i);
+    Client last(server); // (it checks the welcome)
+    if (i % 2)
+      CHECK(last.code("QUIT") == 221);
+  }
+}
+
 TEST_CASE("commands can come together and in parts") {
   const Place place;
   const Server server(place.root);
@@ -430,3 +447,40 @@ TEST_CASE("the server can be stopped and started again, whatever its clients do"
   Client client(server);
   CHECK(client.code("NOOP") == 200);
 }
+
+#if !defined(_WIN32)
+TEST_CASE("sockets can have handles that are too large for select()") {
+  rlimit limit{};
+  REQUIRE(getrlimit(RLIMIT_NOFILE, &limit) == 0);
+  const rlimit before = limit;
+  limit.rlim_cur = std::max<rlim_t>(limit.rlim_cur, FD_SETSIZE + 100);
+  if (setrlimit(RLIMIT_NOFILE, &limit) != 0) {
+    MESSAGE("this system does not let a program have so many handles");
+    return;
+  }
+  std::vector<int> handles; // takes all the small ones
+  do {
+    handles.push_back(open("/dev/null", O_RDONLY));
+  } while (handles.back() >= 0 && handles.back() < FD_SETSIZE);
+  CHECK(handles.back() >= FD_SETSIZE);
+  {
+    const Place place;
+    std::ofstream(place.root / "large.bin") << std::string(20000000, 'x');
+    Server server(place.root);
+    Client client(server), reading(server);
+    client.passive();
+    client.store("b.txt", "bbb");
+    client.active();
+    CHECK(client.receive("RETR b.txt") == "bbb");
+    reading.passive();
+    CHECK(reading.code("RETR large.bin") == 150); // but it reads nothing
+    std::this_thread::sleep_for(1s);              // until there is no room for more
+    const auto start = std::chrono::steady_clock::now();
+    server.ftp->stop();
+    CHECK(std::chrono::steady_clock::now() - start < 2s);
+  }
+  for (const int handle : handles)
+    close(handle);
+  setrlimit(RLIMIT_NOFILE, &before);
+}
+#endif

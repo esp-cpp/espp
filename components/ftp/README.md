@@ -36,6 +36,13 @@ The `FtpServer` class implements a simple FTP server. It accepts new connections
 and spawns a new `FtpClientSession` for each one. Each session is handled in its
 own thread.
 
+There can be 10 clients at the most, and on a chip fewer. There the limit
+depends on the sockets (`CONFIG_LWIP_MAX_SOCKETS`, whose default of 10 is enough
+for 4 clients) and on the memory: 26 KB have to be free when the first client
+connects, and 16 KB more for each one that is connected already. A connected
+client takes about 10 KB itself, so there is room for 2 with 60 KB free before the
+first one, and for 4 with 110 KB. Any other client gets the response `421`.
+
 The `FtpClientSession` class implements the FTP protocol. It is responsible for
 handling the commands and sending the responses.
 

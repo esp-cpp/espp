@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -9,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #if defined(ESP_PLATFORM)
@@ -127,14 +129,15 @@ protected:
     }
 #if defined(ESP_PLATFORM)
     // The program ends if the task of the session, or something that it does, gets no
-    // memory. So each client but the first has to leave some for the commands of all
-    static constexpr size_t RESERVE = 1024 * 20;
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
-        FtpClientSession::STACK_SIZE + 1024 * 2) {
-      return false;
-    }
-    return num_clients == 0 ||
-           heap_caps_get_free_size(MALLOC_CAP_DEFAULT) >= FtpClientSession::STACK_SIZE + RESERVE;
+    // memory. So there has to be enough for commands of all clients at the same time: most
+    // need up to 5 KB each, RMD 10 KB, and a download up to 16 KB, with the cache of FAT for
+    // the file and the data that is on its way
+    static constexpr size_t SESSION_MEMORY = FtpClientSession::STACK_SIZE + 1024 * 2;
+    static constexpr size_t COMMAND_MEMORY = 1024 * 16;
+    return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >=
+               SESSION_MEMORY &&
+           heap_caps_get_free_size(MALLOC_CAP_DEFAULT) >=
+               SESSION_MEMORY + COMMAND_MEMORY * (num_clients + 1);
 #else
     return true;
 #endif
@@ -173,6 +176,13 @@ protected:
       return false;
     }
 
+    // one may have left just now, maybe to come back with this connection. Its session needs
+    // a moment to see that
+    remove_disconnected_clients();
+    for (int i = 0; i < 10 && !has_room_for_client(); i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      remove_disconnected_clients();
+    }
     if (!has_room_for_client()) {
       logger_.warn("Too many clients, or not enough memory for another one");
       FtpClientSession::prepare(*client_ptr);
