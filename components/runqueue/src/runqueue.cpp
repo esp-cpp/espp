@@ -78,14 +78,17 @@ RunQueue::Id RunQueue::add_function(const Function &function, Priority priority)
     // happen if the id_counter_ overflows
     id = ++id_counter_;
   }
-  // copied before the lock, and what is left of it is destroyed after: what the function
-  // has captured may call this object then
-  PriorityFunction priority_function{priority, id, function};
+  // It is copied, and moved for the last time, before the lock: what the function has
+  // captured may call this object then. For the same reason functions are destroyed
+  // without the lock everywhere
+  decltype(priority_function_queue_) added;
+  added.insert(PriorityFunction{priority, id, function});
+  auto node = added.extract(added.begin());
   std::unique_lock lock(queue_mutex_);
   // the runner takes functions from the end, so a new one goes before those of the
   // same priority: they run in the order in which they were added
-  priority_function_queue_.insert(priority_function_queue_.lower_bound(priority_function),
-                                  std::move(priority_function));
+  priority_function_queue_.insert(priority_function_queue_.lower_bound(node.value()),
+                                  std::move(node));
   // notify the queue so that the runner wakes up and runs the function
   queue_cv_.notify_all();
   return id;

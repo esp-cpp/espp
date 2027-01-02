@@ -169,15 +169,15 @@ TEST_CASE("what a function has captured can use the queue when it goes") {
 
 TEST_CASE("what it has captured by value can use the queue too, and is not copied to run") {
   // captured by value: the function in the queue has one of its own
+  static std::atomic<int> copies, runs; // (so that it is small)
+  copies = runs = 0;
   struct Captured {
     RunQueue &queue;
-    std::atomic<int> &copies;
-    Captured(RunQueue &q, std::atomic<int> &c)
-        : queue(q)
-        , copies(c) {}
-    Captured(const Captured &other)
-        : queue(other.queue)
-        , copies(other.copies) {
+    explicit Captured(RunQueue &q)
+        : queue(q) {}
+    // (noexcept, as some std::function copy it for a move then)
+    Captured(const Captured &other) noexcept
+        : queue(other.queue) {
       queue.queue_size();
       copies++;
     }
@@ -187,9 +187,8 @@ TEST_CASE("what it has captured by value can use the queue too, and is not copie
       queue.is_running();
     }
   };
-  std::atomic<int> copies{0}, runs{0};
   RunQueue queue(config(false));
-  const RunQueue::Function function = [captured = Captured(queue, copies), &runs]() { runs++; };
+  const RunQueue::Function function = [captured = Captured(queue)]() { runs++; };
   const auto id = queue.add_function(function);
   CHECK(queue.remove_function(id));
   queue.add_function(function);
