@@ -78,10 +78,12 @@ RunQueue::Id RunQueue::add_function(const Function &function, Priority priority)
     // happen if the id_counter_ overflows
     id = ++id_counter_;
   }
+  // copied before the lock, and what is left of it is destroyed after: what the function
+  // has captured may call this object then
+  PriorityFunction priority_function{priority, id, function};
   std::unique_lock lock(queue_mutex_);
   // the runner takes functions from the end, so a new one goes before those of the
   // same priority: they run in the order in which they were added
-  PriorityFunction priority_function{priority, id, function};
   priority_function_queue_.insert(priority_function_queue_.lower_bound(priority_function),
                                   std::move(priority_function));
   // notify the queue so that the runner wakes up and runs the function
@@ -95,8 +97,7 @@ bool RunQueue::remove_function(RunQueue::Id id) {
     logger_.debug("Cannot remove function with id: {}, it is invalid", id);
     return false;
   }
-  // declared before the lock, so that it is destroyed without it: what the function has
-  // captured may call this object then
+  // declared before the lock, so that it is destroyed without it, see add_function()
   decltype(priority_function_queue_)::node_type removed;
   std::unique_lock lock(queue_mutex_);
   // return false if the function is the one currently running, as we cannot
@@ -137,7 +138,7 @@ bool RunQueue::is_function_queued(RunQueue::Id id) {
 
 void RunQueue::clear_queue() {
   logger_.debug("Clearing queue");
-  decltype(priority_function_queue_) removed; // destroyed without the lock, see above
+  decltype(priority_function_queue_) removed; // destroyed without the lock, see add_function()
   std::unique_lock lock(queue_mutex_);
   removed.swap(priority_function_queue_);
 }
@@ -170,29 +171,27 @@ std::optional<RunQueue::Id> RunQueue::get_running_id() {
 bool RunQueue::manage_queue() {
   logger_.debug("Managing queue");
   // check to see if there are any functions in the queue, and if so, then get
-  // the highest priority function and run it
-  PriorityFunction highest_priority_function;
+  // the highest priority function and run it. It is taken out of the queue as it is, and
+  // destroyed without the lock, see add_function()
+  decltype(priority_function_queue_)::node_type next;
   {
     std::unique_lock lock(queue_mutex_);
     if (stop_requested_ || priority_function_queue_.empty()) {
       // there is nothing to run, so return false
       return false;
     }
-    // store the function to run. rbegin() is the highest priority function
-    auto top = priority_function_queue_.rbegin();
-    highest_priority_function = *top;
-    // remove the function from the queue
-    priority_function_queue_.erase(std::next(top).base());
+    // the last one has the highest priority
+    next = priority_function_queue_.extract(std::prev(priority_function_queue_.end()));
     // set the running id
-    running_id_ = highest_priority_function.id;
+    running_id_ = next.value().id;
   }
 
-  logger_.debug("Running function with priority: {}", highest_priority_function.priority);
+  logger_.debug("Running function with priority: {}", next.value().priority);
   // run the function
   function_task_ = espp::Task::get_current_id();
-  highest_priority_function.function();
+  next.value().function();
   // what it has captured goes now, as a part of it: this may call stop() too
-  highest_priority_function.function = nullptr;
+  next.value().function = nullptr;
   function_task_ = espp::Task::task_id_t{};
 
   // clear the running id
