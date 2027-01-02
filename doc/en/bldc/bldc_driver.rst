@@ -11,7 +11,8 @@ to be used by the `BldcMotor` class, whose example shows it in use.
 - `set_voltage()` sets the voltages of the three phases and clamps them to the
   voltage limit; `set_pwm()` sets the duty cycles directly.
 - `enable()` and `disable()` start and stop the PWM and switch the enable pin,
-  if there is one.
+  if there is one. While it is disabled all six outputs are low, so that the
+  motor coasts.
 - An optional fault pin makes the peripheral set the outputs low; `is_faulted()`
   reads it.
 - `register_pwm_sample_callback()` calls a function once per PWM period, at the

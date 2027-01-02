@@ -18,7 +18,7 @@ currents (`get_foc_currents()`) and the signed DC current magnitude
 For accurate low-side current sensing the samples must be taken while the
 low-side FETs conduct (the PWM center). Use
 `BldcDriver::register_pwm_sample_callback()` to trigger the ADC read at the
-timer "empty" (TEZ) event and have the `read_phase_currents` callback return the
+timer "full" (TEP) event and have the `read_phase_currents` callback return the
 latest result.
 
 .. note::

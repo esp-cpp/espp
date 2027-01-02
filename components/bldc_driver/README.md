@@ -23,7 +23,8 @@ It is designed to be used by the `espp::BldcMotor` class. Code examples for the
 - `configure_power()`, `set_voltage_limit()` and `set_power_supply_voltage()`
   change the limit and the supply voltage later.
 - `enable()` and `disable()` start and stop the PWM and switch the enable pin,
-  if there is one.
+  if there is one. While it is disabled all six outputs are low, so that the
+  motor coasts.
 - With a fault pin, a high level on it makes the peripheral set the outputs low.
   `is_faulted()` reads the pin.
 - `register_pwm_sample_callback()` calls a function once per PWM period, at the
