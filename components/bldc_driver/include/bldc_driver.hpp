@@ -186,10 +186,12 @@ public:
     // moment, and always with one side of each phase on
     force_gates_low();
     mcpwm_timer_start_stop(timer_, MCPWM_TIMER_STOP_FULL);
-    // It stops within a period, in which a new one may have begun
+    // It stops within a period, in which a new one may begin. The gates would follow the
+    // PWM again from there on, so they are forced low all the time
     static constexpr auto PERIOD = std::chrono::microseconds(1000000 / FREQUENCY_HZ);
     const auto end = std::chrono::steady_clock::now() + PERIOD + std::chrono::microseconds(10);
     while (std::chrono::steady_clock::now() < end) {
+      force_gates_low();
     }
     const auto err = force_gates_low(); // and this stays
     xTaskResumeAll();
