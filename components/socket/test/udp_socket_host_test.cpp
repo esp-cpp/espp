@@ -3,6 +3,7 @@
 //   ./run_host_tests.sh socket
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <set>
 #include <vector>
@@ -67,12 +68,28 @@ TEST_CASE("the port that the system chooses for a socket is its own") {
 
 TEST_CASE("a port that was asked for can be shared, also after sending from it") {
   const auto first = make_socket(), second = make_socket();
-  std::size_t port = 0;
-  {
-    port = port_of(*make_loopback_socket()); // a free one
-  }
+  const std::size_t port = port_of(*make_loopback_socket()); // a free one
   REQUIRE(first->bind({.port = port, .buffer_size = 1}));
   CHECK(first->send("x", {.ip_address = "127.0.0.1", .port = port}));
   CHECK(port_of(*first) == port);
   CHECK(second->bind({.port = port, .buffer_size = 1})); // as for multicast
+}
+
+TEST_CASE("a send that fails does not change whether the port can be shared") {
+  const auto other = make_socket();
+  const std::size_t port = port_of(*make_loopback_socket()); // a free one
+  REQUIRE(other->bind({.port = port, .buffer_size = 1}));
+  for (const bool reuse : {true, false}) {
+    CAPTURE(reuse);
+    const auto socket = make_socket();
+    if (!reuse) {
+      REQUIRE(socket->disable_reuse());
+    }
+    // more than a datagram can have
+    CHECK(
+        !socket->send(std::vector<std::uint8_t>(70000), {.ip_address = "127.0.0.1", .port = port}));
+    if (port_of(*socket) == 0) { // (Linux has chosen one all the same)
+      CHECK(socket->bind({.port = port, .buffer_size = 1}) == reuse);
+    }
+  }
 }

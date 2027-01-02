@@ -58,6 +58,13 @@ bool has_port(sock_type_t fd) {
   return ::getsockname(fd, reinterpret_cast<struct sockaddr *>(&address), &size) == 0 &&
          address.sin_port != 0;
 }
+
+bool has_reuse(sock_type_t fd) {
+  int value = 0;
+  socklen_t size = sizeof(value);
+  return ::getsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<char *>(&value), &size) == 0 &&
+         value != 0;
+}
 #endif
 
 int transient_send_retry_limit(int err) {
@@ -120,9 +127,23 @@ bool UdpSocket::send(std::span<const uint8_t> data, const UdpSocket::SendConfig 
   // With address reuse, which is on for every socket, the port that the system chooses can be
   // one that another socket has as well, and that one would get the responses. (lwIP only
   // chooses free ones)
-  if (!has_port(socket_)) {
-    disable_reuse();
-  }
+  struct OwnPort {
+    UdpSocket &socket;
+    bool reuse_was_on;
+    explicit OwnPort(UdpSocket &udp_socket)
+        : socket(udp_socket)
+        , reuse_was_on(!has_port(udp_socket.socket_) && has_reuse(udp_socket.socket_)) {
+      if (reuse_was_on) {
+        socket.disable_reuse();
+      }
+    }
+    ~OwnPort() {
+      // nothing was sent, and the socket can still be bound to a port that others have
+      if (reuse_was_on && !has_port(socket.socket_)) {
+        socket.enable_reuse();
+      }
+    }
+  } own_port(*this);
 #endif
   // sendto
   Socket::Info server_info;
