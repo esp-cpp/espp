@@ -1,0 +1,2538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>espp Drive Lab (WebUSB / Web Serial)</title>
+  <meta name="description" content="Drive a differential-drive base running on an espp device (espp::DifferentialDrive) from the browser over USB (WebUSB / Web Serial), or a virtual one in the page: an on-screen joystick, the keyboard or a gamepad sets the target; tune the trajectory planner (velocity, acceleration and jerk limits), the wheel speed loops (PID / ADRC), the simulated wheel motors (a JSON plant spec), the geometry and a drag on either wheel; watch the base drive on a top-down map with its path, and the target / planned / measured velocities, wheel speeds and motor outputs live.">
+  <meta name="espp-category" content="motor control">
+  <meta name="espp-protocols" content="espp.drive:1 espp.telemetry:1?">
+  <meta name="espp-transports" content="webusb webserial">
+  <!--
+    espp Drive Lab
+    ==============
+    A single-file, offline browser front-end for espp::DriveService
+    (components/control_loop): a differential-drive base running ON the
+    device -- a joystick-style target through an espp::TrajectoryPlanner, a
+    speed loop per wheel (two espp::ControlLoop around simulated DC motors, or
+    the real wheels), and the pose integrated from the measured wheel speeds.
+    This page drives it (on-screen joystick, keyboard, gamepad), tunes its
+    planner, wheel loops, wheel motors (an espp.plant/1 spec) and geometry,
+    pushes a drag on either wheel, and shows what it does, over EITHER WebUSB
+    (vendor 0xFF interface) OR Web Serial, or against the virtual device (the
+    same C++ compiled to WebAssembly, when virtual_drive.js sits next to this
+    page).
+
+    Two dispatcher modules: the Drive Lab protocol (espp.drive v1, module 13 by
+    default; components/control_loop/include/drive_protocol.hpp: GET_STATE /
+    SET_TARGET / SET_PLANNER / SET_WHEEL_CONTROLLER / SET_WHEEL_PLANT /
+    SET_GEOMETRY / SET_DISTURBANCE / SET_RUNNING / RESET 0x10..0x18, answered
+    with STATE 0x90 or ERROR 0x91, except SET_TARGET, which has no reply) and
+    the base's espp::Telemetry module (its id is in STATE), whose SAMPLE
+    frames carry the targets, velocities, wheel loops and pose. Plotting uses
+    uPlot (MIT), the sibling uPlot.iife.min.js that the Serial Plotter ships
+    (from the source tree: ../../telemetry/web/).
+  -->
+  <style>
+    /* ---- vendored uPlot v1.6.31 CSS (MIT, https://github.com/leeoniya/uPlot) ---- */
+    .uplot, .uplot *, .uplot *::before, .uplot *::after {box-sizing: border-box;}
+    .uplot {font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;line-height: 1.5;width: min-content;}
+    .u-title {text-align: center;font-size: 18px;font-weight: bold;}
+    .u-wrap {position: relative;user-select: none;}
+    .u-over, .u-under {position: absolute;}
+    .u-under {overflow: hidden;}
+    .uplot canvas {display: block;position: relative;width: 100%;height: 100%;}
+    .u-axis {position: absolute;}
+    .u-legend {font-size: 13px;margin: auto;text-align: center;}
+    .u-inline {display: block;}
+    .u-inline * {display: inline-block;}
+    .u-inline tr {margin-right: 16px;}
+    .u-legend th {font-weight: 600;}
+    .u-legend th > * {vertical-align: middle;display: inline-block;}
+    .u-legend .u-marker {width: 1em;height: 1em;margin-right: 4px;background-clip: padding-box !important;}
+    .u-inline.u-live th::after {content: ":";vertical-align: middle;}
+    .u-inline:not(.u-live) .u-value {display: none;}
+    .u-series > * {padding: 4px;}
+    .u-series th {cursor: pointer;}
+    .u-legend .u-off > * {opacity: 0.3;}
+    .u-select {background: rgba(0,0,0,0.07);position: absolute;pointer-events: none;}
+    .u-cursor-x, .u-cursor-y {position: absolute;left: 0;top: 0;pointer-events: none;will-change: transform;}
+    .u-hz .u-cursor-x, .u-vt .u-cursor-y {height: 100%;border-right: 1px dashed #607D8B;}
+    .u-hz .u-cursor-y, .u-vt .u-cursor-x {width: 100%;border-bottom: 1px dashed #607D8B;}
+    .u-cursor-pt {position: absolute;top: 0;left: 0;border-radius: 50%;border: 0 solid;pointer-events: none;will-change: transform;background-clip: padding-box !important;}
+    .u-axis.u-off, .u-select.u-off, .u-cursor-x.u-off, .u-cursor-y.u-off, .u-cursor-pt.u-off {display: none;}
+    /* ---- page ---- */
+    :root {
+      --bg:#f4f6f9; --panel-bg:#fff; --panel-border:#d9dee6; --text:#1c2330; --text-muted:#5c6675;
+      --accent:#2563eb; --accent-hover:#1d4ed8; --accent-contrast:#fff; --danger:#dc2626; --ok:#16a34a;
+      --warn:#b45309; --log-bg:#0f1420; --log-text:#d6dbe6; --tx:#7dd3fc; --rx:#86efac; --err:#fca5a5;
+      --sys:#fcd34d; --time:#64748b; --input-bg:#fff; --input-border:#c3cbd6; --chip-bg:#eef2f8;
+      --shadow:0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04);
+      --grid:#e3e7ee; --axis:#5c6675;
+      --s-ref:#64748b; --s-meas:#2563eb; --s-plant:#0d9488; --s-out:#d97706; --s-dist:#dc2626;
+      --s-t0:#7c3aed; --s-t1:#db2777; --s-t2:#059669;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+        --accent:#3b82f6; --accent-hover:#60a5fa; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+        --warn:#f59e0b; --log-bg:#05070c; --log-text:#cdd4e0; --tx:#38bdf8; --rx:#4ade80; --err:#f87171;
+        --sys:#fbbf24; --time:#64748b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230;
+        --shadow:0 1px 3px rgba(0,0,0,.4); --grid:#232a37; --axis:#98a2b3;
+        --s-ref:#94a3b8; --s-meas:#60a5fa; --s-plant:#2dd4bf; --s-out:#fbbf24; --s-dist:#f87171;
+        --s-t0:#a78bfa; --s-t1:#f472b6; --s-t2:#34d399;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+      --accent:#3b82f6; --accent-hover:#60a5fa; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+      --warn:#f59e0b; --log-bg:#05070c; --log-text:#cdd4e0; --tx:#38bdf8; --rx:#4ade80; --err:#f87171;
+      --sys:#fbbf24; --time:#64748b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230;
+      --shadow:0 1px 3px rgba(0,0,0,.4); --grid:#232a37; --axis:#98a2b3;
+      --s-ref:#94a3b8; --s-meas:#60a5fa; --s-plant:#2dd4bf; --s-out:#fbbf24; --s-dist:#f87171;
+      --s-t0:#a78bfa; --s-t1:#f472b6; --s-t2:#34d399;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.45; min-height: 100vh; }
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 16px; }
+    header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    header h1 { font-size: 18px; margin: 0; }
+    .status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--chip-bg); color: var(--text-muted); border: 1px solid var(--panel-border); }
+    .status-pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+    .status-pill.connected { color: var(--ok); } .status-pill.connected::before { background: var(--ok); }
+    .status-pill.error { color: var(--danger); } .status-pill.error::before { background: var(--danger); }
+    .panel { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 10px; box-shadow: var(--shadow); padding: 14px; margin-bottom: 14px; min-width: 0; }
+    .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+    .panel h3 { font-size: 12.5px; margin: 10px 0 4px; color: var(--text-muted); font-weight: 600; }
+    [hidden] { display: none !important; }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .row + .row { margin-top: 10px; }
+    .muted { color: var(--text-muted); font-size: 12.5px; }
+    .spacer { flex: 1 1 auto; }
+    .main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; align-items: start; }
+    @media (max-width: 980px) { .main { grid-template-columns: minmax(0, 1fr); } }
+    button { font: inherit; padding: 7px 14px; border-radius: 7px; cursor: pointer; border: 1px solid var(--panel-border); background: var(--chip-bg); color: var(--text); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+    button.small { padding: 5px 10px; font-size: 13px; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
+    input[type="text"], input[type="number"], select, textarea { font: inherit; padding: 6px 8px; border-radius: 6px; background: var(--input-bg); color: var(--text); border: 1px solid var(--input-border); }
+    input[type="number"] { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; width: 100%; font-variant-numeric: tabular-nums; }
+    input.invalid { border-color: var(--danger); }
+    textarea { width: 100%; min-height: 190px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; resize: vertical; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .params { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; margin-top: 8px; }
+    .params .field { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; }
+    .params .field > span { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .statusline { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+    .statusline b { color: var(--text); font-weight: 600; }
+    .badge { display: inline-block; padding: 2px 9px; border-radius: 8px; font-weight: 600; font-size: 12px; border: 1px solid var(--panel-border); background: var(--chip-bg); color: var(--text-muted); white-space: nowrap; }
+    .badge.ok { color: var(--ok); border-color: var(--ok); }
+    .badge.warn { color: var(--warn); border-color: var(--warn); }
+    .badge.info { color: var(--accent); border-color: var(--accent); }
+    .badge.bad { color: var(--danger); border-color: var(--danger); }
+    .msg { margin: 8px 0 0; font-size: 12.5px; color: var(--text-muted); min-height: 1.2em; }
+    .msg.err { color: var(--danger); } .msg.ok { color: var(--ok); }
+    .plot { width: 100%; min-width: 0; }
+    .plot + .plot { margin-top: 6px; }
+    .plot-title { font-size: 12px; color: var(--text-muted); margin: 8px 0 0; font-weight: 600; }
+    .u-legend { color: var(--text); }
+    .noplot { padding: 30px 10px; text-align: center; color: var(--text-muted); border: 1px dashed var(--panel-border); border-radius: 8px; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+    .metric { border: 1px solid var(--panel-border); border-radius: 8px; padding: 8px 10px; }
+    .metric span { display: block; font-size: 11.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+    .metric b { display: block; font-size: 17px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .pins { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .pin { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--panel-border); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; }
+    .pin i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .pin button { padding: 0 7px; border: none; background: none; font-size: 14px; line-height: 1.2; color: var(--text-muted); }
+    input[type="range"] { flex: 1 1 140px; min-width: 120px; }
+    .log { background: var(--log-bg); color: var(--log-text); border-radius: 8px; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; height: 140px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
+    .log .t { color: var(--time); } .log .tx { color: var(--tx); } .log .rx { color: var(--rx); } .log .err { color: var(--err); } .log .warn { color: #d08770; } .log .sys { color: var(--sys); }
+    footer { color: var(--text-muted); font-size: 12px; margin-top: 10px; }
+    #unsupported { display: none; background: var(--panel-bg); border: 1px solid var(--danger); color: var(--danger); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+    /* espp web-app navigation: back to the Device Hub (primary) and the apps page */
+    .espp-nav { display: inline-flex; gap: 6px; align-items: center; margin-left: 12px; font-size: 12px; font-weight: 600; vertical-align: middle; }
+    .espp-nav a { text-decoration: none; white-space: nowrap; padding: 4px 10px; border-radius: 6px;
+      border: 1px solid var(--accent, #4aa8ff); color: var(--accent, #4aa8ff); }
+    .espp-nav a.hub { background: var(--accent, #4aa8ff); color: var(--accent-contrast, #06121f); }
+    .espp-nav a:hover { filter: brightness(1.1); }
+    .espp-nav a:focus-visible { outline: 2px solid var(--accent, #4aa8ff); outline-offset: 2px; }
+    /* ---- drive ---- */
+    :root { --robot:#2563eb; --robot-wheel:#1c2330; --trail:#0d9488; --map-bg:#fbfcfe; --s-left:#7c3aed; --s-right:#d97706; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) { --robot:#60a5fa; --robot-wheel:#e6eaf2; --trail:#2dd4bf; --map-bg:#0e1219; --s-left:#a78bfa; --s-right:#fbbf24; }
+    }
+    :root[data-theme="dark"] { --robot:#60a5fa; --robot-wheel:#e6eaf2; --trail:#2dd4bf; --map-bg:#0e1219; --s-left:#a78bfa; --s-right:#fbbf24; }
+    .drive { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 14px; align-items: start; }
+    @media (max-width: 640px) { .drive { grid-template-columns: minmax(0, 1fr); } }
+    .map-wrap { position: relative; min-width: 0; }
+    #map { display: block; width: 100%; height: 380px; border: 1px solid var(--panel-border); border-radius: 8px; background: var(--map-bg); touch-action: none; }
+    .map-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+    .pose { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 6px; margin-top: 8px; }
+    .pose div { border: 1px solid var(--panel-border); border-radius: 8px; padding: 5px 8px; }
+    .pose span { display: block; font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+    .pose b { display: block; font-variant-numeric: tabular-nums; font-size: 14px; }
+    .stick-col { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    #pad { position: relative; width: 180px; height: 180px; border-radius: 50%; border: 2px solid var(--panel-border); background: radial-gradient(circle, var(--chip-bg) 0 60%, var(--panel-bg) 61%); touch-action: none; cursor: grab; user-select: none; }
+    #pad.active { cursor: grabbing; border-color: var(--accent); }
+    #pad.off { opacity: .5; cursor: not-allowed; }
+    #pad::before, #pad::after { content: ""; position: absolute; background: var(--panel-border); }
+    #pad::before { left: 50%; top: 12px; bottom: 12px; width: 1px; }
+    #pad::after { top: 50%; left: 12px; right: 12px; height: 1px; }
+    #knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: var(--accent); box-shadow: var(--shadow); pointer-events: none; z-index: 1; }
+    .stick-read { font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; text-align: center; }
+    .stick-col label { font-size: 12.5px; }
+    kbd { font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border: 1px solid var(--panel-border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--chip-bg); color: var(--text); }
+    .sub { font-size: 12px; color: var(--text-muted); margin: 10px 0 2px; font-weight: 600; grid-column: 1 / -1; }
+    .check { grid-column: 1 / -1; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>espp Drive Lab <span class="muted">(WebUSB / Web Serial)</span></h1>
+      <nav class="espp-nav" aria-label="espp web apps"><a id="navHub" class="hub" href="https://esp-cpp.github.io/espp/apps/dispatcher_hub.html" title="Back to the espp Device Hub (hands a connected device back to it)">Device Hub</a><a id="navApps" href="https://esp-cpp.github.io/espp/apps/index.html" title="All espp web apps">All apps</a></nav>
+      <span id="status" class="status-pill">Disconnected</span>
+    </header>
+
+    <div id="unsupported">
+      This browser supports neither WebUSB nor Web Serial. Use a Chromium-based browser
+      (Chrome / Edge / Opera) on a secure origin (https, localhost or file://), or the virtual device.
+    </div>
+
+    <!-- ============================ Device ============================ -->
+    <div class="panel">
+      <h2>Device</h2>
+      <div class="row">
+        <button id="connectUsbBtn" class="primary">Connect (WebUSB)</button>
+        <button id="connectSerialBtn">Connect (Web Serial)</button>
+        <button id="connectVirtualBtn" hidden title="The drive example's device side (a trajectory planner and two wheel speed loops around simulated DC motors), running in this page (WebAssembly): no board needed">Connect virtual device</button>
+        <button id="disconnectBtn" class="danger" disabled>Disconnect</button>
+        <label><input type="checkbox" id="anyDevice"> Any device (ignore VID filter)</label>
+        <label title="Reconnect automatically when the device comes back after a reboot or re-plug"><input type="checkbox" id="autoReconnect" checked> auto-reconnect</label>
+      </div>
+      <p id="devInfo" class="muted" style="margin: 10px 0 0;">Not connected. Default WebUSB filter: VID 0x1209 (espp default).</p>
+      <div class="row" style="margin-top:10px;">
+        <button id="runBtn" class="primary small" disabled>Run</button>
+        <button id="pauseBtn" class="small" disabled title="Stop the base's clock (real wheels: their outputs go to 0)">Pause</button>
+        <button id="resetBtn" class="small" disabled title="Back to the origin at rest: time 0, the target and planner zeroed (the settings are kept)">Reset</button>
+        <span id="runBadge" class="badge">-</span>
+        <div class="statusline">
+          <span>Wheels: <b id="wheelKind">-</b></span>
+          <span>Loop: <b id="periodText">-</b></span>
+          <span>Planner: <b id="planText">-</b></span>
+          <span>Time: <b id="timeText">-</b></span>
+          <span>Samples: <b id="rateText">-</b></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="main">
+      <div>
+        <!-- ============================ Drive ============================ -->
+        <div class="panel">
+          <h2>Drive</h2>
+          <div class="drive">
+            <div class="map-wrap">
+              <canvas id="map" aria-label="Top-down map: the base, its heading and its path" role="img"></canvas>
+              <div class="map-tools">
+                <label title="Keep the base in the middle of the map"><input type="checkbox" id="followChk" checked> follow</label>
+                <button id="fitBtn" class="small" title="Fit the whole path (stops following)">Fit path</button>
+                <button id="zoomInBtn" class="small" aria-label="Zoom in">+</button>
+                <button id="zoomOutBtn" class="small" aria-label="Zoom out">−</button>
+                <button id="clearTrailBtn" class="small">Clear trail</button>
+                <span class="muted" id="scaleText"></span>
+              </div>
+              <div class="pose">
+                <div><span>x</span><b id="poseX">-</b></div>
+                <div><span>y</span><b id="poseY">-</b></div>
+                <div><span>heading</span><b id="poseH">-</b></div>
+                <div><span>speed</span><b id="poseV">-</b></div>
+                <div><span>turn rate</span><b id="poseW">-</b></div>
+              </div>
+            </div>
+            <div class="stick-col">
+              <div id="pad" class="off" role="application" aria-label="Joystick: drag up to drive forward, left to turn left; release to stop"><div id="knob"></div></div>
+              <div class="stick-read" id="stickText">linear 0.00 · angular 0.00</div>
+              <button id="stopBtn" class="danger small" disabled title="Target 0: the planner brings the base to rest">Stop</button>
+              <label title="WASD / arrow keys drive while this page has focus (Shift: full stick)"><input type="checkbox" id="keysChk" checked> keyboard</label>
+              <label title="Drive with the left stick of a gamepad connected to this computer"><input type="checkbox" id="gamepadChk"> gamepad</label>
+              <p class="muted" id="inputHint" style="margin:0;text-align:center;"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows, <kbd>Shift</kbd> full</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- ============================ Plots ============================ -->
+        <div class="panel">
+          <h2>Signals</h2>
+          <div class="row">
+            <label>Window <select id="windowSel"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="20">20 s</option><option value="60">60 s</option></select></label>
+            <label title="How often the device streams a sample (SET_STREAM)">Sample every <select id="samplePeriodSel"><option value="10">10 ms</option><option value="20" selected>20 ms</option><option value="50">50 ms</option></select></label>
+            <label title="Stop redrawing (samples are still recorded)"><input type="checkbox" id="freezeChk"> freeze</label>
+            <div class="spacer"></div>
+            <button id="csvBtn" class="small" disabled title="Download the recorded samples (up to the last 60 s) as CSV">Export CSV</button>
+          </div>
+          <div id="noPlot" class="noplot" hidden>Plots need uPlot.iife.min.js next to this page (the Serial Plotter's copy).</div>
+          <p class="plot-title">Linear velocity (m/s)</p>
+          <div id="plotLinear" class="plot"></div>
+          <p class="plot-title">Angular velocity (rad/s)</p>
+          <div id="plotAngular" class="plot"></div>
+          <p class="plot-title" id="titleWheels">Wheel speeds</p>
+          <div id="plotWheels" class="plot"></div>
+          <p class="plot-title" id="titleOutputs">Wheel motor inputs</p>
+          <div id="plotOutputs" class="plot"></div>
+        </div>
+      </div>
+
+      <div>
+        <!-- ============================ Planner ============================ -->
+        <div class="panel">
+          <h2>Trajectory planner</h2>
+          <div class="row"><div class="spacer"></div><label title="Send each change as soon as it is made"><input type="checkbox" id="plAuto" checked> apply on change</label></div>
+          <div class="params">
+            <label class="field"><span>max speed (m/s)</span><input type="number" step="any" min="0" data-pl="max_linear_velocity"></label>
+            <label class="field" title="0 = the same as forward"><span>max reverse (m/s, 0 = same)</span><input type="number" step="any" min="0" data-pl="max_reverse_linear_velocity"></label>
+            <label class="field"><span>max turn rate (rad/s)</span><input type="number" step="any" min="0" data-pl="max_angular_velocity"></label>
+            <label class="field" title="Planner update period; a whole number of wheel-loop periods"><span>planning period (ms)</span><input type="number" step="any" min="0" id="plPeriod"></label>
+            <p class="sub">Driving (target ≠ 0)</p>
+            <label class="field"><span>accel (m/s²)</span><input type="number" step="any" min="0" data-pl="driving.max_linear_acceleration"></label>
+            <label class="field"><span>turn accel (rad/s²)</span><input type="number" step="any" min="0" data-pl="driving.max_angular_acceleration"></label>
+            <label class="field" title="0 = trapezoidal"><span>jerk (m/s³, 0 = off)</span><input type="number" step="any" min="0" data-pl="driving.max_linear_jerk"></label>
+            <label class="field" title="0 = trapezoidal"><span>turn jerk (rad/s³)</span><input type="number" step="any" min="0" data-pl="driving.max_angular_jerk"></label>
+            <p class="sub">Stopping (target = 0)</p>
+            <label class="field"><span>decel (m/s²)</span><input type="number" step="any" min="0" data-pl="stopping.max_linear_acceleration"></label>
+            <label class="field"><span>turn decel (rad/s²)</span><input type="number" step="any" min="0" data-pl="stopping.max_angular_acceleration"></label>
+            <label class="field"><span>jerk (m/s³, 0 = off)</span><input type="number" step="any" min="0" data-pl="stopping.max_linear_jerk"></label>
+            <label class="field"><span>turn jerk (rad/s³)</span><input type="number" step="any" min="0" data-pl="stopping.max_angular_jerk"></label>
+            <p class="sub">Limits</p>
+            <label class="field" title="|v w| at most this (both scaled down together); 0 = off"><span>centripetal (m/s², 0 = off)</span><input type="number" step="any" min="0" data-pl="max_centripetal_acceleration"></label>
+            <label class="check" title="(v / vmax)² + (w / wmax)² ≤ 1: full speed and full turn rate at once are not allowed"><input type="checkbox" id="plEnvelope"> motion envelope (v² + w² within the limits' ellipse)</label>
+          </div>
+          <div class="row" style="margin-top:10px;">
+            <button id="plApplyBtn" class="small primary" disabled>Apply</button>
+            <button id="plRevertBtn" class="small" disabled title="Back to what the device has">Revert</button>
+          </div>
+          <p id="plMsg" class="msg"></p>
+        </div>
+
+        <!-- ============================ Wheel controller ============================ -->
+        <div class="panel">
+          <h2>Wheel speed loops <span class="muted" style="text-transform:none;letter-spacing:0;">(both wheels)</span></h2>
+          <div class="row">
+            <select id="ctlType" disabled aria-label="Wheel controller">
+              <option value="0">Open loop (input = setpoint)</option>
+              <option value="1" selected>PID</option>
+              <option value="2">ADRC, first order</option>
+              <option value="3">ADRC, second order</option>
+            </select>
+            <div class="spacer"></div>
+            <label title="Send each change as soon as it is made"><input type="checkbox" id="ctlAuto" checked> apply on change</label>
+          </div>
+          <div id="params1" class="params" data-type="1">
+            <label class="field"><span>kp</span><input type="number" step="any" data-p="pid.kp"></label>
+            <label class="field"><span>ki (per s)</span><input type="number" step="any" data-p="pid.ki"></label>
+            <label class="field"><span>kd (s)</span><input type="number" step="any" data-p="pid.kd"></label>
+            <span></span>
+            <label class="field"><span>integrator min</span><input type="number" step="any" data-p="pid.integrator_min"></label>
+            <label class="field"><span>integrator max</span><input type="number" step="any" data-p="pid.integrator_max"></label>
+            <label class="field"><span>output min</span><input type="number" step="any" data-p="pid.output_min"></label>
+            <label class="field"><span>output max</span><input type="number" step="any" data-p="pid.output_max"></label>
+          </div>
+          <div id="params2" class="params" data-type="2" hidden>
+            <label class="field"><span>b0 (motor gain estimate)</span><input type="number" step="any" data-p="adrc_first_order.b0"></label>
+            <span></span>
+            <label class="field"><span>controller bandwidth (rad/s)</span><input type="number" step="any" data-p="adrc_first_order.controller_bandwidth"></label>
+            <label class="field"><span>observer bandwidth (rad/s)</span><input type="number" step="any" data-p="adrc_first_order.observer_bandwidth"></label>
+            <label class="field"><span>output min</span><input type="number" step="any" data-p="adrc_first_order.output_min"></label>
+            <label class="field"><span>output max</span><input type="number" step="any" data-p="adrc_first_order.output_max"></label>
+          </div>
+          <div id="params3" class="params" data-type="3" hidden>
+            <label class="field"><span>b0 (motor gain estimate)</span><input type="number" step="any" data-p="adrc_second_order.b0"></label>
+            <span></span>
+            <label class="field"><span>controller bandwidth (rad/s)</span><input type="number" step="any" data-p="adrc_second_order.controller_bandwidth"></label>
+            <label class="field"><span>observer bandwidth (rad/s)</span><input type="number" step="any" data-p="adrc_second_order.observer_bandwidth"></label>
+            <label class="field"><span>output min</span><input type="number" step="any" data-p="adrc_second_order.output_min"></label>
+            <label class="field"><span>output max</span><input type="number" step="any" data-p="adrc_second_order.output_max"></label>
+          </div>
+          <p id="params0" class="muted" hidden style="margin: 8px 0 0;">No feedback: each wheel's speed setpoint goes straight to its motor input.</p>
+          <div class="row" style="margin-top:10px;">
+            <button id="ctlApplyBtn" class="small primary" disabled>Apply</button>
+            <button id="ctlRevertBtn" class="small" disabled title="Back to what the device has">Revert</button>
+          </div>
+          <p id="ctlMsg" class="msg"></p>
+        </div>
+
+        <!-- ============================ Geometry ============================ -->
+        <div class="panel">
+          <h2>Geometry</h2>
+          <div class="params">
+            <label class="field"><span>wheel radius (m)</span><input type="number" step="any" min="0" id="geoRadius"></label>
+            <label class="field" title="Distance between the wheels' contact points"><span>track width (m)</span><input type="number" step="any" min="0" id="geoTrack"></label>
+          </div>
+          <div class="row" style="margin-top:10px;"><button id="geoApplyBtn" class="small primary" disabled>Apply</button></div>
+          <p id="geoMsg" class="msg"></p>
+        </div>
+
+        <!-- ============================ Disturbance ============================ -->
+        <div class="panel" id="distPanel">
+          <h2>Disturbance <span class="muted" style="text-transform:none;letter-spacing:0;">(wheel motor inputs)</span></h2>
+          <div class="params">
+            <label class="field"><span id="distLeftLabel">left</span><input type="number" step="any" id="distLeft" value="0" disabled></label>
+            <label class="field"><span id="distRightLabel">right</span><input type="number" step="any" id="distRight" value="0" disabled></label>
+          </div>
+          <div class="row" style="margin-top:10px;">
+            <button id="distApplyBtn" class="small primary" disabled>Apply</button>
+            <button id="distPulseBtn" class="small" disabled title="Apply the values for half a second, then clear them">Pulse 0.5 s</button>
+            <button id="distClearBtn" class="small" disabled>Clear</button>
+          </div>
+          <p class="muted" id="distNow" style="margin:8px 0 0;"></p>
+          <p id="distMsg" class="msg"></p>
+        </div>
+
+        <!-- ============================ Wheel plant ============================ -->
+        <div class="panel" id="plantPanel">
+          <h2>Wheel motor <span id="plantOrder" class="badge" hidden>-</span></h2>
+          <p id="plantHw" class="muted" hidden style="margin:0;">This base drives real wheels: there is no simulated motor to change.</p>
+          <div id="plantEditor">
+            <div class="row">
+              <select id="plantTemplate" aria-label="Wheel motor template" style="flex:1 1 0;min-width:0;">
+                <option value="">Template…</option>
+              </select>
+              <button id="plantLoadBtn" class="small" title="Load a plant spec (.json)">Load…</button>
+              <button id="plantSaveBtn" class="small" title="Download this plant spec (.json)">Save</button>
+              <input type="file" id="plantFile" accept=".json,application/json" hidden>
+            </div>
+            <textarea id="plantSpec" spellcheck="false" aria-label="Wheel motor plant spec (espp.plant/1 JSON)" style="margin-top:8px;"></textarea>
+            <p id="plantParse" class="msg"></p>
+            <div class="row">
+              <button id="plantApplyBtn" class="small primary" disabled>Apply to both wheels</button>
+              <span class="muted">The wheels restart at rest.</span>
+            </div>
+            <p id="plantMsg" class="msg"></p>
+            <p class="muted" style="margin:6px 0 0;">An <span class="mono">espp.plant/1</span> spec of one wheel's motor: voltage in, wheel speed (rad/s) out. See components/plant/README.md.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================ Log ============================ -->
+    <div class="panel">
+      <h2>Log <span class="spacer"></span><button id="clearLogBtn" class="small">Clear</button></h2>
+      <div id="log" class="log" aria-live="polite"></div>
+    </div>
+    <footer>espp::DriveService (components/control_loop) · planner: espp::TrajectoryPlanner · wheel motors: components/plant · signals: espp::Telemetry</footer>
+  </div>
+
+  <script src="uPlot.iife.min.js" onerror="this.remove()"></script>
+  <script>
+    "use strict";
+
+    // ===================== stream_frame protocol =====================
+    const DEFAULT_VID = 0x1209, VENDOR_CLASS = 0xFF;
+    // --- begin stream frame (copy of components/dispatcher/web/shared/stream_frame.js: edit that, then run splice_shared.js) ---
+    // stream_frame v2, the framing every espp protocol uses on the wire; mirrors
+    // components/stream_frame/include/stream_frame.hpp (checked against the C++
+    // codec's vectors by components/dispatcher/web/test/stream_frame_test.js):
+    //   [magic u16 0x4F54 "OT"][flags u8][module u8][type u8][correlation u16, if flags bit1][len u32][payload][crc32 u32]
+    // All multi-byte fields are little-endian; the CRC-32 (zlib) covers everything before it.
+    const MAGIC0 = 0x54, MAGIC1 = 0x4F;      // u16 0x4F54 "OT", little-endian on the wire
+    const HEADER_SIZE = 9, CRC_SIZE = 4;     // base header, without the optional correlation id
+    const CORRELATION_SIZE = 2;              // optional u16 correlation id (flags bit1)
+    const MAX_PAYLOAD = 4096;                // kMaxPayloadSize: larger lengths are rejected / resynced past
+    const FLAGS_VERSION = 1;                 // protocol version lives in flags bits 4-7
+    const FLAGS_REQUEST = (FLAGS_VERSION << 4) | 0; // host->device request: 0x10 (reply bit 0)
+    const FLAGS_REPLY_BIT = 0x01;            // bit0: device->host reply / event (or a host reply)
+    const FLAG_CORRELATION = 0x02;           // bit1: the u16 correlation id follows `type`
+
+    // CRC-32 (zlib); crc32("123456789") === 0xCBF43926. `seed` chains a CRC over
+    // several pieces, like the C++ crc32(data, crc).
+    const CRC_TABLE = (() => {
+      const table = new Uint32Array(256);
+      for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1);
+        table[i] = c >>> 0;
+      }
+      return table;
+    })();
+    function crc32(bytes, seed) {
+      let c = (~(seed || 0)) >>> 0;
+      for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+      return (~c) >>> 0;
+    }
+    if (crc32(new TextEncoder().encode("123456789")) !== 0xCBF43926) {
+      throw new Error("CRC-32 self-test failed");
+    }
+
+    // One encoded frame, like the C++ build_frame(): `reply` sets flags bit0,
+    // `correlation` (a u16, or null / undefined for none) adds the correlation id.
+    function encodeFrame(module, type, payload, options) {
+      payload = payload || new Uint8Array(0);
+      const reply = !!(options && options.reply);
+      const correlation = options && options.correlation != null ? options.correlation : null;
+      if (payload.length > MAX_PAYLOAD) throw new Error("payload exceeds " + MAX_PAYLOAD + " bytes");
+      const ext = correlation == null ? 0 : CORRELATION_SIZE;
+      const headerSize = HEADER_SIZE + ext;
+      const frame = new Uint8Array(headerSize + payload.length + CRC_SIZE);
+      const view = new DataView(frame.buffer);
+      view.setUint16(0, 0x4F54, true);
+      frame[2] = FLAGS_REQUEST | (reply ? FLAGS_REPLY_BIT : 0) | (ext ? FLAG_CORRELATION : 0);
+      frame[3] = module;
+      frame[4] = type;
+      if (ext) view.setUint16(5, correlation & 0xFFFF, true);
+      view.setUint32(5 + ext, payload.length, true);
+      frame.set(payload, headerSize);
+      view.setUint32(headerSize + payload.length, crc32(frame.subarray(0, headerSize + payload.length)), true);
+      return frame;
+    }
+
+    // Incremental parser, like the C++ StreamParser: feed() any chunk of received
+    // bytes and get back the complete, CRC-verified frames it finished, in order:
+    //   { frames: [{ flags, reply, correlation, module, type, payload }], text }
+    // On a bad magic, an oversized length or a CRC mismatch it resyncs one byte
+    // on. `text` is every byte that is provably not part of a frame (on a stream
+    // that mixes console output with frames, that is the console output).
+    class StreamParser {
+      constructor() { this.buf = new Uint8Array(0); this.lastActivity = 0; }
+      reset() { this.buf = new Uint8Array(0); }
+      feed(chunk) {
+        const merged = new Uint8Array(this.buf.length + chunk.length);
+        merged.set(this.buf, 0); merged.set(chunk, this.buf.length);
+        const frames = [];
+        // skipped (non-frame) regions of `merged`, as [start, end) index pairs,
+        // concatenated once per feed() so a noisy console stream doesn't pay a
+        // per-byte cost
+        const textRanges = [];
+        let textLen = 0;
+        const skip = (start, end) => {
+          if (end <= start) return;
+          const last = textRanges[textRanges.length - 1];
+          if (last && last[1] === start) last[1] = end; // coalesce adjacent
+          else textRanges.push([start, end]);
+          textLen += end - start;
+        };
+        let pos = 0;
+        for (;;) {
+          // resync: advance to the next (possibly split) magic
+          const runStart = pos;
+          while (pos < merged.length &&
+                 !(merged[pos] === MAGIC0 && (pos + 1 >= merged.length || merged[pos + 1] === MAGIC1))) {
+            pos++;
+          }
+          skip(runStart, pos);
+          if (merged.length - pos < 3) break; // need magic + flags before the header size is known
+          const flags = merged[pos + 2];
+          const ext = (flags & FLAG_CORRELATION) ? CORRELATION_SIZE : 0;
+          const headerSize = HEADER_SIZE + ext;
+          if (merged.length - pos < headerSize) break;
+          const view = new DataView(merged.buffer, merged.byteOffset + pos);
+          const len = view.getUint32(5 + ext, true);
+          if (len > MAX_PAYLOAD) { skip(pos, pos + 1); pos++; continue; } // remote-supplied length cap
+          const total = headerSize + len + CRC_SIZE;
+          if (merged.length - pos < total) break;
+          const expected = view.getUint32(headerSize + len, true);
+          const actual = crc32(merged.subarray(pos, pos + headerSize + len));
+          if (actual !== expected) { skip(pos, pos + 1); pos++; continue; } // corrupt: resync
+          frames.push({ flags,
+                        reply: (flags & FLAGS_REPLY_BIT) !== 0,
+                        correlation: ext ? view.getUint16(5, true) : null,
+                        module: merged[pos + 3],
+                        type: merged[pos + 4],
+                        payload: merged.slice(pos + headerSize, pos + headerSize + len) });
+          pos += total;
+        }
+        this.buf = merged.slice(pos);
+        this.lastActivity = Date.now();
+        const text = new Uint8Array(textLen);
+        let off = 0;
+        for (const [start, end] of textRanges) {
+          text.set(merged.subarray(start, end), off);
+          off += end - start;
+        }
+        return { frames, text };
+      }
+      // Console text that happens to contain the magic bytes ("TO...") is buffered
+      // awaiting a frame that never completes; this hands it back as text once it
+      // has been idle for maxAgeMs (call it only when no reply is pending).
+      flushStale(maxAgeMs) {
+        if (this.buf.length === 0 || Date.now() - this.lastActivity < maxAgeMs) return null;
+        const text = this.buf;
+        this.buf = new Uint8Array(0);
+        return text;
+      }
+    }
+    // --- end stream frame ---
+    const USB_READ_BYTES = 16384; // rounded up to the IN endpoint's packet size (see UsbTransport)
+    // The dispatcher module byte is only a routing key: the Drive Lab service
+    // is published on module 13 by default, its telemetry on 3; the ids
+    // actually used are resolved on connect from the device's discovery reply
+    // (and STATE's telemetry_module). PROTOCOL(_VERSION) mirror
+    // drive_protocol::kProtocol(Version).
+    const DEFAULT_MODULE = 13;
+    const PROTOCOL = "espp.drive", PROTOCOL_VERSION = 1;
+    const TELEMETRY_PROTOCOL = "espp.telemetry", TELEMETRY_PROTOCOL_VERSION = 1;
+    const MODULE_IDENT = { protocol: PROTOCOL, protocolVersion: PROTOCOL_VERSION,
+                           app: "drive_lab.html", name: "Differential drive", fallback: DEFAULT_MODULE, override: null };
+    const MODULE_DISCOVERY = 0xFF, T_LIST_MODULES = 0x00;
+    const DISCOVERY_TIMEOUT_MS = 800;
+    const STATE_POLL_MS = 2000;      // GET_STATE this often (other clients may change the base)
+    const HISTORY_S = 60;            // seconds of samples kept (plots, CSV)
+    const PULSE_MS = 500;            // disturbance pulse length
+    const TARGET_MS = 33;            // SET_TARGET this often while the stick is off centre (~30 Hz)
+    const TRAIL_MIN_M = 0.01, TRAIL_MAX_POINTS = 20000; // the map's path: a point per cm, at most this many
+
+    // --- begin drive lab codec (pure: no DOM; see components/control_loop/web/test/drive_lab_codec_test.js) ---
+    // Mirrors components/control_loop/include/drive_protocol.hpp (the Drive Lab
+    // messages, which reuse control_loop_protocol.hpp's controller / plant field
+    // groups) and the parts of components/telemetry/include/telemetry.hpp the
+    // page uses (SCHEMA / SAMPLE, GET_SCHEMA / SET_STREAM). Little-endian; f32
+    // values decode to the exact float; an unlimited plant input limit is
+    // +/-Infinity on the wire.
+    const T_GET_STATE = 0x10, T_SET_TARGET = 0x11, T_SET_PLANNER = 0x12, T_SET_WHEEL_CONTROLLER = 0x13,
+          T_SET_WHEEL_PLANT = 0x14, T_SET_GEOMETRY = 0x15, T_SET_DISTURBANCE = 0x16, T_SET_RUNNING = 0x17, T_RESET = 0x18;
+    const T_STATE = 0x90, T_ERROR = 0x91;
+    const REQ_NAME = { 0x10: "get state", 0x11: "set target", 0x12: "set planner", 0x13: "set wheel controller",
+                       0x14: "set wheel plant", 0x15: "set geometry", 0x16: "set disturbance", 0x17: "set running", 0x18: "reset" };
+    const ERROR_NAME = { 1: "bad payload", 2: "invalid value", 3: "not simulated", 4: "unknown request" };
+    const CONTROLLER_NAME = ["Open loop", "PID", "ADRC (first order)", "ADRC (second order)"];
+    const NO_TELEMETRY = 0xFF, MAX_PLANT_ORDER = 16;
+    const PID_FIELDS = ["kp", "ki", "kd", "integrator_min", "integrator_max", "output_min", "output_max"];
+    const ADRC_FIELDS = ["b0", "controller_bandwidth", "observer_bandwidth", "output_min", "output_max"];
+    const PROFILE_FIELDS = ["max_linear_acceleration", "max_angular_acceleration", "max_linear_jerk", "max_angular_jerk"];
+    const EFFECT_FIELDS = ["input_min", "input_max", "input_rate_limit", "deadband", "delay", "noise", "quantization"];
+    // the base's signals on the telemetry module, in sample order (drive_protocol::telemetry_channels)
+    const DRIVE_CHANNELS = ["target linear", "target angular", "planned linear", "planned angular", "linear", "angular",
+                            "left setpoint", "left speed", "left output", "right setpoint", "right speed", "right output",
+                            "x", "y", "heading"];
+    // telemetry (espp::Telemetry) frame types
+    const TM_GET_SCHEMA = 0x01, TM_SET_STREAM = 0x02, TM_SCHEMA = 0x81, TM_SAMPLE = 0x82, TM_ERROR = 0x84;
+
+    function dlWriter() {
+      const bytes = [];
+      const f32 = new DataView(new ArrayBuffer(4));
+      return {
+        u8(v) { bytes.push(v & 0xFF); },
+        u16(v) { bytes.push(v & 0xFF, (v >>> 8) & 0xFF); },
+        u32(v) { bytes.push(v & 0xFF, (v >>> 8) & 0xFF, (v >>> 16) & 0xFF, (v >>> 24) & 0xFF); },
+        f32(v) { f32.setFloat32(0, v, true); for (let i = 0; i < 4; i++) bytes.push(f32.getUint8(i)); },
+        // [len u8][utf8], cut to 255 bytes on a character boundary
+        str(v) {
+          let b = new TextEncoder().encode(v || "");
+          if (b.length > 255) { let n = 255; while (n > 0 && (b[n] & 0xC0) === 0x80) n--; b = b.subarray(0, n); }
+          bytes.push(b.length); for (const x of b) bytes.push(x);
+        },
+        done() { return Uint8Array.from(bytes); },
+      };
+    }
+    function dlReader(payload) {
+      const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+      let i = 0;
+      const need = (n) => { if (i + n > payload.length) throw new Error("truncated"); };
+      return {
+        u8() { need(1); return payload[i++]; },
+        u32() { need(4); const v = view.getUint32(i, true); i += 4; return v; },
+        f32() { need(4); const v = view.getFloat32(i, true); i += 4; return v; },
+        str() { const n = this.u8(); need(n); const s = new TextDecoder().decode(payload.subarray(i, i + n)); i += n; return s; },
+        rest() { const s = payload.subarray(i); i = payload.length; return s; },
+        done() { return i === payload.length; },
+      };
+    }
+    // an unlimited input limit: null / undefined -> -/+Infinity
+    function dlLimit(v, sign) { return v === null || v === undefined ? sign * Infinity : v; }
+    function putController(w, c) {
+      w.u8(c.type);
+      for (const k of PID_FIELDS) w.f32(c.pid[k]);
+      for (const k of ADRC_FIELDS) w.f32(c.adrc_first_order[k]);
+      for (const k of ADRC_FIELDS) w.f32(c.adrc_second_order[k]);
+    }
+    function putPlanner(w, p) {
+      w.f32(p.max_linear_velocity); w.f32(p.max_reverse_linear_velocity); w.f32(p.max_angular_velocity);
+      for (const k of PROFILE_FIELDS) w.f32(p.driving[k]);
+      for (const k of PROFILE_FIELDS) w.f32(p.stopping[k]);
+      w.u8(p.enforce_motion_envelope ? 1 : 0);
+      w.f32(p.max_centripetal_acceleration);
+      w.f32(p.planning_period);
+    }
+    // plant: { a: [n*n, row-major], b: [n], c: [n], d, input_min, input_max,
+    //          input_rate_limit, deadband, delay, noise, quantization, seed,
+    //          input: { name, unit }, output: { name, unit } } (a signal with no name
+    //          and no unit keeps the device's)
+    function encWheelPlant(p) {
+      const n = p.b.length;
+      if (n > MAX_PLANT_ORDER || p.a.length !== n * n || p.c.length !== n) throw new Error("plant matrices do not agree (order " + n + ")");
+      const w = dlWriter();
+      w.u8(n);
+      for (const v of p.a) w.f32(v);
+      for (const v of p.b) w.f32(v);
+      for (const v of p.c) w.f32(v);
+      w.f32(p.d);
+      w.f32(dlLimit(p.input_min, -1));
+      w.f32(dlLimit(p.input_max, 1));
+      for (const k of ["input_rate_limit", "deadband", "delay", "noise", "quantization"]) w.f32(p[k]);
+      w.u32(p.seed >>> 0);
+      for (const sig of [p.input, p.output]) { w.str(sig && sig.name); w.str(sig && sig.unit); }
+      return w.done();
+    }
+    // a request payload from its value (as the golden vectors write it)
+    function encodeRequest(type, value) {
+      const w = dlWriter();
+      switch (type) {
+        case T_GET_STATE: case T_RESET: break;
+        case T_SET_TARGET: w.f32(value.linear); w.f32(value.angular); break;
+        case T_SET_PLANNER: putPlanner(w, value); break;
+        case T_SET_WHEEL_CONTROLLER: putController(w, value); break;
+        case T_SET_WHEEL_PLANT: return encWheelPlant(value);
+        case T_SET_GEOMETRY: w.f32(value.wheel_radius); w.f32(value.track_width); break;
+        case T_SET_DISTURBANCE: w.f32(value.left); w.f32(value.right); break;
+        case T_SET_RUNNING: w.u8(value.running ? 1 : 0); break;
+        default: throw new Error("not a Drive Lab request: 0x" + type.toString(16));
+      }
+      return w.done();
+    }
+    function readPid(r) { const p = {}; for (const k of PID_FIELDS) p[k] = r.f32(); return p; }
+    function readAdrc(r) { const p = {}; for (const k of ADRC_FIELDS) p[k] = r.f32(); return p; }
+    function readProfile(r) { const p = {}; for (const k of PROFILE_FIELDS) p[k] = r.f32(); return p; }
+    function readPlanner(r) {
+      const p = { max_linear_velocity: r.f32(), max_reverse_linear_velocity: r.f32(), max_angular_velocity: r.f32() };
+      p.driving = readProfile(r);
+      p.stopping = readProfile(r);
+      const envelope = r.u8();
+      if (envelope > 1) throw new Error("envelope flag " + envelope);
+      p.enforce_motion_envelope = envelope === 1;
+      p.max_centripetal_acceleration = r.f32();
+      p.planning_period = r.f32();
+      return p;
+    }
+    function readController(r) {
+      const type = r.u8();
+      if (type >= CONTROLLER_NAME.length) throw new Error("controller type " + type);
+      return { type, pid: readPid(r), adrc_first_order: readAdrc(r), adrc_second_order: readAdrc(r) };
+    }
+    function readPlant(r) {
+      const n = r.u8();
+      if (n > MAX_PLANT_ORDER) throw new Error("plant order " + n);
+      const vec = (k) => { const out = []; for (let i = 0; i < k; i++) out.push(r.f32()); return out; };
+      const p = { a: vec(n * n), b: vec(n), c: vec(n), d: r.f32() };
+      for (const k of EFFECT_FIELDS) p[k] = r.f32();
+      p.seed = r.u32();
+      return p;
+    }
+    // STATE -> { simulated, running, period, time, telemetry_module, target_linear, target_angular,
+    //            planner, wheel_controller, wheel_radius, track_width, disturbance_left,
+    //            disturbance_right, wheel_input, wheel_output, wheel_plant, x, y, heading }; null if malformed
+    function decodeState(payload) {
+      try {
+        const r = dlReader(payload);
+        const flags = r.u8();
+        const s = { simulated: (flags & 1) !== 0, running: (flags & 2) !== 0, period: r.f32(), time: r.f32(),
+                    telemetry_module: r.u8(), target_linear: r.f32(), target_angular: r.f32() };
+        s.planner = readPlanner(r);
+        s.wheel_controller = readController(r);
+        s.wheel_radius = r.f32(); s.track_width = r.f32();
+        s.disturbance_left = r.f32(); s.disturbance_right = r.f32();
+        s.wheel_input = { name: r.str(), unit: r.str() };
+        s.wheel_output = { name: r.str(), unit: r.str() };
+        s.wheel_plant = readPlant(r);
+        s.x = r.f32(); s.y = r.f32(); s.heading = r.f32();
+        return r.done() ? s : null;
+      } catch (_) { return null; }
+    }
+    // ERROR -> { request, code, message }; null if malformed
+    function decodeError(payload) {
+      try {
+        const r = dlReader(payload);
+        return { request: r.u8(), code: r.u32(), message: new TextDecoder().decode(r.rest()) };
+      } catch (_) { return null; }
+    }
+    // the parameters of a controller type are valid (control_loop_types.hpp's is_valid)
+    function controllerProblem(c) {
+      const finite = (o, keys) => keys.every((k) => Number.isFinite(o[k]));
+      if (c.type === 1) {
+        const p = c.pid;
+        if (!finite(p, PID_FIELDS)) return "every PID value must be a number";
+        if (p.integrator_min > p.integrator_max) return "integrator min must be <= integrator max";
+        if (!(p.output_min < p.output_max)) return "output min must be < output max";
+      } else if (c.type === 2 || c.type === 3) {
+        const p = c.type === 2 ? c.adrc_first_order : c.adrc_second_order;
+        if (!finite(p, ADRC_FIELDS)) return "every ADRC value must be a number";
+        if (p.b0 === 0) return "b0 must not be 0";
+        if (!(p.controller_bandwidth > 0) || !(p.observer_bandwidth > 0)) return "the bandwidths must be > 0";
+        if (!(p.output_min < p.output_max)) return "output min must be < output max";
+      }
+      return null;
+    }
+    // what the device refuses in a planner (DriveService + TrajectoryPlanner::set_config):
+    // every value finite and >= 0, the velocities and accelerations > 0, and a
+    // planning period of at least one wheel-loop period
+    function plannerProblem(p, loopPeriod) {
+      const values = [p.max_linear_velocity, p.max_reverse_linear_velocity, p.max_angular_velocity,
+                      p.max_centripetal_acceleration, p.planning_period]
+        .concat(PROFILE_FIELDS.map((k) => p.driving[k]), PROFILE_FIELDS.map((k) => p.stopping[k]));
+      if (!values.every((v) => Number.isFinite(v))) return "every planner value must be a number";
+      if (values.some((v) => v < 0)) return "the planner's limits must be >= 0";
+      if (!(p.max_linear_velocity > 0) || !(p.max_angular_velocity > 0)) return "the maximum velocities must be > 0";
+      for (const prof of [p.driving, p.stopping])
+        if (!(prof.max_linear_acceleration > 0) || !(prof.max_angular_acceleration > 0)) return "the accelerations must be > 0";
+      if (!(p.planning_period > 0) || (loopPeriod > 0 && p.planning_period < loopPeriod * (1 - 1e-6)))
+        return "the planning period must be at least the wheel loop period";
+      return null;
+    }
+    function geometryProblem(g) {
+      if (!(Number.isFinite(g.wheel_radius) && g.wheel_radius > 0) || !(Number.isFinite(g.track_width) && g.track_width > 0))
+        return "the wheel radius and track width must be > 0";
+      return null;
+    }
+    // a parsed plant spec (parsePlantSpec) as SET_WHEEL_PLANT carries it
+    function plantSpecToWire(parsed) {
+      const m = parsed.model, e = parsed.effects;
+      return { a: m.a.slice(), b: m.b.slice(), c: m.c.slice(), d: m.d,
+               input_min: e.input_min, input_max: e.input_max, input_rate_limit: e.input_rate_limit,
+               deadband: e.deadband, delay: e.delay, noise: e.noise, quantization: e.quantization, seed: e.seed,
+               input: { name: parsed.input.name, unit: parsed.input.unit },
+               output: { name: parsed.output.name, unit: parsed.output.unit } };
+    }
+    // a plant from STATE as an espp.plant/1 spec (state space), for the editor
+    function plantToSpec(p, name, input, output) {
+      const n = p.b.length;
+      const rows = [];
+      for (let i = 0; i < n; i++) rows.push(p.a.slice(i * n, i * n + n));
+      const spec = { format: "espp.plant/1" };
+      if (name) spec.name = name;
+      if (input && (input.name || input.unit)) spec.input = { name: input.name, unit: input.unit };
+      if (output && (output.name || output.unit)) spec.output = { name: output.name, unit: output.unit };
+      spec.model = { type: "ss", A: rows, B: p.b.map((v) => [v]), C: [p.c.slice()], D: [[p.d]] };
+      const fx = {};
+      if (Number.isFinite(p.input_min) || Number.isFinite(p.input_max))
+        fx.input_limits = [Number.isFinite(p.input_min) ? p.input_min : null, Number.isFinite(p.input_max) ? p.input_max : null];
+      for (const k of ["input_rate_limit", "deadband", "delay", "noise", "quantization"]) if (p[k]) fx[k] = p[k];
+      if (p.seed !== 1) fx.seed = p.seed;
+      if (Object.keys(fx).length) spec.effects = fx;
+      return spec;
+    }
+    // telemetry SET_STREAM [enabled u8][period_ms u16]
+    function encSetStream(enabled, periodMs) { const w = dlWriter(); w.u8(enabled ? 1 : 0); w.u16(periodMs || 0); return w.done(); }
+    // telemetry SCHEMA -> { version, flags, channels: [names] }; null if malformed
+    function decodeSchema(payload) {
+      try {
+        const r = dlReader(payload);
+        const version = r.u8(), flags = r.u8(), n = r.u8();
+        const channels = [];
+        for (let i = 0; i < n; i++) { const type = r.u8(); if (type !== 0) return null; channels.push(r.str()); }
+        return { version, flags, channels };
+      } catch (_) { return null; }
+    }
+    // telemetry SAMPLE (one or more [timestamp u32 us][f32 x n]) -> [{ t_us, values }]; null if the size does not fit n
+    function decodeSamples(payload, n) {
+      const size = 4 + 4 * n;
+      if (n <= 0 || payload.length === 0 || payload.length % size !== 0) return null;
+      const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+      const out = [];
+      for (let o = 0; o < payload.length; o += size) {
+        const values = new Array(n);
+        for (let k = 0; k < n; k++) values[k] = view.getFloat32(o + 4 + 4 * k, true);
+        out.push({ t_us: view.getUint32(o, true), values });
+      }
+      return out;
+    }
+    // --- end drive lab codec ---
+
+    // --- begin drive lab analysis (pure: no DOM; see components/control_loop/web/test/drive_lab_codec_test.js) ---
+    // The stick (linear, angular, each in [-1, 1]; angular > 0 turns left)
+    // from the keys held: W / ArrowUp forward, S / ArrowDown back, A / ArrowLeft
+    // left, D / ArrowRight right; opposite keys cancel. A key gives `base` of
+    // full deflection, `full` (1) with Shift. Keys are KeyboardEvent.code values.
+    function keyStick(held, shift, base = 0.6) {
+      const has = (...codes) => codes.some((c) => held.has(c));
+      const amount = shift ? 1 : base;
+      const linear = (has("KeyW", "ArrowUp") ? 1 : 0) - (has("KeyS", "ArrowDown") ? 1 : 0);
+      const angular = (has("KeyA", "ArrowLeft") ? 1 : 0) - (has("KeyD", "ArrowRight") ? 1 : 0);
+      return { linear: linear * amount, angular: angular * amount };
+    }
+    // The stick from a pointer on the pad: the offset (dx right, dy down, in
+    // pixels) from its centre over its radius; up drives forward, left turns
+    // left. Clamped to the unit circle; inside `deadzone` (of the radius) it is 0.
+    function padStick(dx, dy, radius, deadzone = 0.06) {
+      if (!(radius > 0)) return { linear: 0, angular: 0 };
+      let x = dx / radius, y = dy / radius;
+      const m = Math.hypot(x, y);
+      if (m <= deadzone) return { linear: 0, angular: 0 };
+      if (m > 1) { x /= m; y /= m; }
+      return { linear: -y || 0, angular: -x || 0 };
+    }
+    // The stick from a gamepad's left stick (axes[0] right, axes[1] down) with a
+    // radial dead zone rescaled so the stick still reaches 1.
+    function gamepadStick(ax, ay, deadzone = 0.12) {
+      let m = Math.hypot(ax, ay);
+      if (!(m > deadzone)) return { linear: 0, angular: 0 };
+      const scale = Math.min(1, (m - deadzone) / (1 - deadzone)) / m;
+      return { linear: -ay * scale || 0, angular: -ax * scale || 0 };
+    }
+    const sameStick = (a, b) => Math.abs(a.linear - b.linear) < 1e-4 && Math.abs(a.angular - b.angular) < 1e-4;
+    const isZeroStick = (s) => s.linear === 0 && s.angular === 0;
+    // Append (x, y) to a path trail unless it is within minDist of the last
+    // point; keep at most maxPoints (the oldest go). Returns the trail.
+    function trailAppend(trail, x, y, minDist, maxPoints) {
+      const last = trail[trail.length - 1];
+      if (last && Math.hypot(x - last[0], y - last[1]) < minDist) return trail;
+      trail.push([x, y]);
+      if (trail.length > maxPoints) trail.splice(0, trail.length - maxPoints);
+      return trail;
+    }
+    // A "nice" grid step (1, 2 or 5 x 10^k) giving about `target` lines over `span`.
+    function niceStep(span, target = 8) {
+      if (!(span > 0)) return 1;
+      const raw = span / target, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+      return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+    }
+    // A view (pixels per metre and the world point at the canvas centre) that
+    // fits the points in a w x h canvas with `margin` pixels around, and at
+    // least `minSpan` metres across.
+    function fitView(points, w, h, margin = 30, minSpan = 1) {
+      if (!points.length) return { scale: Math.min(w, h) / Math.max(minSpan, 1e-6), cx: 0, cy: 0 };
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const [x, y] of points) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+      const sx = Math.max(x1 - x0, minSpan), sy = Math.max(y1 - y0, minSpan);
+      const scale = Math.max(1e-6, Math.min((w - 2 * margin) / sx, (h - 2 * margin) / sy));
+      return { scale, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 };
+    }
+    // world (m; x right, y up) -> canvas pixels (y down) for a view
+    function toCanvas(view, w, h, x, y) { return [w / 2 + (x - view.cx) * view.scale, h / 2 - (y - view.cy) * view.scale]; }
+    // CSV of the recorded samples: a header row, then one row per sample
+    function samplesCsv(names, time, columns) {
+      const esc = (s) => /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      const lines = [["time (s)"].concat(names).map(esc).join(",")];
+      for (let i = 0; i < time.length; i++) {
+        const row = [time[i].toFixed(6)];
+        for (const c of columns) row.push(c[i] === undefined || c[i] === null ? "" : String(c[i]));
+        lines.push(row.join(","));
+      }
+      return lines.join("\n") + "\n";
+    }
+    // --- end drive lab analysis ---
+
+
+    // --- begin plant spec (copy of components/dispatcher/web/shared/plant_spec.js: edit that, then run splice_shared.js) ---
+    // Plant specs (espp.plant/1): a simulated plant as JSON, in the forms control
+    // tools use (a transfer function, zeros / poles / gain, a state-space model, or
+    // a physical template), with the non-ideal effects around it; parsed into the
+    // state-space model and effects espp::Plant runs (components/plant). Mirrors
+    // espp::Plant::Model's builders (the same realization as scipy.signal.tf2ss),
+    // checked against the C++ by components/plant/web/test/plant_spec_test.js.
+    //
+    //   { "format": "espp.plant/1",
+    //     "name": "DC motor", "input": { "name": "voltage", "unit": "V" },
+    //     "output": { "name": "speed", "unit": "rad/s" },                    (all optional)
+    //     "model": { "type": "tf", "num": [0.01], "den": [0.005, 0.06, 0.1001] },
+    //     "effects": { "input_limits": [-12, 12], "delay": 0.01, "noise": 0.05 } }  (optional)
+    //
+    // parsePlantSpec(spec) takes the JSON text or object and returns
+    // { model: { a, b, c, d, order }, effects, name, input, output }, or throws an
+    // Error saying what is wrong.
+    const PLANT_SPEC_FORMAT = "espp.plant/1";
+    const PLANT_MAX_ORDER = 16; // espp::Plant::kMaxOrder
+    // The model types, with their fields (for an editor's templates and errors).
+    const PLANT_MODEL_TYPES = {
+      tf: ["num", "den"],
+      zpk: ["zeros", "poles", "gain"],
+      ss: ["A", "B", "C", "D"],
+      first_order: ["gain", "time_constant"],
+      second_order: ["gain", "natural_frequency", "damping_ratio"],
+      dc_motor: ["inertia", "damping", "motor_constant", "resistance", "inductance", "output"],
+      mass_spring_damper: ["mass", "damping", "stiffness"],
+    };
+    function plantError(message) { return new Error("plant spec: " + message); }
+    function plantNumber(v, what) {
+      if (typeof v !== "number" || !Number.isFinite(v)) throw plantError(what + " must be a finite number");
+      return v;
+    }
+    function plantNumbers(v, what) {
+      if (!Array.isArray(v)) throw plantError(what + " must be an array of numbers");
+      return v.map((x, i) => plantNumber(x, what + "[" + i + "]"));
+    }
+    // num(s) / den(s), highest power first -> the controllable canonical form,
+    // as espp::Plant::Model::transfer_function / scipy.signal.tf2ss
+    function plantTransferFunction(num, den) {
+      num = plantNumbers(num, "num"); den = plantNumbers(den, "den");
+      const strip = (p) => { let i = 0; while (i < p.length && p[i] === 0) i++; return p.slice(i); };
+      num = strip(num); den = strip(den);
+      if (den.length === 0) throw plantError("the denominator is zero");
+      if (num.length > den.length) throw plantError("the transfer function is improper (numerator order > denominator order)");
+      const n = den.length - 1;
+      if (n > PLANT_MAX_ORDER) throw plantError("the model order " + n + " is above " + PLANT_MAX_ORDER);
+      const lead = den[0];
+      den = den.map((v) => v / lead);
+      const b = new Array(den.length).fill(0);
+      for (let i = 0; i < num.length; i++) b[den.length - num.length + i] = num[i] / lead;
+      const a = new Array(n * n).fill(0), bv = new Array(n).fill(0), c = new Array(n).fill(0);
+      for (let j = 0; j < n; j++) {
+        a[j] = 0 - den[j + 1];
+        c[j] = b[j + 1] - b[0] * den[j + 1];
+      }
+      for (let i = 1; i < n; i++) a[i * n + (i - 1)] = 1;
+      if (n > 0) bv[0] = 1;
+      return plantCheckModel({ a, b: bv, c, d: b[0], order: n });
+    }
+    // a root: a number, or [re, im]
+    function plantRoot(r, what) {
+      if (typeof r === "number") return [plantNumber(r, what), 0];
+      if (Array.isArray(r) && r.length === 2) return [plantNumber(r[0], what + "[0]"), plantNumber(r[1], what + "[1]")];
+      throw plantError(what + " must be a number or [re, im]");
+    }
+    function plantPolyFromRoots(roots, what) {
+      // complex roots must come in conjugate pairs (as in MATLAB / python-control)
+      const used = roots.map(() => false);
+      roots.forEach(([re, im], i) => {
+        if (used[i] || im === 0) return;
+        const tol = 1e-6 * Math.max(1, Math.hypot(re, im));
+        const j = roots.findIndex(([re2, im2], k) => k > i && !used[k] && Math.hypot(re2 - re, im2 + im) <= tol);
+        if (j < 0) throw plantError("a complex " + what + " is missing its conjugate");
+        used[i] = used[j] = true;
+      });
+      let p = [[1, 0]]; // complex coefficients, highest power first
+      for (const [re, im] of roots) {
+        const next = p.map(() => [0, 0]).concat([[0, 0]]);
+        p.forEach(([pr, pi], i) => {
+          next[i][0] += pr; next[i][1] += pi;
+          next[i + 1][0] -= pr * re - pi * im; next[i + 1][1] -= pr * im + pi * re;
+        });
+        p = next;
+      }
+      return p.map(([pr]) => pr);
+    }
+    function plantZerosPolesGain(zeros, poles, gain) {
+      if (!Array.isArray(zeros)) throw plantError("zeros must be an array");
+      if (!Array.isArray(poles)) throw plantError("poles must be an array");
+      const z = zeros.map((r, i) => plantRoot(r, "zeros[" + i + "]"));
+      const p = poles.map((r, i) => plantRoot(r, "poles[" + i + "]"));
+      const k = plantNumber(gain, "gain");
+      return plantTransferFunction(plantPolyFromRoots(z, "zero").map((v) => v * k), plantPolyFromRoots(p, "pole"));
+    }
+    // a state-space matrix as rows; a flat array is a column (B) or a row (C, D)
+    function plantMatrix(m, what, flat) {
+      if (typeof m === "number") return [[plantNumber(m, what)]];
+      if (!Array.isArray(m)) throw plantError(what + " must be a matrix (an array of rows)");
+      if (m.length > 0 && m.every((x) => typeof x === "number"))
+        return flat === "column" ? m.map((x, i) => [plantNumber(x, what + "[" + i + "]")]) : [plantNumbers(m, what)];
+      return m.map((row, i) => plantNumbers(row, what + "[" + i + "]"));
+    }
+    function plantStateSpace(A, B, C, D) {
+      const a = plantMatrix(A === undefined ? [] : A, "A", "row");
+      const n = a.length;
+      if (n > PLANT_MAX_ORDER) throw plantError("the model order " + n + " is above " + PLANT_MAX_ORDER);
+      if (a.some((row) => row.length !== n)) throw plantError("A must be square");
+      const b = n ? plantMatrix(B, "B", "column") : [];
+      if (b.length !== n || b.some((row) => row.length !== 1))
+        throw plantError("B must be " + n + " x 1 (one input: SISO models only)");
+      const c = n ? plantMatrix(C, "C", "row") : [];
+      if (n && (c.length !== 1 || c[0].length !== n)) throw plantError("C must be 1 x " + n + " (one output: SISO models only)");
+      const d = plantMatrix(D === undefined ? 0 : D, "D", "row");
+      if (d.length !== 1 || d[0].length !== 1) throw plantError("D must be 1 x 1 (SISO models only)");
+      return plantCheckModel({ a: a.flat(), b: b.map((r) => r[0]), c: n ? c[0] : [], d: d[0][0], order: n });
+    }
+    function plantCheckModel(m) {
+      const all = m.a.concat(m.b, m.c, [m.d]);
+      if (!all.every(Number.isFinite)) throw plantError("the model has a non-finite coefficient");
+      return m;
+    }
+    function plantModel(spec) {
+      if (!spec || typeof spec !== "object") throw plantError("model must be an object");
+      const p = (name) => plantNumber(spec[name], name);
+      switch (spec.type) {
+        case "tf": return plantTransferFunction(spec.num, spec.den);
+        case "zpk": return plantZerosPolesGain(spec.zeros, spec.poles, spec.gain);
+        case "ss": return plantStateSpace(spec.A, spec.B, spec.C, spec.D);
+        case "first_order": return plantTransferFunction([p("gain")], [p("time_constant"), 1]);
+        case "second_order": {
+          const wn = p("natural_frequency");
+          return plantTransferFunction([p("gain") * wn * wn], [1, 2 * p("damping_ratio") * wn, wn * wn]);
+        }
+        case "dc_motor": {
+          const J = p("inertia"), b = p("damping"), K = p("motor_constant"), R = p("resistance"), L = p("inductance");
+          const out = spec.output === undefined ? "speed" : spec.output;
+          if (out !== "speed" && out !== "position") throw plantError('dc_motor output must be "speed" or "position"');
+          const den = [J * L, J * R + b * L, b * R + K * K];
+          if (out === "position") den.push(0);
+          return plantTransferFunction([K], den);
+        }
+        case "mass_spring_damper": return plantTransferFunction([1], [p("mass"), p("damping"), p("stiffness")]);
+        default:
+          throw plantError("unknown model type " + JSON.stringify(spec.type) + " (one of " + Object.keys(PLANT_MODEL_TYPES).join(", ") + ")");
+      }
+    }
+    function plantEffects(spec) {
+      const fx = { input_min: -Infinity, input_max: Infinity, input_rate_limit: 0, deadband: 0, delay: 0, noise: 0, quantization: 0, seed: 1 };
+      if (spec === undefined) return fx;
+      if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw plantError("effects must be an object");
+      const known = ["input_limits", "input_rate_limit", "deadband", "delay", "noise", "quantization", "seed"];
+      for (const key of Object.keys(spec)) if (!known.includes(key)) throw plantError("unknown effect " + JSON.stringify(key));
+      if (spec.input_limits !== undefined) {
+        const l = spec.input_limits;
+        if (!Array.isArray(l) || l.length !== 2) throw plantError("input_limits must be [min, max] (null = unlimited)");
+        fx.input_min = l[0] === null ? -Infinity : plantNumber(l[0], "input_limits[0]");
+        fx.input_max = l[1] === null ? Infinity : plantNumber(l[1], "input_limits[1]");
+        if (fx.input_min > fx.input_max) throw plantError("input_limits: min > max");
+      }
+      for (const key of ["input_rate_limit", "deadband", "delay", "noise", "quantization"]) {
+        if (spec[key] === undefined) continue;
+        if (plantNumber(spec[key], key) < 0) throw plantError(key + " must be >= 0");
+        fx[key] = spec[key];
+      }
+      if (spec.seed !== undefined) {
+        if (!Number.isInteger(spec.seed) || spec.seed < 0 || spec.seed > 0xFFFFFFFF) throw plantError("seed must be an integer 0..4294967295");
+        fx.seed = spec.seed;
+      }
+      return fx;
+    }
+    function plantSignal(v, what) {
+      if (v === undefined) return { name: "", unit: "" };
+      if (!v || typeof v !== "object") throw plantError(what + " must be an object { name, unit }");
+      return { name: typeof v.name === "string" ? v.name : "", unit: typeof v.unit === "string" ? v.unit : "" };
+    }
+    function parsePlantSpec(spec) {
+      if (typeof spec === "string") {
+        try { spec = JSON.parse(spec); } catch (e) { throw plantError("not JSON (" + e.message + ")"); }
+      }
+      if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw plantError("must be a JSON object");
+      if (spec.format !== PLANT_SPEC_FORMAT) throw plantError('format must be "' + PLANT_SPEC_FORMAT + '"');
+      if (spec.model === undefined) throw plantError("no model");
+      return {
+        model: plantModel(spec.model),
+        effects: plantEffects(spec.effects),
+        name: typeof spec.name === "string" ? spec.name : "",
+        input: plantSignal(spec.input, "input"),
+        output: plantSignal(spec.output, "output"),
+      };
+    }
+    // --- end plant spec ---
+
+
+    const els = {};
+    for (const el of document.querySelectorAll("[id]")) els[el.id] = el;
+
+    function logLine(cls, text) {
+      const line = document.createElement("div");
+      const time = document.createElement("span"); time.className = "t"; time.textContent = new Date().toLocaleTimeString() + " ";
+      const body = document.createElement("span"); body.className = cls; body.textContent = text;
+      line.appendChild(time); line.appendChild(body); els.log.appendChild(line);
+      while (els.log.childNodes.length > 400) els.log.removeChild(els.log.firstChild);
+      els.log.scrollTop = els.log.scrollHeight;
+    }
+    els.clearLogBtn.addEventListener("click", () => { els.log.textContent = ""; });
+    function setStatus(state, text) { els.status.className = "status-pill" + (state ? " " + state : ""); els.status.textContent = text; }
+    function setMsg(el, text, cls) { el.textContent = text || ""; el.className = "msg" + (cls ? " " + cls : ""); }
+    const fmtNum = (v, digits = 4) => v === null || v === undefined || !Number.isFinite(v) ? "-" : Number(v.toPrecision(digits)).toString();
+    const fmtTime = (s) => s === null || s === undefined || !Number.isFinite(s) ? "-" : s < 1 ? (s * 1000).toFixed(s < 0.01 ? 2 : 1) + " ms" : s.toFixed(3) + " s";
+
+    let moduleCtl = DEFAULT_MODULE;
+    let moduleReady = false;
+    let telemetryModule = null;   // from STATE (or discovery): where the loop's samples stream
+    let discoveryInfo = null;
+    function buildFrame(type, payload, module = moduleCtl) {
+      return encodeFrame(module, type, payload, { reply: (type & 0x80) !== 0 });
+    }
+    const parser = new StreamParser();
+    let discoveryResolve = null;
+
+    // ===================== Transports (WebUSB + Web Serial) =====================
+    let transport = null;
+    async function requestUsbDevice(anyDevice) {
+      const showAll = { filters: [{}] };
+      const vidOnly = { filters: [{ vendorId: DEFAULT_VID }] };
+      try {
+        return await navigator.usb.requestDevice(anyDevice ? showAll : vidOnly);
+      } catch (e) {
+        if (anyDevice && e && e.name === "TypeError")
+          return await navigator.usb.requestDevice(vidOnly);
+        throw e;
+      }
+    }
+    class UsbTransport {
+      constructor() { this.device=null; this.iface=null; this.epIn=null; this.epOut=null; this.readLen=USB_READ_BYTES; this.reading=false; }
+      async open(anyDevice, preset) {
+        this.device = preset || await requestUsbDevice(anyDevice);
+        await this.device.open();
+        if (this.device.configuration === null) await this.device.selectConfiguration(1);
+        const config = this.device.configuration; if (!config) throw new Error("no active USB configuration");
+        let found = null;
+        for (const itf of config.interfaces) { for (const alt of itf.alternates) {
+          if (alt.interfaceClass !== VENDOR_CLASS) continue;
+          let inEp=null, outEp=null;
+          for (const ep of alt.endpoints) { if (ep.type!=="bulk") continue; if (ep.direction==="in"&&!inEp) inEp=ep; else if (ep.direction==="out"&&!outEp) outEp=ep; }
+          if (inEp && outEp) { found = { itf: itf.interfaceNumber, alt: alt.alternateSetting, inEp, outEp }; break; }
+        } if (found) break; }
+        if (!found) throw new Error("no vendor-specific (0xFF) interface with a bulk IN+OUT endpoint pair was found");
+        await this.device.claimInterface(found.itf);
+        if (found.alt !== 0) await this.device.selectAlternateInterface(found.itf, found.alt);
+        this.iface = found.itf; this.epIn = found.inEp.endpointNumber; this.epOut = found.outEp.endpointNumber;
+        // the samples stream back to back: a read that is not a multiple of the
+        // packet size overflows ("babble") when the device sends full packets
+        const ps = found.inEp.packetSize || 64;
+        this.readLen = Math.ceil(USB_READ_BYTES / ps) * ps;
+      }
+      describe() { const d=this.device; return (d.productName||"USB device")+" ("+d.vendorId.toString(16).padStart(4,"0")+":"+d.productId.toString(16).padStart(4,"0")+") [WebUSB]"; }
+      identity() { return usbIdentity(this.device); }
+      async send(bytes) {
+        let sent = 0;
+        while (sent < bytes.length) {
+          const out = await this.device.transferOut(this.epOut, sent === 0 ? bytes : bytes.subarray(sent));
+          if (out.status === "stall") { try { await this.device.clearHalt("out", this.epOut); } catch(_){} throw new Error("OUT endpoint stalled"); }
+          if (out.status !== "ok") throw new Error("OUT transfer status: " + out.status);
+          const n = out.bytesWritten || 0; if (n === 0) throw new Error("OUT transfer made no progress"); sent += n;
+        }
+      }
+      async readLoop(onData) {
+        this.reading = true;
+        while (this.reading && this.device) {
+          let result;
+          try { result = await this.device.transferIn(this.epIn, this.readLen); } catch(e) { if (this.reading) throw e; return; }
+          if (!this.reading) return;
+          if (result.status === "stall") { try { await this.device.clearHalt("in", this.epIn); } catch(_){} continue; }
+          if (result.data && result.data.byteLength) onData(new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength));
+        }
+      }
+      async close() { this.reading = false; if (this.device) { if (this.iface !== null) { try { await this.device.releaseInterface(this.iface); } catch(_){} } try { await this.device.close(); } catch(_){} } this.device = null; }
+    }
+    class SerialTransport {
+      constructor() { this.port=null; this.reader=null; this.writer=null; this.reading=false; }
+      async open(preset) { this.port = preset || await navigator.serial.requestPort(); await this.port.open({ baudRate: 115200 }); this.writer = this.port.writable.getWriter(); }
+      describe() { const info = this.port.getInfo ? this.port.getInfo() : {}; let id = "Serial port"; if (info && info.usbVendorId != null) id = "USB serial ("+info.usbVendorId.toString(16).padStart(4,"0")+":"+(info.usbProductId||0).toString(16).padStart(4,"0")+")"; return id + " [Web Serial]"; }
+      identity() { return serialIdentity(this.port); }
+      async send(bytes) { await this.writer.write(bytes); }
+      async readLoop(onData) {
+        this.reading = true; this.reader = this.port.readable.getReader();
+        try { while (this.reading) { const { value, done } = await this.reader.read(); if (done) { if (this.reading) throw new Error("serial connection closed (EOF)"); break; } if (value && value.length) onData(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)); } }
+        finally { try { this.reader.releaseLock(); } catch(_){} this.reader = null; }
+      }
+      async close() {
+        this.reading = false;
+        if (this.reader) { try { await this.reader.cancel(); } catch(_){} try { this.reader.releaseLock(); } catch(_){} this.reader = null; }
+        if (this.writer) { try { await this.writer.close(); } catch(_){} try { this.writer.releaseLock(); } catch(_){} this.writer = null; }
+        if (this.port) { try { await this.port.close(); } catch(_){} this.port = null; }
+      }
+    }
+
+    async function tx(bytes) { if (!transport) { logLine("err", "not connected"); return; } try { await transport.send(bytes); } catch(e) { logLine("err", "send failed: " + (e && e.message ? e.message : e)); } }
+    function send(type, payload) {
+      if (!moduleReady) { logLine("warn", "Module id not resolved yet (discovery pending)."); return; }
+      if (type !== T_GET_STATE) logLine("tx", REQ_NAME[type] || ("0x" + type.toString(16)));
+      tx(buildFrame(type, payload));
+    }
+    function sendTelemetry(type, payload) {
+      if (telemetryModule === null) return;
+      tx(buildFrame(type, payload, telemetryModule));
+    }
+
+    // --- begin module discovery (copy of components/dispatcher/web/shared/module_discovery.js: edit that, then run splice_shared.js) ---
+    function parseDiscovery(payload) {
+      let i = 0;
+      const need = (n) => { if (i + n > payload.length) throw new Error("truncated discovery payload"); };
+      const u8 = () => { need(1); return payload[i++]; };
+      const u16 = () => { need(2); const v = payload[i] | (payload[i + 1] << 8); i += 2; return v; };
+      const str = () => { const n = u8(); need(n); const s = new TextDecoder().decode(payload.subarray(i, i + n)); i += n; return s; };
+      const version = u8(); u8();            // version, reserved
+      const device = str(), fw = str();
+      const count = u8();
+      const modules = [];
+      for (let m = 0; m < count; m++) {
+        const rec = { id: u8(), name: str(), app: str(), desc: str(), protocol: "", protocolVersion: 0 };
+        // Version 2 records also carry [protocol str][protocol_version u16 LE].
+        // Records carry no length, so a payload version newer than
+        // DISCOVERY_VERSION_KNOWN is parsed with the exact version-2 record
+        // layout: a future version may only append bytes AFTER the record list
+        // (reported as `trailing`, ignored), never inside a record.
+        if (version >= 2) { rec.protocol = str(); rec.protocolVersion = u16(); }
+        modules.push(rec);
+      }
+      return { version, device, fw, modules, trailing: payload.length - i };
+    }
+    // ---- module id resolution (identical in every espp console) --------------
+    // The dispatcher module byte is a routing key, not the identity of a
+    // service: a device may serve any protocol on any id. Identity is what the
+    // device advertises in its ListModules reply -- the protocol id first
+    // (e.g. "espp.ota"), then the hosted app filename, then the module name.
+    // Latest discovery payload version these helpers understand.
+    const DISCOVERY_VERSION_KNOWN = 2;
+    // info: parseDiscovery() output, or null when the device did not answer.
+    // ident: { protocol, protocolVersion, app, name, fallback, override } -- the
+    //   identity this console implements; `override` (from ?module=) wins.
+    // Returns { id, source: "override"|"protocol"|"app"|"name"|"default",
+    //           protocolVersion (advertised by the chosen module, else null),
+    //           warnings: [strings], notes: [informational strings] }.
+    function resolveModuleId(info, ident) {
+      const norm = (s) => String(s == null ? "" : s).trim().toLowerCase();
+      const base = (s) => { const n = norm(s).split("?")[0].split("#")[0]; return n.slice(n.lastIndexOf("/") + 1); };
+      const list = (info && Array.isArray(info.modules)) ? info.modules : null;
+      const label = (m) => (m.name || m.protocol || "?") + " (#" + m.id + ")";
+      const want = String(ident.protocol || "");
+      const warnings = [], notes = [];
+      if (info && info.version > DISCOVERY_VERSION_KNOWN)
+        warnings.push("discovery payload v" + info.version + " is newer than this console understands (v" + DISCOVERY_VERSION_KNOWN + "); parsed with the v" + DISCOVERY_VERSION_KNOWN + " record layout");
+      if (info && info.trailing > 0)
+        notes.push("ignoring " + info.trailing + " trailing byte(s) after the module list (discovery v" + info.version + ")");
+      // Finish with the chosen module (m may be null when unknown), checking
+      // that it speaks the protocol we implement, at a version we support.
+      const done = (m, source) => {
+        const v = (m && Number.isInteger(m.protocolVersion)) ? m.protocolVersion : null;
+        if (m && want && m.protocol && m.protocol !== want)
+          warnings.push("module #" + m.id + " advertises protocol " + m.protocol + ", not " + want);
+        else if (v && Number.isInteger(ident.protocolVersion) && v !== ident.protocolVersion)
+          warnings.push("device speaks " + (m.protocol || want) + " v" + v + ", this console supports v" + ident.protocolVersion);
+        return { id: m ? m.id : ident.fallback, source, protocolVersion: v, warnings, notes };
+      };
+      const ov = ident.override;
+      if (Number.isInteger(ov) && ov >= 0 && ov <= 0xEF) { // 0xF0..0xFF: reserved (dispatcher / meta)
+        const m = list ? list.find((x) => x.id === ov) : null;
+        if (list && !m) warnings.push("module #" + ov + " was requested but the device does not advertise it");
+        const r = done(m, "override"); r.id = ov; return r;
+      }
+      if (list) {
+        const byProto = want ? list.filter((m) => m.protocol === want) : [];
+        if (byProto.length > 1)
+          warnings.push("several modules speak " + want + " (" + byProto.map(label).join(", ") + "); using the first -- add ?module=N to the URL to pick another");
+        if (byProto.length) return done(byProto[0], "protocol");
+        const wantApp = base(ident.app), wantName = norm(ident.name);
+        const byApp = wantApp ? list.find((m) => base(m.app) === wantApp) : null;
+        if (byApp) return done(byApp, "app");
+        const byName = wantName ? list.find((m) => norm(m.name) === wantName) : null;
+        if (byName) return done(byName, "name");
+        warnings.push("the device does not advertise " + (want || ident.name || ident.app) + " (advertised: " + (list.map(label).join(", ") || "none") + "); using the default module #" + ident.fallback);
+      }
+      return { id: ident.fallback, source: "default", protocolVersion: null, warnings, notes };
+    }
+    // The ?module=N query parameter (decimal or 0x..) overrides discovery; the
+    // Device Hub links each console this way. Null when absent or invalid.
+    function moduleOverrideFromQuery(search) {
+      const raw = new URLSearchParams(search || "").get("module");
+      if (raw == null || raw.trim() === "") return null;
+      // the WHOLE token must be a decimal or 0x-hex integer (parseInt would
+      // accept "9oops" as 9); anything else is invalid and ignored
+      const m = /^(?:0x([0-9a-f]+)|([0-9]+))$/i.exec(raw.trim());
+      if (!m) return null;
+      const n = m[1] !== undefined ? Number.parseInt(m[1], 16) : Number.parseInt(m[2], 10);
+      return (Number.isInteger(n) && n >= 0 && n <= 0xEF) ? n : null; // 0xF0..0xFF are reserved
+    }
+    // One log line saying how a module id was chosen.
+    function describeModuleChoice(label, r, ident, info) {
+      const how = r.source === "override" ? "from ?module=" :
+                  r.source === "protocol" ? "advertises " + ident.protocol + (r.protocolVersion ? " v" + r.protocolVersion : "") :
+                  r.source === "app" ? "advertised as app " + ident.app :
+                  r.source === "name" ? "advertised as \"" + ident.name + "\"" :
+                  info ? "default" : "default; the device did not answer discovery";
+      return label + " module: #" + r.id + " (" + how + ")";
+    }
+    // --- end module discovery ---
+
+    // --- begin connection helpers (copy of components/dispatcher/web/shared/connection_helpers.js: edit that, then run splice_shared.js) ---
+    // Links may carry, besides ?module=, parameters that make a page connect on
+    // load WITHOUT the browser chooser to a device this origin was already
+    // granted (the Device Hub links its apps this way after releasing the
+    // device):  ?autoconnect=1&transport=usb|serial&vid=0x1209&pid=0x0d32&serial=ABC
+    // vid / pid are hex (0x..) or decimal; `serial` is the USB serial number
+    // (WebUSB only: Web Serial exposes vid / pid alone).
+    function parseConnectParams(search) {
+      const q = new URLSearchParams(search || "");
+      const num = (key) => {
+        const raw = q.get(key);
+        if (raw === null) return null;
+        const s = raw.trim();
+        if (!/^(0x[0-9a-f]+|[0-9]+)$/i.test(s)) return null;
+        const v = Number(s);
+        return Number.isInteger(v) && v >= 0 && v <= 0xFFFF ? v : null;
+      };
+      const transport = (q.get("transport") || "").trim().toLowerCase();
+      const flag = (q.get("autoconnect") || "").trim().toLowerCase();
+      return {
+        autoconnect: flag === "1" || flag === "true" || flag === "yes",
+        transport: transport === "usb" || transport === "serial" ? transport : null,
+        vid: num("vid"),
+        pid: num("pid"),
+        serial: (q.get("serial") || "").trim() || null,
+      };
+    }
+    // The identity of an open connection: enough to find the same device again
+    // (after a reboot it re-enumerates as a NEW USBDevice / SerialPort object
+    // with the same ids) and to build hand-off links.
+    function usbIdentity(device) {
+      return { transport: "usb", vid: device.vendorId, pid: device.productId, serial: device.serialNumber || null };
+    }
+    function serialIdentity(port) {
+      const info = port && typeof port.getInfo === "function" ? (port.getInfo() || {}) : {};
+      return { transport: "serial", vid: info.usbVendorId != null ? info.usbVendorId : null,
+               pid: info.usbProductId != null ? info.usbProductId : null, serial: null };
+    }
+    // Is `got` (the identity of a device that just appeared) the device `want`
+    // names? vid + pid must match; the serial number only when both sides
+    // report one (a serial-port arrival never has one). An arrival with no
+    // usable ids is never a match.
+    function identityMatches(want, got) {
+      if (!want || !got || got.vid == null || got.pid == null) return false;
+      if (want.vid != null && want.vid !== got.vid) return false;
+      if (want.pid != null && want.pid !== got.pid) return false;
+      if (want.serial && got.serial && want.serial !== got.serial) return false;
+      return true;
+    }
+    function describeIdentity(identity) {
+      if (!identity) return "device";
+      const hex = (v) => v == null ? "?" : "0x" + v.toString(16).padStart(4, "0");
+      return (identity.transport === "serial" ? "serial port" : "USB device") + " " + hex(identity.vid) + ":" + hex(identity.pid) +
+             (identity.serial ? " sn " + identity.serial : "");
+    }
+    // Pick, among the devices this origin may already use (navigator.usb
+    // .getDevices() / navigator.serial.getPorts()), the one `want` names: vid
+    // and pid must match when given; a serial number must match when both sides
+    // report one (a device that reports none is accepted only when it is the
+    // sole candidate). Several candidates without a serial -> the first. With no
+    // ids at all only a lone permitted device is accepted.
+    function pickUsbDevice(devices, want) {
+      const list = Array.isArray(devices) ? devices.filter(Boolean) : [];
+      if (!want || (want.vid == null && want.pid == null && !want.serial)) return list.length === 1 ? list[0] : null;
+      const byIds = list.filter(d => (want.vid == null || d.vendorId === want.vid) && (want.pid == null || d.productId === want.pid));
+      if (want.serial) {
+        const exact = byIds.find(d => d.serialNumber === want.serial);
+        if (exact) return exact;
+        const unnamed = byIds.filter(d => !d.serialNumber);
+        return unnamed.length === 1 ? unnamed[0] : null;
+      }
+      return byIds.length ? byIds[0] : null;
+    }
+    function pickSerialPort(ports, want) {
+      const list = Array.isArray(ports) ? ports.filter(Boolean) : [];
+      if (!want || (want.vid == null && want.pid == null)) return list.length === 1 ? list[0] : null;
+      const byIds = list.filter(p => { const id = serialIdentity(p); return (want.vid == null || id.vid === want.vid) && (want.pid == null || id.pid === want.pid); });
+      return byIds.length ? byIds[0] : null;
+    }
+    async function findPermittedUsbDevice(want) {
+      if (typeof navigator === "undefined" || !navigator.usb || typeof navigator.usb.getDevices !== "function") return null;
+      try { return pickUsbDevice(await navigator.usb.getDevices(), want); } catch (_) { return null; }
+    }
+    async function findPermittedSerialPort(want) {
+      if (typeof navigator === "undefined" || !navigator.serial || typeof navigator.serial.getPorts !== "function") return null;
+      try { return pickSerialPort(await navigator.serial.getPorts(), want); } catch (_) { return null; }
+    }
+    // "Auto-reconnect" checkbox preference, shared by every app on this origin
+    // (localStorage; default on; access may throw in private windows).
+    const AUTO_RECONNECT_KEY = "espp.autoReconnect";
+    function loadAutoReconnect() {
+      try { const v = localStorage.getItem(AUTO_RECONNECT_KEY); return v === null ? true : v === "1"; } catch (_) { return true; }
+    }
+    function saveAutoReconnect(on) { try { localStorage.setItem(AUTO_RECONNECT_KEY, on ? "1" : "0"); } catch (_) {} }
+    // One open at a time per page. Every connect entry point — the Connect
+    // button(s), the ?autoconnect path and the reconnect supervisor — runs
+    // through gate.run(fn); while an open is in progress a second entry is
+    // refused (resolves false) instead of racing the first: the later
+    // completion would otherwise overwrite a live transport without closing it
+    // or orphan a claimed USB device. The supervisor consults isBusy() and
+    // waits rather than counting a refused entry as a failed attempt.
+    // opts.connected() is the page's "already holds a device" predicate: the
+    // gate serializes opens but does not know about an adopted connection, so
+    // run() also refuses (opens nothing) while the page is connected — a
+    // reconnect callback whose permitted-device lookup outlived a manual
+    // connect must not open the same device a second time.
+    function createOpenGate(opts) {
+      const connected = opts && typeof opts.connected === "function" ? opts.connected : () => false;
+      const gate = { busy: false };
+      gate.isBusy = () => gate.busy;
+      gate.isConnected = () => !!connected();
+      gate.run = async (fn) => {
+        if (gate.busy || connected()) return false;
+        gate.busy = true;
+        try { return await fn(); } finally { gate.busy = false; }
+      };
+      return gate;
+    }
+    // Reconnect supervisor. After an UNEXPECTED link loss (unplug, reboot) it
+    // retries opts.reconnect(identity, attempt) -> bool on a bounded back-off
+    // until an attempt succeeds, the attempts run out, or stop() is called; a
+    // platform `connect` event (onDeviceAppeared) retries at once. opts.enabled()
+    // (the checkbox) is consulted on every attempt. expectReboot() marks a
+    // reboot the page itself requested (longer window, friendlier log);
+    // suppress() cancels reconnecting until the next successful connect (a
+    // bootloader reboot: the device comes back as a DIFFERENT USB device that
+    // this page cannot drive). opts.log(cls, text) receives progress lines.
+    // Attempts never overlap: one opts.reconnect() call is in flight at a time
+    // (two concurrent opens of the same device would race each other); an
+    // arrival event during an attempt is remembered and retried right after
+    // the current attempt settles. A loss that happens while an older attempt
+    // is still in flight (the device dropped again during the post-open
+    // discovery probe) starts a new generation; when the stale attempt settles
+    // it hands over by scheduling the current generation's pending retry.
+    // opts.gate (createOpenGate) is shared with the page's manual / auto-connect
+    // paths: while one of those holds it the supervisor polls instead of opening.
+    // Cancellation: stop() (the checkbox unticked, a manual disconnect) and a
+    // newer loss cancel the attempt in flight. opts.reconnect(identity, n,
+    // token) may consult token.cancelled(); when a cancelled attempt settles
+    // the supervisor ignores the page's connected() call made while it was
+    // open and runs opts.discard() (the page's close path), so an open that
+    // finished after the user said "stop" is closed instead of adopted.
+    function createReconnectSupervisor(opts) {
+      const delays = opts.delaysMs || [500, 1000, 1500, 2000, 3000, 4000, 5000, 5000, 5000, 5000];
+      const rebootDelays = opts.rebootDelaysMs || delays.concat([5000, 5000, 5000, 5000, 5000, 5000]);
+      const log = typeof opts.log === "function" ? opts.log : () => {};
+      // generations <= cancelBefore are cancelled; inFlightGen is the generation of the attempt in flight
+      const sup = { active: false, identity: null, attempt: 0, expected: false, suppressed: false, timer: null, generation: 0, inFlight: false, retryAfter: false, cancelBefore: 0, inFlightGen: 0 };
+      const cancelled = (gen) => gen <= sup.cancelBefore;
+      const cancelCurrent = () => { sup.cancelBefore = sup.generation; };
+      const clearTimer = () => { if (sup.timer) { clearTimeout(sup.timer); sup.timer = null; } };
+      const schedule = (gen, ms) => { clearTimer(); sup.timer = setTimeout(() => { sup.timer = null; attempt(gen); }, ms); };
+      async function attempt(gen) {
+        if (gen !== sup.generation || !sup.active) return;
+        if (sup.inFlight) { sup.retryAfter = true; return; } // serialized: retry once the current attempt settles
+        if (opts.gate && opts.gate.isBusy()) { schedule(gen, 250); return; } // a manual / auto-connect open is in progress: wait, not an attempt
+        if (!opts.enabled()) { sup.stop("auto-reconnect is off"); return; }
+        const plan = sup.expected ? rebootDelays : delays;
+        sup.attempt++;
+        let ok = false;
+        sup.inFlight = true; sup.inFlightGen = gen; sup.retryAfter = false;
+        const token = { cancelled: () => cancelled(gen) };
+        try { ok = await opts.reconnect(sup.identity, sup.attempt, token); }
+        catch (e) { if (!cancelled(gen)) log("warn", "reconnect attempt " + sup.attempt + " failed: " + (e && e.message ? e.message : e)); }
+        finally { sup.inFlight = false; }
+        if (cancelled(gen) && ok) {
+          // stop() / a newer loss happened while the open was pending and the
+          // open succeeded anyway: it must not stay adopted (the page's
+          // connected() was ignored). An attempt that opened nothing (lookup
+          // failed, returned false) has nothing to discard; running the page's
+          // disconnect then would drop a manual connection made meanwhile.
+          if (typeof opts.discard === "function") { try { await opts.discard(); } catch (_) {} }
+        }
+        if (gen !== sup.generation) {
+          // stale: a newer loss owns the supervisor now. Its timer may already
+          // have fired into our in-flight attempt (retryAfter) and left no timer
+          // behind, so re-arm it here or auto-reconnect would stall for good.
+          const pending = sup.retryAfter; sup.retryAfter = false;
+          if (sup.active && !sup.timer && pending) schedule(sup.generation, 100);
+          return;
+        }
+        if (!sup.active) { sup.retryAfter = false; return; }
+        if (ok) { sup.active = false; sup.expected = false; sup.retryAfter = false; clearTimer(); return; }
+        if (sup.attempt >= plan.length) { sup.stop("gave up reconnecting after " + sup.attempt + " attempts; use Connect"); return; }
+        if (sup.retryAfter) { sup.retryAfter = false; schedule(gen, 100); return; } // the device showed up meanwhile
+        schedule(gen, plan[sup.attempt]);
+      }
+      // the page lost its connection without asking for it
+      sup.onLinkLost = (identity) => {
+        clearTimer();
+        cancelCurrent();
+        sup.generation++;
+        if (sup.suppressed) { sup.suppressed = false; sup.active = false; log("sys", "Not reconnecting: the device was asked to reboot into its bootloader (it enumerates as a different USB device; use Connect once it is back in the application)."); return; }
+        if (!opts.enabled() || !identity) { sup.active = false; return; }
+        sup.active = true; sup.identity = identity; sup.attempt = 0;
+        const plan = sup.expected ? rebootDelays : delays;
+        log("sys", (sup.expected ? "Device is rebooting — reconnecting to " : "Link lost — trying to reconnect to ") + describeIdentity(identity) + " (auto-reconnect; uncheck to stop)…");
+        schedule(sup.generation, plan[0]);
+      };
+      // a permitted device re-appeared (navigator.usb / navigator.serial
+      // "connect"): only the device being recovered wakes the supervisor — an
+      // unrelated arrival would otherwise burn one of the bounded retries
+      sup.onDeviceAppeared = (identity) => {
+        if (!sup.active || !identityMatches(sup.identity, identity)) return;
+        if (sup.inFlight) sup.retryAfter = true; else schedule(sup.generation, 100);
+      };
+      sup.expectReboot = () => { sup.expected = true; sup.suppressed = false; };
+      sup.suppress = () => { sup.suppressed = true; sup.expected = false; };
+      // a connection was established (manually or by a successful attempt)
+      sup.connected = () => {
+        if (sup.inFlight && cancelled(sup.inFlightGen)) return; // a cancelled attempt's open: it is about to be discarded
+        clearTimer(); sup.generation++; sup.active = false; sup.expected = false; sup.suppressed = false; sup.attempt = 0; sup.retryAfter = false; };
+      sup.stop = (reason) => { clearTimer(); cancelCurrent(); sup.generation++; const was = sup.active; sup.active = false; sup.expected = false; sup.retryAfter = false; if (was && reason) log("sys", "Auto-reconnect stopped: " + reason + "."); };
+      sup.isActive = () => sup.active;
+      return sup;
+    }
+    // Forward the platform "a permitted device was (re)attached" events to the
+    // supervisor, with the arriving device's identity, so a reboot is caught
+    // the moment the device enumerates (and other devices are ignored).
+    function watchDeviceArrivals(sup) {
+      if (typeof navigator === "undefined") return;
+      if (navigator.usb && typeof navigator.usb.addEventListener === "function")
+        navigator.usb.addEventListener("connect", (ev) => sup.onDeviceAppeared(ev && ev.device ? usbIdentity(ev.device) : null));
+      if (navigator.serial && typeof navigator.serial.addEventListener === "function")
+        navigator.serial.addEventListener("connect", (ev) => { const port = ev && (ev.port || ev.target); sup.onDeviceAppeared(port ? serialIdentity(port) : null); });
+    }
+    // App -> hub notice that an app released its device (manual disconnect or
+    // page closed), so a hub that handed the device off can offer to reconnect.
+    // Same-origin pages only (BroadcastChannel); best effort everywhere.
+    function openDeviceChannel() {
+      let channel = null;
+      try { channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("espp-device") : null; } catch (_) { return null; }
+      // Close the channel when the page goes away (no late deliveries to a page
+      // that is unloading, no leaked channel across rapid reloads). The listener
+      // is registered on a later task so it runs AFTER the page's own pagehide
+      // handler, which still needs the channel to post its released notice.
+      if (channel && typeof window !== "undefined" && typeof window.addEventListener === "function")
+        setTimeout(() => window.addEventListener("pagehide", () => { try { channel.close(); } catch (_) {} }, { once: true }), 0);
+      return channel;
+    }
+    function postReleased(channel, identity) {
+      if (!channel || !identity) return;
+      try { channel.postMessage({ type: "released", identity: identity, page: (typeof location !== "undefined" ? location.pathname : "").split("/").pop() }); } catch (_) {}
+    }
+    // --- end connection helpers ---
+    // --- begin virtual device (copy of components/dispatcher/web/shared/virtual_device.js: edit that, then run splice_shared.js) ---
+    // A virtual device: the device-side C++ of an espp example compiled to
+    // WebAssembly (e.g. the CAN bridge with its simulated DS402 node,
+    // components/canopen/can_bridge_example/virtual), behind the same transport
+    // interface as the pages' UsbTransport / SerialTransport -- open(), send(bytes),
+    // readLoop(onData), close(), describe(), identity() -- so a page talks to it
+    // exactly as to hardware, byte stream and all.
+    //
+    // The module is an optional script next to the page (built by the example's
+    // build_wasm.sh; the docs build publishes it with the apps): a page offers the
+    // virtual device only if loadVirtualDevice() found it. Time runs on a timer:
+    // every `tickMs` the device advances by the real time elapsed, at most
+    // VIRTUAL_MAX_TICK_MS per step: a backgrounded tab's pause is skipped, not
+    // replayed.
+    //
+    // spec: { script: "virtual_can_bridge.js", factory: "VirtualCanBridgeModule",
+    //         prefix: "vcb", name: "Virtual CAN bridge", args: [1], tickMs: 10 }
+    // The module exports <prefix>_create(...args), _destroy, _alloc, _free, _feed,
+    // _tick, _output, _output_size (and may export more, e.g. vcb_set_node_connected,
+    // reached through call()).
+    const VIRTUAL_MAX_TICK_MS = 250;
+    function loadVirtualDevice(spec) {
+      if (typeof globalThis !== "undefined" && typeof globalThis[spec.factory] === "function")
+        return Promise.resolve(true);
+      if (typeof document === "undefined") return Promise.resolve(false);
+      return new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = spec.script;
+        s.onload = () => resolve(typeof globalThis[spec.factory] === "function");
+        s.onerror = () => { s.remove(); resolve(false); };
+        document.head.appendChild(s);
+      });
+    }
+    class VirtualDeviceTransport {
+      constructor(spec) {
+        this.spec = spec; this.M = null; this.handle = 0; this.onData = null;
+        this.timer = null; this.last = 0; this.closed = null; this.finish = null;
+      }
+      fn(name) { return this.M["_" + this.spec.prefix + "_" + name]; }
+      async open() {
+        const factory = globalThis[this.spec.factory];
+        if (typeof factory !== "function") throw new Error(this.spec.name + " is not available (" + this.spec.script + " not loaded)");
+        this.M = await factory();
+        this.handle = this.fn("create")(...(this.spec.args || []));
+        if (!this.handle) throw new Error(this.spec.name + ": create failed");
+        this.closed = new Promise((resolve) => { this.finish = resolve; });
+        const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+        this.last = now();
+        this.timer = setInterval(() => {
+          if (!this.handle) return;
+          // the clock follows real time; one step is capped, so after a pause (a
+          // suspended tab) the device moves on without replaying the gap
+          const elapsed = Math.floor(now() - this.last);
+          if (elapsed <= 0) return;
+          this.last += elapsed;
+          this.fn("tick")(this.handle, Math.min(VIRTUAL_MAX_TICK_MS, elapsed));
+          this.deliver();
+        }, this.spec.tickMs || 10);
+      }
+      describe() { return this.spec.name + " [virtual device, WebAssembly]"; }
+      identity() { return null; } // nothing to find again after a reboot, nothing to hand off
+      // Call another export on the device, e.g. call("set_node_connected", 0).
+      call(name, ...args) { return this.handle ? this.fn(name)(this.handle, ...args) : undefined; }
+      async send(bytes) {
+        if (!this.handle) throw new Error("virtual device closed");
+        const p = this.fn("alloc")(bytes.length);
+        this.M.HEAPU8.set(bytes, p);
+        this.fn("feed")(this.handle, p, bytes.length);
+        this.fn("free")(p);
+        // answers arrive asynchronously, like from hardware
+        setTimeout(() => this.deliver(), 0);
+      }
+      deliver() {
+        if (!this.handle || !this.onData) return; // kept queued until readLoop() attaches
+        const p = this.fn("output")(this.handle);
+        const n = this.fn("output_size")(this.handle);
+        if (n > 0) this.onData(this.M.HEAPU8.slice(p, p + n));
+      }
+      async readLoop(onData) { this.onData = onData; return this.closed; }
+      async close() {
+        if (this.timer) { clearInterval(this.timer); this.timer = null; }
+        if (this.handle) { this.fn("destroy")(this.handle); this.handle = 0; }
+        this.onData = null;
+        if (this.finish) { this.finish(); this.finish = null; }
+      }
+    }
+    // --- end virtual device ---
+    // --- begin app navigation (copy of components/dispatcher/web/shared/app_navigation.js: edit that, then run splice_shared.js) ---
+    // Links back to the Device Hub (primary) and the apps page. The static hrefs
+    // in the HTML are the hosted copies (always valid, also when this script
+    // never runs — a file:// page whose ES-module import is blocked). In the
+    // hosted apps directory (…/apps/ on the documentation site, or a local
+    // server in docs/apps) hub and apps page are siblings of every app, so the
+    // links are rewritten to the sibling files there; anywhere else — file://,
+    // a source tree served from http://localhost (where the haptics console is
+    // example/webapp/index.html itself) — they stay on the hosted copies.
+    const ESPP_APPS_BASE = "https://esp-cpp.github.io/espp/apps/";
+    function inHostedAppsDir(loc) {
+      if (!loc || !/^https?:$/.test(loc.protocol)) return false;
+      const dir = String(loc.pathname || "").replace(/[^/]*$/, "");
+      return /\/apps\/$/.test(dir);
+    }
+    function navHref(file) {
+      return inHostedAppsDir(typeof location !== "undefined" ? location : null) ? file : ESPP_APPS_BASE + file;
+    }
+    // Wire the #navHub / #navApps hrefs (every app). Returns the hub link.
+    function installAppNav() {
+      const hub = typeof document !== "undefined" ? document.getElementById("navHub") : null;
+      const apps = typeof document !== "undefined" ? document.getElementById("navApps") : null;
+      if (apps) apps.href = navHref("index.html");
+      if (hub) hub.href = navHref("dispatcher_hub.html");
+      return hub;
+    }
+    // --- end app navigation ---
+    // --- begin app hand-back (copy of components/dispatcher/web/shared/app_hand_back.js: edit that, then run splice_shared.js) ---
+    // The auto-connect query (no module) a hand-back carries so the hub opens the
+    // device the app just released, without a chooser.
+    function hubConnectQuery(identity) {
+      const q = new URLSearchParams();
+      if (!identity || (identity.transport !== "usb" && identity.transport !== "serial")) return "";
+      q.set("autoconnect", "1");
+      q.set("transport", identity.transport);
+      if (identity.vid != null) q.set("vid", "0x" + identity.vid.toString(16).padStart(4, "0"));
+      if (identity.pid != null) q.set("pid", "0x" + identity.pid.toString(16).padStart(4, "0"));
+      if (identity.serial) q.set("serial", identity.serial);
+      return q.toString();
+    }
+    // A plain left click on "Device Hub" while connected hands the device back.
+    // handover.connected() says whether the page holds a device;
+    // handover.handBack() closes it the way a manual Disconnect does (stop the
+    // supervisor, close, then post the released notice) and resolves the
+    // device's identity; the tab then navigates to the hub with the auto-connect
+    // query. The href stays the plain hub URL, so middle-click / open-in-new-tab
+    // / modified clicks keep working and never close anything. One hand-back at
+    // a time: a second click while the first is closing is swallowed (the guard
+    // is never cleared on success — the page navigates away — and cleared on
+    // failure). The chooser-less pick-up on the hub needs the same origin (the
+    // device grant is per origin); a console on another origin still lands on
+    // the hub with the identity in the URL, and the hub offers Connect.
+    function installAppHandBack(handover) {
+      const hub = typeof document !== "undefined" ? document.getElementById("navHub") : null;
+      if (!hub) return;
+      let handingBack = false;
+      hub.addEventListener("click", (ev) => {
+        if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+        if (handingBack) { ev.preventDefault(); return; }
+        if (!handover.connected()) return;
+        ev.preventDefault();
+        handingBack = true;
+        const target = hub.href;
+        Promise.resolve().then(() => handover.handBack()).then(
+          (identity) => { const q = hubConnectQuery(identity); location.assign(target + (q ? "?" + q : "")); },
+          () => { handingBack = false; location.assign(target); });
+      });
+    }
+    // --- end app hand-back ---
+
+    function adoptModule(info) {
+      MODULE_IDENT.override = moduleOverrideFromQuery(location.search);
+      const r = resolveModuleId(info, MODULE_IDENT);
+      moduleCtl = r.id;
+      moduleReady = true;
+      discoveryInfo = info;
+      logLine("sys", describeModuleChoice("Drive Lab", r, MODULE_IDENT, info));
+      for (const w of r.warnings) logLine("warn", w + ".");
+      for (const n of r.notes) logLine("sys", n + ".");
+    }
+    async function checkModulePresent() {
+      const t = transport;
+      if (!t) return;
+      const payload = await new Promise((resolve) => {
+        let timer = null;
+        const settle = (p) => { clearTimeout(timer); if (discoveryResolve === settle) discoveryResolve = null; resolve(p); };
+        timer = setTimeout(() => settle(null), DISCOVERY_TIMEOUT_MS);
+        discoveryResolve = settle;
+        t.send(buildFrame(T_LIST_MODULES, null, MODULE_DISCOVERY)).catch(() => settle(null));
+      });
+      if (t !== transport) return;
+      let info = null;
+      if (payload) { try { info = parseDiscovery(payload); } catch (_) { info = null; } }
+      adoptModule(info);
+    }
+    // the telemetry module: STATE says where the base streams; without it, the
+    // first module advertising espp.telemetry
+    function telemetryFromDiscovery() {
+      const list = discoveryInfo && Array.isArray(discoveryInfo.modules) ? discoveryInfo.modules : [];
+      const m = list.find((x) => x.protocol === TELEMETRY_PROTOCOL && (!x.protocolVersion || x.protocolVersion === TELEMETRY_PROTOCOL_VERSION));
+      return m ? m.id : null;
+    }
+
+    // ===================== Base state =====================
+    let state = null;        // last STATE (decodeState)
+    const clone = (o) => JSON.parse(JSON.stringify(o));
+    const signalLabel = (sig) => !sig ? "" : (sig.name || "") + (sig.unit ? " (" + sig.unit + ")" : "");
+    function wheelOutput() { return (state && state.wheel_output) || { name: "wheel speed", unit: "rad/s" }; }
+    function wheelInput() { return (state && state.wheel_input) || { name: "voltage", unit: "V" }; }
+
+    function applyState(s) {
+      const prev = state;
+      state = s;
+      if (!prev) logLine("sys", "Base: " + (s.simulated ? "simulated wheels (motor order " + s.wheel_plant.b.length + ")" : "real wheels") + ", " +
+                                  CONTROLLER_NAME[s.wheel_controller.type] + " wheel loops at " + fmtTime(s.period) +
+                                  ", planner every " + fmtTime(s.planner.planning_period) + (s.running ? ", running" : ", paused") + ".");
+      const tm = s.telemetry_module !== NO_TELEMETRY ? s.telemetry_module : telemetryFromDiscovery();
+      if (tm !== telemetryModule) {
+        telemetryModule = tm;
+        if (tm === null) logLine("warn", "The base has no telemetry module: no samples to plot.");
+        else { logLine("sys", "Signals on telemetry module #" + tm + "."); schema = null; sendTelemetry(TM_GET_SCHEMA, null); }
+      }
+      els.runBadge.textContent = s.running ? "running" : "paused";
+      els.runBadge.className = "badge " + (s.running ? "ok" : "warn");
+      els.wheelKind.textContent = s.simulated ? "simulated (motor order " + s.wheel_plant.b.length + ")" : "real";
+      els.periodText.textContent = fmtTime(s.period) + " (" + fmtNum(1 / s.period, 4) + " Hz)";
+      els.planText.textContent = "every " + fmtTime(s.planner.planning_period);
+      if (!rec.t.length) els.timeText.textContent = s.time.toFixed(2) + " s";
+      els.runBtn.disabled = s.running; els.pauseBtn.disabled = !s.running; els.resetBtn.disabled = false;
+      els.stopBtn.disabled = false;
+      els.pad.classList.remove("off");
+      // keep unsent edits
+      if (!plDirty || !plEdit) { plEdit = clone(s.planner); renderPlanner(); }
+      if (!ctlDirty || !ctlEdit) { ctlEdit = clone(s.wheel_controller); renderController(); }
+      if (!geoDirty) renderGeometry(s);
+      // disturbance + motor (simulated only)
+      for (const id of ["distLeft", "distRight", "distApplyBtn", "distPulseBtn", "distClearBtn"]) els[id].disabled = !s.simulated;
+      if (!prev) { els.distLeft.value = String(s.disturbance_left); els.distRight.value = String(s.disturbance_right); }
+      const unit = wheelInput().unit ? " " + wheelInput().unit : "";
+      els.distNow.textContent = s.simulated ? "now: left " + fmtNum(s.disturbance_left) + unit + ", right " + fmtNum(s.disturbance_right) + unit
+                                            : "real wheels: no simulated disturbance";
+      els.distLeftLabel.textContent = "left" + unit.replace(/^ (.+)$/, " ($1)");
+      els.distRightLabel.textContent = "right" + unit.replace(/^ (.+)$/, " ($1)");
+      els.plantHw.hidden = s.simulated; els.plantEditor.hidden = !s.simulated;
+      els.plantOrder.hidden = !s.simulated; els.plantOrder.textContent = "order " + s.wheel_plant.b.length;
+      if (s.simulated && !els.plantSpec.value.trim()) {
+        els.plantSpec.value = JSON.stringify(plantToSpec(s.wheel_plant, "", s.wheel_input, s.wheel_output), null, 2);
+        validatePlantSpec();
+      }
+      updatePlantApply(); updatePlButtons(); updateCtlButtons(); updateGeoButtons();
+      els.titleWheels.textContent = "Wheel speeds: " + (signalLabel(wheelOutput()) || "wheel speed");
+      els.titleOutputs.textContent = "Wheel motor inputs: " + (signalLabel(wheelInput()) || "input");
+      // the pose, until samples stream (e.g. paused)
+      if (!rec.t.length) { setPose(s.x, s.y, s.heading, 0, 0); }
+    }
+
+    // ---- planner editor ----
+    let plEdit = null, plDirty = false, pendingPl = false;
+    const plInputs = () => [...document.querySelectorAll("[data-pl]")];
+    function getPath(obj, path) { const [a, b] = path.split("."); return b === undefined ? obj[a] : obj[a][b]; }
+    function setPath(obj, path, v) { const [a, b] = path.split("."); if (b === undefined) obj[a] = v; else obj[a][b] = v; }
+    function renderPlanner() {
+      if (!plEdit) return;
+      for (const input of plInputs()) {
+        if (document.activeElement === input && plDirty) continue;
+        input.value = String(Number(getPath(plEdit, input.dataset.pl).toPrecision(7)));
+        input.classList.remove("invalid");
+      }
+      if (!(document.activeElement === els.plPeriod && plDirty)) els.plPeriod.value = String(Number((plEdit.planning_period * 1000).toPrecision(6)));
+      els.plEnvelope.checked = plEdit.enforce_motion_envelope;
+      updatePlButtons();
+    }
+    function readPlannerInputs() {
+      const num = (input) => { const v = input.value.trim() === "" ? NaN : Number(input.value); input.classList.toggle("invalid", !Number.isFinite(v) || v < 0); return v; };
+      for (const input of plInputs()) setPath(plEdit, input.dataset.pl, num(input));
+      plEdit.planning_period = num(els.plPeriod) / 1000;
+      plEdit.enforce_motion_envelope = els.plEnvelope.checked;
+    }
+    function updatePlButtons() {
+      const connected = !!(transport && state);
+      els.plApplyBtn.disabled = !connected || !plDirty;
+      els.plRevertBtn.disabled = !connected || !plDirty;
+    }
+    function applyPlanner() {
+      if (!plEdit || !state) return;
+      readPlannerInputs();
+      const problem = plannerProblem(plEdit, state.period);
+      if (problem) { setMsg(els.plMsg, problem + ".", "err"); return; }
+      setMsg(els.plMsg, "Applying…");
+      pendingPl = true;
+      send(T_SET_PLANNER, encodeRequest(T_SET_PLANNER, plEdit));
+    }
+    function onPlannerEdit(commit) {
+      if (!plEdit) return;
+      readPlannerInputs();
+      plDirty = true;
+      const problem = plannerProblem(plEdit, state ? state.period : 0);
+      setMsg(els.plMsg, problem ? problem + "." : "", problem ? "err" : "");
+      updatePlButtons();
+      if (commit && els.plAuto.checked && !problem) applyPlanner();
+    }
+    for (const input of plInputs().concat([els.plPeriod])) {
+      input.addEventListener("input", () => onPlannerEdit(false));
+      input.addEventListener("change", () => onPlannerEdit(true));
+    }
+    els.plEnvelope.addEventListener("change", () => onPlannerEdit(true));
+    els.plApplyBtn.addEventListener("click", applyPlanner);
+    els.plRevertBtn.addEventListener("click", () => { if (!state) return; plDirty = false; plEdit = clone(state.planner); renderPlanner(); setMsg(els.plMsg, ""); });
+
+    // ---- wheel controller editor ----
+    let ctlEdit = null, ctlDirty = false, pendingCtl = false;
+    function renderController() {
+      if (!ctlEdit) return;
+      els.ctlType.value = String(ctlEdit.type);
+      for (let t = 0; t <= 3; t++) els["params" + t].hidden = ctlEdit.type !== t;
+      for (const input of document.querySelectorAll("[data-p]")) {
+        if (document.activeElement === input && ctlDirty) continue;
+        input.value = String(Number(getPath(ctlEdit, input.dataset.p).toPrecision(7)));
+        input.classList.remove("invalid");
+      }
+      updateCtlButtons();
+    }
+    function readControllerInputs() {
+      for (const input of document.querySelectorAll("[data-p]")) {
+        const v = input.value.trim() === "" ? NaN : Number(input.value);
+        setPath(ctlEdit, input.dataset.p, v);
+        input.classList.toggle("invalid", !Number.isFinite(v));
+      }
+    }
+    function updateCtlButtons() {
+      const connected = !!(transport && state);
+      els.ctlType.disabled = !connected;
+      els.ctlApplyBtn.disabled = !connected || !ctlDirty;
+      els.ctlRevertBtn.disabled = !connected || !ctlDirty;
+    }
+    function applyController() {
+      if (!ctlEdit || !state) return;
+      readControllerInputs();
+      const problem = controllerProblem(ctlEdit);
+      if (problem) { setMsg(els.ctlMsg, problem + ".", "err"); return; }
+      setMsg(els.ctlMsg, "Applying…");
+      pendingCtl = true;
+      send(T_SET_WHEEL_CONTROLLER, encodeRequest(T_SET_WHEEL_CONTROLLER, ctlEdit));
+    }
+    function onControllerEdit(commit) {
+      if (!ctlEdit) return;
+      readControllerInputs();
+      ctlDirty = true;
+      const problem = controllerProblem(ctlEdit);
+      setMsg(els.ctlMsg, problem ? problem + "." : "", problem ? "err" : "");
+      updateCtlButtons();
+      if (commit && els.ctlAuto.checked && !problem) applyController();
+    }
+    els.ctlType.addEventListener("change", () => {
+      if (!ctlEdit) return;
+      ctlEdit.type = Number(els.ctlType.value);
+      for (let t = 0; t <= 3; t++) els["params" + t].hidden = ctlEdit.type !== t;
+      onControllerEdit(true);
+    });
+    for (const input of document.querySelectorAll("[data-p]")) {
+      input.addEventListener("input", () => onControllerEdit(false));
+      input.addEventListener("change", () => onControllerEdit(true));
+    }
+    els.ctlApplyBtn.addEventListener("click", applyController);
+    els.ctlRevertBtn.addEventListener("click", () => { if (!state) return; ctlDirty = false; ctlEdit = clone(state.wheel_controller); renderController(); setMsg(els.ctlMsg, ""); });
+
+    // ---- geometry ----
+    let geoDirty = false, pendingGeo = false;
+    function renderGeometry(s) {
+      for (const [el, v] of [[els.geoRadius, s.wheel_radius], [els.geoTrack, s.track_width]])
+        if (document.activeElement !== el) { el.value = String(Number(v.toPrecision(6))); el.classList.remove("invalid"); }
+      updateGeoButtons();
+    }
+    const readGeometry = () => ({ wheel_radius: els.geoRadius.value.trim() === "" ? NaN : Number(els.geoRadius.value),
+                                  track_width: els.geoTrack.value.trim() === "" ? NaN : Number(els.geoTrack.value) });
+    function updateGeoButtons() { els.geoApplyBtn.disabled = !(transport && state && geoDirty); }
+    function onGeometryEdit() {
+      geoDirty = true;
+      const g = readGeometry();
+      els.geoRadius.classList.toggle("invalid", !(g.wheel_radius > 0));
+      els.geoTrack.classList.toggle("invalid", !(g.track_width > 0));
+      const problem = geometryProblem(g);
+      setMsg(els.geoMsg, problem ? problem + "." : "", problem ? "err" : "");
+      updateGeoButtons();
+    }
+    els.geoRadius.addEventListener("input", onGeometryEdit);
+    els.geoTrack.addEventListener("input", onGeometryEdit);
+    els.geoApplyBtn.addEventListener("click", () => {
+      const g = readGeometry();
+      const problem = geometryProblem(g);
+      if (problem) { setMsg(els.geoMsg, problem + ".", "err"); return; }
+      setMsg(els.geoMsg, "Applying…");
+      pendingGeo = true;
+      send(T_SET_GEOMETRY, encodeRequest(T_SET_GEOMETRY, g));
+    });
+
+    // ---- disturbance ----
+    let pulseTimer = null;
+    function sendDisturbance(left, right) {
+      if (!Number.isFinite(left) || !Number.isFinite(right)) { setMsg(els.distMsg, "The disturbances must be numbers.", "err"); return; }
+      setMsg(els.distMsg, "");
+      send(T_SET_DISTURBANCE, encodeRequest(T_SET_DISTURBANCE, { left, right }));
+    }
+    const distValues = () => [Number(els.distLeft.value), Number(els.distRight.value)];
+    els.distApplyBtn.addEventListener("click", () => { clearTimeout(pulseTimer); pulseTimer = null; sendDisturbance(...distValues()); });
+    els.distPulseBtn.addEventListener("click", () => {
+      const [l, r] = distValues();
+      if (!Number.isFinite(l) || !Number.isFinite(r) || (l === 0 && r === 0)) { setMsg(els.distMsg, "Set a non-zero value to pulse.", "err"); return; }
+      clearTimeout(pulseTimer);
+      sendDisturbance(l, r);
+      pulseTimer = setTimeout(() => { pulseTimer = null; if (transport) sendDisturbance(0, 0); }, PULSE_MS);
+      setMsg(els.distMsg, "Pulsed left " + fmtNum(l) + ", right " + fmtNum(r) + " for " + PULSE_MS + " ms.", "ok");
+    });
+    els.distClearBtn.addEventListener("click", () => { clearTimeout(pulseTimer); pulseTimer = null; els.distLeft.value = "0"; els.distRight.value = "0"; sendDisturbance(0, 0); });
+
+    // ---- wheel motor editor ----
+    const WHEEL_MOTOR = { type: "dc_motor", inertia: 0.002, damping: 0.001, motor_constant: 0.05, resistance: 1, inductance: 0.001, output: "speed" };
+    const WHEEL_IO = { input: { name: "voltage", unit: "V" }, output: { name: "wheel speed", unit: "rad/s" } };
+    const PLANT_TEMPLATES = [
+      ["Wheel motor (the example's)", Object.assign({ format: "espp.plant/1", name: "Wheel motor" }, WHEEL_IO,
+        { model: WHEEL_MOTOR, effects: { input_limits: [-12, 12] } })],
+      ["Heavier wheel (4x inertia)", Object.assign({ format: "espp.plant/1", name: "Heavy wheel" }, WHEEL_IO,
+        { model: Object.assign({}, WHEEL_MOTOR, { inertia: 0.008 }), effects: { input_limits: [-12, 12] } })],
+      ["Noisy, coarse encoder", Object.assign({ format: "espp.plant/1", name: "Wheel motor, noisy encoder" }, WHEEL_IO,
+        { model: WHEEL_MOTOR, effects: { input_limits: [-12, 12], noise: 0.2, quantization: 0.1 } })],
+      ["Sticky gearbox (1 V deadband)", Object.assign({ format: "espp.plant/1", name: "Wheel motor, deadband" }, WHEEL_IO,
+        { model: WHEEL_MOTOR, effects: { input_limits: [-12, 12], deadband: 1 } })],
+      ["Weak driver (6 V)", Object.assign({ format: "espp.plant/1", name: "Wheel motor, 6 V" }, WHEEL_IO,
+        { model: WHEEL_MOTOR, effects: { input_limits: [-6, 6] } })],
+      ["First order (gain 15, 0.2 s)", Object.assign({ format: "espp.plant/1", name: "First-order wheel" }, WHEEL_IO,
+        { model: { type: "first_order", gain: 15, time_constant: 0.2 }, effects: { input_limits: [-12, 12] } })],
+    ];
+    PLANT_TEMPLATES.forEach(([name], i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = name; els.plantTemplate.appendChild(o); });
+    const currentOpt = document.createElement("option"); currentOpt.value = "current"; currentOpt.textContent = "The device's motor (state space)";
+    els.plantTemplate.appendChild(currentOpt);
+    let parsedPlant = null, pendingPlant = null;
+    function validatePlantSpec() {
+      const text = els.plantSpec.value;
+      parsedPlant = null;
+      if (!text.trim()) { setMsg(els.plantParse, "Write or pick a plant spec."); updatePlantApply(); return; }
+      try {
+        parsedPlant = parsePlantSpec(text);
+        setMsg(els.plantParse, "Valid: order " + parsedPlant.model.order + (parsedPlant.name ? " — " + parsedPlant.name : "") + ".", "ok");
+      } catch (e) { setMsg(els.plantParse, e.message, "err"); }
+      updatePlantApply();
+    }
+    function updatePlantApply() { els.plantApplyBtn.disabled = !(transport && state && state.simulated && parsedPlant); }
+    els.plantSpec.addEventListener("input", validatePlantSpec);
+    els.plantTemplate.addEventListener("change", () => {
+      const v = els.plantTemplate.value;
+      if (v === "current") { if (state) els.plantSpec.value = JSON.stringify(plantToSpec(state.wheel_plant, "", state.wheel_input, state.wheel_output), null, 2); }
+      else if (v !== "") els.plantSpec.value = JSON.stringify(PLANT_TEMPLATES[Number(v)][1], null, 2);
+      els.plantTemplate.value = "";
+      validatePlantSpec();
+    });
+    els.plantApplyBtn.addEventListener("click", () => {
+      if (!parsedPlant) return;
+      let payload;
+      try { payload = encWheelPlant(plantSpecToWire(parsedPlant)); } catch (e) { setMsg(els.plantMsg, e.message, "err"); return; }
+      pendingPlant = parsedPlant;
+      setMsg(els.plantMsg, "Applying…");
+      send(T_SET_WHEEL_PLANT, payload);
+    });
+    els.plantLoadBtn.addEventListener("click", () => els.plantFile.click());
+    els.plantFile.addEventListener("change", async () => {
+      const f = els.plantFile.files && els.plantFile.files[0];
+      if (!f) return;
+      els.plantSpec.value = await f.text();
+      els.plantFile.value = "";
+      validatePlantSpec();
+    });
+    function download(name, text, type) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], { type }));
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+    els.plantSaveBtn.addEventListener("click", () => download("wheel_motor.json", els.plantSpec.value, "application/json"));
+
+    // ---- run / pause / reset ----
+    els.runBtn.addEventListener("click", () => send(T_SET_RUNNING, encodeRequest(T_SET_RUNNING, { running: true })));
+    els.pauseBtn.addEventListener("click", () => send(T_SET_RUNNING, encodeRequest(T_SET_RUNNING, { running: false })));
+    let pendingReset = false;
+    els.resetBtn.addEventListener("click", () => { releaseStick(); pendingReset = true; send(T_RESET, null); clearTrail(); });
+
+    // ===================== Driving input =====================
+    // The stick comes from the pad while it is held, else a gamepad's left
+    // stick (when enabled and off centre), else the keys held. While it is off
+    // centre it is sent every TARGET_MS (SET_TARGET has no reply); back at the
+    // centre, (0, 0) is sent once.
+    let padActive = false, padValue = { linear: 0, angular: 0 }, padPointer = null;
+    const heldKeys = new Set();
+    let shiftHeld = false;
+    let lastSent = { linear: 0, angular: 0 };
+    let shownStick = null;
+    const DRIVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+    function readGamepad() {
+      if (!navigator.getGamepads) return null;
+      for (const g of navigator.getGamepads()) if (g && g.connected && g.axes.length >= 2) return gamepadStick(g.axes[0], g.axes[1]);
+      return null;
+    }
+    function currentStick() {
+      if (padActive) return padValue;
+      if (els.gamepadChk.checked) { const g = readGamepad(); if (g && !isZeroStick(g)) return g; }
+      if (els.keysChk.checked && heldKeys.size) return keyStick(heldKeys, shiftHeld);
+      return { linear: 0, angular: 0 };
+    }
+    function showStick(s) {
+      if (shownStick && sameStick(s, shownStick)) return;
+      shownStick = s;
+      const r = els.pad.clientWidth / 2 - 28;
+      els.knob.style.transform = "translate(" + (-s.angular * r).toFixed(1) + "px," + (-s.linear * r).toFixed(1) + "px)";
+      els.stickText.textContent = "linear " + s.linear.toFixed(2) + " · angular " + s.angular.toFixed(2);
+    }
+    function sendTarget(s) {
+      if (!transport || !moduleReady || !state) return;
+      tx(buildFrame(T_SET_TARGET, encodeRequest(T_SET_TARGET, s)));
+      lastSent = s;
+    }
+    setInterval(() => {
+      const s = currentStick();
+      showStick(s);
+      if (!isZeroStick(s) || !isZeroStick(lastSent)) sendTarget(s);
+    }, TARGET_MS);
+    function releaseStick() {
+      padActive = false; padValue = { linear: 0, angular: 0 }; heldKeys.clear();
+      els.pad.classList.remove("active");
+      showStick(padValue);
+      sendTarget(padValue);
+    }
+    function padUpdate(e) {
+      const r = els.pad.getBoundingClientRect();
+      padValue = padStick(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2), r.width / 2 - 28);
+    }
+    els.pad.addEventListener("pointerdown", (e) => {
+      if (!transport || !state) return;
+      padActive = true; padPointer = e.pointerId;
+      els.pad.classList.add("active");
+      try { els.pad.setPointerCapture(e.pointerId); } catch (_) {}
+      padUpdate(e);
+      e.preventDefault();
+    });
+    els.pad.addEventListener("pointermove", (e) => { if (padActive && e.pointerId === padPointer) padUpdate(e); });
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"])
+      els.pad.addEventListener(ev, (e) => { if (padActive && e.pointerId === padPointer) { padActive = false; padValue = { linear: 0, angular: 0 }; els.pad.classList.remove("active"); } });
+    els.stopBtn.addEventListener("click", () => releaseStick());
+    const typing = (el) => el && (el.tagName === "INPUT" && el.type !== "checkbox" && el.type !== "range" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+    window.addEventListener("keydown", (e) => {
+      shiftHeld = e.shiftKey;
+      if (!els.keysChk.checked || !transport || !state || !DRIVE_KEYS.has(e.code) || typing(document.activeElement) || e.ctrlKey || e.metaKey || e.altKey) return;
+      heldKeys.add(e.code);
+      e.preventDefault();
+    });
+    window.addEventListener("keyup", (e) => { shiftHeld = e.shiftKey; heldKeys.delete(e.code); });
+    window.addEventListener("blur", () => { heldKeys.clear(); shiftHeld = false; });
+    if (!navigator.getGamepads) { els.gamepadChk.disabled = true; els.gamepadChk.parentElement.title = "This browser has no Gamepad API"; }
+    window.addEventListener("gamepadconnected", (e) => logLine("sys", "Gamepad connected: " + e.gamepad.id + (els.gamepadChk.checked ? "" : " (tick \"gamepad\" to drive with it)") + "."));
+
+    // ===================== Map =====================
+    let trail = [];
+    let pose = { x: 0, y: 0, heading: 0, v: 0, w: 0 };
+    let followSpan = 3;      // metres across the map while following
+    let fixedView = null;    // the view while not following
+    let mapPending = false;
+    function clearTrail() { trail = []; scheduleMap(); }
+    function setPose(x, y, heading, v, w) {
+      pose = { x, y, heading, v, w };
+      els.poseX.textContent = x.toFixed(2) + " m";
+      els.poseY.textContent = y.toFixed(2) + " m";
+      els.poseH.textContent = (heading * 180 / Math.PI).toFixed(0) + "°";
+      els.poseV.textContent = v.toFixed(2) + " m/s";
+      els.poseW.textContent = w.toFixed(2) + " rad/s";
+      scheduleMap();
+    }
+    function scheduleMap() {
+      if (mapPending) return;
+      mapPending = true;
+      requestAnimationFrame(() => { mapPending = false; drawMap(); });
+    }
+    function mapView(w, h) {
+      if (els.followChk.checked || !fixedView) return { scale: Math.min(w, h) / followSpan, cx: pose.x, cy: pose.y };
+      return fixedView;
+    }
+    function drawMap() {
+      const c = els.map, dpr = window.devicePixelRatio || 1;
+      const w = c.clientWidth, h = c.clientHeight;
+      if (!w || !h) return;
+      if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+      const ctx = c.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = css("--map-bg"); ctx.fillRect(0, 0, w, h);
+      const view = mapView(w, h);
+      // grid with metre labels
+      const span = Math.max(w, h) / view.scale, step = niceStep(span, 8);
+      const x0 = view.cx - w / 2 / view.scale, x1 = view.cx + w / 2 / view.scale;
+      const y0 = view.cy - h / 2 / view.scale, y1 = view.cy + h / 2 / view.scale;
+      ctx.lineWidth = 1; ctx.font = "11px system-ui, sans-serif"; ctx.fillStyle = css("--axis");
+      const label = (v) => Number(v.toFixed(6)).toString() + " m";
+      for (let gx = Math.ceil(x0 / step) * step; gx <= x1; gx += step) {
+        const [px] = toCanvas(view, w, h, gx, 0);
+        ctx.strokeStyle = Math.abs(gx) < step / 2 ? css("--axis") : css("--grid");
+        ctx.beginPath(); ctx.moveTo(px + 0.5, 0); ctx.lineTo(px + 0.5, h); ctx.stroke();
+        ctx.fillText(label(gx), px + 3, h - 4);
+      }
+      for (let gy = Math.ceil(y0 / step) * step; gy <= y1; gy += step) {
+        const [, py] = toCanvas(view, w, h, 0, gy);
+        ctx.strokeStyle = Math.abs(gy) < step / 2 ? css("--axis") : css("--grid");
+        ctx.beginPath(); ctx.moveTo(0, py + 0.5); ctx.lineTo(w, py + 0.5); ctx.stroke();
+        ctx.fillText(label(gy), 3, py - 3);
+      }
+      els.scaleText.textContent = "grid " + label(step);
+      // the path, fading with age
+      if (trail.length > 1) {
+        ctx.strokeStyle = css("--trail"); ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round";
+        const chunks = 24, per = Math.ceil((trail.length - 1) / chunks);
+        for (let k = 0; k < trail.length - 1; k += per) {
+          ctx.globalAlpha = 0.12 + 0.88 * (k + per) / trail.length;
+          ctx.beginPath();
+          const [sx, sy] = toCanvas(view, w, h, trail[k][0], trail[k][1]);
+          ctx.moveTo(sx, sy);
+          for (let i = k + 1; i <= Math.min(k + per, trail.length - 1); i++) { const [px, py] = toCanvas(view, w, h, trail[i][0], trail[i][1]); ctx.lineTo(px, py); }
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
+      // the base: body, wheels, heading arrow (at least ~18 px so it stays visible)
+      const track = state ? state.track_width : 0.3, radius = state ? state.wheel_radius : 0.05;
+      const k = Math.max(1, 18 / (track * view.scale));
+      const [px, py] = toCanvas(view, w, h, pose.x, pose.y);
+      ctx.save();
+      ctx.translate(px, py); ctx.rotate(-pose.heading); ctx.scale(view.scale * k, view.scale * k);
+      const L = track * 1.15, W = track * 0.8;
+      ctx.fillStyle = css("--robot"); ctx.globalAlpha = 0.85;
+      ctx.fillRect(-L / 2, -W / 2, L, W);
+      ctx.globalAlpha = 1; ctx.fillStyle = css("--robot-wheel");
+      const wl = Math.max(2 * radius, track * 0.25), ww = track * 0.12;
+      ctx.fillRect(-wl / 2, -track / 2 - ww / 2, wl, ww);
+      ctx.fillRect(-wl / 2, track / 2 - ww / 2, wl, ww);
+      ctx.strokeStyle = css("--map-bg"); ctx.lineWidth = track * 0.08; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(-L * 0.25, 0); ctx.lineTo(L * 0.42, 0);
+      ctx.moveTo(L * 0.22, -W * 0.22); ctx.lineTo(L * 0.42, 0); ctx.lineTo(L * 0.22, W * 0.22); ctx.stroke();
+      ctx.restore();
+    }
+    els.followChk.addEventListener("change", () => {
+      if (!els.followChk.checked) { const c = els.map; fixedView = mapView(c.clientWidth, c.clientHeight); }
+      scheduleMap();
+    });
+    els.fitBtn.addEventListener("click", () => {
+      els.followChk.checked = false;
+      fixedView = fitView(trail.concat([[pose.x, pose.y]]), els.map.clientWidth, els.map.clientHeight, 30, 1);
+      scheduleMap();
+    });
+    function zoom(f) {
+      if (els.followChk.checked || !fixedView) followSpan = Math.min(1000, Math.max(0.2, followSpan / f));
+      else fixedView = { scale: fixedView.scale * f, cx: fixedView.cx, cy: fixedView.cy };
+      scheduleMap();
+    }
+    els.zoomInBtn.addEventListener("click", () => zoom(1.5));
+    els.zoomOutBtn.addEventListener("click", () => zoom(1 / 1.5));
+    els.clearTrailBtn.addEventListener("click", clearTrail);
+
+    // ===================== Samples =====================
+    let schema = null;           // the telemetry channel names
+    const rec = { t: [], cols: [] }; // recorded samples: time (s) + one array per schema channel
+    let lastTus = null, wrapBase = 0;
+    let rateWindowStart = 0, rateCount = 0;
+    function clearRecording() { rec.t = []; rec.cols = schema ? schema.map(() => []) : []; lastTus = null; wrapBase = 0; }
+    function onSchema(s) {
+      schema = s.channels;
+      clearRecording();
+      logLine("sys", "Signals: " + schema.join(", ") + ".");
+      const missing = DRIVE_CHANNELS.filter((n) => !schema.includes(n));
+      if (missing.length) logLine("warn", "The telemetry lacks " + missing.join(", ") + ": is this a Drive Lab device?");
+      rebuildPlots();
+      startStream();
+    }
+    function startStream() {
+      sendTelemetry(TM_SET_STREAM, encSetStream(true, Number(els.samplePeriodSel.value)));
+    }
+    els.samplePeriodSel.addEventListener("change", () => { if (schema) startStream(); });
+    const colIndex = (name) => schema ? schema.indexOf(name) : -1;
+    function onSamples(list) {
+      const ix = colIndex("x"), iy = colIndex("y"), ih = colIndex("heading"), iv = colIndex("linear"), iw = colIndex("angular");
+      for (const s of list) {
+        // u32 microseconds wrap after ~71 min; a big jump back is a wrap, a small one a reset
+        if (lastTus !== null && s.t_us < lastTus) {
+          if (lastTus - s.t_us > 0x80000000) wrapBase += 0x100000000;
+          else { clearRecording(); trail = []; }
+        }
+        lastTus = s.t_us;
+        rec.t.push((wrapBase + s.t_us) / 1e6);
+        for (let k = 0; k < rec.cols.length; k++) rec.cols[k].push(s.values[k]);
+        if (ix >= 0 && iy >= 0) trailAppend(trail, s.values[ix], s.values[iy], TRAIL_MIN_M, TRAIL_MAX_POINTS);
+        rateCount++;
+      }
+      const last = list[list.length - 1];
+      if (last && ix >= 0 && iy >= 0) setPose(last.values[ix], last.values[iy], ih >= 0 ? last.values[ih] : 0, iv >= 0 ? last.values[iv] : 0, iw >= 0 ? last.values[iw] : 0);
+      // keep HISTORY_S seconds
+      const tEnd = rec.t[rec.t.length - 1];
+      let drop = 0;
+      while (drop < rec.t.length && rec.t[drop] < tEnd - HISTORY_S) drop++;
+      if (drop > 0) { rec.t.splice(0, drop); for (const c of rec.cols) c.splice(0, drop); }
+      els.csvBtn.disabled = rec.t.length === 0;
+      scheduleDraw();
+    }
+
+    // ===================== Plots =====================
+    const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    let plots = {};
+    let drawPending = false;
+    function plotWidth(el) { return Math.max(240, Math.floor(el.getBoundingClientRect().width)); }
+    function makePlot(el, series, height) {
+      const axis = { stroke: css("--axis"), grid: { stroke: css("--grid"), width: 1 }, ticks: { stroke: css("--grid") } };
+      return new uPlot({
+        width: plotWidth(el), height,
+        cursor: { sync: { key: "time" } },
+        scales: { x: { time: false } },
+        legend: { live: true },
+        axes: [Object.assign({ label: "time (s)", size: 36 }, axis), Object.assign({ size: 56 }, axis)],
+        series: [{ label: "time (s)", value: (u, v) => v === null || v === undefined ? "-" : v.toFixed(3) }].concat(series.map((s) => ({
+          label: s.label, stroke: s.color, width: s.width || 1.5, dash: s.dash, spanGaps: false,
+          value: (u, v) => v === null || v === undefined ? "-" : Number(v.toPrecision(5)).toString(),
+        }))),
+      }, [[]].concat(series.map(() => [])), el);
+    }
+    function destroyPlots() { for (const p of Object.values(plots)) if (p) p.destroy(); plots = {}; }
+    // each plot: its element and its series (label, channel, colour token, dash, width;
+    // the planned velocity is drawn wide, under the measured one that follows it)
+    const PLOTS = {
+      linear: { el: "plotLinear", height: 170, series: [["target", "target linear", "--s-ref", [6, 4]], ["planned", "planned linear", "--s-plant", undefined, 3], ["measured", "linear", "--s-meas"]] },
+      angular: { el: "plotAngular", height: 170, series: [["target", "target angular", "--s-ref", [6, 4]], ["planned", "planned angular", "--s-plant", undefined, 3], ["measured", "angular", "--s-meas"]] },
+      wheels: { el: "plotWheels", height: 170, series: [["left setpoint", "left setpoint", "--s-left", [6, 4]], ["left", "left speed", "--s-left"],
+                                                       ["right setpoint", "right setpoint", "--s-right", [6, 4]], ["right", "right speed", "--s-right"]] },
+      outputs: { el: "plotOutputs", height: 150, series: [["left", "left output", "--s-left"], ["right", "right output", "--s-right"]] },
+    };
+    function rebuildPlots() {
+      destroyPlots();
+      if (typeof uPlot === "undefined") { els.noPlot.hidden = false; return; }
+      els.noPlot.hidden = true;
+      for (const [key, p] of Object.entries(PLOTS))
+        plots[key] = makePlot(els[p.el], p.series.map(([label, , color, dash, width]) => ({ label, color: css(color), dash, width })), p.height);
+      scheduleDraw();
+    }
+    function scheduleDraw() {
+      if (drawPending) return;
+      drawPending = true;
+      requestAnimationFrame(() => { drawPending = false; draw(); });
+    }
+    function draw() {
+      if (!schema || !rec.t.length || els.freezeChk.checked) return;
+      const n = rec.t.length, win = Number(els.windowSel.value), tEnd = rec.t[n - 1];
+      let from = n - 1;
+      while (from > 0 && rec.t[from - 1] >= tEnd - win) from--;
+      const x = rec.t.slice(from, n);
+      const pick = (name) => { const i = colIndex(name); return i >= 0 ? rec.cols[i].slice(from, n) : x.map(() => null); };
+      for (const [key, p] of Object.entries(PLOTS)) if (plots[key]) plots[key].setData([x].concat(p.series.map(([, channel]) => pick(channel))));
+    }
+    els.windowSel.addEventListener("change", scheduleDraw);
+    els.freezeChk.addEventListener("change", scheduleDraw);
+    els.csvBtn.addEventListener("click", () => {
+      if (!schema || !rec.t.length) return;
+      download("drive_lab.csv", samplesCsv(schema, rec.t, rec.cols), "text/csv");
+    });
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        for (const [key, p] of Object.entries(plots)) if (p) p.setSize({ width: plotWidth(els[PLOTS[key].el]), height: p.height });
+        scheduleMap();
+      }, 150);
+    });
+    // the plot and map colours follow the theme: the system's, or the viewer's toggle (data-theme)
+    const onTheme = () => { if (schema) rebuildPlots(); scheduleMap(); };
+    if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onTheme);
+    new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    setInterval(() => {
+      // the sample rate, once a second
+      const now = performance.now();
+      if (!rateWindowStart) { rateWindowStart = now; return; }
+      const dt = (now - rateWindowStart) / 1000;
+      els.rateText.textContent = transport ? (rateCount / dt).toFixed(0) + " /s" : "-";
+      if (transport && rec.t.length) els.timeText.textContent = rec.t[rec.t.length - 1].toFixed(2) + " s";
+      rateWindowStart = now; rateCount = 0;
+    }, 1000);
+
+    // ===================== Incoming frame handling =====================
+    function onIncoming(chunk) {
+      let frames; try { frames = parser.feed(chunk).frames; } catch(e) { logLine("err", "parse error: " + (e && e.message ? e.message : e)); return; }
+      for (const f of frames) {
+        if (f.module === MODULE_DISCOVERY && f.reply && f.type === T_LIST_MODULES) {
+          if (discoveryResolve) { discoveryResolve(f.payload); discoveryResolve = null; }
+          continue;
+        }
+        if (!f.reply) continue;
+        if (telemetryModule !== null && f.module === telemetryModule) { onTelemetry(f); continue; }
+        if (f.module !== moduleCtl) continue;
+        if (f.type === T_STATE) {
+          const s = decodeState(f.payload);
+          if (!s) { logLine("warn", "malformed STATE (" + f.payload.length + " bytes)"); continue; }
+          if (pendingPl) { pendingPl = false; plDirty = false; setMsg(els.plMsg, "Applied: max " + fmtNum(s.planner.max_linear_velocity) + " m/s, " + fmtNum(s.planner.max_angular_velocity) + " rad/s.", "ok"); }
+          if (pendingCtl) { pendingCtl = false; ctlDirty = false; setMsg(els.ctlMsg, "Applied: " + CONTROLLER_NAME[s.wheel_controller.type] + ".", "ok"); }
+          if (pendingGeo) { pendingGeo = false; geoDirty = false; setMsg(els.geoMsg, "Applied: wheels " + fmtNum(s.wheel_radius) + " m, track " + fmtNum(s.track_width) + " m.", "ok"); }
+          if (pendingPlant) {
+            const p = pendingPlant; pendingPlant = null;
+            setMsg(els.plantMsg, "Applied" + (p.name ? ": " + p.name : "") + " (order " + s.wheel_plant.b.length + ").", "ok");
+          }
+          if (pendingReset) { pendingReset = false; clearRecording(); clearTrail(); }
+          applyState(s);
+        } else if (f.type === T_ERROR) {
+          const e = decodeError(f.payload);
+          if (!e) { logLine("warn", "malformed ERROR"); continue; }
+          const what = REQ_NAME[e.request] || ("request 0x" + e.request.toString(16));
+          const text = what + " failed (" + (ERROR_NAME[e.code] || "code " + e.code) + "): " + (e.message || "");
+          logLine("err", text);
+          if (e.request === T_SET_PLANNER) { pendingPl = false; setMsg(els.plMsg, text, "err"); }
+          else if (e.request === T_SET_WHEEL_CONTROLLER) { pendingCtl = false; setMsg(els.ctlMsg, text, "err"); }
+          else if (e.request === T_SET_GEOMETRY) { pendingGeo = false; setMsg(els.geoMsg, text, "err"); }
+          else if (e.request === T_SET_WHEEL_PLANT) { pendingPlant = null; setMsg(els.plantMsg, text, "err"); }
+          else if (e.request === T_SET_DISTURBANCE) setMsg(els.distMsg, text, "err");
+        } else {
+          logLine("warn", "unknown reply 0x" + f.type.toString(16) + " (" + f.payload.length + " bytes)");
+        }
+      }
+    }
+    function onTelemetry(f) {
+      if (f.type === TM_SCHEMA) {
+        const s = decodeSchema(f.payload);
+        if (s) onSchema(s); else logLine("warn", "malformed telemetry SCHEMA");
+      } else if (f.type === TM_SAMPLE) {
+        if (!schema) return; // the schema comes first (GET_SCHEMA was sent)
+        const list = decodeSamples(f.payload, schema.length);
+        if (list) onSamples(list); else logLine("warn", "telemetry SAMPLE does not match the schema (" + f.payload.length + " bytes)");
+      } else if (f.type === TM_ERROR) {
+        logLine("err", "telemetry error: " + new TextDecoder().decode(f.payload.subarray(5)));
+      }
+    }
+
+    // ===================== Connect / disconnect =====================
+    if (!navigator.usb) els.connectUsbBtn.disabled = true;
+    if (!navigator.serial) els.connectSerialBtn.disabled = true;
+    if (!navigator.usb && !navigator.serial) els.unsupported.style.display = "block";
+    els.connectUsbBtn.addEventListener("click", () => connect("usb"));
+    els.connectSerialBtn.addEventListener("click", () => connect("serial"));
+    els.connectVirtualBtn.addEventListener("click", () => connect("virtual"));
+    // The virtual differential drive (components/control_loop/virtual): offered
+    // only when its module (virtual_drive.js) sits next to this page.
+    const VIRTUAL_DRIVE = { script: "virtual_drive.js", factory: "VirtualDriveModule", prefix: "vd",
+                            name: "Virtual differential drive (planner + two wheel loops, simulated motors)", args: [], tickMs: 10 };
+    loadVirtualDevice(VIRTUAL_DRIVE).then((ok) => { els.connectVirtualBtn.hidden = !ok; });
+    els.disconnectBtn.addEventListener("click", () => disconnect());
+
+    async function connect(kind, preset) {
+      return openGate.run(() => connectLocked(kind, preset));
+    }
+    async function connectLocked(kind, preset) {
+      if (transport) return;
+      const t = kind === "usb" ? new UsbTransport()
+              : kind === "virtual" ? new VirtualDeviceTransport(VIRTUAL_DRIVE) : new SerialTransport();
+      try {
+        if (kind === "usb") await t.open(els.anyDevice.checked, preset);
+        else if (kind === "virtual") await t.open();
+        else await t.open(preset);
+      }
+      catch (e) { if (e && e.name === "NotFoundError" && !preset) logLine("sys", "Device selection cancelled."); else logLine("err", "Connect failed: " + (e && e.message ? e.message : e)); try { await t.close(); } catch(_){} return; }
+      transport = t; connIdentity = t.identity(); reconnect.connected(); parser.reset(); moduleReady = false;
+      telemetryModule = null; schema = null; state = null; clearRecording(); trail = []; lastSent = { linear: 0, angular: 0 };
+      const name = t.describe(); setStatus("connected", "Connected"); els.devInfo.textContent = name; logLine("sys", "Connected: " + name);
+      t.readLoop(onIncoming).catch((e) => { if (transport === t) { logLine("err", "Read loop error: " + (e && e.message ? e.message : e)); onLinkLost(); } });
+      try { await checkModulePresent(); } catch (_) {}
+      if (transport !== t) return;
+      setConnectedUI(true);
+      send(T_GET_STATE, null);
+      startStatePoll();
+    }
+    async function disconnect() {
+      if (!transport) return; logLine("sys", "Disconnecting..."); stopStatePoll();
+      // stop the base, then the sample stream: a device that keeps driving or
+      // streaming for a host that left is no good
+      if (moduleReady && state) { try { await transport.send(buildFrame(T_SET_TARGET, encodeRequest(T_SET_TARGET, { linear: 0, angular: 0 }))); } catch (_) {} }
+      if (telemetryModule !== null) { try { await transport.send(buildFrame(TM_SET_STREAM, encSetStream(false, 0), telemetryModule)); } catch (_) {} }
+      const t = transport; transport = null;
+      reconnect.stop(); const released = connIdentity; connIdentity = null; try { await t.close(); } catch(_){}
+      postReleased(deviceChannel, released);
+      setConnectedUI(false); setStatus("", "Disconnected");
+    }
+    function onLinkLost() {
+      if (!transport) return; stopStatePoll(); const t = transport; transport = null; t.close().catch(()=>{});
+      setConnectedUI(false); setStatus("error", "Disconnected");
+      reconnect.onLinkLost(connIdentity);
+    }
+    if (navigator.usb && navigator.usb.addEventListener) navigator.usb.addEventListener("disconnect", (e) => { if (transport instanceof UsbTransport && e.device === transport.device) { logLine("err", "Device disconnected."); onLinkLost(); } });
+    if (navigator.serial && navigator.serial.addEventListener) {
+      navigator.serial.addEventListener("disconnect", (e) => {
+        const eventPort = e.port ?? e.target;
+        if (transport instanceof SerialTransport && eventPort === transport.port) { logLine("err", "Serial device disconnected."); onLinkLost(); }
+      });
+    }
+    function setConnectedUI(connected) {
+      els.connectUsbBtn.disabled = connected || !navigator.usb;
+      els.connectSerialBtn.disabled = connected || !navigator.serial;
+      els.connectVirtualBtn.disabled = connected;
+      els.disconnectBtn.disabled = !connected; els.anyDevice.disabled = connected;
+      if (!connected) {
+        els.devInfo.textContent = "Not connected. Default WebUSB filter: VID 0x1209 (espp default).";
+        for (const id of ["runBtn", "pauseBtn", "resetBtn", "stopBtn", "distLeft", "distRight", "distApplyBtn", "distPulseBtn", "distClearBtn"]) els[id].disabled = true;
+        els.runBadge.textContent = "-"; els.runBadge.className = "badge";
+        for (const id of ["wheelKind", "periodText", "planText", "timeText", "rateText"]) els[id].textContent = "-";
+        clearTimeout(pulseTimer); pulseTimer = null;
+        padActive = false; padValue = { linear: 0, angular: 0 }; heldKeys.clear(); lastSent = { linear: 0, angular: 0 };
+        els.pad.classList.add("off"); els.pad.classList.remove("active");
+        state = null; pendingPl = pendingCtl = pendingGeo = pendingReset = false; pendingPlant = null; telemetryModule = null; schema = null;
+      }
+      updatePlButtons(); updateCtlButtons(); updateGeoButtons(); updatePlantApply();
+    }
+    let stateTimer = null;
+    function startStatePoll() { stopStatePoll(); stateTimer = setInterval(() => { if (transport && moduleReady) send(T_GET_STATE, null); }, STATE_POLL_MS); }
+    function stopStatePoll() { if (stateTimer) { clearInterval(stateTimer); stateTimer = null; } }
+
+    // ---- auto-connect (?autoconnect=1&transport=&vid=&pid=&serial=) + auto-reconnect ----
+    const connectParams = parseConnectParams(location.search);
+    let connIdentity = null;
+    const deviceChannel = openDeviceChannel();
+    els.autoReconnect.checked = loadAutoReconnect();
+    els.autoReconnect.addEventListener("change", () => {
+      saveAutoReconnect(els.autoReconnect.checked);
+      if (!els.autoReconnect.checked) reconnect.stop("auto-reconnect is off");
+    });
+    const openGate = createOpenGate({ connected: () => !!transport });
+    const reconnect = createReconnectSupervisor({ gate: openGate, discard: () => disconnect(), enabled: () => els.autoReconnect.checked, log: logLine, reconnect: reconnectAttempt });
+    watchDeviceArrivals(reconnect);
+    async function reconnectAttempt(identity, attempt, token) {
+      if (transport) return true;
+      const preset = identity.transport === "usb" ? await findPermittedUsbDevice(identity) : await findPermittedSerialPort(identity);
+      if (token.cancelled() || transport) return false;
+      if (!preset) return false;
+      await connect(identity.transport, preset);
+      return !!transport;
+    }
+    async function autoConnect() {
+      const want = connectParams;
+      for (const kind of want.transport ? [want.transport] : ["usb", "serial"]) {
+        const preset = kind === "usb" ? await findPermittedUsbDevice(want) : await findPermittedSerialPort(want);
+        if (!preset) continue;
+        logLine("sys", "Auto-connecting to " + describeIdentity(kind === "usb" ? usbIdentity(preset) : serialIdentity(preset)) + "…");
+        await connect(kind, preset);
+        return;
+      }
+      logLine("warn", "Auto-connect: no permitted " + describeIdentity(want) + " found — use Connect (the browser only lists devices this page was already granted).");
+    }
+    window.addEventListener("pagehide", () => { if (transport) postReleased(deviceChannel, connIdentity); });
+
+    // uPlot: the sibling copy (published apps), else the Serial Plotter's in the source tree
+    function ensureUplot() {
+      if (typeof uPlot !== "undefined") return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "../../telemetry/web/uPlot.iife.min.js";
+        s.onload = () => resolve(typeof uPlot !== "undefined");
+        s.onerror = () => { s.remove(); resolve(false); };
+        document.head.appendChild(s);
+      });
+    }
+
+    setConnectedUI(false);
+    setPose(0, 0, 0, 0, 0);
+    installAppNav();
+    installAppHandBack({ connected: () => !!transport, handBack: async () => { const id = connIdentity; await disconnect(); return id; } });
+    ensureUplot().then((ok) => {
+      els.noPlot.hidden = ok;
+      rebuildPlots();
+      if (connectParams.autoconnect) autoConnect();
+      document.body.dataset.ready = "drive_lab";
+    });
+  </script>
+</body>
+</html>

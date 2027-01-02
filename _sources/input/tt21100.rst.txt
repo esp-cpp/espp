@@ -1,0 +1,35 @@
+TT21100 Touch Controller
+************************
+
+The TT21100 is a touch controller that supports up to 10 touch points, with both
+mutual and self capacitance sensing. It can be found in the ESP32-S3-BOX. The
+`Tt21100` class reads its touch and button reports over I2C. It implements
+`ITouchDevice` from the `touch` component, the interface which the touch drivers
+of espp share. It only reads from the chip, through the `read` function in its
+`Config`, so it is not tied to one I2C driver.
+
+Features:
+
+* `update()` reads the next report and returns true if it was a touch or a
+  button report.
+* Touch reports with up to two touch points are used. The driver ignores longer
+  ones.
+* `touch_state()` returns all touch points of the last touch report.
+* `get_num_touch_points()` and `get_touch_point()` return their number and the
+  first of them.
+* `get_home_button_state()` returns whether the home button is pressed.
+* The touch state is protected by a mutex, so one task can call `update()` while
+  another one reads the state.
+
+.. ------------------------------- Example -------------------------------------
+
+.. toctree::
+
+   tt21100_example
+
+.. ---------------------------- API Reference ----------------------------------
+
+API Reference
+-------------
+
+.. include-build-file:: inc/tt21100.inc

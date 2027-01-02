@@ -1,0 +1,33 @@
+TLA2528 I2C ADC
+***************
+
+The `Tla2528` class implements support for the Texas Instruments TLA2528 12-bit
+8-channel ADC. The TLA2528 is a 12-bit, 8-channel, low-power, successive
+approximation register (SAR) analog-to-digital converter (ADC) which can
+configure any of its 8 channels as single-ended analog inputs, digital inputs,
+or digital outputs. It has an operating mode that allows the user to configure
+the device for a single conversion, or to automatically convert on a
+sequenced basis. The class talks to the chip over I2C, through the `write` and
+`read` functions in its `Config`.
+
+* Manual mode (the default): `get_mv()` converts one channel, and returns its
+  voltage in mV
+* Auto sequence mode: `get_all_mv()` and `get_all_mv_map()` convert all the
+  analog inputs in one go
+* Averages of 2 to 128 samples in the chip: `Config::oversampling_ratio`
+* Digital inputs and outputs: `get_digital_input_value()`,
+  `set_digital_output_value()`, `set_digital_output_mode()`
+* `calibrate()` to increase the accuracy
+
+.. ------------------------------- Example -------------------------------------
+
+.. toctree::
+
+   tla2528_example
+
+.. ---------------------------- API Reference ----------------------------------
+
+API Reference
+-------------
+
+.. include-build-file:: inc/tla2528.inc

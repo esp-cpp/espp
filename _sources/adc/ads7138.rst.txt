@@ -1,0 +1,35 @@
+ADS7138 I2C ADC
+***************
+
+The `Ads7138` class implements support for the Texas Instruments ADS7138 12-bit
+8-channel ADC. The ADS7138 is a 12-bit, 8-channel, low-power, successive
+approximation register (SAR) analog-to-digital converter (ADC) which can
+configure any of its 8 channels as single-ended analog inputs, digital inputs,
+or digital outputs. It has an operating mode that allows the user to configure
+the device for a single conversion, or to automatically convert on a
+continuous basis. The class talks to the chip over I2C, through the `write` and
+`read` functions in its `Config`.
+
+* Voltages in mV: `get_mv()`, `get_all_mv()`, `get_all_mv_map()`
+* Autonomous mode (the default), in which these functions read the most recent
+  values, and manual mode, in which `get_mv()` starts a conversion and waits for
+  it
+* Averages of 2 to 128 samples in the chip: `Config::oversampling_ratio`
+* Digital inputs and outputs: `get_digital_input_value()`,
+  `set_digital_output_value()`, `set_digital_output_mode()`
+* Events at the chip's ALERT pin, such as a digital input that goes low:
+  `configure_alert()`, `set_digital_alert()`, `get_event_data()`
+* `calibrate()` to increase the accuracy
+
+.. ------------------------------- Example -------------------------------------
+
+.. toctree::
+
+   ads7138_example
+
+.. ---------------------------- API Reference ----------------------------------
+
+API Reference
+-------------
+
+.. include-build-file:: inc/ads7138.inc

@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>espp Scene Lab</title>
+  <meta name="description" content="See a 3D model (.glb, .gltf) as a small display shows it, with the code that runs on a microcontroller: turn it, pick the display and how large its textures may be, and read how much memory it takes and the C++ to draw it. Then put it into a room with boxes, balls and capsules: let them fall and throw balls, in the light, in the dark or in fog, or stop the time, move them about, and see how far they are apart and where they touch. In 2D play pinball, or put a scene together of images, shapes and texts, and take the C++ for it along, with your images in fewer colors. All of it is drawn by espp's render3d and render2d compiled to WebAssembly.">
+  <meta name="espp-category" content="utilities">
+  <!--
+    espp Scene Lab
+
+    The C++ side (components/render3d/console/scene_lab.hpp and flat_lab.hpp: espp's gltf, png,
+    render3d, render2d, dirty_regions and collision, the simulation of render3d's crates example, the
+    table of render2d's pinball example, and what this page asks of them) is compiled to WebAssembly by
+    components/render3d/console/build_wasm.sh into scene_lab_wasm.js next to this page (gitignored; the
+    docs build publishes it with the apps). The pictures are the renderers', pixel by pixel. This page
+    adds the marks over them.
+
+    Offline: it talks to no device (so it declares no espp-transports), and a file that is opened
+    here stays on this computer. Lengths in the module are m; the page shows mm.
+  -->
+  <style>
+    :root {
+      color-scheme: light;
+      --bg:#f4f6f9; --panel-bg:#fff; --panel-border:#d9dee6; --text:#1c2330; --text-muted:#5c6675;
+      --accent:#2563eb; --accent-contrast:#fff; --danger:#dc2626; --ok:#16a34a;
+      --warn:#b45309; --input-bg:#fff; --input-border:#c3cbd6; --chip-bg:#eef2f8; --row-alt:#f7f9fc;
+      --shadow:0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04);
+      --ok-text:#166534; --danger-text:#b91c1c; --warn-text:#92400e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+        --accent:#3b82f6; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+        --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
+        --shadow:0 1px 3px rgba(0,0,0,.4);
+        --ok-text:var(--ok); --danger-text:#f87171; --warn-text:var(--warn);
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg:#0b0e14; --panel-bg:#151a23; --panel-border:#262d3a; --text:#e6eaf2; --text-muted:#98a2b3;
+      --accent:#3b82f6; --accent-contrast:#0b0e14; --danger:#ef4444; --ok:#22c55e;
+      --warn:#f59e0b; --input-bg:#0e1219; --input-border:#2b3341; --chip-bg:#1b2230; --row-alt:#10151d;
+      --shadow:0 1px 3px rgba(0,0,0,.4);
+      --ok-text:var(--ok); --danger-text:#f87171; --warn-text:var(--warn);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 14px; line-height: 1.45; min-height: 100vh; }
+    body.dropping .canvas-wrap { outline: 3px dashed var(--accent); outline-offset: 3px; }
+    .wrap { max-width: 1440px; margin: 0 auto; padding: 16px; }
+    header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    header h1 { font-size: 18px; margin: 0; }
+    .espp-nav { display: inline-flex; gap: 8px; font-size: 12.5px; }
+    .espp-nav a { color: var(--accent); text-decoration: none; }
+    .espp-nav a:hover { text-decoration: underline; }
+    .tabs { display: inline-flex; border: 1px solid var(--panel-border); border-radius: 8px; overflow: hidden; margin-left: auto; }
+    .tabs button { border: 0; border-radius: 0; padding: 7px 18px; background: var(--panel-bg); color: var(--text-muted); }
+    .tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+    .panel { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 10px; box-shadow: var(--shadow); padding: 14px; margin-bottom: 14px; }
+    .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin: 0 0 10px; }
+    .panel h3 { font-size: 12px; color: var(--text-muted); margin: 12px 0 6px; font-weight: 600; }
+    [hidden] { display: none !important; }
+    /* data-for: only on those tabs, and data-of: in 2D only with the table or with a scene of one's own */
+    body[data-tab="model"] [data-for]:not([data-for~="model"]), body[data-tab="scene"] [data-for]:not([data-for~="scene"]), body[data-tab="flat"] [data-for]:not([data-for~="flat"]),
+    body[data-tab="flat"][data-flat="table"] [data-of="own"], body[data-tab="flat"][data-flat="own"] [data-of="table"] { display: none !important; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .row + .row { margin-top: 8px; }
+    .muted { color: var(--text-muted); font-size: 12.5px; }
+    .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
+    @media (max-width: 1100px) { .layout { grid-template-columns: 270px minmax(0, 1fr); } .layout > .side-right { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 0 14px; align-items: start; } }
+    @media (max-width: 760px) { .layout { grid-template-columns: minmax(0, 1fr); } .layout > .middle { order: -1; } .tabs { margin-left: 0; } }
+    button { font: inherit; padding: 6px 12px; border-radius: 7px; cursor: pointer; border: 1px solid var(--panel-border); background: var(--chip-bg); color: var(--text); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    select, input { font: inherit; color: var(--text); background: var(--input-bg); border: 1px solid var(--input-border); border-radius: 6px; padding: 4px 6px; }
+    input[type=number] { width: 100%; font-variant-numeric: tabular-nums; }
+    input[type=range] { width: 100%; padding: 0; accent-color: var(--accent); }
+    .mono, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    pre { margin: 0; padding: 10px; background: var(--row-alt); border: 1px solid var(--panel-border); border-radius: 8px; overflow-x: auto; white-space: pre; }
+    .fields { display: grid; grid-template-columns: 74px repeat(3, minmax(0, 1fr)); gap: 6px; align-items: center; }
+    .fields > .lbl { font-size: 12.5px; color: var(--text-muted); }
+    .field { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px; align-items: center; }
+    .field + .field { margin-top: 8px; }
+    .field > .lbl { font-size: 12.5px; color: var(--text-muted); }
+    .field select { width: 100%; min-width: 0; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--chip-bg); color: var(--text-muted); border: 1px solid var(--panel-border); }
+    .badge.ok { color: var(--ok-text); border-color: currentColor; }
+    .badge.bad { color: var(--danger-text); border-color: currentColor; }
+    .notice { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--chip-bg); border-radius: 6px; }
+    .problem { font-size: 12.5px; color: var(--danger-text); margin-top: 8px; overflow-wrap: anywhere; }
+    .note { font-size: 12.5px; color: var(--warn-text); margin-top: 8px; overflow-wrap: anywhere; }
+    .canvas-wrap { position: relative; margin: 0 auto; border-radius: 8px; overflow: hidden; background: #202430; }
+    canvas#view { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+    canvas#marks { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    canvas#marks.over { cursor: move; }
+    canvas#marks.held { cursor: grabbing; }
+    .under { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+    .under .muted { font-variant-numeric: tabular-nums; }
+    .under .grow { flex: 1 1 auto; }
+    .scroll { max-height: 260px; overflow: auto; }
+    table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--panel-border); font-size: 12.5px; white-space: nowrap; }
+    td.name { white-space: normal; overflow-wrap: anywhere; }
+    th { color: var(--text-muted); font-weight: 600; }
+    th.num, td.num { text-align: right; }
+    td.num { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    tr.total td { font-weight: 700; border-bottom: 0; }
+    tr.deep td.num { color: var(--danger-text); }
+    .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--panel-border); }
+    .checks { display: grid; gap: 6px; justify-items: start; }
+    input[type=color] { width: 44px; height: 30px; padding: 2px; }
+    input[type=text] { width: 100%; }
+    button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+    label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; cursor: pointer; }
+  </style>
+</head>
+<body data-tab="model" data-flat="table">
+  <div class="wrap">
+    <header>
+      <h1>espp Scene Lab</h1>
+      <nav class="espp-nav" aria-label="espp web apps"><a id="navHub" class="hub" href="https://esp-cpp.github.io/espp/apps/dispatcher_hub.html" title="The espp Device Hub">Device Hub</a><a id="navApps" href="https://esp-cpp.github.io/espp/apps/index.html" title="All espp web apps">All apps</a></nav>
+      <div class="tabs" role="tablist" aria-label="What to look at">
+        <button id="tabModel" role="tab" aria-selected="true" aria-controls="stage">Model</button>
+        <button id="tabScene" role="tab" aria-selected="false" aria-controls="stage" tabindex="-1">Scene</button>
+        <button id="tabFlat" role="tab" aria-selected="false" aria-controls="stage" tabindex="-1">2D</button>
+      </div>
+    </header>
+
+    <div id="stopped" class="panel notice" role="alert" hidden></div>
+    <!-- (autocomplete="off": else a browser that goes back to the page fills in what was there, at any time, and the module begins anew) -->
+    <div id="missing" class="panel notice" hidden>
+      This page needs its WebAssembly module, <span class="mono">scene_lab_wasm.js</span>, next to it.
+      Build it with <span class="mono">components/render3d/console/build_wasm.sh</span> (Emscripten 4.0.10),
+      or use the <a href="https://esp-cpp.github.io/espp/apps/scene_lab.html">published copy</a>.
+    </div>
+
+    <div class="layout">
+      <div class="side-left">
+        <div class="panel" data-for="model scene">
+          <h2>Model</h2>
+          <div class="row">
+            <button id="openBtn" class="primary" title="Open a .glb file, or a .gltf along with the files that belong to it">Open…</button>
+            <button id="sampleBtn" title="The model of the gltf component's example">Rocket</button>
+            <input autocomplete="off" id="fileInput" type="file" accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp" multiple hidden>
+          </div>
+          <div id="fileName" class="muted" style="margin-top:8px; overflow-wrap:anywhere;"></div>
+          <div id="problem" class="problem" role="alert" hidden></div>
+          <div id="note" class="note" role="status" hidden></div>
+          <div class="field" style="margin-top:10px;">
+            <label class="lbl" for="texture">Textures</label>
+            <select autocomplete="off" id="texture"><option value="16">16 × 16 at the most</option><option value="32">32 × 32</option><option value="64">64 × 64</option><option value="128">128 × 128</option><option value="256">256 × 256</option></select>
+          </div>
+          <div class="muted" style="margin-top:8px;" data-for="model">Drop a file anywhere on the page. It stays on this computer.</div>
+        </div>
+
+        <div class="panel" data-for="scene">
+          <h2>Put in</h2>
+          <div class="grid2">
+            <button id="addBox">Box</button><button id="addBall">Ball</button>
+            <button id="addCapsule">Capsule</button><button id="addModel" title="The model that is open">Model</button>
+          </div>
+          <div class="field" style="margin-top:8px;">
+            <label class="lbl" for="collider">It collides as</label>
+            <select autocomplete="off" id="collider" title="What the simulation takes the model for"><option value="3">the box round it</option><option value="4">a ball round it</option></select>
+          </div>
+          <div id="putNote" class="note" role="status" hidden></div>
+          <div class="row" style="margin-top:10px;">
+            <button id="cratesBtn" title="Begin again with the room of the crates example">Crates room</button>
+            <button id="emptyBtn" title="Take everything out">Empty room</button>
+          </div>
+        </div>
+
+        <div class="panel" data-for="scene">
+          <h2>Gravity</h2>
+          <label class="check"><input autocomplete="off" id="gravity" type="checkbox" checked> on</label>
+          <div class="field" style="margin-top:8px;"><label class="lbl" for="tiltX">Tilt to the side</label><input autocomplete="off" id="tiltX" type="range" min="-90" max="90" step="1" value="0"></div>
+          <div class="field"><label class="lbl" for="tiltZ">To the front</label><input autocomplete="off" id="tiltZ" type="range" min="-90" max="90" step="1" value="0"></div>
+          <div class="row" style="margin-top:8px;"><button id="levelBtn">Level</button></div>
+        </div>
+
+        <div class="panel" data-for="scene">
+          <h2>Light and air</h2>
+          <div class="checks">
+            <label class="check" title="A Lamp for each ball, and a Sprite for the glow round it"><input autocomplete="off" id="dark" type="checkbox"> In the dark, where the balls are lamps</label>
+            <label class="check" title="draw_shadow(): on the floor and on the walls that the light gets to. There are none in the dark"><input autocomplete="off" id="shadows" type="checkbox" checked> Shadows</label>
+            <label class="check" title="draw_sprites(): puffs of dust in the light, and sparks in the dark"><input autocomplete="off" id="bits" type="checkbox" checked> Dust and sparks from what is hit</label>
+            <label class="check" title="The Fog of begin()"><input autocomplete="off" id="fog" type="checkbox"> Fog</label>
+          </div>
+          <div id="sightField" class="field" style="margin-top:8px;" hidden><label class="lbl" for="sight">One sees</label><input autocomplete="off" id="sight" type="range" min="3" max="16" step="0.5" value="8" title="How far one can see in the fog"></div>
+        </div>
+
+        <div class="panel" data-for="flat">
+          <h2>What to see</h2>
+          <div class="grid2" role="group" aria-label="What to see">
+            <button id="tableBtn" aria-pressed="true" title="The table of render2d's pinball example">Pinball</button>
+            <button id="ownBtn" aria-pressed="false" title="A scene of images, shapes and texts">Your own</button>
+          </div>
+          <div class="muted" style="margin-top:8px;" data-of="table">The pinball example of render2d, as it is on an ESP32-S3-BOX. There one tilts it to nudge the ball.</div>
+          <div class="row" style="margin-top:8px;" data-of="table"><button id="newTableBtn">New game</button></div>
+          <div class="muted" style="margin-top:8px;" data-of="own">Put something in, and drag it where you like. The C++ for it is beside the picture.</div>
+        </div>
+
+        <div class="panel" data-for="flat" data-of="own">
+          <h2>Image</h2>
+          <div class="row">
+            <button id="openImageBtn" class="primary" title="Open a picture: PNG, JPEG, WebP, GIF">Open…</button>
+            <button id="sampleImageBtn" title="The image of render2d's example">Rocket</button>
+            <input autocomplete="off" id="imageInput" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.avif" hidden>
+          </div>
+          <div id="imageName" class="muted" style="margin-top:8px; overflow-wrap:anywhere;"></div>
+          <div id="imageProblem" class="problem" role="alert" hidden></div>
+          <div class="field" style="margin-top:10px;"><label class="lbl" for="imageWidth">Width (pixels)</label><input autocomplete="off" id="imageWidth" type="number" min="1" max="1024" value="15"></div>
+          <div class="field"><label class="lbl" for="imageColors">Colors</label>
+            <select autocomplete="off" id="imageColors"><option value="0">65,536</option><option value="256">256, in a palette</option><option value="16">16, in a palette</option></select></div>
+          <div class="checks" style="margin-top:8px;"><label class="check" title="Pixels at the edge can be half transparent. That takes a palette"><input autocomplete="off" id="imageSoft" type="checkbox"> Soft edges</label></div>
+          <div class="row" style="margin-top:10px;"><button id="saveImageBtn" title="A header file with this image, for your program">Save as C++</button></div>
+          <div class="muted" style="margin-top:8px;">Drop a picture anywhere on the page. It stays on this computer.</div>
+        </div>
+
+        <div class="panel" data-for="flat" data-of="own">
+          <h2>Put in</h2>
+          <div class="grid2">
+            <button id="flatImage" title="The image that is open">Image</button><button id="flatBall">Ball</button>
+            <button id="flatBox">Box</button><button id="flatBar">Bar</button>
+            <button id="flatTextBtn">Text</button>
+          </div>
+          <div id="flatNote" class="note" role="status" hidden></div>
+          <div class="checks" style="margin-top:10px;"><label class="check" title="A TileMap that repeats itself"><input autocomplete="off" id="ground" type="checkbox" checked> A ground of tiles</label></div>
+          <div class="row" style="margin-top:10px;"><button id="againBtn" title="Begin again with a few things">Begin again</button><button id="clearBtn">Take all out</button></div>
+        </div>
+
+        <div class="panel">
+          <h2>Display</h2>
+          <div class="field"><label class="lbl" for="display">Size</label>
+            <select autocomplete="off" id="display">
+              <option value="320x240">320 × 240 (ESP32-S3-BOX)</option>
+              <option value="240x240">240 × 240</option>
+              <option value="240x135">240 × 135</option>
+              <option value="172x320">172 × 320</option>
+              <option value="320x480">320 × 480</option>
+              <option value="480x480">480 × 480</option>
+              <option value="800x480">800 × 480</option>
+              <option value="1280x720">1280 × 720 (Tab5)</option>
+              <option value="custom">Another…</option>
+            </select></div>
+          <div id="customSize" class="field" hidden><span class="lbl">Pixels</span><span class="grid2"><input autocomplete="off" id="customW" type="number" min="16" max="2048" value="320" aria-label="Width in pixels"><input autocomplete="off" id="customH" type="number" min="16" max="2048" value="240" aria-label="Height in pixels"></span></div>
+          <div class="muted" style="margin-top:8px;" data-for="flat" data-of="table">The table is made for 320 × 240.</div>
+        </div>
+      </div>
+
+      <div class="middle">
+        <div id="stage" class="panel" role="tabpanel" aria-label="The picture">
+          <div id="canvasWrap" class="canvas-wrap">
+            <canvas id="view" width="320" height="240"></canvas>
+            <canvas id="marks" tabindex="0" role="application" aria-label="The picture"></canvas>
+          </div>
+          <div class="under">
+            <button id="playBtn" class="primary" data-for="scene flat" data-of="table">Stop the time</button>
+            <button id="resetView" data-of="own">Reset the view</button>
+            <button id="saveBtn" title="Save the picture as a PNG, pixel by pixel">Save picture</button>
+            <label class="check" data-for="scene"><input autocomplete="off" id="showMarks" type="checkbox" checked> Show where things touch</label>
+            <span class="grow"></span>
+            <span id="drawn" class="muted"></span>
+          </div>
+          <div id="hint" class="muted" style="margin-top:8px;"></div>
+        </div>
+      </div>
+
+      <div class="side-right">
+        <div class="panel" data-for="model">
+          <h2>On a microcontroller</h2>
+          <table><tbody id="costTable"></tbody></table>
+          <div class="field" style="margin-top:10px;"><label class="lbl" for="memory">There is</label>
+            <select autocomplete="off" id="memory">
+              <option value="200">about 200 KB: no PSRAM</option>
+              <option value="2000">2 MB of PSRAM</option>
+              <option value="8000" selected>8 MB of PSRAM</option>
+              <option value="32000">32 MB of PSRAM</option>
+            </select></div>
+          <div class="row" style="margin-top:10px;"><span id="fits" class="badge"></span></div>
+          <div id="fitsWhy" class="muted" style="margin-top:6px;"></div>
+        </div>
+        <div class="panel" data-for="model">
+          <h2>In C++</h2>
+          <pre id="code" tabindex="0"></pre>
+          <div class="row" style="margin-top:8px;"><button id="copyBtn" data-copy="code">Copy</button><span class="muted" role="status"></span></div>
+        </div>
+        <div class="panel" data-for="model">
+          <h2>Parts</h2>
+          <div class="scroll"><table><thead><tr><th>Name</th><th class="num">Triangles</th><th class="num">Texture</th></tr></thead><tbody id="partTable"></tbody></table></div>
+        </div>
+
+        <div class="panel" data-for="scene">
+          <h2 id="pickedTitle">Nothing picked</h2>
+          <div id="pickedNone" class="muted">Click a thing in the picture to pick it.</div>
+          <div id="picked" hidden>
+            <div class="fields">
+              <span class="lbl">At (mm)</span><input autocomplete="off" id="px" type="number" step="10" aria-label="To the right (mm)"><input autocomplete="off" id="py" type="number" step="10" aria-label="Up (mm)"><input autocomplete="off" id="pz" type="number" step="10" aria-label="To the front (mm)">
+              <span id="sizeLabel" class="lbl">Size (mm)</span><input autocomplete="off" id="sx" type="number" step="10" min="60" max="1200"><input autocomplete="off" id="sy" type="number" step="10" min="60" max="1200"><input autocomplete="off" id="sz" type="number" step="10" min="60" max="1200">
+            </div>
+            <div class="row" style="margin-top:8px;"><span class="muted" style="width:68px;">Turn 15°</span><button data-turn="0" title="About the axis to the right">⟳ x</button><button data-turn="1" title="About the axis upward">⟳ y</button><button data-turn="2" title="About the axis to the front">⟳ z</button><button id="removeBtn" title="Delete">Take out</button></div>
+            <div id="looks">
+              <h3>What it looks like</h3>
+              <div class="row"><input autocomplete="off" id="paintColor" type="color" aria-label="Color"><select autocomplete="off" id="paintBlend" aria-label="What it is made of"><option value="3">Wood</option><option value="0">Solid</option><option value="1">Glass: see-through</option><option value="2">Light: adds to what is behind</option></select></div>
+              <div id="opacityField" class="field" style="margin-top:8px;"><label class="lbl" for="paintOpacity">Opacity</label><input autocomplete="off" id="paintOpacity" type="range" min="0" max="1" step="0.05"></div>
+            </div>
+            <h3>How far from the others</h3>
+            <div class="scroll"><table><tbody id="nearTable"></tbody></table></div>
+          </div>
+        </div>
+        <div class="panel" data-for="scene">
+          <h2>Where things touch</h2>
+          <div id="touchCount" class="muted"></div>
+          <div class="scroll"><table><tbody id="touchTable"></tbody></table></div>
+        </div>
+
+        <div class="panel" data-for="flat" data-of="own">
+          <h2 id="flatTitle">Nothing picked</h2>
+          <div id="flatNone" class="muted">Click a thing in the picture to pick it.</div>
+          <div id="flatPicked" hidden>
+            <div class="fields">
+              <span class="lbl">At, turned</span><input autocomplete="off" id="fx" type="number" step="1" aria-label="From the left (pixels)" title="From the left (pixels)"><input autocomplete="off" id="fy" type="number" step="1" aria-label="From the top (pixels)" title="From the top (pixels)"><input autocomplete="off" id="fa" type="number" step="5" aria-label="Turned clockwise (degrees)" title="Turned clockwise (degrees)">
+              <span id="flatSizeLabel" class="lbl">Size</span><input autocomplete="off" id="f0" type="number"><input autocomplete="off" id="f1" type="number"><input autocomplete="off" id="f2" type="number">
+            </div>
+            <div id="textField" class="field" style="margin-top:8px;"><label class="lbl" for="flatText">Text</label><input autocomplete="off" id="flatText" type="text" maxlength="64"></div>
+            <div id="textNote" class="note" role="status" hidden>The font has only the letters, digits and signs of ASCII.</div>
+            <div class="field" style="margin-top:8px;"><label class="lbl" for="flatOpacity">Opacity</label><input autocomplete="off" id="flatOpacity" type="range" min="0" max="1" step="0.05"></div>
+            <div class="row" style="margin-top:8px;"><input autocomplete="off" id="flatColor" type="color" aria-label="Color"><span id="flips" class="row"><label class="check"><input autocomplete="off" id="flipX" type="checkbox"> Mirrored</label><label class="check"><input autocomplete="off" id="flipY" type="checkbox"> Upside down</label></span></div>
+            <div class="row" style="margin-top:8px;"><button id="frontBtn">To the front</button><button id="backBtn">To the back</button><button id="flatRemoveBtn" title="Delete">Take out</button></div>
+          </div>
+        </div>
+
+        <div class="panel" data-for="scene flat">
+          <h2>What goes to the display</h2>
+          <div class="muted">Only what has changed, as dirty_regions finds it.</div>
+          <div class="checks" style="margin:8px 0;"><label class="check"><input autocomplete="off" id="showSent" type="checkbox"> Mark it in the picture</label></div>
+          <table><tbody id="sentTable"></tbody></table>
+          <div class="field" style="margin-top:10px;"><label class="lbl" for="bus">The bus</label>
+            <select autocomplete="off" id="bus"><option value="40">SPI at 40 MHz</option><option value="80">SPI at 80 MHz</option><option value="320">Quad SPI at 80 MHz</option></select></div>
+        </div>
+
+        <div class="panel" data-for="flat" data-of="own">
+          <h2>On a microcontroller</h2>
+          <table><tbody id="flatCosts"></tbody></table>
+        </div>
+        <div class="panel" data-for="flat" data-of="own">
+          <h2>In C++</h2>
+          <pre id="flatCode" tabindex="0"></pre>
+          <div class="row" style="margin-top:8px;"><button data-copy="flatCode">Copy</button><span class="muted" role="status"></span><button id="saveImagesBtn" title="A header file with all images that are in the scene">Save its images</button></div>
+        </div>
+        <div class="panel" data-for="scene">
+          <h2>Its effects in C++</h2>
+          <pre id="sceneCode" tabindex="0"></pre>
+          <div class="row" style="margin-top:8px;"><button data-copy="sceneCode">Copy</button><span class="muted" role="status"></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="scene_lab_wasm.js"></script>
+  <script>
+    "use strict";
+    // --- begin app navigation (copy of components/dispatcher/web/shared/app_navigation.js: edit that, then run splice_shared.js) ---
+    // Links back to the Device Hub (primary) and the apps page. The static hrefs
+    // in the HTML are the hosted copies (always valid, also when this script
+    // never runs — a file:// page whose ES-module import is blocked). In the
+    // hosted apps directory (…/apps/ on the documentation site, or a local
+    // server in docs/apps) hub and apps page are siblings of every app, so the
+    // links are rewritten to the sibling files there; anywhere else — file://,
+    // a source tree served from http://localhost (where the haptics console is
+    // example/webapp/index.html itself) — they stay on the hosted copies.
+    const ESPP_APPS_BASE = "https://esp-cpp.github.io/espp/apps/";
+    function inHostedAppsDir(loc) {
+      if (!loc || !/^https?:$/.test(loc.protocol)) return false;
+      const dir = String(loc.pathname || "").replace(/[^/]*$/, "");
+      return /\/apps\/$/.test(dir);
+    }
+    function navHref(file) {
+      return inHostedAppsDir(typeof location !== "undefined" ? location : null) ? file : ESPP_APPS_BASE + file;
+    }
+    // Wire the #navHub / #navApps hrefs (every app). Returns the hub link.
+    function installAppNav() {
+      const hub = typeof document !== "undefined" ? document.getElementById("navHub") : null;
+      const apps = typeof document !== "undefined" ? document.getElementById("navApps") : null;
+      if (apps) apps.href = navHref("index.html");
+      if (hub) hub.href = navHref("dispatcher_hub.html");
+      return hub;
+    }
+    // --- end app navigation ---
+
+    const els = {};
+    for (const el of document.querySelectorAll("[id]")) els[el.id] = el;
+    installAppNav();
+
+    const DEG = Math.PI / 180;
+    const STORAGE_KEY = "espp.scene_lab.settings";
+    const MOST_VERTICES = 65536; // in a mesh and in a picture, on a microcontroller
+    const KIND_NAMES = { box: "Box", ball: "Ball", capsule: "Capsule", model: "Model", model_in_ball: "Model" };
+    const WALLS = { [-2]: "left wall", [-3]: "right wall", [-4]: "floor", [-5]: "ceiling", [-6]: "back wall", [-7]: "front wall" };
+    const kb = (bytes) => bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + " MB" : (bytes / 1000).toFixed(bytes < 1e4 ? 1 : 0) + " KB";
+    const mm = (m, digits = 0) => { const v = (m * 1000).toFixed(digits); return Number(v) === 0 ? (0).toFixed(digits) : v; };
+
+    // ---- the module ----
+    let M = null;
+    const json = (at) => JSON.parse(M.UTF8ToString(at));
+    // give the module bytes for as long as `use` takes
+    function withBytes(bytes, use) {
+      const at = M._sl_take(Math.max(bytes.length, 1));
+      if (!at) throw new Error("There is not enough memory for that.");
+      M.HEAPU8.set(bytes, at);
+      const said = use(at, bytes.length);
+      M._sl_give_back(at);
+      return said;
+    }
+    // The module does not go on after it has run out of memory, so the page cannot either.
+    function stop(e) {
+      M = null;
+      els.stopped.hidden = false;
+      els.stopped.textContent = "The page has stopped: " + (e && e.message ? e.message : e) + " Reload it to begin again. (A model that is too large for its memory does this.)";
+      console.error(e);
+    }
+    const isAbort = (e) => typeof WebAssembly !== "undefined" && e instanceof WebAssembly.RuntimeError;
+
+    // ---- state ----
+    let tab = "model", playing = true, dirty = true;
+    let width = 320, height = 240;
+    let image = null; // what goes onto the canvas
+    const views = { model: null, scene: null, flat: null };
+    const firstView = (which) => which === "model" ? { turn: 0.5, above: 0.3, away: 1, right: 0, up: 0 } : which === "scene" ? { turn: 0, above: 0.14, away: 1, right: 0, up: 0 }
+      : { moved: false, x: 0, y: 0, zoom: 1, angle: 0 }; // (x, y) is in the middle once it is moved
+    let flat = "table"; // what there is in 2D: or "own"
+    const onTable = () => tab === "flat" && flat === "table", onOwn = () => tab === "flat" && flat === "own";
+    let model = null;        // what the module says of it
+    let file = { name: "", size: 0, beside: 0 }; // what is open: `beside` if it has files of its own
+    let picked = -1;         // the thing in the scene
+    let things = [];         // all of them
+    const names = new Map(); // by what they are known by
+    let counts = {};         // how many of each kind there have been
+    const viewCtx = els.view.getContext("2d"), marksCtx = els.marks.getContext("2d");
+
+    function say(problem, note) {
+      els.problem.hidden = !problem; els.problem.textContent = problem || "";
+      els.note.hidden = !note; els.note.textContent = note || "";
+    }
+
+    // ---- files ----
+    async function pixelsOf(bytes) {
+      const picture = await createImageBitmap(new Blob([bytes]), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      const canvas = document.createElement("canvas");
+      canvas.width = picture.width; canvas.height = picture.height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(picture, 0, 0);
+      return ctx.getImageData(0, 0, canvas.width, canvas.height);
+    }
+    // Which file was chosen last. An earlier one may still be read, or its pictures be decoded,
+    // and must not get in between then.
+    let opening = 0, reading = 0;
+    // Have the module read what `open` gives it, or the same with other textures. False if
+    // something else was chosen meanwhile.
+    async function show(mine, open, which) {
+      if (which) file = which;
+      let report = open();
+      for (const picture of report.pictures) {
+        const at = M._sl_picture_file(picture);
+        const bytes = M.HEAPU8.slice(at, at + M._sl_picture_size(picture));
+        let pixels = null;
+        try { pixels = await pixelsOf(bytes); } catch (e) { /* it is told below, with the others */ }
+        if (mine !== opening || !M) return false;
+        if (pixels) withBytes(pixels.data, (to) => M._sl_picture(picture, pixels.width, pixels.height, to));
+      }
+      if (report.pictures.length) report = json(M._sl_reopen(Number(els.texture.value)));
+      model = report.why ? null : report;
+      els.fileName.textContent = file.name + " · " + kb(file.size) + (model ? ` · ${model.vertices} vertices, ${model.triangles} triangles` : "");
+      const left = [];
+      if (model && model.left_out) left.push(`${model.left_out} of its pieces cannot be drawn and are left out.`);
+      if (model && model.pictures_left_out) left.push(`${model.pictures_left_out} of its pictures cannot be read.`);
+      if (model && model.pictures_decoded) left.push(`${model.pictures_decoded} of its pictures ${model.pictures_decoded === 1 ? "is" : "are"} no PNG. The browser decodes them here, but a microcontroller needs a function for that, or leaves them out: see decode_picture in the C++.`);
+      say(report.why, left.join(" "));
+      els.addModel.disabled = !model;
+      partRows();
+      dirty = true;
+      return true;
+    }
+    const texture = () => Number(els.texture.value);
+    async function openSample() {
+      const mine = ++opening;
+      views.model = firstView("model");
+      await show(mine, () => json(M._sl_open_sample(texture())), { name: "rocket.glb", size: M._sl_sample_size(), beside: 0 });
+    }
+
+    function dataUri(bytes) {
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      return "data:application/octet-stream;base64," + btoa(text);
+    }
+    // A .gltf that refers to files that were opened along with it: put them into it. They are found
+    // by where they are, or else by their name.
+    function putTogether(text, others) {
+      const scene = JSON.parse(text);
+      for (const one of [...(scene.buffers || []), ...(scene.images || [])]) {
+        if (typeof one.uri !== "string" || one.uri.startsWith("data:")) continue;
+        let wanted = one.uri;
+        try { wanted = decodeURIComponent(one.uri); } catch (e) { /* as it is */ }
+        wanted = wanted.replace(/^(\.\/)+/, "");
+        const found = others.find((o) => o.path === wanted) || others.find((o) => o.path.endsWith("/" + wanted)) || others.find((o) => o.path.split("/").pop() === wanted.split("/").pop());
+        if (found) one.uri = dataUri(found.bytes);
+      }
+      return JSON.stringify(scene);
+    }
+    const MOST_BYTES = 300e6;
+    // `list` has {path, file}, or files.
+    async function openFiles(list) {
+      const files = [...list].map((f) => f instanceof File ? { path: f.webkitRelativePath || f.name, file: f } : f);
+      const main = files.find((f) => /\.glb$/i.test(f.path)) || files.find((f) => /\.gltf$/i.test(f.path));
+      if (!main) { say("There is no .glb or .gltf file in that.", ""); return; }
+      const mine = ++opening;
+      reading = mine;
+      const alone = /\.glb$/i.test(main.path), wanted = alone ? [main] : files.filter((f) => f === main || !/\.(glb|gltf)$/i.test(f.path));
+      try {
+        if (wanted.reduce((sum, f) => sum + f.file.size, 0) > MOST_BYTES) throw new Error("That is too large for this page: it takes up to " + kb(MOST_BYTES) + ".");
+        let bytes = null;
+        const others = [];
+        for (const f of wanted) {
+          const read = new Uint8Array(await f.file.arrayBuffer());
+          if (mine !== opening || !M) return;
+          if (f === main) bytes = read; else others.push({ path: f.path, bytes: read });
+        }
+        reading = 0;
+        const size = bytes.length + others.reduce((sum, o) => sum + o.bytes.length, 0);
+        const beside = others.length ? bytes.length : 0;
+        if (beside) {
+          try { bytes = new TextEncoder().encode(putTogether(new TextDecoder().decode(bytes), others)); }
+          catch (e) { /* the module says what is wrong with it */ }
+        }
+        views.model = firstView("model");
+        await show(mine, () => withBytes(bytes, (at, n) => json(M._sl_open(at, n, texture(), beside))), { name: main.path.split("/").pop(), size, beside });
+      } catch (e) {
+        if (isAbort(e)) { stop(e); return; }
+        if (reading === mine) reading = 0;
+        if (mine === opening) say(`${main.path.split("/").pop()} cannot be read. ${e.message}`, "");
+      }
+    }
+    // What was dropped: files, and those in folders.
+    async function dropped(transfer) {
+      const entries = [], files = [];
+      for (const item of transfer.items || []) {
+        const entry = item.kind === "file" && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
+        if (entry) entries.push(entry); else if (item.kind === "file") files.push(item.getAsFile());
+      }
+      if (!entries.length) return files.length ? files : [...transfer.files];
+      const found = [];
+      const walk = async (entry, path) => {
+        if (found.length > 5000) return;
+        if (entry.isFile) { found.push({ path, file: await new Promise((yes, no) => entry.file(yes, no)) }); return; }
+        const reader = entry.createReader();
+        for (;;) { // (it gives some at a time)
+          const some = await new Promise((yes, no) => reader.readEntries(yes, no));
+          if (!some.length) return;
+          for (const one of some) await walk(one, path + "/" + one.name);
+        }
+      };
+      for (const entry of entries) await walk(entry, entry.name);
+      return [...found, ...files.map((f) => ({ path: f.name, file: f }))];
+    }
+
+    // ---- the picture ----
+    const sizes = {}; // what the module has for each of its two halves
+    function setDisplay(w, h) {
+      w = Math.round(Math.min(2048, Math.max(16, w || 0)));
+      h = Math.round(Math.min(2048, Math.max(16, h || 0)));
+      const half = tab === "flat" ? "flat" : "solid", size = w + "x" + h;
+      if (sizes[half] !== size && (tab === "flat" ? M._sl_flat_display(w, h) : M._sl_display(w, h)) !== 1) return;
+      sizes[half] = size;
+      width = w; height = h;
+      els.view.width = w; els.view.height = h;
+      image = viewCtx.createImageData(w, h);
+      if (!onTable()) { els.customW.value = w; els.customH.value = h; } // (that one is not what was chosen)
+      layOut();
+    }
+    function layOut() {
+      els.canvasWrap.style.aspectRatio = width + " / " + height;
+      els.canvasWrap.style.maxWidth = Math.max(8, Math.round(innerHeight * 0.68 * width / height)) + "px";
+      const box = els.canvasWrap.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+      els.marks.width = Math.max(1, Math.round(box.width * dpr));
+      els.marks.height = Math.max(1, Math.round(box.height * dpr));
+      dirty = true;
+    }
+    let drawnTimes = [];
+    function draw() {
+      const v = views[tab];
+      const said = tab === "flat" ? (onTable() ? playTable() : drawOwn())
+        : json(tab === "model" ? M._sl_draw_model(v.turn, v.above, v.away, v.right, v.up)
+                               : M._sl_draw_scene(v.turn, v.above, v.away, v.right, v.up));
+      const at = tab === "flat" ? M._sl_flat_rgba() : M._sl_rgba();
+      image.data.set(M.HEAPU8.subarray(at, at + image.data.length));
+      viewCtx.putImageData(image, 0, 0);
+      const now = performance.now();
+      drawnTimes = drawnTimes.filter((t) => now - t < 1000); drawnTimes.push(now);
+      els.drawn.textContent = (tab === "flat" ? `${said.drawn} ${said.drawn === 1 ? "thing" : "things"} in view` : `${said.triangles} triangles, ${said.vertices} vertices in view`) + (playing && tab !== "model" && !onOwn() ? ` · ${drawnTimes.length} pictures/s` : "");
+      marksCtx.setTransform(1, 0, 0, 1, 0, 0);
+      marksCtx.clearRect(0, 0, els.marks.width, els.marks.height);
+      if (tab === "model") costs(said);
+      else if (tab === "scene") marks();
+      else if (onOwn()) ownMarks(said);
+      if (tab !== "model") sent(said);
+    }
+
+    // ---- what goes to the display ----
+    // Of one picture, or in the mean of those of a moment while time goes on.
+    let sentOf = { pictures: 0, parts: 0, pixels: 0, since: 0 };
+    const sentAgain = () => { sentOf = { pictures: 0, parts: 0, pixels: 0, since: 0 }; };
+    function sent(said) {
+      if (els.showSent.checked) {
+        const c = marksCtx, k = els.marks.width / width, dpr = devicePixelRatio || 1;
+        c.lineWidth = 1.5 * dpr; c.strokeStyle = "#ff4fd8"; c.fillStyle = "rgba(255,79,216,.16)";
+        for (const [x, y, w, h] of said.sent) { c.fillRect(x * k, y * k, w * k, h * k); c.strokeRect(x * k, y * k, w * k, h * k); }
+      }
+      const now = performance.now(), goesOn = playing && !onOwn();
+      sentOf.pictures++;
+      sentOf.parts += said.sent.length;
+      sentOf.pixels += said.sent.reduce((sum, [, , w, h]) => sum + w * h, 0);
+      if (goesOn && now - sentOf.since < 400) return;
+      const parts = sentOf.parts / sentOf.pictures, pixels = sentOf.pixels / sentOf.pictures, all = width * height;
+      sentOf = { pictures: 0, parts: 0, pixels: 0, since: now };
+      // 16 bits for each pixel. And each part takes some time of its own: about as much as 600 pixels
+      // at 40 MHz, for the commands before it
+      const ms = (n, of) => (n * 16 / Number(els.bus.value) / 1000 + of * 0.24).toFixed(1) + " ms";
+      els.sentTable.replaceChildren(
+        rowOf(cell("Parts of the picture"), cell(parts.toFixed(goesOn ? 1 : 0), "num")),
+        rowOf(cell("Pixels in them"), cell(`${Math.round(pixels)} (${(100 * pixels / all).toFixed(pixels && pixels < all / 10 ? 1 : 0)} %)`, "num")),
+        Object.assign(rowOf(cell("On the bus, about"), cell(ms(pixels, parts), "num")), { className: "total" }),
+        rowOf(cell("All of it would take"), cell(ms(all, said.strips), "num")));
+    }
+    let lastTime = 0;
+    function frame(time) {
+      const seconds = Math.min((time - lastTime) / 1000, 0.05);
+      lastTime = time;
+      if (!M) return;
+      try {
+        if (playing && tab === "scene") { M._sl_step(seconds); dirty = true; }
+        if (playing && onTable()) { tableSeconds = seconds; dirty = true; }
+        if (dirty) { dirty = false; draw(); }
+      } catch (e) { stop(e); return; }
+      requestAnimationFrame(frame);
+    }
+
+    // ---- what a model takes ----
+    const cell = (text, name) => { const td = document.createElement("td"); td.textContent = text; if (name) td.className = name; return td; };
+    function rowOf(...cells) { const tr = document.createElement("tr"); tr.append(...cells); return tr; }
+    const MOST_FLASH = 16e6;
+    function costs(said) {
+      const bytes = model ? model.bytes : 0, reading = model ? model.reading_bytes : 0;
+      const total = bytes + said.renderer_bytes + said.strip_bytes, needed = Math.max(total, reading);
+      els.costTable.replaceChildren(
+        rowOf(cell("The model, its textures"), cell(kb(bytes), "num")),
+        rowOf(cell("The renderer, with some room"), cell(kb(said.renderer_bytes), "num")),
+        rowOf(cell("Strips of 40 lines, one core"), cell(kb(said.strip_bytes), "num")),
+        Object.assign(rowOf(cell("To draw it"), cell(kb(total), "num")), { className: "total" }),
+        Object.assign(rowOf(cell("While it is read"), cell(kb(reading), "num")), { className: "total" }),
+        rowOf(cell(file.beside ? "The files" : "The file, in flash"), cell(kb(file.size), "num")));
+      const there = Number(els.memory.value) * 1000;
+      const tooMany = model && (model.parts.some((p) => p.vertices > MOST_VERTICES) || said.vertices > MOST_VERTICES);
+      const fits = !!model && needed <= there && !tooMany;
+      els.fits.textContent = !model ? "no model" : fits ? "fits" : "does not fit";
+      els.fits.className = "badge" + (!model ? "" : fits ? " ok" : " bad");
+      const why = [];
+      if (tooMany) why.push(`It has more than ${MOST_VERTICES} vertices in a part or in view, which is the most on a microcontroller.`);
+      else if (model && needed > there) why.push(reading > there && total <= there ? "Reading it takes too much." + (file.beside ? " Export it as a .glb: the files beside a .gltf have to be in memory while it is read." : " Smaller textures may help.") : "Try smaller textures, or a model with fewer triangles.");
+      if (model && model.pictures_decoded) why.push("Decoding its pictures takes some more.");
+      if (model && file.size > MOST_FLASH) why.push("The file is larger than the flash of most boards.");
+      els.fitsWhy.textContent = why.join(" ");
+      els.code.textContent = !model ? "" : (file.beside ? "// path: where " : "// file: a std::span<const uint8_t> with ") + file.name.replace(/[^\x20-\x7e]|\\$/g, "?") + (file.beside ? " is, with its other files beside it\n" : "\n")
+        + (model.pictures_decoded ? "// decode_picture: a function of yours, for JPEG and the like (see espp::gltf::PictureFunction)\n" : "") + M.UTF8ToString(M._sl_program());
+    }
+    function partRows() {
+      els.partTable.replaceChildren(...(model ? model.parts : []).slice(0, 500).map((part) => {
+        const name = cell("", "name"), swatch = document.createElement("i");
+        swatch.className = "swatch";
+        swatch.style.background = part.texture ? "repeating-linear-gradient(45deg, #888 0 3px, #ccc 3px 6px)" : `rgb(${part.color.join(",")})`;
+        name.append(swatch, part.name || "(no name)");
+        return rowOf(name, cell(String(part.triangles), "num"), cell(part.texture ? String(part.texture) : "–", "num"));
+      }));
+    }
+
+    // ---- the scene ----
+    const nameOf = (id) => WALLS[id] || names.get(id) || "thing " + id;
+    function readThings() {
+      things = json(M._sl_things());
+      for (const t of things) {
+        if (names.has(t.id)) continue;
+        const kind = KIND_NAMES[t.kind];
+        counts[kind] = (counts[kind] || 0) + 1; // (a number is not given again)
+        names.set(t.id, kind + " " + counts[kind]);
+      }
+      if (picked >= 0 && !things.some((t) => t.id === picked)) picked = -1;
+    }
+    function pick(id) { picked = id; pickedFields(true); effects(); dirty = true; }
+    const pickedThing = () => things.find((t) => t.id === picked) || null;
+    const SIZES = { box: ["To the sides", "Up", "To the front"], ball: ["Radius"], capsule: ["Radius", "Half its straight part"], model: ["Longest side"], model_in_ball: ["Longest side"] };
+    // what the page shows of a size, in mm: half of it is what the module has
+    const shownSize = (t) => t.kind === "box" ? t.size.map((v) => 2 * v) : t.kind === "ball" ? [t.size[0]] : t.kind === "capsule" ? t.size.slice(0, 2) : [2 * t.size[0]];
+    function pickedFields(all) {
+      const t = pickedThing();
+      els.pickedTitle.textContent = t ? nameOf(t.id) : "Nothing picked";
+      els.pickedNone.hidden = !!t; els.picked.hidden = !t;
+      if (!t) return;
+      [els.px, els.py, els.pz].forEach((el, i) => { if (all || document.activeElement !== el) el.value = mm(t.position[i]); });
+      if (!all) return;
+      const sizes = shownSize(t);
+      [els.sx, els.sy, els.sz].forEach((el, i) => {
+        el.hidden = i >= sizes.length;
+        if (el.hidden) return;
+        el.value = mm(sizes[i]);
+        el.title = SIZES[t.kind][i]; el.setAttribute("aria-label", SIZES[t.kind][i] + " (mm)");
+        const half = t.kind === "ball" || t.kind === "capsule";
+        el.min = half ? 30 : 60; el.max = half ? 600 : 1200;
+      });
+      els.sizeLabel.textContent = t.kind === "ball" ? "Radius" : t.kind === "capsule" ? "Radius, half" : "Size (mm)";
+      // (a model looks as its file says)
+      els.looks.hidden = t.blend === undefined;
+      if (els.looks.hidden) return;
+      els.paintBlend.options[0].hidden = els.paintBlend.options[0].disabled = t.kind !== "box";
+      els.paintBlend.value = t.wood ? 3 : t.blend;
+      els.paintColor.value = t.color; els.paintOpacity.value = t.opacity;
+      els.paintColor.disabled = t.wood;
+      els.opacityField.hidden = t.blend === 0;
+    }
+    // "#rrggbb" as displays take it
+    function rgb565(hex) { const n = parseInt(hex.slice(1), 16); return (n >> 19 & 31) << 11 | (n >> 10 & 63) << 5 | n >> 3 & 31; }
+    function paint(blend) {
+      const t = pickedThing();
+      if (!t) return;
+      // (what could not be seen through until now is to be so at once)
+      const opacity = t.blend === 0 && blend > 0 && blend < 3 ? 0.4 : Number(els.paintOpacity.value);
+      M._sl_paint(picked, rgb565(els.paintColor.value), blend, opacity);
+      readThings(); pickedFields(true); effects();
+    }
+    // What there is besides the things, and how a program draws it.
+    function effects() {
+      els.sightField.hidden = !els.fog.checked;
+      els.shadows.disabled = els.dark.checked;
+      M._sl_effects((els.dark.checked ? 1 : 0) + (els.shadows.checked ? 2 : 0) + (els.bits.checked ? 4 : 0) + (els.fog.checked ? 8 : 0), Number(els.sight.value));
+      els.sceneCode.textContent = "// mesh, frame, texture, model: those of a thing in the scene\n" + M.UTF8ToString(M._sl_scene_program(picked));
+      dirty = true;
+    }
+    // As in 2D: only the field that was changed counts, and not if it is empty.
+    const typed = (el, field, now) => el === field && el.value !== "" ? Number(el.value) / 1000 : now;
+    function put(field) {
+      readThings();
+      const t = pickedThing();
+      if (!t) return;
+      M._sl_place(picked, ...[els.px, els.py, els.pz].map((el, i) => typed(el, field, t.position[i])));
+      // (it stays in the room, whatever was asked for)
+      readThings(); pickedFields(true); dirty = true;
+    }
+    function resize(field) {
+      const t = pickedThing();
+      if (!t) return;
+      const now = shownSize(t), v = [els.sx, els.sy, els.sz].map((el, i) => typed(el, field, now[i] || 0));
+      const size = t.kind === "box" ? v.map((x) => x / 2) : t.kind === "ball" || t.kind === "capsule" ? v : [v[0] / 2, 0, 0];
+      M._sl_resize(picked, ...size);
+      readThings(); pickedFields(true); dirty = true;
+    }
+    function add(kind, ...size) {
+      const id = M._sl_add(kind, ...size);
+      els.putNote.hidden = id >= 0;
+      els.putNote.textContent = id >= 0 ? "" : "That does not go in: there can be 48 things.";
+      if (id < 0) return;
+      readThings(); pick(id);
+    }
+    function reset(crates) {
+      M._sl_reset(crates ? 1 : 0);
+      names.clear(); counts = {}; picked = -1;
+      els.putNote.hidden = true;
+      readThings(); pickedFields(true); effects();
+    }
+    function gravity() {
+      const side = Number(els.tiltX.value) * DEG, front = Number(els.tiltZ.value) * DEG, g = els.gravity.checked ? 9.81 : 0;
+      M._sl_gravity(g * Math.sin(side), -g * Math.cos(side) * Math.cos(front), g * Math.cos(side) * Math.sin(front));
+      dirty = true;
+    }
+    function play(on) {
+      playing = on;
+      sentAgain(); hint(); dirty = true;
+    }
+
+    // The marks over the picture: what is picked, how far it is from what is nearest, and where
+    // things touch.
+    function marks() {
+      const c = marksCtx, k = els.marks.width / width, dpr = devicePixelRatio || 1;
+      readThings();
+      pickedFields(false);
+      const look = json(M._sl_look(picked));
+      const at = (p) => [p[0] * k, p[1] * k];
+      const line = (a, b) => { if (a.length && b.length) { c.beginPath(); c.moveTo(...at(a)); c.lineTo(...at(b)); c.stroke(); } };
+      c.lineCap = "round";
+      if (look.outline) {
+        c.strokeStyle = "rgba(255,255,255,.75)"; c.lineWidth = 1.25 * dpr;
+        for (const points of look.outline) for (let i = 1; i < points.length; i++) line(points[i - 1], points[i]);
+      }
+      if (els.showMarks.checked) {
+        for (const pair of look.contacts) {
+          const deep = pair.distance < -0.002;
+          for (const p of pair.points) {
+            c.strokeStyle = deep ? "#ff5c5c" : "#ffd23f"; c.lineWidth = 2 * dpr;
+            line(p.at, p.to);
+            if (!p.at.length) continue;
+            c.beginPath(); c.arc(...at(p.at), 3.5 * dpr, 0, 7); c.fillStyle = deep ? "#ff5c5c" : "#ffd23f"; c.fill();
+            c.lineWidth = dpr; c.strokeStyle = "rgba(0,0,0,.55)"; c.stroke();
+          }
+        }
+      }
+      const gap = look.near && look.near.find((n) => n.distance > 0.002 && n.id > 0);
+      if (gap && gap.from.length && gap.to.length) {
+        c.strokeStyle = "#5ee0ff"; c.lineWidth = 2 * dpr; c.setLineDash([5 * dpr, 4 * dpr]); line(gap.from, gap.to); c.setLineDash([]);
+        const [x, y] = at([(gap.from[0] + gap.to[0]) / 2, (gap.from[1] + gap.to[1]) / 2]), text = mm(gap.distance) + " mm";
+        c.font = `600 ${12 * dpr}px system-ui, sans-serif`;
+        const w = c.measureText(text).width;
+        c.fillStyle = "rgba(11,14,20,.78)"; c.fillRect(x - w / 2 - 5 * dpr, y - 21 * dpr, w + 10 * dpr, 17 * dpr);
+        c.fillStyle = "#5ee0ff"; c.fillText(text, x - w / 2, y - 8 * dpr);
+      }
+      tables(look);
+    }
+    let tablesAt = 0;
+    function tables(look) {
+      // (often enough to read, and not with each picture)
+      const now = performance.now();
+      if (playing && now - tablesAt < 200) return;
+      tablesAt = now;
+      els.nearTable.replaceChildren(...(look.near || []).map((n) => {
+        const tr = rowOf(cell(nameOf(n.id), "name"), cell((n.exactly ? "" : "≥ ") + mm(n.distance, 1) + " mm", "num"));
+        if (n.distance < -0.002) tr.className = "deep";
+        return tr;
+      }));
+      els.touchCount.textContent = look.contacts.length ? `${look.count} places, ${look.contacts.length} pairs. Red: more than 2 mm into each other.` : "Nothing touches.";
+      els.touchTable.replaceChildren(...look.contacts.slice(0, 200).map((pair) => {
+        const tr = rowOf(cell(nameOf(pair.a) + " – " + nameOf(pair.b), "name"), cell(pair.points.length + " ×", "num"), cell(mm(pair.distance, 1) + " mm", "num"));
+        if (pair.distance < -0.002) tr.className = "deep";
+        return tr;
+      }));
+    }
+
+    // ---- the pinball table ----
+    let tableSeconds = 0, shoot = false;
+    const keys = new Set(); // that are held: "left", "right", "tiltLeft", "tiltRight", "tiltUp"
+    const TABLE_KEYS = { ArrowLeft: "left", ArrowRight: "right", a: "tiltLeft", d: "tiltRight", w: "tiltUp" };
+    // by the letter on the key, or by its place where the letters are others, such as Greek ones
+    const keyOf = (e) => /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : { KeyA: "a", KeyD: "d", KeyW: "w" }[e.code] || e.key;
+    function playTable() {
+      // the left half of the picture is the left flipper and the right half the right one, as on the board
+      let pressed = (keys.has("left") ? 1 : 0) | (keys.has("right") ? 2 : 0);
+      for (const e of pointers.values()) pressed |= inPicture(e)[0] < width / 2 ? 1 : 2;
+      const said = json(M._sl_flat_play(tableSeconds, pressed | (shoot ? 4 : 0), (keys.has("tiltRight") ? 1 : 0) - (keys.has("tiltLeft") ? 1 : 0), keys.has("tiltUp") ? -1 : 0));
+      if (tableSeconds > 0) shoot = false;
+      tableSeconds = 0;
+      return said;
+    }
+    // Whether a key is one for the table, and what it does.
+    function tableKey(e) {
+      if (!M || !onTable() || e.ctrlKey || e.metaKey || e.altKey) return;
+      // (a list and the tabs have a use for the arrows, and what can be pressed for the space bar)
+      if (e.target.closest("select, [role=tab]") || (e.key === " " && e.target.closest("button, input, a"))) return;
+      const key = TABLE_KEYS[keyOf(e)];
+      if (key) keys.add(key);
+      else if (e.key === " " || e.key === "ArrowDown") { if (!e.repeat) { if (!playing) play(true); shoot = true; } }
+      else return;
+      e.preventDefault();
+    }
+
+    // ---- a scene of one's own ----
+    const FLAT = { image: 0, ball: 1, box: 2, bar: 3, text: 4 };
+    // what the fields for its size are called, and how many of what the module has one of them is
+    const FLAT_SIZES = { image: ["Scale"], ball: ["Radius"], box: ["Width", "Height", "Round corners"], bar: ["Length", "Thickness"], text: ["Scale"] };
+    const FLAT_TIMES = { image: [1], ball: [1], box: [2, 2, 1], bar: [2, 2], text: [1] };
+    let flatPicked = -1, flatThings = [];
+    let image2d = null; // what is open: {name, source, width, height}
+    const flatThing = () => flatThings.find((t) => t.id === flatPicked) || null;
+    const few = (v, digits) => String(Number(v.toFixed(digits)));
+    function flatView() { const v = views.flat; M._sl_flat_view(v.moved ? 1 : 0, v.x, v.y, v.zoom, v.angle); }
+    function drawOwn() { flatView(); return json(M._sl_flat_draw()); }
+    // After something was changed: what there is now, and the program that draws it.
+    function flatChanged(fields = true) {
+      flatView();
+      flatThings = json(M._sl_flat_things());
+      if (!flatThing()) flatPicked = -1;
+      if (fields) flatFields();
+      const names = [...new Set(flatThings.filter((t) => t.kind === "image").map((t) => t.name))];
+      els.saveImagesBtn.hidden = !names.length;
+      els.flatCode.textContent = (names.length ? `// ${names.join(", ")}: in the file of "Save its images"\n` : "") + M.UTF8ToString(M._sl_flat_program());
+      dirty = true;
+    }
+    // With `all` the one that has the focus is filled as well: after what was typed was taken.
+    function flatFields(all = false) {
+      const t = flatThing();
+      els.flatTitle.textContent = t ? { image: "Image", ball: "Ball", box: "Box", bar: "Bar", text: "Text" }[t.kind] : "Nothing picked";
+      els.flatTitle.title = t ? t.name : "";
+      els.flatNone.hidden = !!t; els.flatPicked.hidden = !t;
+      if (!t) return;
+      const set = (el, v) => { if (all || document.activeElement !== el) el.value = v; };
+      set(els.fx, few(t.at[0], 2)); set(els.fy, few(t.at[1], 2)); set(els.fa, few(t.angle / DEG, 1));
+      els.fa.disabled = t.kind === "text"; // (it is always upright)
+      [els.f0, els.f1, els.f2].forEach((el, i) => {
+        const name = FLAT_SIZES[t.kind][i];
+        el.hidden = !name;
+        if (!name) return;
+        el.title = name; el.setAttribute("aria-label", name);
+        el.step = t.kind === "image" ? 0.25 : 1;
+        set(el, few(t.size[i] * FLAT_TIMES[t.kind][i], 2));
+      });
+      els.flatSizeLabel.textContent = { image: "Scale", ball: "Radius", box: "Size, corners", bar: "Long, thick", text: "Scale" }[t.kind];
+      els.textField.hidden = t.kind !== "text"; set(els.flatText, t.text);
+      els.flatOpacity.value = t.opacity;
+      els.flatColor.hidden = t.kind === "image"; els.flatColor.value = t.color;
+      els.flips.hidden = t.kind !== "image"; els.flipX.checked = t.flip_x; els.flipY.checked = t.flip_y;
+    }
+    // Change the thing that is picked: `t` is it with what is to be other.
+    function flatSet(t) {
+      const values = new Uint8Array(new Float32Array([t.at[0], t.at[1], t.angle, ...t.size, t.opacity]).buffer);
+      withBytes(values, (at) => M._sl_flat_change(t.id, at, rgb565(t.color), (t.flip_x ? 1 : 0) + (t.flip_y ? 2 : 0)));
+      flatChanged();
+    }
+    // What a field says is taken, and nothing of the others: they show it rounded. An empty one leaves
+    // it as it was.
+    function flatPut(field) {
+      const t = flatThing();
+      if (!t) return;
+      const value = (el, now, one = 1) => el === field && el.value !== "" ? Number(el.value) * one : now;
+      flatSet({ ...t, at: [value(els.fx, t.at[0]), value(els.fy, t.at[1])], angle: value(els.fa, t.angle, DEG),
+        size: t.size.map((v, i) => value([els.f0, els.f1, els.f2][i], v, 1 / FLAT_TIMES[t.kind][i])),
+        opacity: value(els.flatOpacity, t.opacity), color: field === els.flatColor ? els.flatColor.value : t.color, flip_x: els.flipX.checked, flip_y: els.flipY.checked });
+    }
+    function flatPick(id) { flatPicked = id; els.textNote.hidden = true; flatChanged(); flatFields(true); }
+    function flatAdd(kind) {
+      // in the middle of what is seen, and not all of them in the same place
+      const n = flatThings.length % 5 - 2, v = views.flat;
+      const id = M._sl_flat_add(FLAT[kind], (v.moved ? v.x : width / 2) + 12 * n / v.zoom, (v.moved ? v.y : height / 2) + 12 * n / v.zoom);
+      els.flatNote.hidden = id >= 0;
+      els.flatNote.textContent = id >= 0 ? "" : "That does not go in: there can be 48 things.";
+      if (id >= 0) flatPick(id);
+    }
+    function flatReset(things) { els.flatNote.hidden = true; M._sl_flat_reset(things ? 1 : 0); views.flat = firstView("flat"); flatPick(-1); }
+    function flatOut() { els.flatNote.hidden = true; M._sl_flat_remove(flatPicked); flatPick(-1); }
+    function ownMarks(said) {
+      const t = flatThing(), c = marksCtx, k = els.marks.width / width, dpr = devicePixelRatio || 1;
+      if (t) {
+        const corners = json(M._sl_flat_things()).find((one) => one.id === t.id).corners;
+        for (const [color, wide] of [["rgba(0,0,0,.55)", 3], ["#fff", 1.25]]) {
+          c.strokeStyle = color; c.lineWidth = wide * dpr;
+          c.beginPath(); corners.forEach(([x, y], i) => c[i ? "lineTo" : "moveTo"](x * k, y * k)); c.closePath(); c.stroke();
+        }
+      }
+      const rows = [["Images and tiles, in flash", said.image_bytes], ["The renderer", said.renderer_bytes], ["Strips of 40 lines, one core", said.strip_bytes]];
+      els.flatCosts.replaceChildren(...rows.map(([name, bytes]) => rowOf(cell(name), cell(kb(bytes), "num"))));
+    }
+
+    // ---- an image ----
+    const sayImage = (problem) => { els.imageProblem.hidden = !problem; els.imageProblem.textContent = problem || ""; };
+    // Give the module the image that is open, as large and with as many colors as was chosen.
+    function sendImage(again) {
+      const colors = Number(els.imageColors.value), { name, source } = image2d;
+      els.imageSoft.disabled = colors === 0;
+      // (an empty field leaves it as it was)
+      let w = Math.round(Math.min(1024, Math.max(1, Number(els.imageWidth.value) || image2d.shown || 1))), h = Math.max(1, Math.round(w * image2d.height / image2d.width));
+      if (h > 1024) { h = 1024; w = Math.max(1, Math.round(h * image2d.width / image2d.height)); }
+      els.imageWidth.value = image2d.shown = w;
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.imageSmoothingEnabled = w < image2d.width; // (what gets larger stays sharp)
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(source, 0, 0, w, h);
+      const pixels = ctx.getImageData(0, 0, w, h).data;
+      withBytes(new TextEncoder().encode(name + "\0"), (called) => withBytes(pixels, (at) => M._sl_flat_image(called, w, h, at, colors + (els.imageSoft.checked ? 1000 : 0) + (again ? 2000 : 0))));
+      const said = json(M._sl_flat_tell_image());
+      els.imageName.textContent = `${name} · ${said.width} × ${said.height} · ${kb(said.bytes)} in flash`;
+      flatChanged();
+    }
+    function sampleImage() {
+      const canvas = document.createElement("canvas");
+      canvas.width = 15; canvas.height = 24;
+      const at = M._sl_flat_sample();
+      canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(M.HEAPU8.slice(at, at + 4 * 15 * 24)), 15, 24), 0, 0);
+      openings++;
+      takeImage("rocket.png", canvas);
+    }
+    function takeImage(name, source) {
+      image2d = { name, source, width: source.width, height: source.height };
+      // one that is much larger than a small display gets smaller at first
+      els.imageWidth.value = Math.max(1, Math.round(source.width * Math.min(1, 128 / Math.max(source.width, source.height))));
+      sayImage("");
+      sendImage(false);
+    }
+    let openings = 0; // (the one that was chosen last counts, however long another takes)
+    async function openImage(chosen) {
+      const mine = ++openings;
+      try {
+        const source = await createImageBitmap(chosen);
+        if (mine !== openings || !M) return;
+        takeImage(chosen.name, source);
+        flatAdd("image");
+      } catch (e) {
+        if (isAbort(e)) { stop(e); return; }
+        if (mine === openings) sayImage(`${chosen.name} is no picture that this browser can read.`);
+      }
+    }
+    // What was dropped: a model goes where models are.
+    async function openDropped(list) {
+      const names = list.map((f) => f.path || f.name);
+      if (tab !== "flat") { await openFiles(list); return; }
+      if (names.some((name) => /\.(glb|gltf)$/i.test(name))) { setTab("model"); await openFiles(list); return; }
+      setFlat("own");
+      const one = list.find((f, i) => /\.(png|jpe?g|webp|gif|bmp|avif|ico)$/i.test(names[i])) || list[0];
+      if (one) await openImage(one.file || one);
+    }
+    function save(blob, name) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    // ---- hands ----
+    function hint() {
+      els.resetView.title = tab === "scene" ? "" : "Double-click the picture";
+      els.playBtn.title = tab === "scene" ? "Space" : "";
+      els.playBtn.textContent = playing ? "Stop the time" : "Let time go on";
+      els.hint.textContent = tab === "model" ? "Drag to turn it, scroll to come nearer, Shift-drag to move it."
+        : onTable() ? "← and → are the flippers, space shoots the ball in, and A, W and D nudge the table. Or press the left and the right half of the picture."
+        : tab === "flat" ? "Drag a thing to move it, or beside them to move all. Scroll to come nearer, Shift-drag beside them to turn it."
+        : playing ? "Click to throw a ball there. Drag a thing to pull it, or beside them to turn the room. Scroll to come nearer."
+        : "The time stands still: drag a thing to move it, with Shift along the floor. Drag beside them to turn the room.";
+      els.marks.setAttribute("aria-label", "The picture. " + els.hint.textContent + (tab === "model" ? " Arrow keys turn it, plus and minus come nearer and go away."
+        : tab === "scene" ? " Arrow keys turn it, plus and minus come nearer and go away, space starts and stops the time."
+        : onOwn() ? " Arrow keys move what is picked, plus and minus come nearer and go away." : ""));
+    }
+    const pointers = new Map();
+    let gesture = null; // {kind: "thing" | "turn" | "shift" | "pinch", x, y, moved}
+    function inPicture(e) {
+      const box = els.marks.getBoundingClientRect();
+      return [(e.clientX - box.left) * width / box.width, (e.clientY - box.top) * height / box.height];
+    }
+    const spread = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1; };
+    const between = () => { const [a, b] = [...pointers.values()].map(inPicture); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
+    // In 2D what is below `at` in the picture stays there, or what is in the middle.
+    function zoomFlat(by, at = [width / 2, height / 2]) {
+      const v = views.flat, zoom = Math.min(16, Math.max(0.25, v.zoom / by));
+      shiftFlat((at[0] - width / 2) * (zoom / v.zoom - 1), (at[1] - height / 2) * (zoom / v.zoom - 1), zoom);
+    }
+    // Move the view by so many pixels of the picture, with another zoom from then on.
+    function shiftFlat(right, down, zoom = views.flat.zoom) {
+      const v = views.flat, c = Math.cos(v.angle) / zoom, s = Math.sin(v.angle) / zoom;
+      if (!v.moved) { v.x = width / 2; v.y = height / 2; v.moved = true; }
+      v.x = Math.min(4000, Math.max(-4000, v.x + c * right - s * down));
+      v.y = Math.min(4000, Math.max(-4000, v.y + s * right + c * down));
+      v.zoom = zoom;
+      flatChanged(false);
+    }
+    const zoom = (by, at) => { if (tab === "flat") { zoomFlat(by, at); return; } const v = views[tab]; v.away = Math.min(tab === "model" ? 10 : 3, Math.max(tab === "model" ? 0.1 : 0.2, v.away * by)); dirty = true; };
+    function letGo() { M._sl_release(); M._sl_flat_release(); els.marks.classList.remove("held"); }
+    els.marks.addEventListener("pointerdown", (e) => {
+      if (!M) return;
+      // What is typed into a field is for the thing that is picked until now, so the field has to be
+      // left before another one is.
+      els.marks.focus({ preventScroll: true });
+      els.marks.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, e);
+      if (onTable()) { if (!playing) play(true); shoot = dirty = true; return; }
+      if (pointers.size === 2) { letGo(); gesture = { kind: "pinch", spread: spread(), between: between(), moved: true }; return; }
+      const [x, y] = inPicture(e);
+      gesture = { kind: e.button !== 0 || (tab === "model" && e.shiftKey) ? "shift" : "turn", x: e.clientX, y: e.clientY, moved: false };
+      if (tab === "scene" && e.button === 0) {
+        const id = M._sl_grab(x, y);
+        if (id >= 0) { gesture.kind = "thing"; els.marks.classList.add("held"); pick(id); }
+      }
+      if (tab === "flat") {
+        const id = e.button === 0 ? M._sl_flat_grab(x, y) : -1;
+        gesture.kind = id >= 0 ? "thing" : e.shiftKey || e.button !== 0 ? "turn" : "shift";
+        if (id >= 0) { els.marks.classList.add("held"); flatPick(id); }
+      }
+    });
+    els.marks.addEventListener("pointermove", (e) => {
+      if (!M) return;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, e);
+      if (!gesture) return;
+      if (gesture.kind === "pinch") {
+        if (pointers.size !== 2) return;
+        const now = spread(), at = between();
+        // (in 2D what is between the fingers stays there)
+        if (tab === "flat") shiftFlat(gesture.between[0] - at[0], gesture.between[1] - at[1]);
+        zoom(gesture.spread / now, at);
+        gesture.spread = now; gesture.between = at;
+        return;
+      }
+      const dx = e.clientX - gesture.x, dy = e.clientY - gesture.y;
+      if (!gesture.moved && Math.hypot(dx, dy) < 4) return;
+      gesture.moved = true; gesture.x = e.clientX; gesture.y = e.clientY;
+      const v = views[tab], size = els.marks.getBoundingClientRect().height;
+      if (tab === "flat") {
+        if (gesture.kind === "thing") { M._sl_flat_drag(...inPicture(e)); flatChanged(); }
+        else if (gesture.kind === "shift") shiftFlat(-dx * height / size, -dy * height / size);
+        else { v.angle -= dx * 0.008; shiftFlat(0, 0); }
+        return;
+      }
+      if (gesture.kind === "thing") M._sl_drag(...inPicture(e), e.shiftKey ? 1 : 0, playing ? 0 : 1);
+      else if (gesture.kind === "shift") { v.right -= dx / size * 2 * v.away; v.up += dy / size * 2 * v.away; }
+      else { v.turn -= dx * 0.008; v.above = Math.min(1.5, Math.max(-1.5, v.above + dy * 0.008)); }
+      dirty = true;
+    });
+    function pointerGone(e) {
+      if (!pointers.delete(e.pointerId) || !gesture) return;
+      if (e.type === "pointerup" && gesture.kind === "turn" && !gesture.moved && tab === "scene") {
+        if (playing) M._sl_throw(...inPicture(e)); else pick(-1);
+        readThings(); dirty = true;
+      }
+      if (e.type === "pointerup" && gesture.kind === "shift" && !gesture.moved && tab === "flat") flatPick(-1);
+      letGo();
+      gesture = null;
+    }
+    els.marks.addEventListener("pointerup", pointerGone);
+    els.marks.addEventListener("pointercancel", pointerGone);
+    els.marks.addEventListener("contextmenu", (e) => e.preventDefault());
+    els.marks.addEventListener("wheel", (e) => { if (!M || onTable()) return; e.preventDefault(); zoom(Math.exp((e.deltaMode ? 30 : 1) * e.deltaY * 0.0015), inPicture(e)); }, { passive: false });
+    const resetView = () => { views[tab] = firstView(tab); if (tab === "flat") flatChanged(false); dirty = true; };
+    els.marks.addEventListener("dblclick", () => { if (M && (tab === "model" || (onOwn() && flatPicked < 0))) resetView(); });
+    els.marks.addEventListener("keydown", (e) => {
+      if (!M || e.ctrlKey || e.metaKey || e.altKey || onTable()) return; // (those are the browser's)
+      if (tab === "flat") { ownKey(e); return; }
+      const v = views[tab], turn = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
+      if (turn) { v.turn += turn[0]; v.above = Math.min(1.5, Math.max(-1.5, v.above + turn[1])); }
+      else if (e.key === "+" || e.key === "=") zoom(0.9);
+      else if (e.key === "-") zoom(1 / 0.9);
+      else if (e.key === " " && tab === "scene") play(!playing);
+      else if ((e.key === "Delete" || e.key === "Backspace") && tab === "scene" && picked >= 0) takeOut();
+      else return;
+      e.preventDefault(); dirty = true;
+    });
+    function ownKey(e) {
+      const t = flatThing(), by = e.shiftKey ? 10 : 1, way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (way && t) flatSet({ ...t, at: [t.at[0] + by * way[0], t.at[1] + by * way[1]] });
+      else if (way) shiftFlat(10 * way[0], 10 * way[1]);
+      else if (e.key === "+" || e.key === "=") zoom(0.9);
+      else if (e.key === "-") zoom(1 / 0.9);
+      else if ((e.key === "Delete" || e.key === "Backspace") && t) flatOut();
+      else return;
+      e.preventDefault();
+    }
+    function takeOut() { els.putNote.hidden = true; M._sl_remove(picked); names.delete(picked); readThings(); pick(-1); }
+
+    // ---- the page ----
+    function setTab(which) {
+      if (M) letGo(); // (what is held is held in the picture that was there)
+      gesture = null; pointers.clear(); keys.clear();
+      tab = which;
+      document.body.dataset.tab = which;
+      for (const [name, el] of Object.entries(TABS)) {
+        el.setAttribute("aria-selected", String(name === which));
+        el.tabIndex = name === which ? 0 : -1;
+      }
+      sentAgain(); hint();
+      if (M) displayPicked(); // (the table has one of its own)
+      if (M && which === "flat") flatChanged();
+    }
+    const TABS = { model: els.tabModel, scene: els.tabScene, flat: els.tabFlat };
+    function setFlat(which) {
+      flat = which;
+      document.body.dataset.flat = which;
+      els.tableBtn.setAttribute("aria-pressed", String(which === "table"));
+      els.ownBtn.setAttribute("aria-pressed", String(which === "own"));
+      setTab("flat");
+    }
+    function remember() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ display: els.display.value, w: els.customW.value, h: els.customH.value, texture: els.texture.value, memory: els.memory.value, bus: els.bus.value })); } catch (e) { /* private window */ }
+    }
+    function restore() {
+      els.texture.value = "128";
+      try {
+        const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+        for (const [el, v] of [[els.display, s.display], [els.texture, s.texture], [els.memory, s.memory], [els.bus, s.bus]]) if ([...el.options].some((o) => o.value === v)) el.value = v;
+        if (s.w > 0 && s.h > 0) { els.customW.value = s.w; els.customH.value = s.h; }
+      } catch (e) { /* as it is by default */ }
+    }
+    function displayPicked() {
+      const custom = els.display.value === "custom";
+      els.customSize.hidden = !custom || onTable();
+      els.display.disabled = onTable();
+      const [w, h] = onTable() ? [320, 240] : custom ? [Number(els.customW.value), Number(els.customH.value)] : els.display.value.split("x").map(Number);
+      setDisplay(w, h);
+    }
+    function wire() {
+      // Who has clicked with the mouse plays on with the keys. (Who has pressed the button with a key
+      // stays there: `detail` is 0 then)
+      const toTable = (e) => { if (e.detail && onTable()) els.marks.focus({ preventScroll: true }); };
+      const tabs = Object.keys(TABS);
+      for (const [name, el] of Object.entries(TABS)) {
+        el.onclick = (e) => { setTab(name); toTable(e); };
+        el.onkeydown = (e) => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (by) { setTab(tabs[(tabs.indexOf(tab) + by + tabs.length) % tabs.length]); TABS[tab].focus(); } };
+      }
+      els.openBtn.onclick = () => els.fileInput.click();
+      els.fileInput.onchange = async () => { const files = [...els.fileInput.files]; els.fileInput.value = ""; if (files.length) await openFiles(files); };
+      els.sampleBtn.onclick = openSample;
+      els.texture.onchange = async () => {
+        remember();
+        // (a file that is still being read is shown with them when it is there)
+        if (!file.name || reading === opening) return;
+        try { await show(++opening, () => json(M._sl_reopen(texture())), null); } catch (e) { stop(e); }
+      };
+      els.display.onchange = els.customW.onchange = els.customH.onchange = () => { displayPicked(); if (tab === "flat") flatChanged(); remember(); };
+      els.memory.onchange = () => { remember(); dirty = true; };
+      els.bus.onchange = () => { remember(); sentAgain(); dirty = true; };
+      els.resetView.onclick = resetView;
+      els.saveBtn.onclick = () => {
+        const name = tab === "scene" ? "scene" : onTable() ? "pinball" : tab === "flat" ? "scene_2d" : file.name.replace(/\.[^.]*$/, "") || "model";
+        els.view.toBlob((blob) => save(blob, name + "_" + width + "x" + height + ".png"));
+      };
+      for (const button of document.querySelectorAll("[data-copy]")) button.onclick = async () => {
+        const code = els[button.dataset.copy], copied = button.nextElementSibling;
+        try { await navigator.clipboard.writeText(code.textContent); copied.textContent = "Copied"; }
+        catch (e) { getSelection().selectAllChildren(code); copied.textContent = "Press Ctrl+C or ⌘C"; }
+        setTimeout(() => { copied.textContent = ""; }, 2500);
+      };
+      els.addBox.onclick = () => add(0, 0.2, 0.2, 0.2);
+      els.addBall.onclick = () => add(1, 0.2, 0, 0);
+      els.addCapsule.onclick = () => add(2, 0.12, 0.2, 0);
+      els.addModel.onclick = () => add(Number(els.collider.value), 0.35, 0, 0);
+      els.cratesBtn.onclick = () => reset(true);
+      els.emptyBtn.onclick = () => reset(false);
+      els.gravity.onchange = () => { gravity(); if (!els.gravity.checked) M._sl_stir(); };
+      els.tiltX.oninput = els.tiltZ.oninput = gravity;
+      els.levelBtn.onclick = () => { els.tiltX.value = els.tiltZ.value = 0; gravity(); };
+      els.playBtn.onclick = (e) => { play(!playing); toTable(e); };
+      els.showMarks.onchange = els.showSent.onchange = () => { dirty = true; };
+      els.dark.onchange = els.shadows.onchange = els.bits.onchange = els.fog.onchange = els.sight.oninput = effects;
+      els.paintBlend.onchange = () => paint(Number(els.paintBlend.value));
+      els.paintColor.oninput = els.paintOpacity.oninput = () => paint(Number(els.paintBlend.value));
+      els.tableBtn.onclick = (e) => { setFlat("table"); toTable(e); };
+      els.ownBtn.onclick = () => setFlat("own");
+      els.newTableBtn.onclick = (e) => { M._sl_flat_new_table(); if (!playing) play(true); dirty = true; toTable(e); };
+      addEventListener("keydown", tableKey);
+      addEventListener("keyup", (e) => keys.delete(TABLE_KEYS[keyOf(e)])); // wherever that is
+      addEventListener("blur", () => keys.clear());
+      els.openImageBtn.onclick = () => els.imageInput.click();
+      els.imageInput.onchange = async () => { const [one] = els.imageInput.files; els.imageInput.value = ""; if (one) await openImage(one); };
+      els.sampleImageBtn.onclick = sampleImage;
+      els.imageWidth.onchange = els.imageColors.onchange = els.imageSoft.onchange = () => sendImage(true);
+      // (called as the image is in it: my_ball_2.hpp has kMyBall_2)
+      const saveHeader = (at, name) => save(new Blob([M.UTF8ToString(at)], { type: "text/plain" }), name.slice(1).replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase() + ".hpp");
+      els.saveImageBtn.onclick = () => { const { name } = json(M._sl_flat_tell_image()); saveHeader(M._sl_flat_image_header(), name); };
+      els.saveImagesBtn.onclick = () => saveHeader(M._sl_flat_images_header(), "kImages");
+      els.flatImage.onclick = () => flatAdd("image");
+      els.flatBall.onclick = () => flatAdd("ball");
+      els.flatBox.onclick = () => flatAdd("box");
+      els.flatBar.onclick = () => flatAdd("bar");
+      els.flatTextBtn.onclick = () => flatAdd("text");
+      els.ground.onchange = () => { M._sl_flat_ground(els.ground.checked ? 1 : 0); flatChanged(); };
+      els.againBtn.onclick = () => flatReset(true);
+      els.clearBtn.onclick = () => flatReset(false);
+      for (const el of [els.fx, els.fy, els.fa, els.f0, els.f1, els.f2, els.flipX, els.flipY]) el.onchange = () => { flatPut(el); flatFields(true); };
+      for (const el of [els.flatColor, els.flatOpacity]) el.oninput = () => flatPut(el);
+      els.flatText.oninput = () => { withBytes(new TextEncoder().encode(els.flatText.value), (at, n) => M._sl_flat_write(flatPicked, at, n)); els.textNote.hidden = /^[ -~]*$/.test(els.flatText.value); flatChanged(); };
+      els.frontBtn.onclick = () => { M._sl_flat_move(flatPicked, 1); flatChanged(); };
+      els.backBtn.onclick = () => { M._sl_flat_move(flatPicked, 0); flatChanged(); };
+      els.flatRemoveBtn.onclick = flatOut;
+      for (const el of [els.px, els.py, els.pz]) el.onchange = () => put(el);
+      for (const el of [els.sx, els.sy, els.sz]) el.onchange = () => resize(el);
+      els.removeBtn.onclick = takeOut;
+      for (const el of document.querySelectorAll("[data-turn]")) el.onclick = () => { const axis = [0, 0, 0]; axis[Number(el.dataset.turn)] = 1; M._sl_turn(picked, ...axis, 15 * DEG); dirty = true; };
+      let inside = 0;
+      const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+      addEventListener("dragenter", (e) => { if (hasFiles(e)) { inside++; document.body.classList.add("dropping"); e.preventDefault(); } });
+      addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+      addEventListener("dragleave", (e) => { if (hasFiles(e) && --inside <= 0) { inside = 0; document.body.classList.remove("dropping"); } });
+      addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); inside = 0; document.body.classList.remove("dropping"); dropped(e.dataTransfer).then(openDropped).catch((error) => (tab === "flat" ? sayImage : say)("That cannot be read. " + error.message, "")); });
+      addEventListener("resize", layOut);
+    }
+
+    async function start() {
+      if (typeof SceneLabModule === "undefined") { els.missing.hidden = false; return; }
+      M = await SceneLabModule();
+      restore(); wire();
+      views.scene = firstView("scene"); views.flat = firstView("flat");
+      displayPicked();
+      sampleImage(); flatReset(true);
+      await openSample();
+      reset(true); gravity(); play(true); setTab("model");
+      requestAnimationFrame((time) => { lastTime = time; frame(time); document.body.dataset.ready = "scene-lab"; });
+    }
+    start();
+  </script>
+</body>
+</html>
