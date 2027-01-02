@@ -1,13 +1,16 @@
 #pragma once
 
+#include <chrono>
 #include <functional>
+#include <optional>
+#include <thread>
 
 #include "base_peripheral.hpp"
 
 namespace espp {
 /**
  * @brief Class for controlling the Texas Instruments DRV2605 Haptic Motor
- *        Driver. Drives ECM (eccentric rotating mass) and LRA (linear
+ *        Driver. Drives ERM (eccentric rotating mass) and LRA (linear
  *        resonant actuator) types of haptic motors. The datasheet for the
  *        DRV2605 can be found here:
  *        https://www.ti.com/lit/ds/symlink/drv2605.pdf?ts=1678892742599.
@@ -20,6 +23,7 @@ public:
   static constexpr uint8_t DEFAULT_ADDRESS =
       (0x5A); ///< Default I2C address of the DRV2605. NOTE: this cannot be changed, as the DRV2605
               ///< does not support changing its I2C address.
+  static constexpr uint8_t NUM_WAVEFORM_SLOTS = 8; ///< Number of slots for set_waveform().
 
   /**
    * @brief Convert LRA frequency to drive time.
@@ -44,7 +48,7 @@ public:
    * @brief The mode of the vibration.
    */
   enum class Mode : uint8_t {
-    INTTRIG,     ///< Internal Trigger (call star() to start playback)
+    INTTRIG,     ///< Internal Trigger (call start() to start playback)
     EXTTRIGEDGE, ///< External edge trigger (rising edge on IN pin starts playback)
     EXTTRIGLVL,  ///< External level trigger (playback follows state of IN pin)
     PWMANALOG,   ///< PWM/Analog input
@@ -113,6 +117,15 @@ public:
 
   /**
    * @brief Calibration Routine Settings structure for the DRV2605.
+   * @details The two voltages have to fit the motor, and the supply of the chip: with
+   *          ones that the motor cannot reach the calibration fails. From the data
+   *          sheet, for an LRA with the resonance frequency f in Hz and a sample_time
+   *          of 3:
+   *            - rated_voltage = V_rms * sqrt(1 - 0.0015 * f) / 0.02071
+   *            - overdrive_clamp = V_peak / 0.02196
+   *          and for an ERM rated_voltage = V / 0.02133. The overdrive_clamp of an ERM
+   *          also depends on the drive time (equation 6 of the data sheet). Set it in
+   *          any case: the default of 0 allows no voltage at all.
    */
   struct BaseCalibrationSettings {
     uint8_t fb_brake_factor : 3 = 2; /**< Feedback brake factor, 0-7. */
@@ -234,6 +247,9 @@ public:
     set_bits_in_register_by_mask((uint8_t)Register::MODE, MODE_MASK, (uint8_t)mode, ec);
     if (!ec) {
       mode_ = mode; // update the current mode
+      if (mode != Mode::AUTOCAL) {
+        mode_after_calibration_.reset();
+      }
     } else {
       logger_.error("Failed to set mode: {}", ec.message());
     }
@@ -338,8 +354,8 @@ public:
    * @note When calling start() to play the configured waveform slots, the
    *       driver will always start playing from slot 0 and will continue
    *       until it reaches a slot that has been configured with the
-   *       Waveform::END.
-   * @param slot The slot (0-8) to set.
+   *       Waveform::END, or has played the last slot.
+   * @param slot The slot (0-7) to set.
    * @param w The Waveform to play in slot.
    * @param ec Error code to set if there is an error.
    * @return true if the waveform was set successfully, false if there was an
@@ -347,6 +363,11 @@ public:
    */
   bool set_waveform(uint8_t slot, Waveform w, std::error_code &ec) {
     std::lock_guard<std::recursive_mutex> lock(base_mutex_);
+    if (slot >= NUM_WAVEFORM_SLOTS) {
+      logger_.error("Invalid waveform slot {}, there are {}", slot, NUM_WAVEFORM_SLOTS);
+      ec = std::make_error_code(std::errc::invalid_argument);
+      return false;
+    }
     logger_.info("Setting waveform {}", (uint8_t)w);
     write_u8_to_register((uint8_t)Register::WAVESEQ1 + slot, (uint8_t)w, ec);
     return !ec; // return true if no error
@@ -374,10 +395,15 @@ public:
    * @details This method performs the auto-calibration routine for the DRV2605.
    *          It will put the DRV2605 into auto-calibration
    *          mode, and then start the calibration process. The calibration
-   *          data will be stored in the <tt>cal_data_out</tt> parameter.
+   *          data will be stored in the <tt>cal_data_out</tt> parameter. At the
+   *          end the mode is the one from before again, also after an error.
+   * @note This moves the motor and blocks until the DRV2605 is done, which takes
+   *       up to 1.2 seconds (see BaseCalibrationSettings::auto_cal_time). It does
+   *       not work in standby: see set_standby().
    * @param cal_conf The calibration settings to use.
    * @param cal_data_out The structure to store the calibration data.
-   * @param ec Error code to set if there is an error.
+   * @param ec Error code to set if there is an error. It is
+   *         std::errc::result_out_of_range if the calibration did not converge.
    * @return true if the calibration was successful, false if there was an
    *         error.
    */
@@ -390,76 +416,9 @@ public:
       logger_.warn("Calibrating ERM motor while the motor type is set to {}", motor_type_);
     }
 
-    // save the mode here
-    Mode previous_mode = mode_;
-
     logger_.info("Calibrating ERM motor with settings: {}", cal_conf);
-    // 1. put into auto-calibration mode
-    if (!set_mode(Mode::AUTOCAL, ec))
-      return false;
-
-    // 2. populate the data needed for the auto-calibration engine
-    if (!set_calibration_config(&cal_conf, ec)) {
-      logger_.error("Failed to set calibration configuration: {}", ec.message());
-      return false;
-    }
-
-    // 3. set the GO/START bit to start the calibration
-    write_u8_to_register((uint8_t)Register::START, 1, ec);
-    if (ec) {
-      logger_.error("Failed to start calibration: {}", ec.message());
-      return false;
-    }
-
-    // 4. wait for the GO/START bit to self-clear
-    logger_.info("Waiting for calibration to complete...");
-    // Note: The DRV2605 will automatically clear the GO/START bit when the
-    //       calibration is complete, so we can just wait for it to self-clear.
-    while (true) {
-      // sleep for a short time to avoid busy-waiting
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-      uint8_t start_reg = read_u8_from_register((uint8_t)Register::START, ec);
-      if (ec) {
-        logger_.error("Failed to read START register: {}", ec.message());
-      } else if (start_reg == 0) {
-        logger_.info("Calibration completed successfully");
-        break; // calibration completed
-      }
-    }
-
-    // 5. read the value of the DIAG result bit t oensure that it completed
-    //    without faults.
-    uint8_t diag_result = read_u8_from_register((uint8_t)Register::STATUS, ec);
-    if (ec) {
-      logger_.error("Failed to read STATUS register: {}", ec.message());
-      return false;
-    }
-    // DIAG_RESULT is bit 3 of the STATUS register
-    static constexpr uint8_t DIAG_RESULT_BIT_MASK = 0x08; // bit 3
-    if ((diag_result & DIAG_RESULT_BIT_MASK) == 0) {
-      logger_.error("Calibration failed with DIAG_RESULT = 0");
-      ec = std::make_error_code(std::errc::operation_not_permitted);
-      return false;
-    }
-    logger_.info("Calibration completed successfully with DIAG_RESULT = 1");
-
-    // 6. get the data from the calibration output registers:
-    //  - BEMF_GAIN[1:0]
-    //  - A_CAL_COMP[7:0]
-    //  - A_CAL_BEMF[7:0]
-    if (!read_calibration_data(cal_data_out, ec)) {
-      logger_.error("Failed to read calibration data: {}", ec.message());
-      return false;
-    }
-    logger_.info("Calibration data read successfully: {}", cal_data_out);
-
-    // now set the mode back
-    if (!set_mode(previous_mode, ec)) {
-      logger_.error("Failed to set mode back to {}: {}", previous_mode, ec.message());
-      return false;
-    }
-
-    return true; // return true if no error
+    return auto_calibrate([&]() { return set_calibration_config(&cal_conf, ec); }, cal_data_out,
+                          ec);
   }
 
   /**
@@ -467,10 +426,15 @@ public:
    * @details This method performs the auto-calibration routine for the DRV2605.
    *          It will put the DRV2605 into auto-calibration
    *          mode, and then start the calibration process. The calibration
-   *          data will be stored in the <tt>cal_data_out</tt> parameter.
+   *          data will be stored in the <tt>cal_data_out</tt> parameter. At the
+   *          end the mode is the one from before again, also after an error.
+   * @note This moves the motor and blocks until the DRV2605 is done, which takes
+   *       up to 1.2 seconds (see BaseCalibrationSettings::auto_cal_time). It does
+   *       not work in standby: see set_standby().
    * @param cal_conf The calibration settings to use.
    * @param cal_data_out The structure to store the calibration data.
-   * @param ec Error code to set if there is an error.
+   * @param ec Error code to set if there is an error. It is
+   *         std::errc::result_out_of_range if the calibration did not converge.
    * @return true if the calibration was successful, false if there was an
    *         error.
    */
@@ -483,101 +447,9 @@ public:
       logger_.warn("Calibrating LRA motor while the motor type is set to {}", motor_type_);
     }
 
-    // save the mode here
-    Mode previous_mode = mode_;
-
-    logger_.info("Calibrating LRA motor");
-    // 1. put into auto-calibration mode
-    if (!set_mode(Mode::AUTOCAL, ec))
-      return false;
-
-    // 2. populate the data needed for the auto-calibration engine
-    if (!set_calibration_config(static_cast<const BaseCalibrationSettings *>(&cal_conf), ec)) {
-      logger_.error("Failed to set calibration configuration: {}", ec.message());
-      return false;
-    }
-    // also set the LRA-specific settings:
-    // set SAMPLE_TIME[1:0], which is bits 4-5 of CONTROL2 register
-    static constexpr uint8_t SAMPLE_TIME_MASK = 0x30; // bits 4-5
-    set_bits_in_register_by_mask((uint8_t)Register::CONTROL2, SAMPLE_TIME_MASK,
-                                 cal_conf.sample_time << 4, ec);
-    if (ec) {
-      logger_.error("Failed to set SAMPLE_TIME: {}", ec.message());
-      return false;
-    }
-    // set BLANKING_TIME[1:0], which is bits 2-3 of CONTROL2 register
-    static constexpr uint8_t BLANKING_TIME_MASK = 0x0C; // bits 2-3
-    set_bits_in_register_by_mask((uint8_t)Register::CONTROL2, BLANKING_TIME_MASK,
-                                 cal_conf.blanking_time << 2, ec);
-    if (ec) {
-      logger_.error("Failed to set BLANKING_TIME: {}", ec.message());
-      return false;
-    }
-    // set IDISS_TIME[1:0], which is bits 0-1 of CONTROL2 register
-    static constexpr uint8_t IDISS_TIME_MASK = 0x03; // bits 0-1
-    set_bits_in_register_by_mask((uint8_t)Register::CONTROL2, IDISS_TIME_MASK, cal_conf.idiss_time,
-                                 ec);
-    if (ec) {
-      logger_.error("Failed to set IDISS_TIME: {}", ec.message());
-      return false;
-    }
-
-    // 3. set the GO/START bit to start the calibration
-    write_u8_to_register((uint8_t)Register::START, 1, ec);
-    if (ec) {
-      logger_.error("Failed to start calibration: {}", ec.message());
-      return false;
-    }
-
-    // 4. wait for the GO/START bit to self-clear
-    logger_.info("Waiting for calibration to complete...");
-    // Note: The DRV2605 will automatically clear the GO/START bit when the
-    //       calibration is complete, so we can just wait for it to self-clear.
-    while (true) {
-      // sleep for a short time to avoid busy-waiting
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-      uint8_t start_reg = read_u8_from_register((uint8_t)Register::START, ec);
-      if (ec) {
-        logger_.error("Failed to read START register: {}", ec.message());
-      } else if (start_reg == 0) {
-        logger_.info("Calibration completed successfully");
-        break; // calibration completed
-      }
-    }
-
-    // 5. read the value of the DIAG result bit t oensure that it completed
-    //    without faults.
-    uint8_t diag_result = read_u8_from_register((uint8_t)Register::STATUS, ec);
-    if (ec) {
-      logger_.error("Failed to read STATUS register: {}", ec.message());
-      return false;
-    }
-    // DIAG_RESULT is bit 3 of the STATUS register
-    static constexpr uint8_t DIAG_RESULT_BIT_MASK = 0x08; // bit 3
-    if ((diag_result & DIAG_RESULT_BIT_MASK) == 0) {
-      logger_.error("Calibration failed with DIAG_RESULT = 0");
-      ec = std::make_error_code(std::errc::operation_not_permitted);
-      return false;
-    }
-    logger_.info("Calibration completed successfully with DIAG_RESULT = 1");
-
-    // 6. get the data from the calibration output registers:
-    //  - BEMF_GAIN[1:0]
-    //  - A_CAL_COMP[7:0]
-    //  - A_CAL_BEMF[7:0]
-    if (!read_calibration_data(cal_data_out, ec)) {
-      logger_.error("Failed to read calibration data: {}", ec.message());
-      return false;
-    }
-    logger_.info("Calibration data read successfully: {}", cal_data_out);
-
-    // now set the mode back
-    if (!set_mode(previous_mode, ec)) {
-      logger_.error("Failed to set mode back to {}: {}", previous_mode, ec.message());
-      return false;
-    }
-
-    return true; // return true if no error
+    logger_.info("Calibrating LRA motor with settings: {}", cal_conf);
+    return auto_calibrate([&]() { return set_lra_calibration_config(cal_conf, ec); }, cal_data_out,
+                          ec);
   }
 
   /**
@@ -735,6 +607,140 @@ protected:
     return !ec; // return true if no error
   }
 
+  bool set_lra_calibration_config(const LraCalibrationSettings &cal_conf, std::error_code &ec) {
+    std::lock_guard<std::recursive_mutex> lock(base_mutex_);
+    if (!set_calibration_config(&cal_conf, ec))
+      return false;
+
+    // also set the LRA-specific settings:
+    // set SAMPLE_TIME[1:0], which is bits 4-5 of CONTROL2 register
+    static constexpr uint8_t SAMPLE_TIME_MASK = 0x30; // bits 4-5
+    set_bits_in_register_by_mask((uint8_t)Register::CONTROL2, SAMPLE_TIME_MASK,
+                                 cal_conf.sample_time << 4, ec);
+    if (ec) {
+      logger_.error("Failed to set SAMPLE_TIME: {}", ec.message());
+      return false;
+    }
+    // set BLANKING_TIME[1:0], which is bits 2-3 of CONTROL2 register
+    static constexpr uint8_t BLANKING_TIME_MASK = 0x0C; // bits 2-3
+    set_bits_in_register_by_mask((uint8_t)Register::CONTROL2, BLANKING_TIME_MASK,
+                                 cal_conf.blanking_time << 2, ec);
+    if (ec) {
+      logger_.error("Failed to set BLANKING_TIME: {}", ec.message());
+      return false;
+    }
+    // set IDISS_TIME[1:0], which is bits 0-1 of CONTROL2 register
+    static constexpr uint8_t IDISS_TIME_MASK = 0x03; // bits 0-1
+    set_bits_in_register_by_mask((uint8_t)Register::CONTROL2, IDISS_TIME_MASK, cal_conf.idiss_time,
+                                 ec);
+    if (ec) {
+      logger_.error("Failed to set IDISS_TIME: {}", ec.message());
+      return false;
+    }
+    return true;
+  }
+
+  /// Run the auto-calibration, and go back to the mode from before in any case.
+  /// @param configure Function that writes the settings. Returns false on an error, with ec set.
+  /// @param cal_data_out The structure to store the calibration data.
+  /// @param ec Error code to set if there is an error.
+  /// @return true if the calibration was successful, false if there was an error.
+  template <typename Configure>
+  bool auto_calibrate(const Configure &configure, CalibratedData &cal_data_out,
+                      std::error_code &ec) {
+    // (if the mode could not be set back after the last calibration, it is still the one
+    // from before that)
+    const Mode previous_mode = mode_after_calibration_.value_or(mode_);
+    mode_after_calibration_ = previous_mode;
+    ec.clear();
+
+    // 1. put into auto-calibration mode
+    bool success = set_mode(Mode::AUTOCAL, ec);
+
+    // 2. populate the data needed for the auto-calibration engine
+    if (success && !configure()) {
+      logger_.error("Failed to set calibration configuration: {}", ec.message());
+      success = false;
+    }
+
+    // 3. - 6. run it and get the result
+    success = success && run_calibration(cal_data_out, ec);
+
+    // now set the mode back. An error from before is the one to report
+    std::error_code mode_ec;
+    if (!set_mode(previous_mode, mode_ec)) {
+      logger_.error("Failed to set mode back to {}: {}", previous_mode, mode_ec.message());
+      if (success)
+        ec = mode_ec;
+      success = false;
+    } else {
+      mode_after_calibration_.reset();
+    }
+    return success;
+  }
+
+  bool run_calibration(CalibratedData &cal_data_out, std::error_code &ec) {
+    // 3. set the GO/START bit to start the calibration
+    if (!start(ec)) {
+      logger_.error("Failed to start calibration: {}", ec.message());
+      return false;
+    }
+
+    // 4. wait for the GO/START bit to self-clear
+    logger_.info("Waiting for calibration to complete...");
+    // Note: The DRV2605 will automatically clear the GO/START bit when the
+    //       calibration is complete, so we can just wait for it to self-clear.
+    //       It takes at most 1.2 seconds (with AUTO_CAL_TIME = 3).
+    static constexpr auto TIMEOUT = std::chrono::seconds(2);
+    const auto start_time = std::chrono::steady_clock::now();
+    while (true) {
+      // sleep for a short time to avoid busy-waiting
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      const bool timed_out = std::chrono::steady_clock::now() - start_time > TIMEOUT;
+      ec.clear();
+      const uint8_t start_reg = read_u8_from_register((uint8_t)Register::START, ec);
+      if (!ec && start_reg == 0)
+        break; // calibration completed
+      if (timed_out) {
+        if (!ec)
+          ec = std::make_error_code(std::errc::timed_out);
+        logger_.error("Calibration did not complete: {}", ec.message());
+        // stop it, as it would go on in the other mode
+        std::error_code stop_ec;
+        stop(stop_ec);
+        return false;
+      }
+    }
+
+    // 5. read the value of the DIAG result bit to ensure that it completed
+    //    without faults.
+    const uint8_t status = read_u8_from_register((uint8_t)Register::STATUS, ec);
+    if (ec) {
+      logger_.error("Failed to read STATUS register: {}", ec.message());
+      return false;
+    }
+    // DIAG_RESULT is bit 3 of the STATUS register: 0 = the calibration passed,
+    // 1 = it failed, since the result did not converge
+    static constexpr uint8_t DIAG_RESULT_BIT_MASK = 0x08; // bit 3
+    if (status & DIAG_RESULT_BIT_MASK) {
+      logger_.error("Calibration failed, the result did not converge (STATUS = {:#04x})", status);
+      ec = std::make_error_code(std::errc::result_out_of_range);
+      return false;
+    }
+    logger_.info("Calibration completed successfully");
+
+    // 6. get the data from the calibration output registers:
+    //  - BEMF_GAIN[1:0]
+    //  - A_CAL_COMP[7:0]
+    //  - A_CAL_BEMF[7:0]
+    if (!read_calibration_data(cal_data_out, ec)) {
+      logger_.error("Failed to read calibration data: {}", ec.message());
+      return false;
+    }
+    logger_.info("Calibration data read successfully: {}", cal_data_out);
+    return true;
+  }
+
   enum class Register : uint8_t {
     STATUS = 0x00,      ///< Status
     MODE = 0x01,        ///< Mode
@@ -755,7 +761,7 @@ protected:
     BREAK = 0x10,       ///< Break time offset
     AUDIOCTRL = 0x11,   ///< Audio to vibe control
     AUDIOMIN = 0x12,    ///< Audio to vibe min input level
-    AUDIOMAX = 0x12,    ///< Audio to vibe max input level
+    AUDIOMAX = 0x13,    ///< Audio to vibe max input level
     AUDIOOUTMIN = 0x14, ///< Audio to vibe min output drive
     AUDIOOUTMAX = 0x15, ///< Audio to vibe max output drive
     RATEDV = 0x16,      ///< Rated voltage
@@ -773,6 +779,7 @@ protected:
 
   std::atomic<MotorType> motor_type_;
   std::atomic<Mode> mode_{Mode::INTTRIG};
+  std::optional<Mode> mode_after_calibration_; ///< While it is not set back to that yet
 };
 } // namespace espp
 

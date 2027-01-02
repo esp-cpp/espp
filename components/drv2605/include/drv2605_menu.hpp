@@ -49,7 +49,19 @@ public:
           }
           calibrate(out, lra_freq);
         },
-        "Calibrate the LRA with the specified frequency in Hz.");
+        "Calibrate the LRA with the specified frequency in Hz, for about 1 V RMS.");
+    menu->Insert(
+        "calibrate", {"LRA frequency (Hz)", "rated voltage (0-255)", "overdrive clamp (0-255)"},
+        [this](std::ostream &out, float lra_freq, uint8_t rated_voltage,
+               uint8_t overdrive_clamp) -> void {
+          if (lra_freq <= 0) {
+            out << "Invalid frequency. Must be greater than 0.\n";
+            return;
+          }
+          calibrate(out, lra_freq, rated_voltage, overdrive_clamp);
+        },
+        "Calibrate the LRA with the specified frequency in Hz and the values of the registers for "
+        "the voltages.");
 
     // set the mode
     menu->Insert(
@@ -105,9 +117,10 @@ public:
             out << "No waveforms provided.\n";
             return;
           }
-          // ensure the size is <= 7
-          if (waveforms.size() > 7) {
-            out << "Too many waveforms provided. Maximum number of waveforms is 7.\n";
+          // ensure that they fit into the slots
+          if (waveforms.size() > Driver::NUM_WAVEFORM_SLOTS) {
+            out << "Too many waveforms provided. Maximum number of waveforms is "
+                << (int)Driver::NUM_WAVEFORM_SLOTS << ".\n";
             return;
           }
           // convert the string IDs to integers
@@ -148,17 +161,24 @@ public:
   /// @brief Calibrate the LRA with the specified frequency.
   /// @param out The output stream to write messages to.
   /// @param lra_freq The frequency to calibrate the LRA at, in Hz.
-  /// @note This will set the rated voltage to 255 and the overdrive clamp to 255.
-  void calibrate(std::ostream &out, float lra_freq) {
+  /// @param rated_voltage The rated voltage. The default is for about 1 V RMS.
+  /// @param overdrive_clamp The overdrive clamp. The default is for a peak of 1.5 V.
+  /// @see Drv2605::BaseCalibrationSettings for the values of the two voltages.
+  void calibrate(std::ostream &out, float lra_freq, uint8_t rated_voltage = 40,
+                 uint8_t overdrive_clamp = 68) {
     for (auto &driver : drivers_) {
       std::error_code ec;
       Driver::LraCalibrationSettings lra_calibration_settings{};
-      lra_calibration_settings.rated_voltage = 255;
-      lra_calibration_settings.overdrive_clamp = 255;
+      lra_calibration_settings.rated_voltage = rated_voltage;
+      lra_calibration_settings.overdrive_clamp = overdrive_clamp;
       lra_calibration_settings.drive_time = Driver::lra_freq_to_drive_time(lra_freq);
       Driver::CalibratedData calibrated_data;
       if (!driver->calibrate(lra_calibration_settings, calibrated_data, ec)) {
-        out << "Error calibrating LRA: " << ec.message() << "\n";
+        out << "Error calibrating LRA: "
+            << (ec == std::errc::result_out_of_range
+                    ? "no result with these voltages and this frequency"
+                    : ec.message())
+            << "\n";
       } else {
         out << "LRA calibrated successfully.\n";
       }
@@ -173,14 +193,11 @@ public:
   void play_waveform(std::ostream &out, uint8_t waveform_id) {
     for (auto &driver : drivers_) {
       std::error_code ec;
-      // stop any playing waveforms
-      driver->stop(ec);
-      // set the waveform to play
-      driver->set_waveform(0, static_cast<Driver::Waveform>(waveform_id), ec);
-      driver->set_waveform(1, Driver::Waveform::END, ec);
-      // play the waveform on each driver
-      driver->start(ec);
-      if (ec) {
+      // stop any playing waveforms, set the waveform to play, and play it on each driver.
+      // Each call sets or clears the error code, so stop at the first error
+      if (!driver->stop(ec) ||
+          !driver->set_waveform(0, static_cast<Driver::Waveform>(waveform_id), ec) ||
+          !driver->set_waveform(1, Driver::Waveform::END, ec) || !driver->start(ec)) {
         out << "Error playing waveform " << (int)waveform_id << ": " << ec.message() << "\n";
       } else {
         out << "Started waveform " << (int)waveform_id << " successfully.\n";
@@ -192,20 +209,23 @@ public:
   /// @param out The output stream to write messages to.
   /// @param waveforms A vector of waveform IDs (1-123) to set.
   /// @note This will stop any currently playing waveforms before setting the new ones.
-  /// @note The maximum number of waveforms that can be set is 7.
+  /// @note The maximum number of waveforms that can be set is 8.
   /// @note Requires mode = 0 (INTTRIG).
   void set_waveforms(std::ostream &out, const std::vector<uint8_t> &waveforms) {
     for (auto &driver : drivers_) {
       std::error_code ec;
-      // stop any playing waveforms
-      driver->stop(ec);
+      // stop any playing waveforms. Each call sets or clears the error code, so this goes
+      // on to the first error
+      bool success = driver->stop(ec);
       // set the waveforms to play
-      for (size_t i = 0; i < waveforms.size(); ++i) {
-        driver->set_waveform(i, static_cast<Driver::Waveform>(waveforms[i]), ec);
+      for (size_t i = 0; success && i < waveforms.size(); ++i) {
+        success = driver->set_waveform(i, static_cast<Driver::Waveform>(waveforms[i]), ec);
       }
-      // end the waveform list
-      driver->set_waveform(waveforms.size(), Driver::Waveform::END, ec);
-      if (ec) {
+      // end the waveform list, if it does not fill all slots
+      if (success && waveforms.size() < Driver::NUM_WAVEFORM_SLOTS) {
+        success = driver->set_waveform(waveforms.size(), Driver::Waveform::END, ec);
+      }
+      if (!success) {
         out << "Error setting waveforms: " << ec.message() << "\n";
       } else {
         out << "Set waveforms successfully: ";
