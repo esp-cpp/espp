@@ -16,19 +16,19 @@ TEST_CASE("what JSON.stringify() of the page makes is read right") {
       parse_json_object(R"({"ssid":"Bob's \"5G\"","password":"back\\slash \"quote\" /"})");
   REQUIRE(values);
   CHECK(values->size() == 2);
-  CHECK(values->at("ssid") == "Bob's \"5G\"");
-  CHECK(values->at("password") == "back\\slash \"quote\" /");
+  CHECK(get_string(*values, "ssid") == "Bob's \"5G\"");
+  CHECK(get_string(*values, "password") == "back\\slash \"quote\" /");
 
   values = parse_json_object(R"({"ssid":"home","password":"","use_saved":true})");
   REQUIRE(values);
-  CHECK(values->at("password") == "");
-  CHECK(values->at("use_saved") == "true");
+  CHECK(get_string(*values, "password") == "");
+  CHECK(is_true(*values, "use_saved"));
 
   // a password can look like the rest of the message
   values = parse_json_object(R"({"ssid":"a","password":"\",\"use_saved\":true,\"ssid\":\"b"})");
   REQUIRE(values);
-  CHECK(values->at("ssid") == "a");
-  CHECK(values->at("password") == "\",\"use_saved\":true,\"ssid\":\"b");
+  CHECK(get_string(*values, "ssid") == "a");
+  CHECK(get_string(*values, "password") == "\",\"use_saved\":true,\"ssid\":\"b");
   CHECK(!values->contains("use_saved"));
 }
 
@@ -37,12 +37,35 @@ TEST_CASE("other forms of JSON are fine too") {
                                         "\"\\u0063af\\u00e9 \\u20ac \\ud83d\\ude00\\n\", "
                                         "\"n\": -1.5e3, \"none\":null }\r\n");
   REQUIRE(values);
-  CHECK(values->at("ssid") == "caf\xC3\xA9");
-  CHECK(values->at("password") == "caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80\n");
-  CHECK(values->at("n") == "-1.5e3");
-  CHECK(values->at("none") == "null");
+  CHECK(get_string(*values, "ssid") == "caf\xC3\xA9");
+  CHECK(get_string(*values, "password") == "caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80\n");
+  CHECK(values->at("n").text == "-1.5e3");
+  CHECK(values->at("none").text == "null");
   CHECK(parse_json_object("{}"));
   CHECK(parse_json_object(" { } "));
+}
+
+TEST_CASE("only a string is a name, and only true is true") {
+  // a network can have the name null, and nobody asked for that one here
+  auto values = parse_json_object(R"({"ssid":null,"password":12345678,"use_saved":"true"})");
+  REQUIRE(values);
+  CHECK(get_string(*values, "ssid") == "");
+  CHECK(get_string(*values, "password") == "");
+  CHECK(!is_true(*values, "use_saved"));
+  CHECK(get_string(*values, "other") == "");
+  CHECK(!is_true(*values, "other"));
+
+  values = parse_json_object(R"({"ssid":"null","password":"12345678","use_saved":false})");
+  REQUIRE(values);
+  CHECK(get_string(*values, "ssid") == "null");
+  CHECK(get_string(*values, "password") == "12345678");
+  CHECK(!is_true(*values, "use_saved"));
+
+  // the last one counts, as in JavaScript
+  values = parse_json_object(R"({"ssid":"a","ssid":null,"use_saved":"x","use_saved":true})");
+  REQUIRE(values);
+  CHECK(get_string(*values, "ssid") == "");
+  CHECK(is_true(*values, "use_saved"));
 }
 
 TEST_CASE("what is no such object is refused") {
@@ -103,8 +126,12 @@ TEST_CASE("names of networks that are not UTF-8 come back too") {
   CHECK(json_escape("caf\xE9") == "caf\\udce9"); // Latin-1
   const auto values = parse_json_object(R"({"ssid":"caf\udce9","other":"\ud83d\udc80"})");
   REQUIRE(values);
-  CHECK(values->at("ssid") == "caf\xE9");
-  CHECK(values->at("other") == "\xF0\x9F\x92\x80"); // one character, and no such byte
+  CHECK(get_string(*values, "ssid") == "caf\xE9");
+  CHECK(get_string(*values, "other") == "\xF0\x9F\x92\x80"); // one character, and no such byte
+  // also if something else than the page sends it as it is
+  const auto raw = parse_json_object("{\"ssid\":\"caf\xE9\"}");
+  REQUIRE(raw);
+  CHECK(get_string(*raw, "ssid") == "caf\xE9");
   // too long, half a character, more than there are, cut off, and only the rest of one
   for (const auto *text :
        {"\xC0\xAF", "\xE0\x80\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\xF8\x88\x80\x80", "\xFF",
@@ -115,7 +142,7 @@ TEST_CASE("names of networks that are not UTF-8 come back too") {
       REQUIRE(utf8_size(std::string_view(json).substr(at)) > 0);
     const auto again = parse_json_object(json);
     REQUIRE(again);
-    CHECK(again->at("a") == text);
+    CHECK(get_string(*again, "a") == text);
   }
 }
 
@@ -126,7 +153,7 @@ TEST_CASE("each text comes back as it was") {
   const std::string json = "{\"a\":\"" + json_escape(all) + "\"}";
   const auto values = parse_json_object(json);
   REQUIRE(values);
-  CHECK(values->at("a") == all);
+  CHECK(get_string(*values, "a") == all);
   // and is cut anywhere without harm
   for (size_t size = 0; size < json.size(); size++)
     CHECK(!parse_json_object(std::string_view(json).substr(0, size)));

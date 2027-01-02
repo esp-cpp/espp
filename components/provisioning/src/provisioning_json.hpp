@@ -134,13 +134,35 @@ inline bool is_json_number(std::string_view text) {
   return at == text.size();
 }
 
+/// A value in a JSON object.
+struct JsonValue {
+  std::string text;      ///< A string without its quotation marks and escapes. A number, true,
+                         ///< false or null as it is in the JSON.
+  bool is_string{false}; ///< Is it a string?
+};
+
+/// The values of a JSON object by their names.
+using JsonObject = std::map<std::string, JsonValue>;
+
+/// Get a string from an object.
+/// @return The string. It is empty if there is none with this name, also if there is
+///         something else, such as null.
+inline std::string get_string(const JsonObject &object, const std::string &name) {
+  const auto value = object.find(name);
+  return value != object.end() && value->second.is_string ? value->second.text : std::string();
+}
+
+/// Is there a true with this name in an object? (The string "true" is none.)
+inline bool is_true(const JsonObject &object, const std::string &name) {
+  const auto value = object.find(name);
+  return value != object.end() && !value->second.is_string && value->second.text == "true";
+}
+
 /// Parse a JSON object whose values are strings, numbers, true, false or null.
-/// @param json The text.
-/// @return The values by their names. Strings are without their quotation marks and
-///         escapes, the others are as they are in the text. Or std::nullopt if it is
-///         something else, for example an object with arrays or objects in it, or a
-///         string with a zero.
-inline std::optional<std::map<std::string, std::string>> parse_json_object(std::string_view json) {
+/// @param json The text. Bytes in its strings that are not UTF-8 are taken as they are.
+/// @return The object. Or std::nullopt if it is something else, for example an object
+///         with arrays or objects in it, or a string with a zero.
+inline std::optional<JsonObject> parse_json_object(std::string_view json) {
   size_t at = 0;
   const auto skip_space = [&]() {
     while (at < json.size() && std::string_view(" \t\r\n").find(json[at]) != std::string_view::npos)
@@ -233,7 +255,7 @@ inline std::optional<std::map<std::string, std::string>> parse_json_object(std::
     return std::nullopt;
   };
 
-  std::map<std::string, std::string> values;
+  JsonObject values;
   if (!take('{'))
     return std::nullopt;
   if (!take('}')) {
@@ -247,13 +269,13 @@ inline std::optional<std::map<std::string, std::string>> parse_json_object(std::
         const auto text = parse_string();
         if (!text)
           return std::nullopt;
-        values[*name] = *text;
+        values[*name] = {*text, true};
       } else {
         const auto end = json.find_first_of(" \t\r\n,}", at);
         const auto text = json.substr(at, end == std::string_view::npos ? end : end - at);
         if (text != "true" && text != "false" && text != "null" && !is_json_number(text))
           return std::nullopt;
-        values[*name] = std::string(text);
+        values[*name] = {std::string(text), false};
         at += text.size();
       }
     } while (take(','));

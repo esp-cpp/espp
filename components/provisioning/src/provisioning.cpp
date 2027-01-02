@@ -11,6 +11,8 @@
 
 using namespace espp;
 using namespace std::chrono_literals;
+using espp::provisioning_detail::get_string;
+using espp::provisioning_detail::is_true;
 using espp::provisioning_detail::json_escape;
 using espp::provisioning_detail::parse_json_object;
 
@@ -532,13 +534,9 @@ esp_err_t Provisioning::connect_handler(httpd_req_t *req) {
   std::string ssid, password;
   bool use_saved = false;
   if (const auto values = parse_json_object(body)) {
-    const auto get = [&values](const char *name) {
-      const auto value = values->find(name);
-      return value == values->end() ? std::string() : value->second;
-    };
-    ssid = get("ssid");
-    password = get("password");
-    use_saved = get("use_saved") == "true";
+    ssid = get_string(*values, "ssid");
+    password = get_string(*values, "password");
+    use_saved = is_true(*values, "use_saved");
   }
 
   if (ssid.empty()) {
@@ -670,10 +668,7 @@ esp_err_t Provisioning::delete_handler(httpd_req_t *req) {
 
   std::string ssid;
   if (const auto values = parse_json_object(body)) {
-    const auto value = values->find("ssid");
-    if (value != values->end()) {
-      ssid = value->second;
-    }
+    ssid = get_string(*values, "ssid");
   }
 
   if (ssid.empty()) {
