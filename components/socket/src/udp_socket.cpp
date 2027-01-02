@@ -49,6 +49,17 @@ bool is_transient_send_error(int err) {
 constexpr int transient_send_retry_count = 5;
 constexpr auto transient_send_retry_delay = std::chrono::milliseconds(2);
 
+#if !defined(ESP_PLATFORM)
+// Whether the socket has a port: the system chooses one for the first send of a socket that
+// was not bound
+bool has_port(sock_type_t fd) {
+  struct sockaddr_in address {};
+  socklen_t size = sizeof(address);
+  return ::getsockname(fd, reinterpret_cast<struct sockaddr *>(&address), &size) == 0 &&
+         address.sin_port != 0;
+}
+#endif
+
 int transient_send_retry_limit(int err) {
 #if defined(ESP_PLATFORM)
   if (err == ENOBUFS || err == ENOMEM) {
@@ -105,6 +116,14 @@ bool UdpSocket::send(std::span<const uint8_t> data, const UdpSocket::SendConfig 
       return false;
     }
   }
+#if !defined(ESP_PLATFORM)
+  // With address reuse, which is on for every socket, the port that the system chooses can be
+  // one that another socket has as well, and that one would get the responses. (lwIP only
+  // chooses free ones)
+  if (!has_port(socket_)) {
+    disable_reuse();
+  }
+#endif
   // sendto
   Socket::Info server_info;
   server_info.init_ipv4(send_config.ip_address, send_config.port);
