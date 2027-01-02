@@ -95,7 +95,8 @@ public:
 
   /**
    * @brief Check if device has been provisioned
-   * @return true if provisioning callback has been called
+   * @return true once a connection with the credentials of a user was successful.
+   *         The callback is called later, when the user clicks "Complete Setup".
    */
   bool is_provisioned() const { return is_provisioned_; }
 

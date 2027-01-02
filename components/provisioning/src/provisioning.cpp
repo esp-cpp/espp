@@ -7,49 +7,14 @@
 
 #include "esp_pthread.h"
 
+#include "provisioning_json.hpp"
+
 using namespace espp;
 using namespace std::chrono_literals;
-
-// Helper function to escape JSON strings
-static std::string json_escape(const std::string &str) {
-  std::string escaped;
-  escaped.reserve(str.size());
-  for (char c : str) {
-    switch (c) {
-    case '"':
-      escaped += "\\\"";
-      break;
-    case '\\':
-      escaped += "\\\\";
-      break;
-    case '\b':
-      escaped += "\\b";
-      break;
-    case '\f':
-      escaped += "\\f";
-      break;
-    case '\n':
-      escaped += "\\n";
-      break;
-    case '\r':
-      escaped += "\\r";
-      break;
-    case '\t':
-      escaped += "\\t";
-      break;
-    default:
-      if (c < 0x20) {
-        // Control characters - escape as \uXXXX
-        char buf[7];
-        snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned char>(c));
-        escaped += buf;
-      } else {
-        escaped += c;
-      }
-    }
-  }
-  return escaped;
-}
+using espp::provisioning_detail::get_string;
+using espp::provisioning_detail::is_true;
+using espp::provisioning_detail::json_escape;
+using espp::provisioning_detail::parse_json_object;
 
 static const char *HTML_TEMPLATE = R"HTML(
 <!DOCTYPE html>
@@ -139,22 +104,29 @@ static const char *HTML_TEMPLATE = R"HTML(
             status.style.display = 'block';
         }
         
+        // The name of a network can have any characters: it is text, and never HTML
+        function addElement(parent, tag, className, text) {
+            const element = document.createElement(tag);
+            element.className = className;
+            element.textContent = text;
+            parent.appendChild(element);
+            return element;
+        }
+        
         function loadSavedNetworks() {
             fetch('/saved').then(r => r.json()).then(data => {
-                if (data.networks && data.networks.length > 0) {
-                    const div = document.getElementById('saved-networks');
-                    div.innerHTML = '';
-                    data.networks.forEach(ssid => {
-                        const net = document.createElement('div');
-                        net.className = 'network';
-                        net.innerHTML = '<span class="network-name">' + ssid + '</span>' +
-                            '<button class="connect-saved-btn" onclick="connectSaved(\'' + ssid + '\')">Connect</button>' +
-                            '<button class="delete-btn" onclick="deleteSaved(\'' + ssid + '\')">Delete</button>';
-                        div.appendChild(net);
-                    });
-                    document.getElementById('saved-section').style.display = 'block';
-                    document.getElementById('saved-divider').style.display = 'block';
-                }
+                const networks = data.networks || [];
+                const div = document.getElementById('saved-networks');
+                div.textContent = '';
+                networks.forEach(ssid => {
+                    const net = addElement(div, 'div', 'network', '');
+                    addElement(net, 'span', 'network-name', ssid);
+                    addElement(net, 'button', 'connect-saved-btn', 'Connect').onclick = () => connectSaved(ssid);
+                    addElement(net, 'button', 'delete-btn', 'Delete').onclick = () => deleteSaved(ssid);
+                });
+                const display = networks.length > 0 ? 'block' : 'none';
+                document.getElementById('saved-section').style.display = display;
+                document.getElementById('saved-divider').style.display = display;
             }).catch(err => console.log('No saved networks'));
         }
         
@@ -197,9 +169,9 @@ static const char *HTML_TEMPLATE = R"HTML(
                 showStatus('Found ' + data.networks.length + ' networks', 'success');
                 const div = document.getElementById('networks');
                 data.networks.forEach(n => {
-                    const net = document.createElement('div');
-                    net.className = 'network';
-                    net.innerHTML = '<span class="network-name">' + n.ssid + '<span class="signal">' + n.rssi + ' dBm</span></span>';
+                    const net = addElement(div, 'div', 'network', '');
+                    const name = addElement(net, 'span', 'network-name', n.ssid);
+                    addElement(name, 'span', 'signal', n.rssi + ' dBm');
                     net.onclick = () => {
                         document.querySelectorAll('.network').forEach(e => e.classList.remove('selected'));
                         net.classList.add('selected');
@@ -207,7 +179,6 @@ static const char *HTML_TEMPLATE = R"HTML(
                         document.getElementById('selected-ssid').textContent = n.ssid;
                         document.getElementById('connect-form').style.display = 'block';
                     };
-                    div.appendChild(net);
                 });
             }).catch(() => showStatus('Scan failed', 'error'));
         }
@@ -560,27 +531,12 @@ esp_err_t Provisioning::connect_handler(httpd_req_t *req) {
     total_read += ret;
   }
 
-  // Parse JSON manually (simple approach)
   std::string ssid, password;
   bool use_saved = false;
-
-  size_t ssid_pos = body.find("\"ssid\":\"");
-  if (ssid_pos != std::string::npos) {
-    ssid_pos += 8;
-    size_t ssid_end = body.find("\"", ssid_pos);
-    ssid = body.substr(ssid_pos, ssid_end - ssid_pos);
-  }
-
-  size_t pass_pos = body.find("\"password\":\"");
-  if (pass_pos != std::string::npos) {
-    pass_pos += 12;
-    size_t pass_end = body.find("\"", pass_pos);
-    password = body.substr(pass_pos, pass_end - pass_pos);
-  }
-
-  size_t saved_pos = body.find("\"use_saved\":true");
-  if (saved_pos != std::string::npos) {
-    use_saved = true;
+  if (const auto values = parse_json_object(body)) {
+    ssid = get_string(*values, "ssid");
+    password = get_string(*values, "password");
+    use_saved = is_true(*values, "use_saved");
   }
 
   if (ssid.empty()) {
@@ -710,14 +666,9 @@ esp_err_t Provisioning::delete_handler(httpd_req_t *req) {
     total_read += ret;
   }
 
-  // Parse SSID from JSON
   std::string ssid;
-
-  size_t ssid_pos = body.find("\"ssid\":\"");
-  if (ssid_pos != std::string::npos) {
-    ssid_pos += 8;
-    size_t ssid_end = body.find("\"", ssid_pos);
-    ssid = body.substr(ssid_pos, ssid_end - ssid_pos);
+  if (const auto values = parse_json_object(body)) {
+    ssid = get_string(*values, "ssid");
   }
 
   if (ssid.empty()) {
@@ -879,13 +830,11 @@ void Provisioning::delete_credentials(const std::string &ssid) {
     nvs.set(new_pwd_key, pwd_val, ec);
   }
 
-  // Erase the last entry (now duplicated)
-  if (!ssids.empty()) {
-    std::string last_ssid_key = fmt::format("ssid_{}", ssids.size());
-    std::string last_pwd_key = fmt::format("pwd_{}", ssids.size());
-    nvs.erase(last_ssid_key, ec);
-    nvs.erase(last_pwd_key, ec);
-  }
+  // Erase the last entry, which is a duplicate now, or the one to delete
+  std::string last_ssid_key = fmt::format("ssid_{}", ssids.size());
+  std::string last_pwd_key = fmt::format("pwd_{}", ssids.size());
+  nvs.erase(last_ssid_key, ec);
+  nvs.erase(last_pwd_key, ec);
 
   // Update count
   nvs.set("count", static_cast<uint32_t>(ssids.size()), ec);
