@@ -165,8 +165,9 @@ public:
    *        enable pin), force all six gates low, and stop the PWM.
    * @details With the high side and the low side of each phase off, no current
    *          is driven through the motor and it coasts. It is not braked.
-   * @note This blocks for a little more than one PWM period (60 us), after which
-   *       the gates are low. For that time no other task runs on this core. It also
+   * @note This blocks for a little more than one PWM period (about 85 us on an
+   *       ESP32-S3, and up to 0.2 ms the first time), after which the gates are low.
+   *       For that time no other task runs on this core. It also
    *       waits while another task is in enable(), disable() or
    *       register_pwm_sample_callback(). Not for interrupts.
    */
