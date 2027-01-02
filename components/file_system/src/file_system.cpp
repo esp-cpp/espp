@@ -31,10 +31,19 @@ void for_each_name(const NativePath &path, const Function &function, std::error_
     return;
   }
   ec.clear();
-  while (const struct dirent *entry = readdir(directory.get())) {
+  while (true) {
+    errno = 0;
+    const struct dirent *entry = readdir(directory.get());
+    if (!entry) {
+      if (errno != 0) {
+        // not the end, so there may be more
+        ec = std::error_code(errno, std::generic_category());
+      }
+      return;
+    }
     if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0 &&
         !function(NativePath(entry->d_name))) {
-      break;
+      return;
     }
   }
 #else
